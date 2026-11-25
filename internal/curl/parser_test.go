@@ -248,6 +248,45 @@ func TestParseCommandCookie(t *testing.T) {
 	}
 }
 
+func TestParseCommandOptionHeaders(t *testing.T) {
+	for _, tt := range []struct {
+		cmd  string
+		name string
+		want []string
+	}{
+		{"curl -A y -H 'User-Agent: x' https://example.com", "User-Agent", []string{"x"}},
+		{"curl -H 'User-Agent: x' -A y https://example.com", "User-Agent", []string{"x"}},
+		{"curl -H 'user-agent: x' -A y https://example.com", "User-Agent", []string{"x"}},
+		{"curl -H 'User-Agent:' -A y https://example.com", "User-Agent", []string{""}},
+		{"curl --user-agent= https://example.com", "User-Agent", []string{""}},
+		{"curl -A ' ' https://example.com", "User-Agent", []string{""}},
+		{"curl -A ' a b ' https://example.com", "User-Agent", []string{"a b"}},
+		{"curl -A old/1 --user-agent= https://example.com", "User-Agent", []string{""}},
+		{"curl --user-agent= -A new/2 https://example.com", "User-Agent", []string{"new/2"}},
+		{"curl -A old/1 -A new/2 https://example.com", "User-Agent", []string{"new/2"}},
+		{"curl -e y -H 'Referer: x' https://example.com", "Referer", []string{"x"}},
+		{"curl -e a -e b https://example.com", "Referer", []string{"b"}},
+		{"curl --referer= https://example.com", "Referer", nil},
+		{"curl '--referer= ' https://example.com", "Referer", nil},
+		{"curl -e y --referer= https://example.com", "Referer", nil},
+		{"curl -b a=1 -H 'Cookie: b=2' https://example.com", "Cookie", []string{"b=2"}},
+		{"curl -b a=1 --cookie= https://example.com", "Cookie", nil},
+		{"curl '--cookie= ' https://example.com", "Cookie", nil},
+	} {
+		req, err := ParseCommand(tt.cmd)
+		if err != nil {
+			t.Errorf("%s: %v", tt.cmd, err)
+			continue
+		}
+		if req.Method != "GET" || req.URL != "https://example.com" {
+			t.Errorf("%s: request = %s %s, want GET https://example.com", tt.cmd, req.Method, req.URL)
+		}
+		if got := req.Headers.Values(tt.name); !slices.Equal(got, tt.want) {
+			t.Errorf("%s: %s = %q, want %q", tt.cmd, tt.name, got, tt.want)
+		}
+	}
+}
+
 func TestParseCommandUploadFile(t *testing.T) {
 	req, err := ParseCommand("curl https://example.com -T payload.json")
 	if err != nil {

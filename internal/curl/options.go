@@ -3,7 +3,6 @@ package curl
 import (
 	"errors"
 	"fmt"
-	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -30,7 +29,7 @@ var defs = map[string]*optDef{
 	"request":         {key: "request", kind: optVal, fn: optReq},
 	"header":          {key: "header", kind: optVal, fn: optHdr},
 	"user":            {key: "user", kind: optVal, fn: optUser},
-	"user-agent":      {key: "user-agent", kind: optVal, fn: optHdrKey(headerUserAgent)},
+	"user-agent":      {key: "user-agent", kind: optVal, fn: optAgent},
 	"referer":         {key: "referer", kind: optVal, fn: optHdrKey(headerReferer)},
 	"cookie":          {key: "cookie", kind: optVal, fn: optHdrKey(headerCookie)},
 	"head":            {key: "head", kind: optNone, fn: optHead},
@@ -203,9 +202,19 @@ func optUser(st *segState, val string) error {
 	return nil
 }
 
+func optAgent(st *segState, val string) error {
+	// Keep an empty value, as curl does, so the request sends no User-Agent.
+	st.flagHdr.Set(headerUserAgent, strings.TrimSpace(val))
+	return nil
+}
+
 func optHdrKey(k string) optFn {
 	return func(st *segState, val string) error {
-		setHdr(st.hdr, k, val)
+		if strings.TrimSpace(val) == "" {
+			st.flagHdr.Del(k)
+			return nil
+		}
+		st.flagHdr.Set(k, val)
 		return nil
 	}
 }
@@ -311,16 +320,6 @@ func optMaxRedirs(st *segState, val string) error {
 
 func optRetry(st *segState, val string) error {
 	return warnInt(st, "retry", val)
-}
-
-func setHdr(h http.Header, k, v string) {
-	if strings.TrimSpace(k) == "" {
-		return
-	}
-	if strings.TrimSpace(v) == "" {
-		return
-	}
-	h.Set(k, v)
 }
 
 func setKV(st *segState, k, v string) {

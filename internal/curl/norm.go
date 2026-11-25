@@ -11,16 +11,17 @@ import (
 )
 
 type segState struct {
-	m    string
-	exp  bool
-	hdr  http.Header
-	body *bodyBuilder
-	url  string
-	usr  string
-	zip  bool
-	get  bool
-	set  map[string]string
-	warn *WarningCollector
+	m       string
+	exp     bool
+	hdr     http.Header
+	flagHdr http.Header
+	body    *bodyBuilder
+	url     string
+	usr     string
+	zip     bool
+	get     bool
+	set     map[string]string
+	warn    *WarningCollector
 }
 
 type Res struct {
@@ -74,11 +75,12 @@ func normSegRes(seg Seg) (Res, error) {
 
 func normSeg(seg Seg) (*restfile.Request, []string, error) {
 	st := &segState{
-		m:    "GET",
-		hdr:  make(http.Header),
-		body: newBodyBuilder(),
-		set:  map[string]string{},
-		warn: newWarningCollector(),
+		m:       "GET",
+		hdr:     make(http.Header),
+		flagHdr: make(http.Header),
+		body:    newBodyBuilder(),
+		set:     map[string]string{},
+		warn:    newWarningCollector(),
 	}
 	st.warn.UnknownFlags(seg.Unk)
 
@@ -91,6 +93,12 @@ func normSeg(seg Seg) (*restfile.Request, []string, error) {
 			if err := applyPos(st, it.Pos); err != nil {
 				return nil, nil, err
 			}
+		}
+	}
+
+	for k, v := range st.flagHdr {
+		if _, ok := st.hdr[k]; !ok {
+			st.hdr[k] = v
 		}
 	}
 
