@@ -290,6 +290,31 @@ func TestParseCommandSettings(t *testing.T) {
 	}
 }
 
+func TestParseCommandRejectsEmptyValue(t *testing.T) {
+	for _, tt := range []struct {
+		cmd  string
+		want string
+	}{
+		{"curl --request= https://example.com", "empty request"},
+		{"curl '--request= ' https://example.com", "empty request"},
+		{"curl --user= https://example.com", "empty user"},
+		{"curl '--user= ' https://example.com", "empty user"},
+		{"curl --proxy= https://example.com", "empty proxy"},
+		{"curl --cacert= https://example.com", "empty cacert"},
+		{"curl '--cacert= ' https://example.com", "empty cacert"},
+		{"curl --cert= https://example.com", "empty cert"},
+		{"curl --key= https://example.com", "empty key"},
+		{"curl --form= https://example.com", "empty multipart field"},
+		{"curl --upload-file= https://example.com", "empty body file reference"},
+		{"curl --max-time= https://example.com", "empty timeout"},
+	} {
+		_, err := ParseCommand(tt.cmd)
+		if err == nil || err.Error() != tt.want {
+			t.Errorf("%s: err = %v, want %q", tt.cmd, err, tt.want)
+		}
+	}
+}
+
 func TestSplitTokensAnsiQuote(t *testing.T) {
 	tok, err := splitTokens("curl $'first\\nsecond'")
 	if err != nil {

@@ -1,6 +1,7 @@
 package curl
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -46,7 +47,7 @@ var defs = map[string]*optDef{
 	"upload-file":     {key: "upload-file", kind: optVal, fn: optUp},
 	"get":             {key: "get", kind: optNone, fn: optGet},
 	"insecure":        {key: "insecure", kind: optNone, fn: optSetConst("http-insecure", "true")},
-	"proxy":           {key: "proxy", kind: optVal, fn: optSet("proxy")},
+	"proxy":           {key: "proxy", kind: optVal, fn: optSet("proxy", "proxy")},
 	"location":        {key: "location", kind: optNone, fn: optSetConst("followredirects", "true")},
 	"max-time":        {key: "max-time", kind: optVal, fn: optSetDur("timeout")},
 	"connect-timeout": {key: "connect-timeout", kind: optVal, fn: optConnTimeout},
@@ -59,9 +60,9 @@ var defs = map[string]*optDef{
 		kind: optNone,
 		fn:   optWarn("--retry-connrefused"),
 	},
-	"cacert":       {key: "cacert", kind: optVal, fn: optSet("http-root-cas")},
-	"cert":         {key: "cert", kind: optVal, fn: optSet("http-client-cert")},
-	"key":          {key: "key", kind: optVal, fn: optSet("http-client-key")},
+	"cacert":       {key: "cacert", kind: optVal, fn: optSet("cacert", "http-root-cas")},
+	"cert":         {key: "cert", kind: optVal, fn: optSet("cert", "http-client-cert")},
+	"key":          {key: "key", kind: optVal, fn: optSet("key", "http-client-key")},
 	"silent":       {key: "silent", kind: optNone, fn: optWarn("--silent")},
 	"silent-short": {key: "silent-short", kind: optNone, fn: optWarn("-s")},
 	"show-error":   {key: "show-error", kind: optNone, fn: optWarn("--show-error")},
@@ -181,6 +182,9 @@ var shortDefs = map[rune]*optDef{
 }
 
 func optReq(st *segState, val string) error {
+	if strings.TrimSpace(val) == "" {
+		return errors.New("empty request")
+	}
 	st.m = strings.ToUpper(val)
 	st.exp = true
 	return nil
@@ -192,6 +196,9 @@ func optHdr(st *segState, val string) error {
 }
 
 func optUser(st *segState, val string) error {
+	if strings.TrimSpace(val) == "" {
+		return errors.New("empty user")
+	}
 	st.usr = val
 	return nil
 }
@@ -266,8 +273,11 @@ func optGet(st *segState, _ string) error {
 	return nil
 }
 
-func optSet(key string) optFn {
+func optSet(name, key string) optFn {
 	return func(st *segState, val string) error {
+		if strings.TrimSpace(val) == "" {
+			return fmt.Errorf("empty %s", name)
+		}
 		setKV(st, key, val)
 		return nil
 	}
@@ -323,16 +333,11 @@ func setKV(st *segState, k, v string) {
 		return
 	}
 
-	val := strings.TrimSpace(v)
-	if val == "" {
-		return
-	}
-
 	if !settings.IsHTTPKey(key) {
 		st.warn.Setting(key)
 		return
 	}
-	st.set[key] = val
+	st.set[key] = strings.TrimSpace(v)
 }
 
 func optWarn(flag string) optFn {
