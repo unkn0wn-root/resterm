@@ -424,7 +424,7 @@ func buildWebSocketFallback(
 
 	var body []byte
 	if httpResp.Body != nil {
-		data, err := opts.readBody(httpResp.Body)
+		data, err := opts.readBody(httpResp)
 		closeErr := httpResp.Body.Close()
 		if err != nil {
 			return nil, err

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"io"
+	"net/http"
 
 	"github.com/unkn0wn-root/resterm/internal/bytesize"
 	"github.com/unkn0wn-root/resterm/internal/diag"
@@ -23,8 +24,12 @@ func (o Options) responseLimit() int64 {
 	return o.MaxResponseBytes.Or(DefaultMaxResponseBytes)
 }
 
-func (o Options) readBody(r io.Reader) ([]byte, error) {
-	body, err := readResponseBody(r, o.responseLimit())
+func (o Options) readBody(resp *http.Response) ([]byte, error) {
+	// After a 101 the connection speaks another protocol, so there is no body to read.
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		return nil, nil
+	}
+	body, err := readResponseBody(resp.Body, o.responseLimit())
 	if err != nil {
 		return nil, diag.WrapAs(
 			diag.ClassProtocol,
