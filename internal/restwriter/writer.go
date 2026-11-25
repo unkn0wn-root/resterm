@@ -464,8 +464,11 @@ func renderHeaders(b *strings.Builder, hdr http.Header) {
 	for _, name := range slices.Sorted(maps.Keys(hdr)) {
 		for _, val := range hdr[name] {
 			b.WriteString(name)
-			b.WriteString(": ")
-			b.WriteString(val)
+			b.WriteString(":")
+			if val != "" {
+				b.WriteString(" ")
+				b.WriteString(val)
+			}
 			b.WriteString("\n")
 		}
 	}

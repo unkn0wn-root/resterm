@@ -82,6 +82,22 @@ func TestRenderCurlOutputParsesBack(t *testing.T) {
 	}
 }
 
+func TestRenderCurlEmptyUserAgent(t *testing.T) {
+	for _, cmd := range []string{"curl -A '' https://example.com", "curl -A ' ' https://example.com"} {
+		doc, _, err := buildDoc(cmd)
+		if err != nil {
+			t.Fatalf("%s: build doc: %v", cmd, err)
+		}
+		out, err := restwriter.Render(doc, restwriter.Options{})
+		if err != nil {
+			t.Fatalf("%s: render: %v", cmd, err)
+		}
+		if !strings.Contains(out, "\nUser-Agent:\n") {
+			t.Errorf("%s: want the line User-Agent: with nothing after it in %q", cmd, out)
+		}
+	}
+}
+
 func TestRenderCurlOutputAdvanced(t *testing.T) {
 	cmd := `curl --compressed -G "https://api.example.com/search?existing=1" \
   -d 'q=hello' --data-urlencode 'note=hello world' \
