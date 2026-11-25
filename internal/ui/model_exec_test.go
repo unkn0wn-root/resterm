@@ -2282,6 +2282,29 @@ func TestSendActiveRequestSendsTheUserAgent(t *testing.T) {
 	}
 }
 
+func TestSendActiveRequestSendsNoUserAgentForEmptyCurlAgent(t *testing.T) {
+	var got []string
+	hit := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hit = true
+		got = r.Header.Values("User-Agent")
+	}))
+	defer srv.Close()
+
+	model := New(Config{
+		FilePath:       "ua.http",
+		InitialContent: "curl -A '' " + srv.URL + "\n",
+		HTTPOptions:    httpx.Options{UserAgent: "resterm/1.2.3"},
+	})
+	model.editor.SetCursor(0)
+	if msg := findRunMsg(model.sendActiveRequest()); msg == nil {
+		t.Fatal("the request did not run")
+	}
+	if !hit || got != nil {
+		t.Fatalf("server hit = %v, User-Agent = %q, want no User-Agent", hit, got)
+	}
+}
+
 // Pressing send during a run cancels it and starts the next one at once, so the
 // canceled run's result arrives while the new run is in flight.
 func TestStaleRunMsgKeepsNewRun(t *testing.T) {

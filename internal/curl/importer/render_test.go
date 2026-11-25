@@ -1,11 +1,15 @@
 package importer
 
 import (
+	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/restwriter"
 )
 
@@ -30,6 +34,51 @@ func TestRenderCurlOutput(t *testing.T) {
 
 	if strings.TrimSpace(got) != strings.TrimSpace(string(want)) {
 		t.Fatalf("output mismatch.\nGot:\n%s\nWant:\n%s", got, string(want))
+	}
+}
+
+func TestRenderCurlOutputParsesBack(t *testing.T) {
+	for _, tt := range []struct {
+		cmd    string
+		method string
+		hdr    http.Header
+	}{
+		{"curl -A '' https://example.com", "GET", http.Header{"User-Agent": {""}}},
+		{"curl -A ' ' https://example.com", "GET", http.Header{"User-Agent": {""}}},
+		{"curl -A old/1 -A '' https://example.com", "GET", http.Header{"User-Agent": {""}}},
+		{"curl -A '' -A new/2 https://example.com", "GET", http.Header{"User-Agent": {"new/2"}}},
+		{"curl -A '' -H 'User-Agent: x' https://example.com", "GET", http.Header{"User-Agent": {"x"}}},
+		{"curl -e '' -b '' https://example.com", "GET", nil},
+		{"curl -d '' https://example.com", "POST", nil},
+	} {
+		doc, _, err := buildDoc(tt.cmd)
+		if err != nil {
+			t.Errorf("%s: build doc: %v", tt.cmd, err)
+			continue
+		}
+		out, err := restwriter.Render(doc, restwriter.Options{})
+		if err != nil {
+			t.Fatalf("%s: render: %v", tt.cmd, err)
+		}
+
+		back := parser.Parse("out.http", []byte(out))
+		if len(back.Errors) != 0 || len(back.Requests) != 1 {
+			t.Fatalf("%s: parsed %d requests, errors %v from:\n%s", tt.cmd, len(back.Requests), back.Errors, out)
+		}
+		req := back.Requests[0]
+		if req.Method != tt.method || req.URL != "https://example.com" {
+			t.Errorf("%s: request = %s %s, want %s https://example.com", tt.cmd, req.Method, req.URL, tt.method)
+		}
+		if !maps.EqualFunc(req.Headers, tt.hdr, slices.Equal) || req.Body.Text != "" {
+			t.Errorf(
+				"%s: headers = %q, body = %q, want %q and no body in:\n%s",
+				tt.cmd,
+				req.Headers,
+				req.Body.Text,
+				tt.hdr,
+				out,
+			)
+		}
 	}
 }
 
