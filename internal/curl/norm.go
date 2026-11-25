@@ -112,7 +112,7 @@ func normSeg(seg Seg) (*restfile.Request, []string, error) {
 		}
 	}
 
-	if st.body.hasContent() && !st.exp && strings.EqualFold(st.m, "GET") {
+	if st.body.used() && !st.exp && strings.EqualFold(st.m, "GET") {
 		st.m = "POST"
 	}
 
@@ -157,7 +157,7 @@ func applyPos(st *segState, val string) error {
 }
 
 func applyGet(st *segState) error {
-	if !st.body.hasContent() {
+	if !st.body.used() {
 		return nil
 	}
 

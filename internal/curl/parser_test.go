@@ -287,6 +287,42 @@ func TestParseCommandOptionHeaders(t *testing.T) {
 	}
 }
 
+func TestParseCommandEmptyData(t *testing.T) {
+	json := []string{"application/json"}
+	form := []string{"application/x-www-form-urlencoded"}
+	for _, tt := range []struct {
+		cmd    string
+		method string
+		ctype  []string
+		body   string
+	}{
+		{"curl --data= https://example.com", "POST", nil, ""},
+		{"curl -d ' ' https://example.com", "POST", nil, " "},
+		{"curl --json= https://example.com", "POST", json, ""},
+		{"curl --data-urlencode= https://example.com", "POST", form, ""},
+		{"curl -G --data-urlencode= https://example.com", "GET", nil, ""},
+		{"curl -d x --data= https://example.com", "POST", nil, "x"},
+		{"curl --data= -d x https://example.com", "POST", nil, "x"},
+		{`curl --json= --json '{"a":1}' https://example.com`, "POST", json, `{"a":1}`},
+		{"curl -G --data= --data= https://example.com", "GET", nil, ""},
+	} {
+		req, err := ParseCommand(tt.cmd)
+		if err != nil {
+			t.Errorf("%s: %v", tt.cmd, err)
+			continue
+		}
+		if req.Method != tt.method || req.URL != "https://example.com" {
+			t.Errorf("%s: request = %s %s, want %s https://example.com", tt.cmd, req.Method, req.URL, tt.method)
+		}
+		if got := req.Headers.Values("Content-Type"); !slices.Equal(got, tt.ctype) {
+			t.Errorf("%s: Content-Type = %q, want %q", tt.cmd, got, tt.ctype)
+		}
+		if req.Body.Text != tt.body || req.Body.FilePath != "" {
+			t.Errorf("%s: body = %q, file = %q, want %q", tt.cmd, req.Body.Text, req.Body.FilePath, tt.body)
+		}
+	}
+}
+
 func TestParseCommandUploadFile(t *testing.T) {
 	req, err := ParseCommand("curl https://example.com -T payload.json")
 	if err != nil {
