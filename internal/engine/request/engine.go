@@ -1100,22 +1100,10 @@ func (x *execCtx) executeInteractiveWebSocket() xexec.RequestResult {
 		}
 	}()
 
-	handle, fallback, err := x.eng.hc.StartWebSocket(lt.ctx, x.req, x.res, x.opts)
+	handle, answer, err := x.eng.hc.StartWebSocket(lt.ctx, x.req, x.res, x.opts)
 	if err != nil {
-		res := x.fail(err, "WebSocket request failed")
-		res.RequestText = x.reqText()
-		return *res
+		return x.finishHTTP(xexec.HTTPResult{Response: answer, Err: err, Decision: "WebSocket request failed"})
 	}
-	if fallback != nil {
-		return x.interactiveHTTPResult(fallback)
-	}
-	if handle == nil || handle.Session == nil {
-		err := diag.New(diag.ClassProtocol, "websocket session not available")
-		res := x.fail(err, "WebSocket request failed")
-		res.RequestText = x.reqText()
-		return *res
-	}
-
 	if !lt.detach() {
 		res := x.canceled()
 		res.RequestText = x.reqText()
@@ -1128,10 +1116,8 @@ func (x *execCtx) executeInteractiveWebSocket() xexec.RequestResult {
 		<-handle.Session.Done()
 		lt.cancel()
 	}()
-	return x.interactiveHTTPResult(httpx.StreamingWebSocketResponse(handle.Meta))
-}
 
-func (x *execCtx) interactiveHTTPResult(resp *httpx.Response) xexec.RequestResult {
+	resp := httpx.StreamingWebSocketResponse(handle.Meta)
 	x.exp.sentHTTP(x.req, resp)
 	x.exp.setHTTP(resp)
 	x.exp.setPrepared(x.req)

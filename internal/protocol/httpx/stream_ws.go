@@ -182,11 +182,12 @@ func (c *Client) StartWebSocket(
 		// A 101 means the server upgraded with an invalid handshake, so there
 		// is no HTTP answer to show.
 		if resp != nil && resp.StatusCode != http.StatusSwitchingProtocols {
-			fallback, convErr := buildWebSocketFallback(resp, req, start, effectiveOpts)
-			if convErr != nil {
-				return nil, nil, convErr
+			body, readErr := effectiveOpts.readBody(resp)
+			if readErr != nil {
+				return nil, nil, readErr
 			}
-			return nil, fallback, nil
+			answer := respFromHTTP(resp.Request, resp, req, body, time.Since(start))
+			return nil, answer, diag.Newf(diag.ClassProtocol, "websocket upgrade refused: %s", answer.Status)
 		}
 		if k8sDiag != nil {
 			err = k8s.AnnotateRequestError(err, start, k8sDiag)
@@ -274,12 +275,9 @@ func (c *Client) ExecuteWebSocket(
 	resolver *vars.Resolver,
 	opts Options,
 ) (*Response, error) {
-	handle, fallback, err := c.StartWebSocket(ctx, req, resolver, opts)
+	handle, answer, err := c.StartWebSocket(ctx, req, resolver, opts)
 	if err != nil {
-		return nil, err
-	}
-	if fallback != nil {
-		return fallback, nil
+		return answer, err
 	}
 
 	return c.CompleteWebSocket(ctx, handle, req, opts)
@@ -410,30 +408,4 @@ func webSocketSummaryLine(sum WebSocketSummary) string {
 		line += fmt.Sprintf(" dropped=%d", sum.Dropped)
 	}
 	return line
-}
-
-func buildWebSocketFallback(
-	httpResp *http.Response,
-	req *restfile.Request,
-	started time.Time,
-	opts Options,
-) (*Response, error) {
-	if httpResp == nil {
-		return nil, diag.New(diag.ClassProtocol, "websocket handshake response unavailable")
-	}
-
-	var body []byte
-	if httpResp.Body != nil {
-		data, err := opts.readBody(httpResp)
-		closeErr := httpResp.Body.Close()
-		if err != nil {
-			return nil, err
-		}
-		if closeErr != nil {
-			return nil, diag.WrapAs(diag.ClassProtocol, closeErr, "close websocket handshake body")
-		}
-		body = data
-	}
-
-	return respFromHTTP(httpResp.Request, httpResp, req, body, time.Since(started)), nil
 }

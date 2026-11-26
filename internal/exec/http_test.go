@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/scriptapi"
@@ -98,6 +99,67 @@ func TestRunnerRunHTTPSSE(t *testing.T) {
 	}
 	if len(res.Tests) != 1 || res.Tests[0].Name != "hook" || !errors.Is(res.ScriptErr, testErr) {
 		t.Fatalf("tests = %+v, script error = %v", res.Tests, res.ScriptErr)
+	}
+}
+
+func TestRunnerRunHTTPDoesNotAttachOrCheckARefusedStream(t *testing.T) {
+	client := newHTTPClientWithFactory(func(httpx.Options) (*http.Client, error) {
+		return &http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				Status:     "403 Forbidden",
+				StatusCode: http.StatusForbidden,
+				Proto:      "HTTP/1.1",
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader("denied")),
+				Request:    req,
+			}, nil
+		})}, nil
+	})
+	closeStep := []restfile.WebSocketStep{{Type: restfile.WebSocketStepClose}}
+	for _, tt := range []struct {
+		name string
+		req  *restfile.Request
+	}{
+		{
+			name: "websocket",
+			req: &restfile.Request{
+				Method:    http.MethodGet,
+				URL:       "wss://example.com/ws",
+				WebSocket: &restfile.WebSocketRequest{Steps: closeStep},
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var attached, captured, tested int
+			run := Runner{Hooks: HTTPHooks{
+				AttachWebSocketHandle: func(*httpx.WebSocketHandle, *restfile.Request) { attached++ },
+				AttachSSEHandle:       func(*httpx.StreamHandle, *restfile.Request) { attached++ },
+				ApplyCaptures: func(CaptureInput) error {
+					captured++
+					return nil
+				},
+				RunTests: func(TestInput) ([]scriptapi.TestResult, error) {
+					tested++
+					return nil, nil
+				},
+			}}
+
+			res := run.RunHTTP(HTTPInput{
+				Client:           client,
+				Context:          t.Context(),
+				Req:              tt.req,
+				EffectiveTimeout: 5 * time.Second,
+			})
+			if res.Err == nil || diag.ClassOf(res.Err) != diag.ClassProtocol {
+				t.Fatalf("RunHTTP error = %v, want a protocol error", res.Err)
+			}
+			if res.Response == nil || res.Response.StatusCode != http.StatusForbidden {
+				t.Fatalf("RunHTTP response = %+v, want the 403 answer", res.Response)
+			}
+			if attached != 0 || captured != 0 || tested != 0 {
+				t.Fatalf("hooks ran on a refusal: attach %d, captures %d, tests %d", attached, captured, tested)
+			}
+		})
 	}
 }
 

@@ -4849,6 +4849,92 @@ func TestRunFailsOnTruncatedStreamAndKeepsTheTranscript(t *testing.T) {
 	}
 }
 
+func TestRunFailsAStreamTheServerDidNotOpen(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		code, _ := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/"))
+		w.Header().Set("Content-Type", "text/plain")
+		w.WriteHeader(code)
+		_, _ = w.Write([]byte("no stream here"))
+	}))
+	defer srv.Close()
+	ws := "ws" + strings.TrimPrefix(srv.URL, "http")
+	const capture = "# @capture file seen = response.statusCode\n"
+
+	tests := []struct {
+		name   string
+		meta   string
+		url    string
+		status int
+		passed bool
+		caps   int
+	}{
+		{
+			name:   "a websocket refusal with a capture and a matching assert",
+			meta:   "# @websocket\n# @ws close 1000 done\n" + capture + "# @assert response.statusCode == 401\n",
+			url:    ws + "/401",
+			status: http.StatusUnauthorized,
+		},
+		{
+			name:   "a websocket answered with 200",
+			meta:   "# @websocket\n# @ws close 1000 done\n",
+			url:    ws + "/200",
+			status: http.StatusOK,
+		},
+		{
+			name:   "a plain 500 with a capture",
+			meta:   capture,
+			url:    srv.URL + "/500",
+			status: http.StatusInternalServerError,
+			passed: true,
+			caps:   1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			file := filepath.Join(dir, "stream.http")
+			src := "### One\n# @name one\n" + tt.meta + "GET " + tt.url + "\n"
+			if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+				t.Fatalf("write file: %v", err)
+			}
+
+			rep, err := RunContext(t.Context(), Options{FilePath: file, WorkspaceRoot: dir})
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			res := rep.Results[0]
+			if res.Response == nil || res.Response.StatusCode != tt.status ||
+				string(res.Response.Body) != "no stream here" {
+				t.Fatalf("Response = %+v, want the %d answer", res.Response, tt.status)
+			}
+			if len(res.captures) != tt.caps {
+				t.Fatalf("captures = %+v, want %d", res.captures, tt.caps)
+			}
+			if tt.passed {
+				if !res.Passed || ExitCode(rep, runfail.ExitDetailed) != runfail.ExitPass {
+					t.Fatalf("result failed: %+v", res.Failure)
+				}
+				return
+			}
+			if res.Passed {
+				t.Fatal("a stream the server did not open passed")
+			}
+			if res.Failure.Code != runfail.CodeProtocol || res.Failure.Source != "error" {
+				t.Fatalf("Failure = %+v, want a protocol failure from the request error", res.Failure)
+			}
+			if len(res.Tests) != 0 {
+				t.Fatalf("Tests = %+v, want no checks on a refusal", res.Tests)
+			}
+			if got := ExitCode(rep, runfail.ExitDetailed); got != runfail.ExitProtocol {
+				t.Fatalf("detailed exit code = %d, want %d", got, runfail.ExitProtocol)
+			}
+			if got := ExitCode(rep, runfail.ExitSummary); got != runfail.ExitFailure {
+				t.Fatalf("summary exit code = %d, want %d", got, runfail.ExitFailure)
+			}
+		})
+	}
+}
+
 func TestRunPassesWhenAStreamStopsAtAnEventLimit(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "stream.http")

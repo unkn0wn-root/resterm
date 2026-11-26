@@ -126,6 +126,45 @@ func TestInteractiveWebSocketOutlivesTheRequest(t *testing.T) {
 	}
 }
 
+func TestInteractiveWebSocketRefusalKeepsTheAnswer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte("denied"))
+	}))
+	t.Cleanup(srv.Close)
+
+	eng := New(engine.Config{
+		FilePath: "/tmp/example.http",
+		Client:   httpx.NewClientWithOptions(),
+	}, rtrun.New(rtrun.Config{}))
+
+	req := &restfile.Request{
+		Method:    http.MethodGet,
+		URL:       strings.Replace(srv.URL, "http", "ws", 1) + "/chat",
+		WebSocket: &restfile.WebSocketRequest{},
+	}
+
+	attached := 0
+	res, err := eng.ExecuteWith(nil, req, testEnv("dev"), ExecOptions{
+		Ctx: t.Context(),
+		AttachWS: func(*httpx.WebSocketHandle, *restfile.Request) {
+			attached++
+		},
+	})
+	if err != nil {
+		t.Fatalf("ExecuteWith: %v", err)
+	}
+	if attached != 0 {
+		t.Fatalf("attached %d sessions for a refusal, want none", attached)
+	}
+	if res.Err == nil || !strings.Contains(res.Err.Error(), "websocket upgrade refused: 403 Forbidden") {
+		t.Fatalf("result error = %v, want the refusal", res.Err)
+	}
+	if res.Response == nil || res.Response.StatusCode != http.StatusForbidden || string(res.Response.Body) != "denied" {
+		t.Fatalf("result response = %+v, want the 403 answer", res.Response)
+	}
+}
+
 func TestGraphQLWebSocketRunsToCompletionWithAnAttachHook(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"graphql-transport-ws"}})
