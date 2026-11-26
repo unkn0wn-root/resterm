@@ -1173,6 +1173,7 @@ func TestRunFailsAStreamTheServerDidNotOpen(t *testing.T) {
 		url  string
 	}{
 		{name: "websocket", meta: "# @websocket\n# @ws close 1000 done\n", url: "ws" + strings.TrimPrefix(srv.URL, "http")},
+		{name: "sse", meta: "# @sse\n", url: srv.URL},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			file := filepath.Join(t.TempDir(), "refused.http")

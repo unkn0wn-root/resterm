@@ -199,7 +199,12 @@ func (c *Client) StartSSE(
 		if closeErr != nil {
 			return nil, nil, diag.WrapAs(diag.ClassProtocol, closeErr, "close response body")
 		}
-		return nil, respFromHTTP(httpReq, httpResp, req, body, time.Since(start)), nil
+		answer := respFromHTTP(httpReq, httpResp, req, body, time.Since(start))
+		why := answer.Status
+		if ct := httpResp.Header.Get("Content-Type"); httpResp.StatusCode < 400 && ct != "" {
+			why += fmt.Sprintf(" with content type %q", ct)
+		}
+		return nil, answer, diag.Newf(diag.ClassProtocol, "sse stream not opened: %s", why)
 	}
 	if codingErr != nil {
 		cancel()
@@ -240,12 +245,9 @@ func (c *Client) ExecuteSSE(
 	resolver *vars.Resolver,
 	opts Options,
 ) (*Response, error) {
-	handle, httpResp, err := c.StartSSE(ctx, req, resolver, opts)
+	handle, answer, err := c.StartSSE(ctx, req, resolver, opts)
 	if err != nil {
-		return nil, err
-	}
-	if httpResp != nil {
-		return httpResp, nil
+		return answer, err
 	}
 
 	return CompleteSSE(handle)

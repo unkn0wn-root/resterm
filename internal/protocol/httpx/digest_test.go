@@ -231,9 +231,9 @@ func TestDigestDoesNotWaitForTheChallengeBody(t *testing.T) {
 		req.SSE = &restfile.SSERequest{}
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
-		handle, fallback, err := NewClient(nil).StartSSE(ctx, req, vars.NewResolver(), Options{})
-		if err != nil || fallback != nil {
-			t.Fatalf("StartSSE = %v, %v, want the stream", fallback, err)
+		handle, answer, err := NewClient(nil).StartSSE(ctx, req, vars.NewResolver(), Options{})
+		if err != nil || answer != nil {
+			t.Fatalf("StartSSE = %v, %v, want the stream", answer, err)
 		}
 		<-handle.Session.Done()
 	})

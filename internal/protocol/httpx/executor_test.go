@@ -1145,7 +1145,7 @@ func TestStartSSEPublishesEvents(t *testing.T) {
 		URL:    "https://example.com/events",
 		SSE:    &restfile.SSERequest{},
 	}
-	handle, fallback, err := client.StartSSE(
+	handle, answer, err := client.StartSSE(
 		context.Background(),
 		req,
 		vars.NewResolver(),
@@ -1154,8 +1154,8 @@ func TestStartSSEPublishesEvents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("start sse: %v", err)
 	}
-	if fallback != nil {
-		t.Fatalf("expected streaming session, got fallback response")
+	if answer != nil {
+		t.Fatalf("expected streaming session, got an answer")
 	}
 
 	session := handle.Session

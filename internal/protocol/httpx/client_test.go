@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
@@ -98,9 +99,12 @@ func TestExecuteSSEDoesNotReadABodyAfterA101(t *testing.T) {
 		SSE:    &restfile.SSERequest{},
 	}
 	start := time.Now()
-	resp, _ := NewClient(nil).ExecuteSSE(t.Context(), req, nil, Options{})
+	resp, err := NewClient(nil).ExecuteSSE(t.Context(), req, nil, Options{})
 	if took := time.Since(start); took > time.Second {
 		t.Fatalf("ExecuteSSE took %s, want under 1s", took)
+	}
+	if diag.ClassOf(err) != diag.ClassProtocol {
+		t.Fatalf("ExecuteSSE error = %v, want a protocol error", err)
 	}
 	if resp == nil || resp.StatusCode != http.StatusSwitchingProtocols || len(resp.Body) != 0 {
 		t.Fatalf("ExecuteSSE = %+v, want the 101 answer with no body", resp)

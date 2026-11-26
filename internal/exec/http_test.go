@@ -128,6 +128,10 @@ func TestRunnerRunHTTPDoesNotAttachOrCheckARefusedStream(t *testing.T) {
 				WebSocket: &restfile.WebSocketRequest{Steps: closeStep},
 			},
 		},
+		{
+			name: "sse",
+			req:  &restfile.Request{Method: http.MethodGet, URL: "https://example.com/events", SSE: &restfile.SSERequest{}},
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var attached, captured, tested int

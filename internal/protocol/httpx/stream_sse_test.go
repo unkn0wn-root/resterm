@@ -1290,7 +1290,104 @@ func TestSSEGraphQLChecksNextData(t *testing.T) {
 	}
 }
 
-func TestSSEGraphQLFallsBackOnAJSONResponse(t *testing.T) {
+func TestStartSSEFailsWithoutAnEventStream(t *testing.T) {
+	tests := []struct {
+		name string
+		code int
+		typ  []string
+		want string
+	}{
+		{name: "an event stream", code: http.StatusOK, typ: []string{"text/event-stream"}},
+		{
+			name: "an event stream with parameters",
+			code: http.StatusOK,
+			typ:  []string{"Text/Event-Stream; charset=utf-8"},
+		},
+		{name: "a 206 event stream", code: http.StatusPartialContent, typ: []string{"text/event-stream"}},
+		{
+			name: "an event stream with a repeated parameter",
+			code: http.StatusOK,
+			typ:  []string{"text/event-stream; a=1; a=2"},
+		},
+		{name: "a 302 event stream not followed", code: http.StatusFound, typ: []string{"text/event-stream"}},
+		{
+			name: "a text answer",
+			code: http.StatusOK,
+			typ:  []string{"text/plain; charset=utf-8"},
+			want: `sse stream not opened: 200 OK with content type "text/plain; charset=utf-8"`,
+		},
+		{
+			name: "a content type that does not parse",
+			code: http.StatusOK,
+			typ:  []string{"text plain"},
+			want: `sse stream not opened: 200 OK with content type "text plain"`,
+		},
+		{
+			name: "a content type in mixed case",
+			code: http.StatusOK,
+			typ:  []string{"Application/JSON"},
+			want: `sse stream not opened: 200 OK with content type "Application/JSON"`,
+		},
+		{name: "no content type", code: http.StatusOK, want: "sse stream not opened: 200 OK"},
+		{name: "a 204", code: http.StatusNoContent, want: "sse stream not opened: 204 No Content"},
+		{
+			name: "a redirect not followed",
+			code: http.StatusFound,
+			typ:  []string{"text/html"},
+			want: `sse stream not opened: 302 Found with content type "text/html"`,
+		},
+		{
+			name: "a 401 event stream",
+			code: http.StatusUnauthorized,
+			typ:  []string{"text/event-stream"},
+			want: "sse stream not opened: 401 Unauthorized",
+		},
+		{
+			name: "a 401 text answer",
+			code: http.StatusUnauthorized,
+			typ:  []string{"text/plain"},
+			want: "sse stream not opened: 401 Unauthorized",
+		},
+		{
+			name: "a 500",
+			code: http.StatusInternalServerError,
+			typ:  []string{"text/plain"},
+			want: "sse stream not opened: 500 Internal Server Error",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header()["Content-Type"] = tt.typ
+				w.Header().Set("Location", "/elsewhere")
+				w.WriteHeader(tt.code)
+				_, _ = io.WriteString(w, "data: one\n\n")
+			}))
+			t.Cleanup(srv.Close)
+			req := &restfile.Request{Method: http.MethodGet, URL: srv.URL, SSE: &restfile.SSERequest{}}
+
+			handle, answer, err := NewClient(nil).StartSSE(t.Context(), req, nil, Options{})
+			if tt.want == "" {
+				if err != nil || handle == nil || answer != nil {
+					t.Fatalf("StartSSE() = %v, %v, %v, want a stream", handle, answer, err)
+				}
+				handle.Session.Cancel()
+				return
+			}
+			if handle != nil {
+				t.Fatal("StartSSE gave a stream")
+			}
+			if err == nil || err.Error() != tt.want || diag.ClassOf(err) != diag.ClassProtocol {
+				t.Fatalf("StartSSE error = %v (%s), want a protocol error %q", err, diag.ClassOf(err), tt.want)
+			}
+			if answer == nil || answer.StatusCode != tt.code {
+				t.Fatalf("StartSSE answer = %+v, want status %d", answer, tt.code)
+			}
+		})
+	}
+}
+
+func TestSSEGraphQLFailsOnAJSONResponse(t *testing.T) {
 	const body = `{"errors":[{"message":"subscriptions are not supported"}]}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -1305,8 +1402,12 @@ func TestSSEGraphQLFallsBackOnAJSONResponse(t *testing.T) {
 		Body:   restfile.BodySource{GraphQL: &restfile.GraphQLBody{Query: "subscription { n }"}},
 	}
 	resp, err := NewClient(nil).ExecuteSSE(t.Context(), req, vars.NewResolver(), Options{})
-	if err != nil {
-		t.Fatalf("ExecuteSSE: %v", err)
+	const want = `sse stream not opened: 200 OK with content type "application/json"`
+	if err == nil || err.Error() != want || diag.ClassOf(err) != diag.ClassProtocol {
+		t.Fatalf("ExecuteSSE error = %v, want a protocol error %q", err, want)
+	}
+	if resp == nil {
+		t.Fatal("ExecuteSSE dropped the answer")
 	}
 	if resp.StatusCode != http.StatusOK || resp.Headers.Get(StreamHeaderType) != "" || string(resp.Body) != body {
 		t.Fatalf(
@@ -1367,9 +1468,9 @@ func TestSSEDecodesGzipTheRequestAskedFor(t *testing.T) {
 	const events = "data: one\n\ndata: two\n\n"
 	url := codedSSE(t, "gzip", gzipBytes(t, []byte(events)))
 
-	handle, fallback, err := NewClient(nil).StartSSE(t.Context(), askGzip(url, restfile.SSEOptions{}), nil, Options{})
-	if err != nil || fallback != nil {
-		t.Fatalf("StartSSE() = %v, %v, want a stream", fallback, err)
+	handle, answer, err := NewClient(nil).StartSSE(t.Context(), askGzip(url, restfile.SSEOptions{}), nil, Options{})
+	if err != nil || answer != nil {
+		t.Fatalf("StartSSE() = %v, %v, want a stream", answer, err)
 	}
 	if ce := handle.Meta.Headers.Get("Content-Encoding"); ce != "" {
 		t.Fatalf("stream headers carry Content-Encoding %q, want none once decoded", ce)
@@ -1523,7 +1624,7 @@ func TestSSEStreamInAnotherCodingFails(t *testing.T) {
 	}
 }
 
-func TestSSEFallbackKeepsABodyInAnotherCoding(t *testing.T) {
+func TestSSERefusalKeepsABodyInAnotherCoding(t *testing.T) {
 	const body = `{"error":"boom"}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -1534,7 +1635,8 @@ func TestSSEFallbackKeepsABodyInAnotherCoding(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	resp, err := NewClient(nil).ExecuteSSE(t.Context(), askGzip(srv.URL, restfile.SSEOptions{}), nil, Options{})
-	if err != nil || resp == nil || string(resp.Body) != body || resp.Headers.Get("Content-Encoding") != "br" {
-		t.Fatalf("ExecuteSSE() = %v, %v, want the br response as sent", resp, err)
+	if diag.ClassOf(err) != diag.ClassProtocol || resp == nil || string(resp.Body) != body ||
+		resp.Headers.Get("Content-Encoding") != "br" {
+		t.Fatalf("ExecuteSSE() = %v, %v, want the br response as sent and a protocol error", resp, err)
 	}
 }

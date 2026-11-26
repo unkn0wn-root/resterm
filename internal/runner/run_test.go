@@ -4881,6 +4881,13 @@ func TestRunFailsAStreamTheServerDidNotOpen(t *testing.T) {
 			status: http.StatusOK,
 		},
 		{
+			name:   "an sse refusal with a capture and a matching assert",
+			meta:   "# @sse\n" + capture + "# @assert response.statusCode == 401\n",
+			url:    srv.URL + "/401",
+			status: http.StatusUnauthorized,
+		},
+		{name: "an sse answered with text", meta: "# @sse\n", url: srv.URL + "/200", status: http.StatusOK},
+		{
 			name:   "a plain 500 with a capture",
 			meta:   capture,
 			url:    srv.URL + "/500",
