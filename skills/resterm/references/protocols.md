@@ -71,7 +71,7 @@ Accept: text/event-stream
 - Options: `duration` limits the whole stream, `idle` the wait for more data, `max-events` and `max-bytes` the amount read.
 - Reaching `duration`, `idle`, `max-events` or `max-bytes` ends the stream normally. A read error or an expired run deadline fails the request.
 - `stream.summary().reason` says why the stream ended, such as `eof`, `timeout:idle` or `limit:max_events`.
-- An error status or a response without `text/event-stream` fails the request with exit `26`, and the report keeps the server's answer.
+- Unless the server answers `200` with `text/event-stream`, the request fails with exit `26`, and the report keeps the server's answer.
 
 ## WebSocket
 
