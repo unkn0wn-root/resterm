@@ -71,7 +71,7 @@ Accept: text/event-stream
 - Options: `duration` limits the whole stream, `idle` the wait for more data, `max-events` and `max-bytes` the amount read.
 - Reaching `duration`, `idle`, `max-events` or `max-bytes` ends the stream normally. A read error or an expired run deadline fails the request.
 - `stream.summary().reason` says why the stream ended, such as `eof`, `timeout:idle` or `limit:max_events`.
-- A response that is not `2xx` or not `text/event-stream` is reported as a normal HTTP response.
+- An error status or a response without `text/event-stream` fails the request with exit `26`, and the report keeps the server's answer.
 
 ## WebSocket
 
@@ -91,6 +91,7 @@ GET wss://chat.example.com/socket
 - Steps: `@ws send <text>`, `@ws send-json <json>`, `@ws send-base64 <data>`, `@ws send-file <path>`, `@ws ping`, `@ws pong`, `@ws wait <duration>` and `@ws close [code] [reason]`.
 - `timeout` limits the handshake. `idle-timeout` ends a quiet session, and `0` means no limit. `max-message-bytes` raises the 32 KiB limit for one incoming message.
 - `stream.summary().closedBy` is `server`, `client`, `timeout`, `canceled` or `error`. `error`, `canceled`, and a timeout caused by the run deadline fail the request.
+- A server that answers without upgrading fails the request with exit `26`, and asserts do not run. To check a refusal, send a plain `GET` with the `Connection`, `Upgrade`, `Sec-WebSocket-Version` and `Sec-WebSocket-Key` headers and assert on `response.statusCode`.
 - When the URL comes from a variable, keep the method on the request line, as in `GET {{wsUrl}}`.
 
 ## Streams in captures, checks and reports
