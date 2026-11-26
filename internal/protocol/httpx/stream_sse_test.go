@@ -1303,13 +1303,48 @@ func TestStartSSEFailsWithoutAnEventStream(t *testing.T) {
 			code: http.StatusOK,
 			typ:  []string{"Text/Event-Stream; charset=utf-8"},
 		},
-		{name: "a 206 event stream", code: http.StatusPartialContent, typ: []string{"text/event-stream"}},
+		{
+			name: "an event stream with a parameter that does not parse",
+			code: http.StatusOK,
+			typ:  []string{"text/event-stream; charset"},
+		},
+		{name: "an event stream with a trailing semicolon", code: http.StatusOK, typ: []string{"text/event-stream;"}},
+		{
+			name: "a 206 event stream",
+			code: http.StatusPartialContent,
+			typ:  []string{"text/event-stream"},
+			want: "sse stream not opened: 206 Partial Content",
+		},
+		{
+			name: "a 204 event stream",
+			code: http.StatusNoContent,
+			typ:  []string{"text/event-stream"},
+			want: "sse stream not opened: 204 No Content",
+		},
 		{
 			name: "an event stream with a repeated parameter",
 			code: http.StatusOK,
 			typ:  []string{"text/event-stream; a=1; a=2"},
+			want: `sse stream not opened: 200 OK with content type "text/event-stream; a=1; a=2"`,
 		},
-		{name: "a 302 event stream not followed", code: http.StatusFound, typ: []string{"text/event-stream"}},
+		{
+			name: "a 302 event stream not followed",
+			code: http.StatusFound,
+			typ:  []string{"text/event-stream"},
+			want: "sse stream not opened: 302 Found",
+		},
+		{
+			name: "an event stream named in a parameter",
+			code: http.StatusOK,
+			typ:  []string{"application/json; note=text/event-stream"},
+			want: `sse stream not opened: 200 OK with content type "application/json; note=text/event-stream"`,
+		},
+		{
+			name: "a longer media type",
+			code: http.StatusOK,
+			typ:  []string{"text/event-stream-extra"},
+			want: `sse stream not opened: 200 OK with content type "text/event-stream-extra"`,
+		},
 		{
 			name: "a text answer",
 			code: http.StatusOK,
@@ -1329,13 +1364,6 @@ func TestStartSSEFailsWithoutAnEventStream(t *testing.T) {
 			want: `sse stream not opened: 200 OK with content type "Application/JSON"`,
 		},
 		{name: "no content type", code: http.StatusOK, want: "sse stream not opened: 200 OK"},
-		{name: "a 204", code: http.StatusNoContent, want: "sse stream not opened: 204 No Content"},
-		{
-			name: "a redirect not followed",
-			code: http.StatusFound,
-			typ:  []string{"text/html"},
-			want: `sse stream not opened: 302 Found with content type "text/html"`,
-		},
 		{
 			name: "a 401 event stream",
 			code: http.StatusUnauthorized,
@@ -1581,23 +1609,14 @@ func TestSSEStreamInAnotherCodingFails(t *testing.T) {
 	const event = "data: one\n\n"
 	tests := []struct {
 		name   string
-		status int
 		enc    string
 		body   []byte
 		events int
 		err    error
 	}{
-		{name: "br", status: http.StatusOK, enc: "br", body: []byte(event), err: coding.ErrUnsupported},
-		{
-			name:   "partial gzip",
-			status: http.StatusPartialContent,
-			enc:    "gzip",
-			body:   gzipBytes(t, []byte(event)),
-			err:    errCodedRange,
-		},
-		{name: "partial identity", status: http.StatusPartialContent, enc: "identity", body: []byte(event), events: 1},
-		{name: "none", status: http.StatusOK, enc: "none", body: []byte(event), events: 1},
-		{name: "empty br", status: http.StatusOK, enc: "br"},
+		{name: "br", enc: "br", body: []byte(event), err: coding.ErrUnsupported},
+		{name: "none", enc: "none", body: []byte(event), events: 1},
+		{name: "empty br", enc: "br"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1605,7 +1624,6 @@ func TestSSEStreamInAnotherCodingFails(t *testing.T) {
 				w.Header().Set("Content-Type", "text/event-stream")
 				w.Header().Set("Content-Encoding", tt.enc)
 				w.Header().Set("Content-Length", strconv.Itoa(len(tt.body)))
-				w.WriteHeader(tt.status)
 				_, _ = w.Write(tt.body)
 			}))
 			t.Cleanup(srv.Close)
@@ -1638,5 +1656,95 @@ func TestSSERefusalKeepsABodyInAnotherCoding(t *testing.T) {
 	if diag.ClassOf(err) != diag.ClassProtocol || resp == nil || string(resp.Body) != body ||
 		resp.Headers.Get("Content-Encoding") != "br" {
 		t.Fatalf("ExecuteSSE() = %v, %v, want the br response as sent and a protocol error", resp, err)
+	}
+}
+
+func TestSSERefusalOfABodyThatNeverEnds(t *testing.T) {
+	const wait = 200 * time.Millisecond
+	tests := []struct {
+		name    string
+		h2      bool
+		limit   time.Duration
+		timeout time.Duration
+		cancel  bool
+		err     error
+	}{
+		{name: "a duration limit", limit: wait},
+		{name: "a duration limit on h2", h2: true, limit: wait},
+		{
+			name:    "a caller deadline before the duration limit",
+			limit:   time.Hour,
+			timeout: wait,
+			err:     context.DeadlineExceeded,
+		},
+		{name: "a caller cancel before the duration limit", limit: time.Hour, cancel: true, err: context.Canceled},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusAccepted)
+				w.(http.Flusher).Flush()
+				tick := time.NewTicker(5 * time.Millisecond)
+				defer tick.Stop()
+				for {
+					select {
+					case <-r.Context().Done():
+						return
+					case <-tick.C:
+						_, _ = io.WriteString(w, "data: one\n\n")
+						w.(http.Flusher).Flush()
+					}
+				}
+			}))
+			srv.EnableHTTP2 = tt.h2
+			srv.StartTLS()
+			t.Cleanup(srv.Close)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tt.timeout > 0 {
+				ctx, cancel = context.WithTimeout(ctx, tt.timeout)
+				defer cancel()
+			}
+			client := NewClient(nil)
+			if tt.cancel {
+				client = newTestClientWithHTTPFactory(func(Options) (*http.Client, error) {
+					return &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+						resp, err := srv.Client().Transport.RoundTrip(r)
+						cancel()
+						return resp, err
+					})}, nil
+				})
+			}
+			req := &restfile.Request{
+				Method: http.MethodGet,
+				URL:    srv.URL,
+				SSE:    &restfile.SSERequest{Options: restfile.SSEOptions{TotalTimeout: tt.limit}},
+			}
+
+			handle, answer, err := client.StartSSE(ctx, req, nil, Options{InsecureSkipVerify: true})
+			if handle != nil {
+				t.Fatal("StartSSE gave a stream")
+			}
+			if tt.err != nil {
+				if !errors.Is(err, tt.err) || answer != nil || !strings.HasPrefix(err.Error(), "read response body") {
+					t.Fatalf(
+						"StartSSE() = %+v, %v, want no answer and a body read failing with %v",
+						answer,
+						err,
+						tt.err,
+					)
+				}
+				return
+			}
+			const want = "sse stream not opened: 202 Accepted"
+			if err == nil || err.Error() != want || diag.ClassOf(err) != diag.ClassProtocol {
+				t.Fatalf("StartSSE error = %v (%s), want a protocol error %q", err, diag.ClassOf(err), want)
+			}
+			if answer == nil || answer.StatusCode != http.StatusAccepted || len(answer.Body) != 0 {
+				t.Fatalf("StartSSE answer = %+v, want status 202 without a body", answer)
+			}
+		})
 	}
 }

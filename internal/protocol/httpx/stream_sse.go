@@ -8,9 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"strconv"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -21,6 +21,8 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/stream"
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
+
+const sseMediaType = "text/event-stream"
 
 const (
 	sseMetaReason = "resterm.summary.reason"
@@ -156,7 +158,7 @@ func (c *Client) StartSSE(
 		return nil, nil, err
 	}
 	if httpReq.Header.Get("Accept") == "" {
-		httpReq.Header.Set("Accept", "text/event-stream")
+		httpReq.Header.Set("Accept", sseMediaType)
 	}
 
 	client, err := c.streamClient(effectiveOpts)
@@ -188,12 +190,16 @@ func (c *Client) StartSSE(
 	}
 	codingErr := uncompress(httpReq, httpResp)
 
-	contentType := strings.ToLower(httpResp.Header.Get("Content-Type"))
-	if httpResp.StatusCode >= 400 || !strings.Contains(contentType, "text/event-stream") {
+	contentType := httpResp.Header.Get("Content-Type")
+	// A parameter that does not parse still leaves the media type.
+	mediaType, _, _ := mime.ParseMediaType(contentType)
+	if httpResp.StatusCode != http.StatusOK || mediaType != sseMediaType {
 		body, readErr := effectiveOpts.readBody(httpResp)
 		closeErr := httpResp.Body.Close()
+		// A duration limits a stream, so when it cuts this read short the answer is kept without a body.
+		limited := errors.Is(context.Cause(streamCtx), errStreamLimit)
 		cancel()
-		if readErr != nil {
+		if readErr != nil && !limited {
 			return nil, nil, readErr
 		}
 		if closeErr != nil {
@@ -201,8 +207,8 @@ func (c *Client) StartSSE(
 		}
 		answer := respFromHTTP(httpReq, httpResp, req, body, time.Since(start))
 		why := answer.Status
-		if ct := httpResp.Header.Get("Content-Type"); httpResp.StatusCode < 400 && ct != "" {
-			why += fmt.Sprintf(" with content type %q", ct)
+		if httpResp.StatusCode == http.StatusOK && contentType != "" {
+			why += fmt.Sprintf(" with content type %q", contentType)
 		}
 		return nil, answer, diag.Newf(diag.ClassProtocol, "sse stream not opened: %s", why)
 	}
