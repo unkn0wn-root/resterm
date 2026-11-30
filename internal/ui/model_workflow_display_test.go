@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,6 +12,8 @@ import (
 	histdb "github.com/unkn0wn-root/resterm/internal/history/sqlite"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
+	"github.com/unkn0wn-root/resterm/internal/scriptapi"
+	"github.com/unkn0wn-root/resterm/internal/scripts"
 )
 
 func TestWorkflowRunSubjectForEachUsesRequestBaseTitle(t *testing.T) {
@@ -122,6 +125,38 @@ func TestWorkflowStepDurationFallsBackToStepWallTime(t *testing.T) {
 	out := workflowResultFromRun(restfile.WorkflowStep{}, core.StepMeta{}, res, 7*time.Millisecond)
 	if out.Duration != 7*time.Millisecond {
 		t.Fatalf("step duration = %s, want 7ms", out.Duration)
+	}
+}
+
+func TestWorkflowStepFailsOnAFailedStream(t *testing.T) {
+	broken := &scripts.StreamInfo{Kind: "sse", Err: errors.New("sse stream exceeded max-line-bytes")}
+	failed := []scriptapi.TestResult{{Name: "status", Message: "want 201"}}
+	tests := []struct {
+		name   string
+		stream *scripts.StreamInfo
+		script error
+		tests  []scriptapi.TestResult
+		ok     bool
+		msg    string
+	}{
+		{name: "failed", stream: broken, msg: "sse stream exceeded max-line-bytes"},
+		{name: "clean", stream: &scripts.StreamInfo{Kind: "sse"}, ok: true},
+		{name: "script error first", stream: broken, script: errors.New("script crashed"), msg: "script crashed"},
+		{name: "stream before a failed test", stream: broken, tests: failed, msg: "sse stream exceeded max-line-bytes"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res := engine.RequestResult{
+				Executed:  &restfile.Request{Method: "GET", URL: "https://example.com/events"},
+				Stream:    tt.stream,
+				ScriptErr: tt.script,
+				Tests:     tt.tests,
+			}
+			out := workflowResultFromRun(restfile.WorkflowStep{}, core.StepMeta{}, res, time.Millisecond)
+			if out.Success != tt.ok || out.Message != tt.msg {
+				t.Fatalf("success, message = %v, %q, want %v, %q", out.Success, out.Message, tt.ok, tt.msg)
+			}
+		})
 	}
 }
 

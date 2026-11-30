@@ -791,6 +791,9 @@ func evalReq(step restfile.WorkflowStep, res engine.RequestResult) stepOutcome {
 	if res.ScriptErr != nil {
 		return stepFailed
 	}
+	if res.Stream.Failure() != nil {
+		return stepFailed
+	}
 	for _, t := range res.Tests {
 		if !t.Passed {
 			return stepFailed

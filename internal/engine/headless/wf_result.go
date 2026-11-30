@@ -167,6 +167,10 @@ func evaluateStep(res wfStepRes) wfStepRes {
 		ok = false
 		msg = res.sErr.Error()
 	}
+	if err := res.stream.Failure(); ok && err != nil {
+		ok = false
+		msg = err.Error()
+	}
 	if ok {
 		if failMsg, failed := firstFailedWorkflowTest(res.tests); failed {
 			ok = false

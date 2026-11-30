@@ -4849,6 +4849,108 @@ func TestRunFailsOnTruncatedStreamAndKeepsTheTranscript(t *testing.T) {
 	}
 }
 
+func TestRunFailsAFlowOnAFailedStream(t *testing.T) {
+	tests := []struct {
+		name   string
+		sse    string
+		sel    Select
+		sent   int
+		source string
+		passed bool
+	}{
+		{name: "workflow", sse: "max-line-bytes=16", sel: Select{Workflow: "flow"}, sent: 1, source: "stream"},
+		{name: "for-each", sse: "max-line-bytes=16", sel: Select{Request: "each"}, sent: 1, source: "stream"},
+		{name: "profile", sse: "max-line-bytes=16", sel: Select{Request: "prof"}, sent: 2, source: "profile"},
+		{name: "workflow at max-events", sse: "max-events=1", sel: Select{Workflow: "flow"}, sent: 2, passed: true},
+		{name: "profile at max-events", sse: "max-events=1", sel: Select{Request: "prof"}, sent: 2, passed: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			file := filepath.Join(dir, "flow.http")
+			src := strings.Join([]string{
+				"# @workflow flow",
+				"# @step Events using=events",
+				"# @step Next using=next",
+				"",
+				"### Events",
+				"# @name events",
+				"# @sse " + tt.sse,
+				"GET https://example.com/events",
+				"",
+				"### Next",
+				"# @name next",
+				"GET https://example.com/next",
+				"",
+				"### Each",
+				"# @name each",
+				"# @for-each item in [\"a\", \"b\"]",
+				"# @sse " + tt.sse,
+				"GET https://example.com/events",
+				"",
+				"### Prof",
+				"# @name prof",
+				"# @profile 2",
+				"# @sse " + tt.sse,
+				"GET https://example.com/events",
+				"",
+			}, "\n")
+			if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+				t.Fatalf("write file: %v", err)
+			}
+
+			var sent []string
+			client := newHTTPClientWithFactory(func(httpx.Options) (*http.Client, error) {
+				return &http.Client{
+					Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
+						sent = append(sent, req.URL.Path)
+						hdr := make(http.Header)
+						body := "{}"
+						if req.URL.Path == "/events" {
+							hdr.Set("Content-Type", "text/event-stream")
+							body = "data: " + strings.Repeat("x", 4096) + "\n\ndata: b\n\n"
+						}
+						return &http.Response{
+							Status:     "200 OK",
+							StatusCode: http.StatusOK,
+							Proto:      "HTTP/1.1",
+							Header:     hdr,
+							Body:       io.NopCloser(strings.NewReader(body)),
+							Request:    req,
+						}, nil
+					}),
+				}, nil
+			})
+
+			rep, err := RunContext(context.Background(), Options{
+				FilePath:      file,
+				WorkspaceRoot: dir,
+				Client:        client,
+				Select:        tt.sel,
+			})
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if len(sent) != tt.sent {
+				t.Fatalf("sent %v, want %d requests", sent, tt.sent)
+			}
+			if len(rep.Results) != 1 {
+				t.Fatalf("results = %+v, want one", rep.Results)
+			}
+			res := rep.Results[0]
+			if res.Passed != tt.passed || rep.Success() != tt.passed {
+				t.Fatalf("passed = %v, success = %v, want %v: %+v", res.Passed, rep.Success(), tt.passed, res)
+			}
+			if tt.passed {
+				return
+			}
+			if f := res.Failure; f.Code != runfail.CodeProtocol || f.Source != tt.source {
+				t.Fatalf("failure = %+v, want a protocol failure sourced from %s", f, tt.source)
+			}
+		})
+	}
+}
+
 func TestRunFailsAStreamTheServerDidNotOpen(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		code, _ := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/"))
