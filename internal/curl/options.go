@@ -59,9 +59,9 @@ var defs = map[string]*optDef{
 		kind: optNone,
 		fn:   optWarn("--retry-connrefused"),
 	},
-	"cacert":       {key: "cacert", kind: optVal, fn: optSet("cacert", "http-root-cas")},
+	"cacert":       {key: "cacert", kind: optVal, fn: optSetVal("cacert", "http-root-cas")},
 	"cert":         {key: "cert", kind: optVal, fn: optSet("cert", "http-client-cert")},
-	"key":          {key: "key", kind: optVal, fn: optSet("key", "http-client-key")},
+	"key":          {key: "key", kind: optVal, fn: optSetVal("key", "http-client-key")},
 	"silent":       {key: "silent", kind: optNone, fn: optWarn("--silent")},
 	"silent-short": {key: "silent-short", kind: optNone, fn: optWarn("-s")},
 	"show-error":   {key: "show-error", kind: optNone, fn: optWarn("--show-error")},
@@ -84,7 +84,7 @@ var defs = map[string]*optDef{
 	},
 	"dump-header":       {key: "dump-header", kind: optVal, fn: optWarnVal("--dump-header")},
 	"dump-header-short": {key: "dump-header-short", kind: optVal, fn: optWarnVal("-D")},
-	"stderr":            {key: "stderr", kind: optVal, fn: optWarnVal("--stderr")},
+	"stderr":            {key: "stderr", kind: optVal, fn: optWarn("--stderr")},
 	"trace":             {key: "trace", kind: optVal, fn: optWarnVal("--trace")},
 	"trace-ascii":       {key: "trace-ascii", kind: optVal, fn: optWarnVal("--trace-ascii")},
 	"http1.1":           {key: "http1.1", kind: optNone, fn: optWarn("--http1.1")},
@@ -96,7 +96,7 @@ var defs = map[string]*optDef{
 	},
 	"http3":       {key: "http3", kind: optNone, fn: optWarn("--http3")},
 	"resolve":     {key: "resolve", kind: optVal, fn: optWarnVal("--resolve")},
-	"connect-to":  {key: "connect-to", kind: optVal, fn: optWarnVal("--connect-to")},
+	"connect-to":  {key: "connect-to", kind: optVal, fn: optWarn("--connect-to")},
 	"interface":   {key: "interface", kind: optVal, fn: optWarnVal("--interface")},
 	"dns-servers": {key: "dns-servers", kind: optVal, fn: optWarnVal("--dns-servers")},
 }
@@ -294,6 +294,18 @@ func optGet(st *segState, _ string) error {
 }
 
 func optSet(name, key string) optFn {
+	fn := optSetVal(name, key)
+	return func(st *segState, val string) error {
+		// curl runs with an empty value here and drops an earlier one.
+		if val == "" {
+			delete(st.set, key)
+			return nil
+		}
+		return fn(st, val)
+	}
+}
+
+func optSetVal(name, key string) optFn {
 	return func(st *segState, val string) error {
 		if strings.TrimSpace(val) == "" {
 			return fmt.Errorf("empty %s", name)

@@ -315,6 +315,8 @@ func TestParseCommandsInfoWarnings(t *testing.T) {
 		{"curl -b '' https://example.com", nil},
 		{"curl -b ' ' https://example.com", nil},
 		{"curl -b a=1 https://example.com", nil},
+		{"curl --stderr '' https://example.com", []string{"unsupported flag --stderr (ignored)"}},
+		{"curl --connect-to '' https://example.com", []string{"unsupported flag --connect-to (ignored)"}},
 	} {
 		res, err := ParseCommandsInfo(tt.cmd)
 		if err != nil || len(res) != 1 {
@@ -414,6 +416,14 @@ func TestParseCommandSettings(t *testing.T) {
 	if _, ok := req.Settings["retry"]; ok {
 		t.Fatalf("expected retry to be ignored")
 	}
+
+	req, err = ParseCommand("curl -k -x '' -x http://proxy https://example.com")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if req.Settings["proxy"] != "http://proxy" || req.Settings["http-insecure"] != "true" {
+		t.Fatalf("expected proxy and http-insecure, got %v", req.Settings)
+	}
 }
 
 func TestParseCommandRejectsEmptyValue(t *testing.T) {
@@ -425,23 +435,27 @@ func TestParseCommandRejectsEmptyValue(t *testing.T) {
 		{"curl '--request= ' https://example.com", "empty request"},
 		{"curl --user= https://example.com", "empty user"},
 		{"curl '--user= ' https://example.com", "empty user"},
-		{"curl --proxy= https://example.com", "empty proxy"},
 		{"curl --cacert= https://example.com", "empty cacert"},
 		{"curl '--cacert= ' https://example.com", "empty cacert"},
-		{"curl --cert= https://example.com", "empty cert"},
 		{"curl --key= https://example.com", "empty key"},
 		{"curl --form= https://example.com", "empty multipart field"},
 		{"curl --upload-file= https://example.com", "empty body file reference"},
 		{"curl --max-time= https://example.com", "empty timeout"},
 		{"curl -X '' https://example.com", "empty request"},
 		{"curl -u '' https://example.com", "empty user"},
-		{"curl -x '' https://example.com", "empty proxy"},
 		{"curl --cacert '' https://example.com", "empty cacert"},
-		{"curl --cert '' https://example.com", "empty cert"},
 		{"curl --key '' https://example.com", "empty key"},
 		{"curl -F '' https://example.com", "empty multipart field"},
 		{"curl -T '' https://example.com", "empty body file reference"},
 		{"curl -m '' https://example.com", "empty timeout"},
+		{"curl --output '' https://example.com", "empty output"},
+		{"curl -x ' ' https://example.com", "empty proxy"},
+		{"curl '--cert= ' https://example.com", "empty cert"},
+		{"curl --dump-header '' https://example.com", "empty dump-header"},
+		{"curl --trace '' https://example.com", "empty trace"},
+		{"curl --trace-ascii '' https://example.com", "empty trace-ascii"},
+		{"curl --resolve '' https://example.com", "empty resolve"},
+		{"curl --interface '' https://example.com", "empty interface"},
 	} {
 		_, err := ParseCommand(tt.cmd)
 		if err == nil || err.Error() != tt.want {
@@ -458,6 +472,14 @@ func TestParseCommandIgnoresEmptyArgs(t *testing.T) {
 		"curl -H '' https://example.com",
 		"curl '' https://example.com",
 		"curl https://example.com ''",
+		"curl -x '' https://example.com",
+		"curl --proxy= https://example.com",
+		"curl --cert '' https://example.com",
+		"curl --cert= https://example.com",
+		"curl --stderr '' https://example.com",
+		"curl --connect-to '' https://example.com",
+		"curl -x http://proxy -x '' https://example.com",
+		"curl --cert c.pem --cert '' https://example.com",
 	} {
 		req, err := ParseCommand(cmd)
 		if err != nil {
@@ -469,6 +491,9 @@ func TestParseCommandIgnoresEmptyArgs(t *testing.T) {
 		}
 		if len(req.Headers) != 0 || req.Body.Text != "" {
 			t.Errorf("%s: headers = %v, body = %q, want none", cmd, req.Headers, req.Body.Text)
+		}
+		if len(req.Settings) != 0 {
+			t.Errorf("%s: settings = %v, want none", cmd, req.Settings)
 		}
 	}
 }
