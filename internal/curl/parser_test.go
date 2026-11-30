@@ -270,7 +270,7 @@ func TestParseCommandOptionHeaders(t *testing.T) {
 		{"curl '--referer= ' https://example.com", "Referer", nil},
 		{"curl -e y --referer= https://example.com", "Referer", nil},
 		{"curl -b a=1 -H 'Cookie: b=2' https://example.com", "Cookie", []string{"b=2"}},
-		{"curl -b a=1 --cookie= https://example.com", "Cookie", nil},
+		{"curl -b a=1 --cookie= https://example.com", "Cookie", []string{"a=1"}},
 		{"curl '--cookie= ' https://example.com", "Cookie", nil},
 		{"curl -A '' https://example.com", "User-Agent", []string{""}},
 		{"curl --user-agent '' https://example.com", "User-Agent", []string{""}},
@@ -282,7 +282,15 @@ func TestParseCommandOptionHeaders(t *testing.T) {
 		{"curl -A '' -H 'User-Agent: x' https://example.com", "User-Agent", []string{"x"}},
 		{"curl -H 'User-Agent: x' -A '' https://example.com", "User-Agent", []string{"x"}},
 		{"curl -e y -e '' https://example.com", "Referer", nil},
-		{"curl -b a=1 -b '' https://example.com", "Cookie", nil},
+		{"curl -b a=1 -b '' https://example.com", "Cookie", []string{"a=1"}},
+		{"curl -b a=1 -b b=2 https://example.com", "Cookie", []string{"a=1;b=2"}},
+		{"curl -b a=1 -b '' -b b=2 https://example.com", "Cookie", []string{"a=1;b=2"}},
+		{"curl -b 'a=1; b=2' https://example.com", "Cookie", []string{"a=1; b=2"}},
+		{"curl -b jar.txt https://example.com", "Cookie", nil},
+		{"curl -b a=1 -b jar.txt https://example.com", "Cookie", []string{"a=1"}},
+		{"curl -H 'Cookie: x=9' -b a=1 -b b=2 https://example.com", "Cookie", []string{"x=9"}},
+		{"curl -b 'a=1 ' -b ' b=2' https://example.com", "Cookie", []string{"a=1 ; b=2"}},
+		{"curl -b =x https://example.com", "Cookie", []string{"=x"}},
 	} {
 		req, err := ParseCommand(tt.cmd)
 		if err != nil {
@@ -294,6 +302,27 @@ func TestParseCommandOptionHeaders(t *testing.T) {
 		}
 		if got := req.Headers.Values(tt.name); !slices.Equal(got, tt.want) {
 			t.Errorf("%s: %s = %q, want %q", tt.cmd, tt.name, got, tt.want)
+		}
+	}
+}
+
+func TestParseCommandsInfoWarnings(t *testing.T) {
+	for _, tt := range []struct {
+		cmd  string
+		want []string
+	}{
+		{"curl -b jar.txt https://example.com", []string{"unsupported cookie file jar.txt (ignored)"}},
+		{"curl -b '' https://example.com", nil},
+		{"curl -b ' ' https://example.com", nil},
+		{"curl -b a=1 https://example.com", nil},
+	} {
+		res, err := ParseCommandsInfo(tt.cmd)
+		if err != nil || len(res) != 1 {
+			t.Errorf("%s: got %d results, err %v, want 1 result", tt.cmd, len(res), err)
+			continue
+		}
+		if !slices.Equal(res[0].Warn, tt.want) {
+			t.Errorf("%s: warnings = %q, want %q", tt.cmd, res[0].Warn, tt.want)
 		}
 	}
 }

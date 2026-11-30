@@ -49,6 +49,7 @@ func TestRenderCurlOutputParsesBack(t *testing.T) {
 		{"curl -A '' -A new/2 https://example.com", "GET", http.Header{"User-Agent": {"new/2"}}},
 		{"curl -A '' -H 'User-Agent: x' https://example.com", "GET", http.Header{"User-Agent": {"x"}}},
 		{"curl -e '' -b '' https://example.com", "GET", nil},
+		{"curl -b a=1 -b b=2 -b jar.txt https://example.com", "GET", http.Header{"Cookie": {"a=1;b=2"}}},
 		{"curl -d '' https://example.com", "POST", nil},
 	} {
 		doc, _, err := buildDoc(tt.cmd)

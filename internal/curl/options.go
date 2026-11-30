@@ -30,8 +30,8 @@ var defs = map[string]*optDef{
 	"header":          {key: "header", kind: optVal, fn: optHdr},
 	"user":            {key: "user", kind: optVal, fn: optUser},
 	"user-agent":      {key: "user-agent", kind: optVal, fn: optAgent},
-	"referer":         {key: "referer", kind: optVal, fn: optHdrKey(headerReferer)},
-	"cookie":          {key: "cookie", kind: optVal, fn: optHdrKey(headerCookie)},
+	"referer":         {key: "referer", kind: optVal, fn: optReferer},
+	"cookie":          {key: "cookie", kind: optVal, fn: optCookie},
 	"head":            {key: "head", kind: optNone, fn: optHead},
 	"compressed":      {key: "compressed", kind: optNone, fn: optComp},
 	"url":             {key: "url", kind: optVal, fn: optURL},
@@ -208,15 +208,26 @@ func optAgent(st *segState, val string) error {
 	return nil
 }
 
-func optHdrKey(k string) optFn {
-	return func(st *segState, val string) error {
-		if strings.TrimSpace(val) == "" {
-			st.flagHdr.Del(k)
-			return nil
-		}
-		st.flagHdr.Set(k, val)
+func optReferer(st *segState, val string) error {
+	if strings.TrimSpace(val) == "" {
+		st.flagHdr.Del(headerReferer)
 		return nil
 	}
+	st.flagHdr.Set(headerReferer, val)
+	return nil
+}
+
+func optCookie(st *segState, val string) error {
+	// curl reads a value without "=" as a cookie file, and the import does not read that file.
+	if !strings.Contains(val, "=") {
+		st.warn.CookieFile(val)
+		return nil
+	}
+	if cur := st.flagHdr.Get(headerCookie); cur != "" {
+		val = cur + ";" + val
+	}
+	st.flagHdr.Set(headerCookie, val)
+	return nil
 }
 
 func optHead(st *segState, _ string) error {
