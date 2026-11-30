@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"reflect"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/engine/request"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
+	"github.com/unkn0wn-root/resterm/internal/scripts"
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
@@ -104,6 +106,66 @@ func TestRunCompareEmitsRowsInOrderAndStopsOnCanceledResult(t *testing.T) {
 	}
 	if dep.call[0] != "dev:false" || dep.call[1] != "stage:false" {
 		t.Fatalf("unexpected compare calls %v", dep.call)
+	}
+}
+
+func TestRunCompareFailsARowWithAFailedStream(t *testing.T) {
+	good := engine.RequestResult{Response: &httpx.Response{Status: "200 OK", StatusCode: http.StatusOK}}
+	broken := &scripts.StreamInfo{Kind: "sse", Err: errors.New("sse stream exceeded max-line-bytes")}
+	failed := good
+	failed.Stream = broken
+	clean := good
+	clean.Stream = &scripts.StreamInfo{Kind: "sse"}
+	tests := []struct {
+		name     string
+		stage    engine.RequestResult
+		calls    int
+		success  bool
+		canceled bool
+	}{
+		{name: "failed stream", stage: failed, calls: 3},
+		{
+			name:     "canceled request with a failed stream",
+			stage:    engine.RequestResult{Err: context.Canceled, Stream: broken},
+			calls:    2,
+			canceled: true,
+		},
+		{name: "clean stream", stage: clean, calls: 3, success: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pl, err := PrepareCompare(CompareInput{
+				Doc:     &restfile.Document{Path: "cmp.http"},
+				Request: &restfile.Request{Method: "GET", URL: "https://example.com/events"},
+				Targets: []vars.Target{
+					{Env: testEnvironment("dev")},
+					{Env: testEnvironment("stage")},
+					{Env: testEnvironment("prod")},
+				},
+				Baseline: "dev",
+				Run:      RunMeta{ID: "cmp-1", Env: testEnvironment("dev")},
+			})
+			if err != nil {
+				t.Fatalf("PrepareCompare: %v", err)
+			}
+			dep := &cmpDep{res: map[string]engine.RequestResult{"dev": good, "stage": tt.stage, "prod": good}}
+			var done RunDone
+			sink := SinkFunc(func(_ context.Context, e Evt) error {
+				if v, ok := e.(RunDone); ok {
+					done = v
+				}
+				return nil
+			})
+			if err := RunCompare(context.Background(), dep, sink, pl); err != nil {
+				t.Fatalf("RunCompare: %v", err)
+			}
+			if len(dep.call) != tt.calls {
+				t.Fatalf("calls = %v, want %d", dep.call, tt.calls)
+			}
+			if done.Success != tt.success || done.Canceled != tt.canceled {
+				t.Fatalf("run done = %+v, want success=%v canceled=%v", done, tt.success, tt.canceled)
+			}
+		})
 	}
 }
 

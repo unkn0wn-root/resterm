@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"errors"
+	"net/http"
 	"reflect"
 	"testing"
 	"time"
@@ -9,6 +11,8 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/engine/core"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
+	"github.com/unkn0wn-root/resterm/internal/scriptapi"
+	"github.com/unkn0wn-root/resterm/internal/scripts"
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
@@ -172,5 +176,46 @@ func TestConsumeCompareRowKeepsPollWallTime(t *testing.T) {
 	bundle := buildCompareBundle(st.results, "dev")
 	if bundle.Rows[0].Duration != 30*time.Second {
 		t.Fatalf("bundle row duration = %s, want 30s", bundle.Rows[0].Duration)
+	}
+}
+
+func TestCompareResultFailsOnAFailedStream(t *testing.T) {
+	broken := &scripts.StreamInfo{Kind: "sse", Err: errors.New("sse stream exceeded max-line-bytes")}
+	failed := []scriptapi.TestResult{{Name: "status", Message: "want 201"}}
+	tests := []struct {
+		name    string
+		stream  *scripts.StreamInfo
+		script  error
+		tests   []scriptapi.TestResult
+		success bool
+		summary string
+	}{
+		{name: "failed", stream: broken, summary: "error: sse stream exceeded max-line-bytes"},
+		{name: "clean", stream: &scripts.StreamInfo{Kind: "sse"}, success: true, summary: "match"},
+		{name: "script error first", stream: broken, script: errors.New("script crashed"), summary: "test error"},
+		{
+			name:    "stream before a failed test",
+			stream:  broken,
+			tests:   failed,
+			summary: "error: sse stream exceeded max-line-bytes",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			base := &compareResult{Environment: "base", Response: &httpx.Response{StatusCode: http.StatusOK}}
+			res := &compareResult{
+				Environment: "other",
+				Response:    &httpx.Response{StatusCode: http.StatusOK},
+				Stream:      tt.stream,
+				ScriptErr:   tt.script,
+				Tests:       tt.tests,
+			}
+			if got := compareResultSuccess(res); got != tt.success {
+				t.Fatalf("compareResultSuccess() = %v, want %v", got, tt.success)
+			}
+			if got := summarizeCompareDelta(base, res); got != tt.summary {
+				t.Fatalf("summarizeCompareDelta() = %q, want %q", got, tt.summary)
+			}
+		})
 	}
 }

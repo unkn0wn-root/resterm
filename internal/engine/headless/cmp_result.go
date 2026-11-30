@@ -13,7 +13,7 @@ import (
 )
 
 func compareSuccess(row engine.CompareRow) bool {
-	if row.Canceled || row.Skipped || row.Err != nil || row.ScriptErr != nil {
+	if row.Canceled || row.Skipped || row.Err != nil || row.ScriptErr != nil || row.Stream.Failure() != nil {
 		return false
 	}
 	for _, test := range row.Tests {
@@ -64,6 +64,9 @@ func compareSummary(base, row engine.CompareRow) string {
 	}
 	if row.ScriptErr != nil {
 		return "tests error: " + row.ScriptErr.Error()
+	}
+	if err := row.Stream.Failure(); err != nil {
+		return "error: " + err.Error()
 	}
 
 	failedTests := 0

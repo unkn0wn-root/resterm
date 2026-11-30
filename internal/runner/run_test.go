@@ -4850,10 +4850,16 @@ func TestRunFailsOnTruncatedStreamAndKeepsTheTranscript(t *testing.T) {
 }
 
 func TestRunFailsAFlowOnAFailedStream(t *testing.T) {
+	cat, err := vars.NewCatalog(vars.EnvironmentSet{"dev": {}, "stage": {}})
+	if err != nil {
+		t.Fatalf("environment catalog: %v", err)
+	}
+	targets := engine.CompareConfig{Targets: []string{"dev", "stage"}}
 	tests := []struct {
 		name   string
 		sse    string
 		sel    Select
+		cmp    engine.CompareConfig
 		sent   int
 		source string
 		passed bool
@@ -4861,8 +4867,24 @@ func TestRunFailsAFlowOnAFailedStream(t *testing.T) {
 		{name: "workflow", sse: "max-line-bytes=16", sel: Select{Workflow: "flow"}, sent: 1, source: "stream"},
 		{name: "for-each", sse: "max-line-bytes=16", sel: Select{Request: "each"}, sent: 1, source: "stream"},
 		{name: "profile", sse: "max-line-bytes=16", sel: Select{Request: "prof"}, sent: 2, source: "profile"},
+		{
+			name:   "compare",
+			sse:    "max-line-bytes=16",
+			sel:    Select{Request: "events"},
+			cmp:    targets,
+			sent:   2,
+			source: "stream",
+		},
 		{name: "workflow at max-events", sse: "max-events=1", sel: Select{Workflow: "flow"}, sent: 2, passed: true},
 		{name: "profile at max-events", sse: "max-events=1", sel: Select{Request: "prof"}, sent: 2, passed: true},
+		{
+			name:   "compare at max-events",
+			sse:    "max-events=1",
+			sel:    Select{Request: "events"},
+			cmp:    targets,
+			sent:   2,
+			passed: true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -4926,7 +4948,10 @@ func TestRunFailsAFlowOnAFailedStream(t *testing.T) {
 				FilePath:      file,
 				WorkspaceRoot: dir,
 				Client:        client,
+				Catalog:       cat,
+				Selection:     cat.DefaultSelection(),
 				Select:        tt.sel,
+				Compare:       tt.cmp,
 			})
 			if err != nil {
 				t.Fatalf("Run: %v", err)
@@ -4940,6 +4965,20 @@ func TestRunFailsAFlowOnAFailedStream(t *testing.T) {
 			res := rep.Results[0]
 			if res.Passed != tt.passed || rep.Success() != tt.passed {
 				t.Fatalf("passed = %v, success = %v, want %v: %+v", res.Passed, rep.Success(), tt.passed, res)
+			}
+			if len(tt.cmp.Targets) > 0 {
+				if len(res.Steps) != len(tt.cmp.Targets) {
+					t.Fatalf("steps = %+v, want one per target", res.Steps)
+				}
+				for _, step := range res.Steps {
+					if strings.HasPrefix(step.Summary, "error: ") == tt.passed {
+						t.Fatalf(
+							"step %s summary = %q, want an error summary only for a failed stream",
+							step.Name,
+							step.Summary,
+						)
+					}
+				}
 			}
 			if tt.passed {
 				return
