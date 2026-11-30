@@ -168,35 +168,18 @@ func (r Runner) RunHTTP(in HTTPInput) HTTPResult {
 
 	switch {
 	case in.Req.WebSocket != nil:
-		handle, fallback, startErr := in.Client.StartWebSocket(
-			reqCtx,
-			in.Req,
-			in.Resolver,
-			in.Options,
-		)
-		if startErr != nil {
-			res.Err = startErr
-			res.Decision = "WebSocket request failed"
-			return res
-		}
-		if fallback != nil {
-			resp = fallback
-		} else {
+		var handle *httpx.WebSocketHandle
+		handle, resp, err = in.Client.StartWebSocket(reqCtx, in.Req, in.Resolver, in.Options)
+		if err == nil {
 			if r.Hooks.AttachWebSocketHandle != nil {
 				r.Hooks.AttachWebSocketHandle(handle, in.Req)
 			}
 			resp, err = in.Client.CompleteWebSocket(reqCtx, handle, in.Req, in.Options)
 		}
 	case in.Req.SSE != nil:
-		handle, fallback, startErr := in.Client.StartSSE(reqCtx, in.Req, in.Resolver, in.Options)
-		if startErr != nil {
-			res.Err = startErr
-			res.Decision = "SSE request failed"
-			return res
-		}
-		if fallback != nil {
-			resp = fallback
-		} else {
+		var handle *httpx.StreamHandle
+		handle, resp, err = in.Client.StartSSE(reqCtx, in.Req, in.Resolver, in.Options)
+		if err == nil {
 			if r.Hooks.AttachSSEHandle != nil {
 				r.Hooks.AttachSSEHandle(handle, in.Req)
 			}

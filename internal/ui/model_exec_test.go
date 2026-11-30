@@ -198,6 +198,85 @@ func TestRequestAtCursorReportsUnsupportedVersion(t *testing.T) {
 	}
 }
 
+func TestRequestAtCursorReportsCurlError(t *testing.T) {
+	const first = "### first\nDELETE https://example.com/one\n\n###\n"
+	const bad = "curl -m abc https://example.com/three\n"
+	const good = "curl -X PUT https://example.com/three\n"
+	for _, tt := range []struct {
+		name    string
+		content string
+		line    int
+		want    string
+	}{
+		{"bad option value", first + bad, 5, `curl: time: invalid duration "abc"`},
+		{"no URL", first + "curl\n", 5, "curl: curl command missing URL"},
+		{"blank line under the command", first + bad + "\n", 6, `curl: time: invalid duration "abc"`},
+		{"note under the command", first + bad + "# note\n", 6, `curl: time: invalid duration "abc"`},
+		{"bad version under a command", first + good + "GET https://example.com/four HTTP/9\n", 6, `unsupported HTTP version "HTTP/9" (use HTTP/1.1 or HTTP/2)`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := parser.Parse("sample.http", []byte(tt.content))
+			var model Model
+
+			req, inline, err := model.requestAtCursor(doc, tt.content, tt.line)
+			if err == nil || err.Error() != tt.want {
+				t.Fatalf("err = %v, want %s (req=%+v inline=%v)", err, tt.want, req, inline)
+			}
+			if req != nil {
+				t.Fatalf("expected no fallback request, got %+v", req)
+			}
+		})
+	}
+}
+
+func TestRequestAtCursorBelowCurlCommand(t *testing.T) {
+	const first = "### first\nDELETE https://example.com/one\n\n###\n"
+	const bad = "curl -m abc https://example.com/three\n"
+	const good = "curl -X PUT https://example.com/three\n"
+	const four = "https://example.com/four\n"
+	const split = "curl -X PUT \\\nhttps://example.com/three\n"
+	for _, tt := range []struct {
+		name    string
+		content string
+		line    int
+		method  string
+		url     string
+	}{
+		{"URL under a failing command", first + bad + four, 6, "GET", "https://example.com/four"},
+		{"URL under a note and a failing command", first + bad + "# note\n" + four, 7, "GET", "https://example.com/four"},
+		{"URL under a command", first + good + four, 6, "GET", "https://example.com/four"},
+		{"note under a command", first + good + "# note\n", 6, "PUT", "https://example.com/three"},
+		{"URL line of a split command", first + split, 6, "PUT", "https://example.com/three"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := parser.Parse("sample.http", []byte(tt.content))
+			var model Model
+
+			req, inline, err := model.requestAtCursor(doc, tt.content, tt.line)
+			if err != nil {
+				t.Fatalf("requestAtCursor: %v", err)
+			}
+			if !inline || req == nil || req.Method != tt.method || req.URL != tt.url {
+				t.Fatalf("got req=%+v inline=%v, want %s %s", req, inline, tt.method, tt.url)
+			}
+		})
+	}
+}
+
+func TestRequestAtCursorSkipsNonCurlLine(t *testing.T) {
+	content := "### first\nDELETE https://example.com/one\n\n###\ncurly https://example.com/three\n"
+	doc := parser.Parse("sample.http", []byte(content))
+	var model Model
+
+	req, inline, err := model.requestAtCursor(doc, content, 5)
+	if err != nil {
+		t.Fatalf("requestAtCursor: %v", err)
+	}
+	if inline || req == nil || req.URL != "https://example.com/one" {
+		t.Fatalf("expected the last request, got req=%+v inline=%v", req, inline)
+	}
+}
+
 func TestInlineCurlRequestSingleLine(t *testing.T) {
 	content := "curl https://example.com"
 	req, err := buildInlineRequest(content, 1)
@@ -2200,6 +2279,29 @@ func TestSendActiveRequestSendsTheUserAgent(t *testing.T) {
 	}
 	if got := model.runCfg(model.runOptions()).GRPCOptions.UserAgent; got != ua {
 		t.Fatalf("gRPC user agent = %q, want %q", got, ua)
+	}
+}
+
+func TestSendActiveRequestSendsNoUserAgentForEmptyCurlAgent(t *testing.T) {
+	var got []string
+	hit := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hit = true
+		got = r.Header.Values("User-Agent")
+	}))
+	defer srv.Close()
+
+	model := New(Config{
+		FilePath:       "ua.http",
+		InitialContent: "curl -A '' " + srv.URL + "\n",
+		HTTPOptions:    httpx.Options{UserAgent: "resterm/1.2.3"},
+	})
+	model.editor.SetCursor(0)
+	if msg := findRunMsg(model.sendActiveRequest()); msg == nil {
+		t.Fatal("the request did not run")
+	}
+	if !hit || got != nil {
+		t.Fatalf("server hit = %v, User-Agent = %q, want no User-Agent", hit, got)
 	}
 }
 

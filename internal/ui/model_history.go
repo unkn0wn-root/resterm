@@ -66,8 +66,11 @@ func (m *Model) handleResponseMessage(msg responseMsg) tea.Cmd {
 	}
 
 	if msg.err != nil {
-		if errors.Is(msg.err, xexec.ErrPollTimeout) && msg.response != nil {
-			return m.consumePollTimeout(msg)
+		// A transport error leaves a response with no status.
+		answered := msg.response != nil && msg.response.StatusCode != 0
+		// A script error needs its source lines.
+		if answered && !canceled && diag.ClassOf(msg.err) != diag.ClassScript {
+			return m.consumeFailedResponse(msg)
 		}
 		if !canceled {
 			m.lastError = msg.err
@@ -86,16 +89,21 @@ func (m *Model) handleResponseMessage(msg responseMsg) tea.Cmd {
 	return batchCommands(cmd, m.recordRunHistory(msg))
 }
 
-// Show the last response from a timed-out poll without exposing it as `last`.
-func (m *Model) consumePollTimeout(msg responseMsg) tea.Cmd {
+// Show the answer of a failed request without exposing it as `last`.
+func (m *Model) consumeFailedResponse(msg responseMsg) tea.Cmd {
 	previousHTTP, previousGRPC := m.lastResponse, m.lastGRPC
 	m.lastError = msg.err
 	cmd := m.consumeHTTPResponse(msg)
 	m.lastResponse, m.lastGRPC = previousHTTP, previousGRPC
+	poll := errors.Is(msg.err, xexec.ErrPollTimeout)
+	text := firstErrLine(msg.err.Error()) + " ✗ · response shown"
+	if poll {
+		text = "Polling timed out ✗ · last response shown"
+	}
 	m.setStatusMessage(statusMsg{
-		text:    "Polling timed out ✗ · last response shown",
+		text:    text,
 		level:   statusError,
-		noModal: true,
+		noModal: poll || m.statusBarFits(text, statusError),
 	})
 	return batchCommands(cmd, m.recordRunHistory(msg))
 }

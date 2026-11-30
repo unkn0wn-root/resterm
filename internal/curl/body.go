@@ -101,7 +101,9 @@ func (b *bodyBuilder) addRaw(val string) error {
 	if err := b.ensureKind(bodyKindRaw); err != nil {
 		return err
 	}
-	b.raw = append(b.raw, val)
+	if val != "" {
+		b.raw = append(b.raw, val)
+	}
 	return nil
 }
 
@@ -164,19 +166,8 @@ func (b *bodyBuilder) addFile(path string) error {
 	return nil
 }
 
-func (b *bodyBuilder) hasContent() bool {
-	switch b.kind {
-	case bodyKindRaw:
-		return len(b.raw) > 0
-	case bodyKindForm:
-		return len(b.form) > 0
-	case bodyKindMultipart:
-		return len(b.multi) > 0
-	case bodyKindFile:
-		return b.file != ""
-	default:
-		return false
-	}
+func (b *bodyBuilder) used() bool {
+	return b.kind != bodyKindNone
 }
 
 func (b *bodyBuilder) query() (string, error) {
@@ -201,7 +192,7 @@ func (b *bodyBuilder) query() (string, error) {
 }
 
 func (b *bodyBuilder) apply(req *restfile.Request, headers http.Header) error {
-	if !b.hasContent() {
+	if !b.used() {
 		req.Body = restfile.BodySource{}
 		return nil
 	}

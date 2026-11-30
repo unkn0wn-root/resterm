@@ -284,7 +284,7 @@ func (c *Client) executeHTTPRequest(
 		}
 	}()
 
-	body, err := effectiveOpts.readBody(httpResp.Body)
+	body, err := effectiveOpts.readBody(httpResp)
 	if traceSess != nil {
 		traceSess.finishTransfer(err)
 	}

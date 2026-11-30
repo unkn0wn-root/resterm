@@ -7,8 +7,9 @@ import (
 )
 
 const (
-	warnFlagFormat    = "unsupported flag %s (ignored)"
-	warnSettingFormat = "unsupported setting %s (ignored)"
+	warnFlagFormat       = "unsupported flag %s (ignored)"
+	warnSettingFormat    = "unsupported setting %s (ignored)"
+	warnCookieFileFormat = "unsupported cookie file %s (ignored)"
 )
 
 type WarningCollector struct {
@@ -47,6 +48,14 @@ func (c *WarningCollector) Setting(key string) {
 		return
 	}
 	c.Add(fmt.Sprintf(warnSettingFormat, key))
+}
+
+func (c *WarningCollector) CookieFile(name string) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return
+	}
+	c.Add(fmt.Sprintf(warnCookieFileFormat, name))
 }
 
 func (c *WarningCollector) UnknownFlags(flags []string) {

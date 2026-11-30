@@ -248,6 +248,134 @@ func TestParseCommandCookie(t *testing.T) {
 	}
 }
 
+func TestParseCommandOptionHeaders(t *testing.T) {
+	for _, tt := range []struct {
+		cmd  string
+		name string
+		want []string
+	}{
+		{"curl -A y -H 'User-Agent: x' https://example.com", "User-Agent", []string{"x"}},
+		{"curl -H 'User-Agent: x' -A y https://example.com", "User-Agent", []string{"x"}},
+		{"curl -H 'user-agent: x' -A y https://example.com", "User-Agent", []string{"x"}},
+		{"curl -H 'User-Agent:' -A y https://example.com", "User-Agent", []string{""}},
+		{"curl --user-agent= https://example.com", "User-Agent", []string{""}},
+		{"curl -A ' ' https://example.com", "User-Agent", []string{""}},
+		{"curl -A ' a b ' https://example.com", "User-Agent", []string{"a b"}},
+		{"curl -A old/1 --user-agent= https://example.com", "User-Agent", []string{""}},
+		{"curl --user-agent= -A new/2 https://example.com", "User-Agent", []string{"new/2"}},
+		{"curl -A old/1 -A new/2 https://example.com", "User-Agent", []string{"new/2"}},
+		{"curl -e y -H 'Referer: x' https://example.com", "Referer", []string{"x"}},
+		{"curl -e a -e b https://example.com", "Referer", []string{"b"}},
+		{"curl --referer= https://example.com", "Referer", nil},
+		{"curl '--referer= ' https://example.com", "Referer", nil},
+		{"curl -e y --referer= https://example.com", "Referer", nil},
+		{"curl -b a=1 -H 'Cookie: b=2' https://example.com", "Cookie", []string{"b=2"}},
+		{"curl -b a=1 --cookie= https://example.com", "Cookie", []string{"a=1"}},
+		{"curl '--cookie= ' https://example.com", "Cookie", nil},
+		{"curl -A '' https://example.com", "User-Agent", []string{""}},
+		{"curl --user-agent '' https://example.com", "User-Agent", []string{""}},
+		{`curl -A "" https://example.com`, "User-Agent", []string{""}},
+		{"curl -A $'' https://example.com", "User-Agent", []string{""}},
+		{"curl https://example.com -A ''", "User-Agent", []string{""}},
+		{"curl -A old/1 -A '' https://example.com", "User-Agent", []string{""}},
+		{"curl -A '' -A new/2 https://example.com", "User-Agent", []string{"new/2"}},
+		{"curl -A '' -H 'User-Agent: x' https://example.com", "User-Agent", []string{"x"}},
+		{"curl -H 'User-Agent: x' -A '' https://example.com", "User-Agent", []string{"x"}},
+		{"curl -e y -e '' https://example.com", "Referer", nil},
+		{"curl -b a=1 -b '' https://example.com", "Cookie", []string{"a=1"}},
+		{"curl -b a=1 -b b=2 https://example.com", "Cookie", []string{"a=1;b=2"}},
+		{"curl -b a=1 -b '' -b b=2 https://example.com", "Cookie", []string{"a=1;b=2"}},
+		{"curl -b 'a=1; b=2' https://example.com", "Cookie", []string{"a=1; b=2"}},
+		{"curl -b jar.txt https://example.com", "Cookie", nil},
+		{"curl -b a=1 -b jar.txt https://example.com", "Cookie", []string{"a=1"}},
+		{"curl -H 'Cookie: x=9' -b a=1 -b b=2 https://example.com", "Cookie", []string{"x=9"}},
+		{"curl -b 'a=1 ' -b ' b=2' https://example.com", "Cookie", []string{"a=1 ; b=2"}},
+		{"curl -b =x https://example.com", "Cookie", []string{"=x"}},
+	} {
+		req, err := ParseCommand(tt.cmd)
+		if err != nil {
+			t.Errorf("%s: %v", tt.cmd, err)
+			continue
+		}
+		if req.Method != "GET" || req.URL != "https://example.com" {
+			t.Errorf("%s: request = %s %s, want GET https://example.com", tt.cmd, req.Method, req.URL)
+		}
+		if got := req.Headers.Values(tt.name); !slices.Equal(got, tt.want) {
+			t.Errorf("%s: %s = %q, want %q", tt.cmd, tt.name, got, tt.want)
+		}
+	}
+}
+
+func TestParseCommandsInfoWarnings(t *testing.T) {
+	for _, tt := range []struct {
+		cmd  string
+		want []string
+	}{
+		{"curl -b jar.txt https://example.com", []string{"unsupported cookie file jar.txt (ignored)"}},
+		{"curl -b '' https://example.com", nil},
+		{"curl -b ' ' https://example.com", nil},
+		{"curl -b a=1 https://example.com", nil},
+		{"curl --stderr '' https://example.com", []string{"unsupported flag --stderr (ignored)"}},
+		{"curl --connect-to '' https://example.com", []string{"unsupported flag --connect-to (ignored)"}},
+	} {
+		res, err := ParseCommandsInfo(tt.cmd)
+		if err != nil || len(res) != 1 {
+			t.Errorf("%s: got %d results, err %v, want 1 result", tt.cmd, len(res), err)
+			continue
+		}
+		if !slices.Equal(res[0].Warn, tt.want) {
+			t.Errorf("%s: warnings = %q, want %q", tt.cmd, res[0].Warn, tt.want)
+		}
+	}
+}
+
+func TestParseCommandEmptyData(t *testing.T) {
+	json := []string{"application/json"}
+	form := []string{"application/x-www-form-urlencoded"}
+	for _, tt := range []struct {
+		cmd    string
+		method string
+		ctype  []string
+		body   string
+	}{
+		{"curl --data= https://example.com", "POST", nil, ""},
+		{"curl -d ' ' https://example.com", "POST", nil, " "},
+		{"curl --json= https://example.com", "POST", json, ""},
+		{"curl --data-urlencode= https://example.com", "POST", form, ""},
+		{"curl -G --data-urlencode= https://example.com", "GET", nil, ""},
+		{"curl -d x --data= https://example.com", "POST", nil, "x"},
+		{"curl --data= -d x https://example.com", "POST", nil, "x"},
+		{`curl --json= --json '{"a":1}' https://example.com`, "POST", json, `{"a":1}`},
+		{"curl -G --data= --data= https://example.com", "GET", nil, ""},
+		{"curl -d '' https://example.com", "POST", nil, ""},
+		{"curl -X POST -d '' https://example.com", "POST", nil, ""},
+		{"curl --data-raw '' https://example.com", "POST", nil, ""},
+		{"curl --data-binary '' https://example.com", "POST", nil, ""},
+		{"curl --json '' https://example.com", "POST", json, ""},
+		{"curl --data-urlencode '' https://example.com", "POST", form, ""},
+		{"curl -G -d '' https://example.com", "GET", nil, ""},
+		{"curl -d x -d '' https://example.com", "POST", nil, "x"},
+		{"curl -d '' -d x https://example.com", "POST", nil, "x"},
+		{`curl --json '' --json '{"a":1}' https://example.com`, "POST", json, `{"a":1}`},
+		{"curl -G -d '' -d '' https://example.com", "GET", nil, ""},
+	} {
+		req, err := ParseCommand(tt.cmd)
+		if err != nil {
+			t.Errorf("%s: %v", tt.cmd, err)
+			continue
+		}
+		if req.Method != tt.method || req.URL != "https://example.com" {
+			t.Errorf("%s: request = %s %s, want %s https://example.com", tt.cmd, req.Method, req.URL, tt.method)
+		}
+		if got := req.Headers.Values("Content-Type"); !slices.Equal(got, tt.ctype) {
+			t.Errorf("%s: Content-Type = %q, want %q", tt.cmd, got, tt.ctype)
+		}
+		if req.Body.Text != tt.body || req.Body.FilePath != "" {
+			t.Errorf("%s: body = %q, file = %q, want %q", tt.cmd, req.Body.Text, req.Body.FilePath, tt.body)
+		}
+	}
+}
+
 func TestParseCommandUploadFile(t *testing.T) {
 	req, err := ParseCommand("curl https://example.com -T payload.json")
 	if err != nil {
@@ -287,6 +415,118 @@ func TestParseCommandSettings(t *testing.T) {
 	}
 	if _, ok := req.Settings["retry"]; ok {
 		t.Fatalf("expected retry to be ignored")
+	}
+
+	req, err = ParseCommand("curl -k -x '' -x http://proxy https://example.com")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if req.Settings["proxy"] != "http://proxy" || req.Settings["http-insecure"] != "true" {
+		t.Fatalf("expected proxy and http-insecure, got %v", req.Settings)
+	}
+}
+
+func TestParseCommandRejectsEmptyValue(t *testing.T) {
+	for _, tt := range []struct {
+		cmd  string
+		want string
+	}{
+		{"curl --request= https://example.com", "empty request"},
+		{"curl '--request= ' https://example.com", "empty request"},
+		{"curl --user= https://example.com", "empty user"},
+		{"curl '--user= ' https://example.com", "empty user"},
+		{"curl --cacert= https://example.com", "empty cacert"},
+		{"curl '--cacert= ' https://example.com", "empty cacert"},
+		{"curl --key= https://example.com", "empty key"},
+		{"curl --form= https://example.com", "empty multipart field"},
+		{"curl --upload-file= https://example.com", "empty body file reference"},
+		{"curl --max-time= https://example.com", "empty timeout"},
+		{"curl -X '' https://example.com", "empty request"},
+		{"curl -u '' https://example.com", "empty user"},
+		{"curl --cacert '' https://example.com", "empty cacert"},
+		{"curl --key '' https://example.com", "empty key"},
+		{"curl -F '' https://example.com", "empty multipart field"},
+		{"curl -T '' https://example.com", "empty body file reference"},
+		{"curl -m '' https://example.com", "empty timeout"},
+		{"curl --output '' https://example.com", "empty output"},
+		{"curl -x ' ' https://example.com", "empty proxy"},
+		{"curl '--cert= ' https://example.com", "empty cert"},
+		{"curl --dump-header '' https://example.com", "empty dump-header"},
+		{"curl --trace '' https://example.com", "empty trace"},
+		{"curl --trace-ascii '' https://example.com", "empty trace-ascii"},
+		{"curl --resolve '' https://example.com", "empty resolve"},
+		{"curl --interface '' https://example.com", "empty interface"},
+	} {
+		_, err := ParseCommand(tt.cmd)
+		if err == nil || err.Error() != tt.want {
+			t.Errorf("%s: err = %v, want %q", tt.cmd, err, tt.want)
+		}
+	}
+}
+
+func TestParseCommandIgnoresEmptyArgs(t *testing.T) {
+	for _, cmd := range []string{
+		"curl -e '' https://example.com",
+		"curl -b '' https://example.com",
+		"curl -e '' -b '' https://example.com",
+		"curl -H '' https://example.com",
+		"curl '' https://example.com",
+		"curl https://example.com ''",
+		"curl -x '' https://example.com",
+		"curl --proxy= https://example.com",
+		"curl --cert '' https://example.com",
+		"curl --cert= https://example.com",
+		"curl --stderr '' https://example.com",
+		"curl --connect-to '' https://example.com",
+		"curl -x http://proxy -x '' https://example.com",
+		"curl --cert c.pem --cert '' https://example.com",
+	} {
+		req, err := ParseCommand(cmd)
+		if err != nil {
+			t.Errorf("%s: %v", cmd, err)
+			continue
+		}
+		if req.Method != "GET" || req.URL != "https://example.com" {
+			t.Errorf("%s: request = %s %s, want GET https://example.com", cmd, req.Method, req.URL)
+		}
+		if len(req.Headers) != 0 || req.Body.Text != "" {
+			t.Errorf("%s: headers = %v, body = %q, want none", cmd, req.Headers, req.Body.Text)
+		}
+		if len(req.Settings) != 0 {
+			t.Errorf("%s: settings = %v, want none", cmd, req.Settings)
+		}
+	}
+}
+
+func TestSplitTokensEmptyQuoted(t *testing.T) {
+	for _, tt := range []struct {
+		in   string
+		want []string
+	}{
+		{"curl -A '' u", []string{"curl", "-A", "", "u"}},
+		{`curl -A "" u`, []string{"curl", "-A", "", "u"}},
+		{"curl -A $'' u", []string{"curl", "-A", "", "u"}},
+		{"curl -A ''  u", []string{"curl", "-A", "", "u"}},
+		{"curl -A ''", []string{"curl", "-A", ""}},
+		{"curl '' ''", []string{"curl", "", ""}},
+		{"curl -A'' u", []string{"curl", "-A", "u"}},
+		{"curl a''b", []string{"curl", "ab"}},
+		{"curl   -A   x   u  ", []string{"curl", "-A", "x", "u"}},
+		{"curl -A x \\\n u", []string{"curl", "-A", "x", "u"}},
+		{"curl -A x\\\nu", []string{"curl", "-A", "xu"}},
+	} {
+		got, err := splitTokens(tt.in)
+		if err != nil || !slices.Equal(got, tt.want) {
+			t.Errorf("splitTokens(%q) = %q, %v, want %q", tt.in, got, err, tt.want)
+		}
+	}
+}
+
+func TestSplitTokensUnterminatedQuote(t *testing.T) {
+	for _, in := range []string{"curl 'a", `curl "a`, "curl $'a", "curl ''a'"} {
+		if _, err := splitTokens(in); err == nil || err.Error() != "unterminated quoted string" {
+			t.Errorf("splitTokens(%q) err = %v, want unterminated quoted string", in, err)
+		}
 	}
 }
 

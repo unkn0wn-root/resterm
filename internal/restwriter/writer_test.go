@@ -1,6 +1,7 @@
 package restwriter
 
 import (
+	"net/http"
 	"strings"
 	"testing"
 
@@ -27,6 +28,21 @@ func TestRenderSettings(t *testing.T) {
 	}
 	if !strings.Contains(out, "# @setting proxy http://proxy") {
 		t.Fatalf("expected request setting in output: %q", out)
+	}
+}
+
+func TestRenderEmptyHeader(t *testing.T) {
+	doc := &restfile.Document{
+		Requests: []*restfile.Request{{
+			Method:  "GET",
+			URL:     "https://example.com",
+			Headers: http.Header{"User-Agent": {""}, "X-Test": {"1"}},
+		}},
+	}
+
+	out := mustRender(t, doc)
+	if !strings.Contains(out, "\nUser-Agent:\nX-Test: 1\n") {
+		t.Fatalf("expected the empty header without a trailing space: %q", out)
 	}
 }
 

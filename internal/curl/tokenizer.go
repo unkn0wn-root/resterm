@@ -6,9 +6,10 @@ import (
 )
 
 type lexState struct {
-	token TokenState
-	buf   strings.Builder
-	out   []string
+	token  TokenState
+	buf    strings.Builder
+	out    []string
+	quoted bool
 }
 
 func (st *lexState) add(r rune) {
@@ -16,11 +17,12 @@ func (st *lexState) add(r rune) {
 }
 
 func (st *lexState) flush() {
-	if st.buf.Len() == 0 {
+	if st.buf.Len() == 0 && !st.quoted {
 		return
 	}
 	st.out = append(st.out, st.buf.String())
 	st.buf.Reset()
+	st.quoted = false
 }
 
 // Shell-style tokenization with single quotes (literal), double quotes (escape-aware),
@@ -40,6 +42,10 @@ func splitTokens(input string) ([]string, error) {
 		if step.handled {
 			if step.emit {
 				st.add(step.r)
+			}
+			// A quote makes a word even when it stays empty, as in -A ''.
+			if st.token.Open() {
+				st.quoted = true
 			}
 			continue
 		}

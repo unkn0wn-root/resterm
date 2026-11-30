@@ -1161,6 +1161,51 @@ func stableResult(src Result) Result {
 	return out
 }
 
+func TestRunFailsAStreamTheServerDidNotOpen(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+
+	for _, tt := range []struct {
+		name string
+		meta string
+		url  string
+	}{
+		{name: "websocket", meta: "# @websocket\n# @ws close 1000 done\n", url: "ws" + strings.TrimPrefix(srv.URL, "http")},
+		{name: "sse", meta: "# @sse\n", url: srv.URL},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "refused.http")
+			src := "# @name refused\n" + tt.meta + "GET " + tt.url + "\n"
+			if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+				t.Fatalf("write file: %v", err)
+			}
+
+			rep, err := Run(context.Background(), Options{Source: Source{Path: file}})
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			res := rep.Results[0]
+			if res.Status != StatusFail || res.Failure == nil {
+				t.Fatalf("result = %+v, want a failure", res)
+			}
+			if res.Failure.Code != FailureProtocol || res.Failure.Source != "error" {
+				t.Fatalf("failure = %+v, want a protocol failure from the request error", res.Failure)
+			}
+			if res.HTTP == nil || res.HTTP.StatusCode != http.StatusUnauthorized {
+				t.Fatalf("HTTP = %+v, want the 401 answer", res.HTTP)
+			}
+			if got := rep.ExitCode(ExitCodeDetailed); got != ExitProtocol {
+				t.Fatalf("detailed exit code = %d, want %d", got, ExitProtocol)
+			}
+			if got := rep.ExitCode(ExitCodeSummary); got != ExitFailure {
+				t.Fatalf("summary exit code = %d, want %d", got, ExitFailure)
+			}
+		})
+	}
+}
+
 func TestRunKeepsAWebSocketStepFailureClass(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})

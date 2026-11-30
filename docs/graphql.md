@@ -54,7 +54,7 @@ query FetchWorkspace($id: ID!) {
 
 A subscription runs over Server-Sent Events or a WebSocket. Add `@sse` or `@websocket` to a `@graphql` request. `@operation`, `@variables`, and `@query` work the same way as over HTTP.
 
-Over SSE, Resterm sends the request described above and reads the response as an event stream. This is the distinct connections mode of the GraphQL over SSE protocol. The stream ends at the first `complete` event, and the summary reason is `complete`. A stream that closes before `complete` ends with the reason `eof`. Each `next` event must carry a JSON object. A `next` event that does not fails the request with the reason `error`. Other events stay in the transcript.
+Over SSE, Resterm sends the request described above and reads the response as an event stream. This is the distinct connections mode of the GraphQL over SSE protocol. If the server answers with something other than an event stream, the request fails and Resterm shows the server's answer. The stream ends at the first `complete` event, and the summary reason is `complete`. A stream that closes before `complete` ends with the reason `eof`. Each `next` event must carry a JSON object. A `next` event that does not fails the request with the reason `error`. Other events stay in the transcript.
 
 ```http
 ### Audit events over SSE

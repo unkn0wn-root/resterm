@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/unkn0wn-root/resterm/internal/curl"
@@ -41,8 +42,8 @@ func buildInlineRequest(content string, lineNumber int) (*restfile.Request, erro
 	}
 
 	lines := strings.Split(content, "\n")
-	if req := inlineCurlRequest(lines, lineNumber); req != nil {
-		return req, nil
+	if req, err := inlineCurlRequest(lines, lineNumber); req != nil || err != nil {
+		return req, err
 	}
 
 	if lineNumber > len(lines) {
@@ -51,24 +52,30 @@ func buildInlineRequest(content string, lineNumber int) (*restfile.Request, erro
 	return inlineRequestFromLine(lines[lineNumber-1], lineNumber)
 }
 
-func inlineCurlRequest(lines []string, lineNumber int) *restfile.Request {
+func inlineCurlRequest(lines []string, lineNumber int) (*restfile.Request, error) {
 	idx := lineNumber - 1
 	if idx < 0 || idx >= len(lines) {
-		return nil
+		return nil, nil
 	}
 
 	start, end, command := curl.ExtractCommand(lines, idx)
 	if command == "" {
-		return nil
+		return nil, nil
+	}
+	if idx > end {
+		// The command ends above the cursor, so the cursor line is tried as a request first.
+		if req, err := inlineRequestFromLine(lines[idx], lineNumber); req != nil || err != nil {
+			return req, err
+		}
 	}
 
 	parsed, err := curl.ParseCommand(command)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("curl: %w", err)
 	}
 	parsed.LineRange = restfile.LineRange{Start: start + 1, End: end + 1}
 	parsed.OriginalText = strings.Join(lines[start:end+1], "\n")
-	return parsed
+	return parsed, nil
 }
 
 // Use the parser grammar so unsupported versions cannot look like non-requests.

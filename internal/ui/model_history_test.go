@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -14,6 +16,8 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"google.golang.org/grpc/codes"
 
+	"github.com/unkn0wn-root/resterm/internal/diag"
+	xexec "github.com/unkn0wn-root/resterm/internal/exec"
 	xplain "github.com/unkn0wn-root/resterm/internal/explain"
 	"github.com/unkn0wn-root/resterm/internal/history"
 	histdb "github.com/unkn0wn-root/resterm/internal/history/sqlite"
@@ -490,6 +494,147 @@ func TestConsumeHTTPResponseStatusLevelFollowsHTTPStatusCode(t *testing.T) {
 			}
 			if model.statusMessage.level != tt.want {
 				t.Fatalf("expected status level %v, got %v", tt.want, model.statusMessage.level)
+			}
+		})
+	}
+}
+
+func TestFailedRequestShowsTheAnswerOnlyWhenTheServerSentOne(t *testing.T) {
+	refused := diag.New(diag.ClassProtocol, "websocket upgrade refused: 403 Forbidden")
+	pollErr := diag.WrapAs(diag.ClassTimeout, xexec.ErrPollTimeout, "wait for poll condition")
+	dialErr := diag.Wrap(errors.New("dial tcp 127.0.0.1:1: connect: connection refused"), "perform request")
+	predErr := diag.FromReport(diag.Report{
+		Path:   "poll.http",
+		Source: []byte("# @poll until=nosuchfn()\n"),
+		Items: []diag.Diagnostic{{
+			Class:    diag.ClassScript,
+			Severity: diag.SeverityError,
+			Message:  `undefined name "nosuchfn"`,
+			Span:     diag.Span{Start: diag.Pos{Path: "poll.http", Line: 1, Col: 15}},
+		}},
+	}, errors.New(`undefined name "nosuchfn"`))
+	ok := func(body string) *httpx.Response {
+		return &httpx.Response{Status: "200 OK", StatusCode: http.StatusOK, Body: []byte(body)}
+	}
+	forbidden := &httpx.Response{Status: "403 Forbidden", StatusCode: http.StatusForbidden, Body: []byte("denied")}
+	tests := []struct {
+		name    string
+		width   int
+		resp    *httpx.Response
+		err     error
+		status  string
+		pane    string
+		lastErr error
+		modal   bool
+		history int
+	}{
+		{
+			name:    "a refused upgrade",
+			width:   200,
+			resp:    forbidden,
+			err:     refused,
+			status:  "websocket upgrade refused: 403 Forbidden ✗ · response shown",
+			pane:    "denied",
+			lastErr: refused,
+			history: 1,
+		},
+		{
+			name:    "a refused upgrade in a narrow window",
+			width:   60,
+			resp:    forbidden,
+			err:     refused,
+			status:  "websocket upgrade refused: 403 Forbidden ✗ · response shown",
+			pane:    "denied",
+			lastErr: refused,
+			modal:   true,
+			history: 1,
+		},
+		{
+			name:    "a poll timeout",
+			width:   200,
+			resp:    ok("pending"),
+			err:     pollErr,
+			status:  "Polling timed out ✗ · last response shown",
+			pane:    "pending",
+			lastErr: pollErr,
+			history: 1,
+		},
+		{
+			name:    "a poll timeout in a narrow window",
+			width:   60,
+			resp:    ok("pending"),
+			err:     pollErr,
+			status:  "Polling timed out ✗ · last response shown",
+			pane:    "pending",
+			lastErr: pollErr,
+			history: 1,
+		},
+		{
+			name:   "a canceled request",
+			resp:   ok("partial"),
+			err:    fmt.Errorf("send: %w", context.Canceled),
+			status: "Request canceled",
+			pane:   "error[canceled]",
+		},
+		{
+			name:    "a connection refused",
+			resp:    &httpx.Response{Duration: time.Millisecond},
+			err:     dialErr,
+			status:  "Request failed ✗",
+			pane:    "perform request",
+			lastErr: dialErr,
+		},
+		{
+			name:    "a broken poll predicate",
+			resp:    ok("pending"),
+			err:     predErr,
+			status:  "Request failed ✗",
+			pane:    "--> poll.http:1:15",
+			lastErr: predErr,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			model := New(Config{History: histdb.New(filepath.Join(t.TempDir(), "history.db"))})
+			model.ready = true
+			model.width = cmp.Or(tt.width, 120)
+			model.height = 40
+			if cmd := model.applyLayout(); cmd != nil {
+				collectMsgs(cmd)
+			}
+
+			msg := responseMsg{
+				response: tt.resp,
+				err:      tt.err,
+				executed: &restfile.Request{Method: http.MethodGet, URL: "https://example.com"},
+			}
+			drainResponseCommands(t, &model, model.handleResponseMessage(msg))
+
+			if got := model.statusMessage.text; got != tt.status {
+				t.Fatalf("status = %q, want %q", got, tt.status)
+			}
+			if model.showStatusModal != tt.modal {
+				t.Fatalf("status modal = %v, want %v", model.showStatusModal, tt.modal)
+			}
+			if model.lastError != tt.lastErr {
+				t.Fatalf("last error = %v, want %v", model.lastError, tt.lastErr)
+			}
+			if model.lastResponse == tt.resp {
+				t.Fatal("the failed answer became the last response")
+			}
+			if got := ansi.Strip(model.pane(responsePanePrimary).viewport.View()); !strings.Contains(got, tt.pane) {
+				t.Fatalf("pane = %q, want it to contain %q", got, tt.pane)
+			}
+			if err := model.hist.Flush(); err != nil {
+				t.Fatalf("flush history: %v", err)
+			}
+			entries, err := model.hist.Entries()
+			if err != nil {
+				t.Fatalf("history entries: %v", err)
+			}
+			if len(entries) != tt.history {
+				t.Fatalf("history rows = %d, want %d", len(entries), tt.history)
 			}
 		})
 	}

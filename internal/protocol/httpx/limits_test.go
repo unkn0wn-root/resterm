@@ -334,7 +334,7 @@ func TestMaxResponseSizeSetting(t *testing.T) {
 	}
 }
 
-func TestSSEFallbackBodyStopsAtTheLimit(t *testing.T) {
+func TestSSERefusalBodyStopsAtTheLimit(t *testing.T) {
 	srv := serveBytes(t, "application/json", 4<<20)
 
 	req := &restfile.Request{
@@ -346,7 +346,7 @@ func TestSSEFallbackBodyStopsAtTheLimit(t *testing.T) {
 	tooLarge(t, err)
 }
 
-func TestSSEFallbackDecodesGzip(t *testing.T) {
+func TestSSERefusalDecodesGzip(t *testing.T) {
 	srv := serveGzip(t, http.StatusOK, "application/json", []byte(`{"ok":true}`))
 	req := &restfile.Request{
 		Method:  "GET",
@@ -355,12 +355,15 @@ func TestSSEFallbackDecodesGzip(t *testing.T) {
 		SSE:     &restfile.SSERequest{Options: restfile.SSEOptions{TotalTimeout: 30 * time.Second}},
 	}
 	resp, err := NewClient(nil).ExecuteSSE(t.Context(), req, nil, Options{})
-	if err != nil {
-		t.Fatalf("ExecuteSSE: %v", err)
+	if diag.ClassOf(err) != diag.ClassProtocol {
+		t.Fatalf("ExecuteSSE error = %v, want a protocol error", err)
+	}
+	if resp == nil {
+		t.Fatal("ExecuteSSE dropped the answer")
 	}
 	if string(resp.Body) != `{"ok":true}` || resp.Headers.Get("Content-Encoding") != "" {
 		t.Fatalf(
-			"fallback = %q with headers %v, want the decoded body without Content-Encoding",
+			"answer = %q with headers %v, want the decoded body without Content-Encoding",
 			resp.Body,
 			resp.Headers,
 		)

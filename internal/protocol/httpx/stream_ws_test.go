@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -268,12 +269,12 @@ func TestWebSocketServerCloseIsAttributedToTheServer(t *testing.T) {
 		WebSocket: &restfile.WebSocketRequest{},
 	}
 	client := NewClient(nil)
-	handle, fallback, err := client.StartWebSocket(t.Context(), req, nil, Options{})
+	handle, answer, err := client.StartWebSocket(t.Context(), req, nil, Options{})
 	if err != nil {
 		t.Fatalf("StartWebSocket: %v", err)
 	}
-	if fallback != nil {
-		t.Fatalf("expected a live websocket handle, got a fallback response")
+	if answer != nil {
+		t.Fatalf("expected a live websocket handle, got an answer")
 	}
 	t.Cleanup(handle.Session.Cancel)
 
@@ -559,12 +560,12 @@ func TestWebSocketIdleTimeout(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 
-	handle, fallback, err := client.StartWebSocket(ctx, req, nil, Options{})
+	handle, answer, err := client.StartWebSocket(ctx, req, nil, Options{})
 	if err != nil {
 		t.Fatalf("StartWebSocket returned error: %v", err)
 	}
-	if fallback != nil {
-		t.Fatalf("expected live websocket handle, got fallback response")
+	if answer != nil {
+		t.Fatalf("expected live websocket handle, got an answer")
 	}
 
 	session := handle.Session
@@ -605,12 +606,12 @@ func TestStartWebSocketInteractive(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	handle, fallback, err := client.StartWebSocket(ctx, req, nil, Options{})
+	handle, answer, err := client.StartWebSocket(ctx, req, nil, Options{})
 	if err != nil {
 		t.Fatalf("StartWebSocket returned error: %v", err)
 	}
-	if fallback != nil {
-		t.Fatalf("expected live session, received fallback response")
+	if answer != nil {
+		t.Fatalf("expected live session, received an answer")
 	}
 
 	session := handle.Session
@@ -685,50 +686,50 @@ loop:
 	}
 }
 
-func TestStartWebSocketHandshakeFallback(t *testing.T) {
+func TestStartWebSocketRefusalKeepsTheAnswer(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		code, _ := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/"))
 		w.Header().Set("X-Denied", "true")
-		w.WriteHeader(http.StatusForbidden)
+		w.WriteHeader(code)
 		_, _ = w.Write([]byte("handshake rejected"))
 	}))
 	defer srv.Close()
 
-	wsURL := strings.Replace(srv.URL, "http", "ws", 1)
-	client := NewClient(nil)
+	for _, code := range []int{http.StatusOK, http.StatusUnauthorized, http.StatusForbidden} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			req := &restfile.Request{
+				Method:    http.MethodGet,
+				URL:       "ws" + strings.TrimPrefix(srv.URL, "http") + "/" + strconv.Itoa(code),
+				WebSocket: &restfile.WebSocketRequest{},
+			}
+			want := fmt.Sprintf("websocket upgrade refused: %d %s", code, http.StatusText(code))
 
-	req := &restfile.Request{
-		Method: http.MethodGet,
-		URL:    wsURL,
-		WebSocket: &restfile.WebSocketRequest{
-			Options: restfile.WebSocketOptions{},
-		},
-	}
+			handle, answer, err := NewClient(nil).StartWebSocket(t.Context(), req, nil, Options{})
+			if handle != nil {
+				t.Fatal("StartWebSocket gave a session for a refusal")
+			}
+			if err == nil || err.Error() != want || diag.ClassOf(err) != diag.ClassProtocol {
+				t.Fatalf("StartWebSocket error = %v (%s), want a protocol error %q", err, diag.ClassOf(err), want)
+			}
+			if answer == nil || answer.StatusCode != code {
+				t.Fatalf("StartWebSocket answer = %+v, want status %d", answer, code)
+			}
+			if string(answer.Body) != "handshake rejected" {
+				t.Fatalf("answer body = %q", answer.Body)
+			}
+			if got := answer.Headers.Get("X-Denied"); got != "true" {
+				t.Fatalf("X-Denied = %q, want true", got)
+			}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-
-	handle, fallback, err := client.StartWebSocket(ctx, req, nil, Options{})
-	if err != nil {
-		t.Fatalf("StartWebSocket returned error: %v", err)
-	}
-	if handle != nil {
-		t.Fatalf("expected no handle on handshake failure")
-	}
-	if fallback == nil {
-		t.Fatalf("expected fallback response on handshake failure")
-	}
-	if fallback.StatusCode != http.StatusForbidden {
-		t.Fatalf("unexpected status code %d", fallback.StatusCode)
-	}
-	if string(fallback.Body) != "handshake rejected" {
-		t.Fatalf("unexpected fallback body %q", fallback.Body)
-	}
-	if got := fallback.Headers.Get("X-Denied"); got != "true" {
-		t.Fatalf("expected X-Denied header, got %q", got)
+			resp, err := NewClient(nil).ExecuteWebSocket(t.Context(), req, nil, Options{})
+			if err == nil || err.Error() != want || resp == nil || resp.StatusCode != code {
+				t.Fatalf("ExecuteWebSocket = %+v, %v, want the %d answer and %q", resp, err, code, want)
+			}
+		})
 	}
 }
 
-func TestWebSocketFallbackKeepsTheBodyAsSent(t *testing.T) {
+func TestWebSocketRefusalKeepsTheBodyAsSent(t *testing.T) {
 	srv := serveGzip(t, http.StatusForbidden, "text/plain", []byte("handshake rejected"))
 	req := &restfile.Request{
 		Method:    http.MethodGet,
@@ -736,14 +737,14 @@ func TestWebSocketFallbackKeepsTheBodyAsSent(t *testing.T) {
 		Headers:   http.Header{"Accept-Encoding": {"gzip"}},
 		WebSocket: &restfile.WebSocketRequest{},
 	}
-	handle, fallback, err := NewClient(nil).StartWebSocket(t.Context(), req, nil, Options{})
-	if err != nil || handle != nil || fallback == nil {
-		t.Fatalf("StartWebSocket() = %v, %v, %v, want the handshake response", handle, fallback, err)
+	handle, answer, err := NewClient(nil).StartWebSocket(t.Context(), req, nil, Options{})
+	if err == nil || handle != nil || answer == nil {
+		t.Fatalf("StartWebSocket() = %v, %v, %v, want the handshake response and an error", handle, answer, err)
 	}
-	if want := gzipBytes(t, []byte("handshake rejected")); !bytes.Equal(fallback.Body, want) {
-		t.Fatalf("Body = %q, want the gzip body as sent", fallback.Body)
+	if want := gzipBytes(t, []byte("handshake rejected")); !bytes.Equal(answer.Body, want) {
+		t.Fatalf("Body = %q, want the gzip body as sent", answer.Body)
 	}
-	if got := fallback.Headers.Get("Content-Encoding"); got != "gzip" {
+	if got := answer.Headers.Get("Content-Encoding"); got != "gzip" {
 		t.Fatalf("Content-Encoding = %q, want gzip as sent", got)
 	}
 }
@@ -764,18 +765,22 @@ func TestWebSocketFailsAnInvalidUpgrade(t *testing.T) {
 			url:  startRawPeer(t, "chat", func(*rawPeer) {}),
 			want: "a protocol error",
 		},
-		{name: "a refusal", url: "ws" + strings.TrimPrefix(refuse.URL, "http"), want: "HTTP 403"},
+		{
+			name: "a refusal",
+			url:  "ws" + strings.TrimPrefix(refuse.URL, "http"),
+			want: "a protocol error with HTTP 403",
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			req := &restfile.Request{Method: http.MethodGet, URL: tt.url, WebSocket: &restfile.WebSocketRequest{}}
-			handle, fallback, err := NewClient(nil).StartWebSocket(t.Context(), req, nil, Options{})
+			handle, answer, err := NewClient(nil).StartWebSocket(t.Context(), req, nil, Options{})
 			var got string
 			switch {
 			case handle != nil:
 				handle.Session.Cancel()
 				got = "a session"
-			case fallback != nil:
-				got = fmt.Sprintf("HTTP %d", fallback.StatusCode)
+			case answer != nil:
+				got = fmt.Sprintf("a %s error with HTTP %d", diag.ClassOf(err), answer.StatusCode)
 			default:
 				got = fmt.Sprintf("a %s error", diag.ClassOf(err))
 			}
@@ -807,12 +812,12 @@ func TestStartWebSocketHandshakeTimeoutScope(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	handle, fallback, err := client.StartWebSocket(ctx, req, nil, Options{})
+	handle, answer, err := client.StartWebSocket(ctx, req, nil, Options{})
 	if err != nil {
 		t.Fatalf("StartWebSocket returned error: %v", err)
 	}
-	if fallback != nil {
-		t.Fatalf("expected live websocket handle, got fallback response")
+	if answer != nil {
+		t.Fatalf("expected live websocket handle, got an answer")
 	}
 
 	session := handle.Session

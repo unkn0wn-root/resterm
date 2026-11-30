@@ -1,7 +1,6 @@
 package httpx
 
 import (
-	"errors"
 	"io"
 	"net/http"
 	"slices"
@@ -14,19 +13,17 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
-var errCodedRange = errors.New("partial content cannot be decoded")
-
 func uncompress(req *http.Request, resp *http.Response) error {
 	if req.Method == http.MethodHead || resp.ContentLength == 0 {
+		return nil
+	}
+	// A range counts encoded bytes, so a 206 body stays coded.
+	if resp.StatusCode == http.StatusPartialContent {
 		return nil
 	}
 	r, err := coding.NewReader(resp.Body, strings.Join(resp.Header.Values("Content-Encoding"), ","))
 	if err != nil || r == nil {
 		return err
-	}
-	// A range counts encoded bytes, so a 206 body stays coded.
-	if resp.StatusCode == http.StatusPartialContent {
-		return errCodedRange
 	}
 	resp.Body = struct {
 		io.Reader

@@ -8,9 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"strconv"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -21,6 +21,8 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/stream"
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
+
+const sseMediaType = "text/event-stream"
 
 const (
 	sseMetaReason = "resterm.summary.reason"
@@ -156,7 +158,7 @@ func (c *Client) StartSSE(
 		return nil, nil, err
 	}
 	if httpReq.Header.Get("Accept") == "" {
-		httpReq.Header.Set("Accept", "text/event-stream")
+		httpReq.Header.Set("Accept", sseMediaType)
 	}
 
 	client, err := c.streamClient(effectiveOpts)
@@ -188,18 +190,27 @@ func (c *Client) StartSSE(
 	}
 	codingErr := uncompress(httpReq, httpResp)
 
-	contentType := strings.ToLower(httpResp.Header.Get("Content-Type"))
-	if httpResp.StatusCode >= 400 || !strings.Contains(contentType, "text/event-stream") {
-		body, readErr := effectiveOpts.readBody(httpResp.Body)
+	contentType := httpResp.Header.Get("Content-Type")
+	// A parameter that does not parse still leaves the media type.
+	mediaType, _, _ := mime.ParseMediaType(contentType)
+	if httpResp.StatusCode != http.StatusOK || mediaType != sseMediaType {
+		body, readErr := effectiveOpts.readBody(httpResp)
 		closeErr := httpResp.Body.Close()
+		// The answer is already refused, so a deadline that cuts this read short only costs the body.
+		late := errors.Is(streamCtx.Err(), context.DeadlineExceeded)
 		cancel()
-		if readErr != nil {
+		if readErr != nil && !late {
 			return nil, nil, readErr
 		}
 		if closeErr != nil {
 			return nil, nil, diag.WrapAs(diag.ClassProtocol, closeErr, "close response body")
 		}
-		return nil, respFromHTTP(httpReq, httpResp, req, body, time.Since(start)), nil
+		answer := respFromHTTP(httpReq, httpResp, req, body, time.Since(start))
+		why := answer.Status
+		if httpResp.StatusCode == http.StatusOK && contentType != "" {
+			why += fmt.Sprintf(" with content type %q", contentType)
+		}
+		return nil, answer, diag.Newf(diag.ClassProtocol, "sse stream not opened: %s", why)
 	}
 	if codingErr != nil {
 		cancel()
@@ -240,12 +251,9 @@ func (c *Client) ExecuteSSE(
 	resolver *vars.Resolver,
 	opts Options,
 ) (*Response, error) {
-	handle, httpResp, err := c.StartSSE(ctx, req, resolver, opts)
+	handle, answer, err := c.StartSSE(ctx, req, resolver, opts)
 	if err != nil {
-		return nil, err
-	}
-	if httpResp != nil {
-		return httpResp, nil
+		return answer, err
 	}
 
 	return CompleteSSE(handle)
