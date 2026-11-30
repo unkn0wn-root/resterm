@@ -19,7 +19,7 @@ If an option is unknown, missing a value, or invalid, a parse error is shown and
 How results are counted:
 
 - Latency statistics include only successful measured runs.
-- A measured run fails on a transport error, an HTTP status of 400 or higher, a script error, or a failed test. Any measured failure also fails the profile.
+- A measured run fails on a transport error, an HTTP status of 400 or higher, a script error, a stream that fails as [Limits](streaming.md#limits) describes, or a failed test. Any measured failure also fails the profile.
 - A failed warmup run appears as a warning. It does not fail the profile or change the CLI exit code.
 - The wall rate measures requests per second, including time spent waiting between requests. The active rate uses only the time spent inside requests.
 
