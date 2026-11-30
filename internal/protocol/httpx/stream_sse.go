@@ -196,10 +196,10 @@ func (c *Client) StartSSE(
 	if httpResp.StatusCode != http.StatusOK || mediaType != sseMediaType {
 		body, readErr := effectiveOpts.readBody(httpResp)
 		closeErr := httpResp.Body.Close()
-		// A duration limits a stream, so when it cuts this read short the answer is kept without a body.
-		limited := errors.Is(context.Cause(streamCtx), errStreamLimit)
+		// The answer is already refused, so a deadline that cuts this read short only costs the body.
+		late := errors.Is(streamCtx.Err(), context.DeadlineExceeded)
 		cancel()
-		if readErr != nil && !limited {
+		if readErr != nil && !late {
 			return nil, nil, readErr
 		}
 		if closeErr != nil {

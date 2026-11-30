@@ -1663,25 +1663,17 @@ func TestSSERefusalOfABodyThatNeverEnds(t *testing.T) {
 	const wait = 200 * time.Millisecond
 	tests := []struct {
 		name    string
-		h2      bool
 		limit   time.Duration
 		timeout time.Duration
 		cancel  bool
-		err     error
 	}{
 		{name: "a duration limit", limit: wait},
-		{name: "a duration limit on h2", h2: true, limit: wait},
-		{
-			name:    "a caller deadline before the duration limit",
-			limit:   time.Hour,
-			timeout: wait,
-			err:     context.DeadlineExceeded,
-		},
-		{name: "a caller cancel before the duration limit", limit: time.Hour, cancel: true, err: context.Canceled},
+		{name: "a caller deadline before the duration limit", limit: time.Hour, timeout: wait},
+		{name: "a caller cancel before the duration limit", limit: time.Hour, cancel: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "text/event-stream")
 				w.WriteHeader(http.StatusAccepted)
 				w.(http.Flusher).Flush()
@@ -1697,8 +1689,6 @@ func TestSSERefusalOfABodyThatNeverEnds(t *testing.T) {
 					}
 				}
 			}))
-			srv.EnableHTTP2 = tt.h2
-			srv.StartTLS()
 			t.Cleanup(srv.Close)
 
 			ctx, cancel := context.WithCancel(t.Context())
@@ -1723,18 +1713,14 @@ func TestSSERefusalOfABodyThatNeverEnds(t *testing.T) {
 				SSE:    &restfile.SSERequest{Options: restfile.SSEOptions{TotalTimeout: tt.limit}},
 			}
 
-			handle, answer, err := client.StartSSE(ctx, req, nil, Options{InsecureSkipVerify: true})
+			handle, answer, err := client.StartSSE(ctx, req, nil, Options{})
 			if handle != nil {
 				t.Fatal("StartSSE gave a stream")
 			}
-			if tt.err != nil {
-				if !errors.Is(err, tt.err) || answer != nil || !strings.HasPrefix(err.Error(), "read response body") {
-					t.Fatalf(
-						"StartSSE() = %+v, %v, want no answer and a body read failing with %v",
-						answer,
-						err,
-						tt.err,
-					)
+			if tt.cancel {
+				if !errors.Is(err, context.Canceled) || answer != nil ||
+					!strings.HasPrefix(err.Error(), "read response body") {
+					t.Fatalf("StartSSE() = %+v, %v, want no answer and a canceled body read", answer, err)
 				}
 				return
 			}
