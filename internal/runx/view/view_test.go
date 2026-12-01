@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -28,7 +29,10 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/stream"
 	"github.com/unkn0wn-root/resterm/internal/termcolor"
 	"github.com/unkn0wn-root/resterm/internal/theme"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 )
 
 func TestRenderHTTPPrettyWithHeadersAndFailures(t *testing.T) {
@@ -1037,6 +1041,130 @@ func TestRenderRequestMasksAGRPCStreamThatDidNotOpen(t *testing.T) {
 		if strings.Contains(out, sec) || !strings.Contains(out, "•••") {
 			t.Errorf("%s view does not mask the grpc transcript:\n%s", mode, out)
 		}
+	}
+}
+
+func TestStatusTextMasksTheGRPCMessage(t *testing.T) {
+	rpc := func(code codes.Code, msg string) runner.Result {
+		return runner.Result{GRPC: &grpcx.Response{StatusCode: code, StatusMessage: msg}}
+	}
+	web := func(status string) runner.Result {
+		return runner.Result{Response: &httpx.Response{Status: status}}
+	}
+	tests := []struct {
+		name string
+		sec  string
+		res  runner.Result
+		want string
+	}{
+		{
+			name: "client error",
+			sec:  "vault.internal",
+			res:  rpc(codes.Unavailable, "dial tcp: lookup vault.internal: no such host"),
+			want: "Unavailable (dial tcp: lookup •••: no such host)",
+		},
+		{
+			name: "server message",
+			sec:  "rv-s3c-41",
+			res:  rpc(codes.PermissionDenied, "token rv-s3c-41 revoked"),
+			want: "PermissionDenied (token ••• revoked)",
+		},
+		{
+			name: "no secret",
+			sec:  "rv-s3c-41",
+			res:  rpc(codes.PermissionDenied, "token revoked"),
+			want: "PermissionDenied (token revoked)",
+		},
+		{
+			name: "grpc ok",
+			sec:  "rv-s3c-41",
+			res:  rpc(codes.OK, "OK"),
+			want: "OK",
+		},
+		{
+			name: "secret is the code",
+			sec:  "Unavailable",
+			res:  rpc(codes.Unavailable, "connection refused"),
+			want: "Unavailable (connection refused)",
+		},
+		{
+			name: "short secret",
+			sec:  "tok9",
+			res:  rpc(codes.Internal, "dial tok9:1"),
+			want: "Internal (dial •••:1)",
+		},
+		{
+			name: "short secret in a word",
+			sec:  "tok9",
+			res:  rpc(codes.Internal, "dial xtok9:1"),
+			want: "Internal (dial xtok9:1)",
+		},
+		{
+			name: "http",
+			sec:  "OK",
+			res:  web("200 OK"),
+			want: "200 OK",
+		},
+		{
+			name: "http reason",
+			sec:  "rv-s3c-41",
+			res:  web("200 rv-s3c-41"),
+			want: "200 rv-s3c-41",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := statusText(tt.res, redact.New(tt.sec)); got != tt.want {
+				t.Fatalf("statusText = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRenderRequestMasksTheGRPCStatus(t *testing.T) {
+	const sec = "gs-t0ken-31"
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	srv := grpc.NewServer(grpc.UnknownServiceHandler(func(_ any, ss grpc.ServerStream) error {
+		md, _ := metadata.FromIncomingContext(ss.Context())
+		return status.Error(codes.PermissionDenied, "bad token "+strings.Join(md.Get("x-echo"), ""))
+	}))
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(srv.Stop)
+	dir := t.TempDir()
+	proto := "syntax = \"proto3\";\npackage probe;\nmessage Ask { int32 n = 1; }\nmessage Tick {}\n" +
+		"service Feed { rpc Get(Ask) returns (Tick); }\n"
+	if err := os.WriteFile(filepath.Join(dir, "feed.proto"), []byte(proto), 0o644); err != nil {
+		t.Fatalf("write proto: %v", err)
+	}
+	file := filepath.Join(dir, "grpc.http")
+	src := "### g\n# @name g\n# @request-secret tok " + sec + "\n# @grpc probe.Feed/Get\n" +
+		"# @grpc-proto ./feed.proto\n# @grpc-plaintext true\n# @grpc-metadata x-echo: {{tok}}\n# @timeout 3s\n" +
+		"GRPC " + lis.Addr().String() + "\n\n{\"n\": 1}\n"
+	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+	rep, err := runner.RunContext(context.Background(), runner.Options{
+		FilePath:      file,
+		WorkspaceRoot: dir,
+		Select:        runner.Select{Request: "g"},
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	for _, mode := range []Mode{ModePretty, ModeRaw} {
+		out, err := Render(rep, Options{Mode: mode, Headers: true})
+		if err != nil {
+			t.Fatalf("Render(%s): %v", mode, err)
+		}
+		if strings.Contains(out, sec) || !strings.Contains(out, "Status: PermissionDenied (bad token •••)\n") {
+			t.Errorf("%s view does not mask the grpc status:\n%s", mode, out)
+		}
+	}
+	if !strings.Contains(rep.Results[0].GRPC.StatusMessage, sec) {
+		t.Errorf("result status message = %q, want it raw", rep.Results[0].GRPC.StatusMessage)
 	}
 }
 

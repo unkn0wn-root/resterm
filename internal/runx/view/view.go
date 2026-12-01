@@ -169,7 +169,7 @@ func requestSummary(res runner.Result, sec redact.Set, st styler) string {
 	}
 	fields = append(fields,
 		summaryField{"Environment", strings.TrimSpace(res.Environment), toneValue},
-		summaryField{"Status", statusText(res), statusTone(res)},
+		summaryField{"Status", statusText(res, sec), statusTone(res)},
 		summaryField{"Duration", durationText(res), toneDur},
 		summaryField{"Content-Length", contentLengthText(res), toneValue},
 	)
@@ -481,12 +481,15 @@ func requestSourceTargetText(res runner.Result) string {
 	return target
 }
 
-func statusText(res runner.Result) string {
+func statusText(res runner.Result, sec redact.Set) string {
 	switch {
 	case res.Response != nil:
 		return strings.TrimSpace(res.Response.Status)
 	case res.GRPC != nil:
-		return res.GRPC.StatusText()
+		// The client can write a gRPC status message, such as a failed dial.
+		g := *res.GRPC
+		g.StatusMessage = sec.Text(g.StatusMessage)
+		return g.StatusText()
 	default:
 		return ""
 	}
