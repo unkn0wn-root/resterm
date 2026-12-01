@@ -258,7 +258,7 @@ type Stream struct {
 // or one that cannot be decoded, is left out and Body is nil. For an empty
 // body, Body is empty but not nil and Headers stay as received. Body holds at
 // most the first MiB of the masked body. BodySize is the size of the body as
-// received.
+// received, or -1 when the body was not read whole.
 type Response struct {
 	Headers       http.Header
 	Body          []byte

@@ -5083,6 +5083,132 @@ func TestRunFailsAStreamTheServerDidNotOpen(t *testing.T) {
 	}
 }
 
+func TestRunLeavesOutADroppedSSEBody(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/empty":
+			w.WriteHeader(http.StatusUnauthorized)
+		case "/big":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, strings.Repeat("a", 2100))
+		case "/never":
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			_, _ = io.WriteString(w, "{}\n")
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	file := filepath.Join(dir, "sse.http")
+	src := strings.Join([]string{
+		"# @workflow flow",
+		"# @step Big using=big",
+		"",
+		"### Empty",
+		"# @name empty",
+		"# @sse",
+		"GET " + srv.URL + "/empty",
+		"",
+		"### Big",
+		"# @name big",
+		"# @sse",
+		"# @setting max-response-size 1kb",
+		"GET " + srv.URL + "/big",
+		"",
+		"### Never",
+		"# @name never",
+		"# @sse",
+		"# @timeout 200ms",
+		"GET " + srv.URL + "/never",
+		"",
+	}, "\n")
+	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+
+	type response struct {
+		Headers  http.Header `json:"headers"`
+		Body     *string     `json:"body"`
+		BodySize int64       `json:"bodySize"`
+	}
+	type failure struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	const big = "sse stream not opened: 401 Unauthorized; read response body: response body exceeds the 1024 byte limit"
+	tests := []struct {
+		name    string
+		sel     Select
+		dropped bool
+		size    int64
+		want    string
+	}{
+		{name: "an empty body", sel: Select{Request: "empty"}, want: "sse stream not opened: 401 Unauthorized"},
+		{name: "a body over the limit", sel: Select{Request: "big"}, dropped: true, size: -1, want: big},
+		{
+			name:    "a body cut by a timeout",
+			sel:     Select{Request: "never"},
+			dropped: true,
+			size:    -1,
+			want: `sse stream not opened: 200 OK with content type "application/x-ndjson"; ` +
+				"read response body: context deadline exceeded",
+		},
+		{name: "a workflow step over the limit", sel: Select{Workflow: "flow"}, dropped: true, size: -1, want: big},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rep, err := RunContext(t.Context(), Options{
+				FilePath:      file,
+				WorkspaceRoot: dir,
+				Select:        tt.sel,
+				Response:      true,
+			})
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if got := ExitCode(rep, runfail.ExitDetailed); got != runfail.ExitProtocol {
+				t.Fatalf("detailed exit code = %d, want %d", got, runfail.ExitProtocol)
+			}
+			var out strings.Builder
+			if err := rep.WriteJSON(&out); err != nil {
+				t.Fatalf("WriteJSON: %v", err)
+			}
+			var got struct {
+				Results []struct {
+					Response *response `json:"response"`
+					Failure  *failure  `json:"failure"`
+					Steps    []struct {
+						Response *response `json:"response"`
+						Failure  *failure  `json:"failure"`
+					} `json:"steps"`
+				} `json:"results"`
+			}
+			if err := json.Unmarshal([]byte(out.String()), &got); err != nil || len(got.Results) != 1 {
+				t.Fatalf("decode report (%v):\n%s", err, out.String())
+			}
+			resp, fail := got.Results[0].Response, got.Results[0].Failure
+			if tt.sel.Workflow != "" {
+				if len(got.Results[0].Steps) != 1 {
+					t.Fatalf("steps in\n%s, want one", out.String())
+				}
+				resp, fail = got.Results[0].Steps[0].Response, got.Results[0].Steps[0].Failure
+			}
+			if resp == nil || resp.Headers == nil {
+				t.Fatalf("response = %+v, want one with headers in\n%s", resp, out.String())
+			}
+			if (resp.Body == nil) != tt.dropped || resp.BodySize != tt.size {
+				t.Fatalf("response = %+v, want body left out %t and bodySize %d", resp, tt.dropped, tt.size)
+			}
+			if fail == nil || fail.Message != tt.want || fail.Code != string(runfail.CodeProtocol) {
+				t.Fatalf("failure = %+v, want %s with %q", fail, runfail.CodeProtocol, tt.want)
+			}
+		})
+	}
+}
+
 func TestRunPassesWhenAStreamStopsAtAnEventLimit(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "stream.http")

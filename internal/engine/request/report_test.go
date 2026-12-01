@@ -166,6 +166,44 @@ func TestReportResponseBodyIsNeverNil(t *testing.T) {
 	}
 }
 
+func TestReportResponseLeavesOutADroppedBody(t *testing.T) {
+	const secret = "s3cr3t-tok"
+	caps := []restfile.Variable{{Name: "tok", Value: secret, Secret: true, Scope: directive.ScopeRequest}}
+	wantHeaders := http.Header{"Set-Cookie": {"•••"}, "Location": {"/next?token=•••"}}
+	wantCaps := []runfmt.Capture{{Scope: "request", Name: "tok", Value: "•••", Secret: true}}
+	tests := []struct {
+		name    string
+		dropped bool
+		body    []byte
+		size    int64
+	}{
+		{name: "an empty body", body: []byte{}},
+		{name: "a dropped body", dropped: true, size: -1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resp := &httpx.Response{
+				StatusCode:  http.StatusUnauthorized,
+				Headers:     http.Header{"Set-Cookie": {"sid=" + secret}, "Location": {"/next?token=" + secret}},
+				BodyDropped: tt.dropped,
+			}
+			got := ReportResponse(resp, nil, caps, redact.New(secret))
+			if !reflect.DeepEqual(got.Headers, wantHeaders) || !reflect.DeepEqual(got.Captures, wantCaps) {
+				t.Fatalf(
+					"Headers = %v, Captures = %+v, want %v and %+v",
+					got.Headers,
+					got.Captures,
+					wantHeaders,
+					wantCaps,
+				)
+			}
+			if !reflect.DeepEqual(got.Body, tt.body) || got.BodySize != tt.size {
+				t.Fatalf("Body = %#v, BodySize = %d, want %#v and %d", got.Body, got.BodySize, tt.body, tt.size)
+			}
+		})
+	}
+}
+
 func TestReportResponseSharesAnUnmaskedBody(t *testing.T) {
 	body := []byte(`{"token":"other"}`)
 	got := ReportResponse(&httpx.Response{StatusCode: 200, Body: body}, nil, nil, redact.New("tok-s3c"))
