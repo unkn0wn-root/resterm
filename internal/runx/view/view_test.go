@@ -21,8 +21,10 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/protocol/grpcx"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
+	"github.com/unkn0wn-root/resterm/internal/redact"
 	"github.com/unkn0wn-root/resterm/internal/runner"
 	"github.com/unkn0wn-root/resterm/internal/scriptapi"
+	"github.com/unkn0wn-root/resterm/internal/stream"
 	"github.com/unkn0wn-root/resterm/internal/termcolor"
 	"github.com/unkn0wn-root/resterm/internal/theme"
 	"google.golang.org/grpc/codes"
@@ -815,6 +817,224 @@ func TestRenderRequestMasksSentFrames(t *testing.T) {
 	for _, f := range frames(t, raw)["send"] {
 		if !strings.Contains(f, sec) {
 			t.Errorf("--body changed the sent frame %q", f)
+		}
+	}
+}
+
+func TestMaskTranscriptMasksWhatRestermWrote(t *testing.T) {
+	const sec = "s3cr3t-tok-77"
+	enc := func(v any) []byte {
+		b, err := json.MarshalIndent(v, "", "  ")
+		if err != nil {
+			t.Fatalf("encode transcript: %v", err)
+		}
+		return b
+	}
+	recv := httpx.WebSocketEvent{Direction: "receive", Type: stream.WSText, Text: `a & b <c> "d" ` + sec}
+	recvJSON, err := json.MarshalIndent(recv, "    ", "  ")
+	if err != nil {
+		t.Fatalf("encode event: %v", err)
+	}
+	tests := []struct {
+		name string
+		sec  string
+		in   []byte
+		want []string
+		same bool
+	}{
+		{
+			name: "websocket summary",
+			sec:  sec,
+			in: enc(httpx.WebSocketTranscript{Summary: httpx.WebSocketSummary{
+				ClosedBy:    stream.WSClosedByError,
+				CloseReason: "read websocket payload file " + sec + ".bin",
+			}}),
+			want: []string{`"closeReason": "read websocket payload file •••.bin"`},
+		},
+		{
+			name: "sse summary",
+			sec:  sec,
+			in:   enc(httpx.SSETranscript{Summary: httpx.SSESummary{Reason: "error", Error: "sse " + sec}}),
+			want: []string{`"error": "sse •••"`},
+		},
+		{
+			name: "grpc summary",
+			sec:  sec,
+			in: enc(map[string]any{
+				"summary": map[string]any{"status": "FAILED", "reason": "dial " + sec},
+				"events": []map[string]any{
+					{"direction": "summary", "status": "FAILED", "reason": "dial " + sec},
+				},
+			}),
+			want: []string{"\n    \"reason\": \"dial •••\"", "\n      \"reason\": \"dial •••\""},
+		},
+		{
+			name: "grpc messages",
+			sec:  sec,
+			in:   enc([]map[string]any{{"n": sec}}),
+			same: true,
+		},
+		{
+			name: "sent frame",
+			sec:  sec,
+			in: enc(httpx.WebSocketTranscript{Events: []httpx.WebSocketEvent{
+				{Direction: "send", Type: stream.WSText, Text: sec},
+			}}),
+			want: []string{`"text": "•••"`},
+		},
+		{
+			name: "server close reason",
+			sec:  sec,
+			in: enc(httpx.WebSocketTranscript{
+				Events: []httpx.WebSocketEvent{
+					{Direction: "receive", Type: stream.WSClose, Code: 1000, Reason: sec},
+				},
+				Summary: httpx.WebSocketSummary{ClosedBy: stream.WSClosedByServer, CloseReason: sec},
+			}),
+			want: []string{`"closeReason": "•••"`, `"reason": "` + sec + `"`},
+		},
+		{
+			name: "received frame beside a masked summary",
+			sec:  sec,
+			in: enc(httpx.WebSocketTranscript{
+				Events:  []httpx.WebSocketEvent{recv},
+				Summary: httpx.WebSocketSummary{ClosedBy: stream.WSClosedByError, CloseReason: "fail " + sec},
+			}),
+			want: []string{`"closeReason": "fail •••"`, string(recvJSON)},
+		},
+		{
+			name: "short secret",
+			sec:  "tok9",
+			in: enc(httpx.WebSocketTranscript{Summary: httpx.WebSocketSummary{
+				ClosedBy:    stream.WSClosedByError,
+				CloseReason: "read tok9.bin, kept xtok9",
+			}}),
+			want: []string{`"closeReason": "read •••.bin, kept xtok9"`},
+		},
+		{
+			name: "received frame",
+			sec:  sec,
+			in:   enc(httpx.WebSocketTranscript{Events: []httpx.WebSocketEvent{recv}}),
+			same: true,
+		},
+		{
+			name: "sse event",
+			sec:  sec,
+			in:   enc(httpx.SSETranscript{Events: []httpx.SSEEvent{{Index: 1, Data: "token " + sec}}}),
+			same: true,
+		},
+		{
+			name: "no secret",
+			sec:  sec,
+			in: enc(httpx.WebSocketTranscript{
+				Events:  []httpx.WebSocketEvent{{Direction: "send", Type: stream.WSText, Text: "hi"}},
+				Summary: httpx.WebSocketSummary{ClosedBy: stream.WSClosedByClient, CloseReason: "done"},
+			}),
+			same: true,
+		},
+		{
+			name: "not json",
+			sec:  sec,
+			in:   []byte("closed: " + sec),
+			same: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := maskTranscript(tt.in, redact.New(tt.sec))
+			if tt.same {
+				if string(got) != string(tt.in) {
+					t.Fatalf("maskTranscript changed the transcript:\n%s\nwant\n%s", got, tt.in)
+				}
+				return
+			}
+			for _, w := range tt.want {
+				if !strings.Contains(string(got), w) {
+					t.Errorf("output lacks %q:\n%s", w, got)
+				}
+			}
+		})
+	}
+}
+
+func TestRenderRequestMasksTheStreamSummary(t *testing.T) {
+	const sec = "ws-f1le-55"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		for {
+			if _, _, err := conn.Read(r.Context()); err != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	file := filepath.Join(dir, "ws.http")
+	src := "### ws\n# @name ws\n# @request-secret tok " + sec + "\n# @websocket timeout=5s\n" +
+		"# @ws send-file {{tok}}.bin\n" +
+		"GET " + strings.Replace(srv.URL, "http", "ws", 1) + "/ws\n"
+	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+	rep, err := runner.RunContext(context.Background(), runner.Options{
+		FilePath:      file,
+		WorkspaceRoot: dir,
+		Select:        runner.Select{Request: "ws"},
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	for _, mode := range []Mode{ModePretty, ModeRaw} {
+		out, err := Render(rep, Options{Mode: mode})
+		if err != nil {
+			t.Fatalf("Render(%s): %v", mode, err)
+		}
+		if strings.Contains(out, sec) || !strings.Contains(out, "•••.bin") {
+			t.Errorf("%s view does not mask the stream summary:\n%s", mode, out)
+		}
+	}
+	raw, err := RenderBody(rep, BodyOptions{Mode: ModeRaw})
+	if err != nil {
+		t.Fatalf("RenderBody: %v", err)
+	}
+	if !strings.Contains(raw, sec+".bin") {
+		t.Errorf("--body changed the stream summary:\n%s", raw)
+	}
+}
+
+func TestRenderRequestMasksAGRPCStreamThatDidNotOpen(t *testing.T) {
+	const sec = "st-s3c-41-probe"
+	dir := t.TempDir()
+	proto := "syntax = \"proto3\";\npackage probe;\nmessage Ask { int32 n = 1; }\nmessage Tick {}\n" +
+		"service Feed { rpc Watch(Ask) returns (stream Tick); }\n"
+	if err := os.WriteFile(filepath.Join(dir, "feed.proto"), []byte(proto), 0o644); err != nil {
+		t.Fatalf("write proto: %v", err)
+	}
+	file := filepath.Join(dir, "grpc.http")
+	src := "### g\n# @name g\n# @request-secret tok " + sec + "\n# @grpc probe.Feed/Watch\n" +
+		"# @grpc-proto ./feed.proto\n# @grpc-plaintext true\n# @timeout 3s\nGRPC 127.0.0.1:1\n\n" +
+		"{\"n\": \"{{tok}}\"}\n"
+	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+	rep, err := runner.RunContext(context.Background(), runner.Options{
+		FilePath:      file,
+		WorkspaceRoot: dir,
+		Select:        runner.Select{Request: "g"},
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	for _, mode := range []Mode{ModePretty, ModeRaw} {
+		out, err := Render(rep, Options{Mode: mode})
+		if err != nil {
+			t.Fatalf("Render(%s): %v", mode, err)
+		}
+		if strings.Contains(out, sec) || !strings.Contains(out, "•••") {
+			t.Errorf("%s view does not mask the grpc transcript:\n%s", mode, out)
 		}
 	}
 }
