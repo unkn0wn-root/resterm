@@ -1,19 +1,41 @@
 package model
 
-import "strings"
+import (
+	"cmp"
+	"strings"
+	"unicode"
+)
 
 type Spec struct {
+	SpecVersion     string
 	Title           string
 	Version         string
 	Description     string
+	Tags            []Tag
 	Servers         []Server
 	Operations      []Operation
 	SecuritySchemes map[string]SecurityScheme
 }
 
+type Tag struct {
+	Name        string
+	Description string
+}
+
 type Server struct {
 	URL         string
 	Description string
+}
+
+func (s *Spec) ServerURL(preferredIdx int) string {
+	if s == nil || len(s.Servers) == 0 {
+		return ""
+	}
+	idx := preferredIdx
+	if idx < 0 || idx >= len(s.Servers) {
+		idx = 0
+	}
+	return s.Servers[idx].URL
 }
 
 type HTTPMethod string
@@ -43,6 +65,50 @@ type Operation struct {
 	RequestBody *RequestBody
 	Responses   []Response
 	Security    []SecurityRequirement
+}
+
+func (o Operation) Key() string {
+	return string(o.Method) + " " + o.Path
+}
+
+func (o Operation) OverrideServerURL() string {
+	if len(o.Servers) == 0 {
+		return ""
+	}
+	return o.Servers[0].URL
+}
+
+func (o Operation) EffectiveID() string {
+	return cmp.Or(strings.TrimSpace(o.ID), o.fallbackName())
+}
+
+func (o Operation) fallbackName() string {
+	var b strings.Builder
+	b.WriteString(strings.ToLower(string(o.Method)))
+	for seg := range strings.SplitSeq(strings.Trim(o.Path, "/"), "/") {
+		if seg == "" {
+			continue
+		}
+		clean := sanitizeNameSegment(seg)
+		if clean == "" {
+			continue
+		}
+		rs := []rune(clean)
+		rs[0] = unicode.ToUpper(rs[0])
+		b.WriteString(string(rs))
+	}
+	return b.String()
+}
+
+func sanitizeNameSegment(segment string) string {
+	segment = strings.Trim(segment, "{}")
+	var b strings.Builder
+	for _, r := range segment {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(unicode.ToLower(r))
+		}
+	}
+	return b.String()
 }
 
 type ParameterLocation string

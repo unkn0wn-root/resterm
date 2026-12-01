@@ -156,3 +156,41 @@ func TestInferSchemaType(t *testing.T) {
 		})
 	}
 }
+
+func TestSpecServerURLDoesNotBorrowOperationServer(t *testing.T) {
+	t.Parallel()
+
+	spec := &Spec{
+		Operations: []Operation{
+			{
+				ID:      "opWithServer",
+				Method:  MethodGet,
+				Path:    "/special",
+				Servers: []Server{{URL: "https://special.example.com"}},
+			},
+			{
+				ID:     "opWithoutServer",
+				Method: MethodGet,
+				Path:   "/plain",
+			},
+		},
+	}
+
+	if got := spec.ServerURL(0); got != "" {
+		t.Fatalf("ServerURL(0) = %q, want empty when no document servers exist", got)
+	}
+
+	spec.Servers = []Server{
+		{URL: "https://prod.example.com"},
+		{URL: "https://staging.example.com"},
+	}
+	if got := spec.ServerURL(1); got != "https://staging.example.com" {
+		t.Fatalf("ServerURL(1) = %q, want staging server", got)
+	}
+	if got := spec.ServerURL(99); got != "https://prod.example.com" {
+		t.Fatalf("ServerURL(99) = %q, want clamped server 0", got)
+	}
+	if got := spec.ServerURL(-1); got != "https://prod.example.com" {
+		t.Fatalf("ServerURL(-1) = %q, want clamped server 0", got)
+	}
+}
