@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -953,6 +954,86 @@ func TestSSETellsACallerDeadlineFromTheDurationLimit(t *testing.T) {
 			}
 			if got := diag.ClassOf(sum.Err()); got != tt.want {
 				t.Fatalf("Err() class = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSSEDurationThatEndsBeforeTheAnswerIsATimeout(t *testing.T) {
+	const short = 200 * time.Millisecond
+	tests := []struct {
+		name     string
+		h2       bool
+		total    time.Duration
+		deadline time.Duration
+		cancel   time.Duration
+		want     error
+		timeout  bool
+	}{
+		{name: "the duration on HTTP/1.1", total: short, want: context.DeadlineExceeded, timeout: true},
+		{name: "the duration on HTTP/2", h2: true, total: short, want: context.DeadlineExceeded, timeout: true},
+		{name: "a caller deadline", total: time.Hour, deadline: short, want: context.DeadlineExceeded},
+		{name: "a caller cancel", total: time.Hour, cancel: short, want: context.Canceled},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var proto atomic.Int32
+			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				proto.Store(int32(r.ProtoMajor))
+				select {
+				case <-r.Context().Done():
+				case <-t.Context().Done():
+				}
+			}))
+			if tt.h2 {
+				srv.EnableHTTP2 = true
+				srv.StartTLS()
+			} else {
+				srv.Start()
+			}
+			defer srv.Close()
+
+			ctx := t.Context()
+			if tt.deadline > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, tt.deadline)
+				defer cancel()
+			}
+			if tt.cancel > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				defer time.AfterFunc(tt.cancel, cancel).Stop()
+			}
+			req := &restfile.Request{
+				Method: "GET",
+				URL:    srv.URL,
+				SSE:    &restfile.SSERequest{Options: restfile.SSEOptions{TotalTimeout: tt.total}},
+			}
+			handle, resp, err := NewClient(nil).StartSSE(ctx, req, nil, Options{InsecureSkipVerify: true})
+			if err == nil || handle != nil || resp != nil {
+				t.Fatalf("StartSSE = %v, %v, %v, want only an error", handle, resp, err)
+			}
+			if tt.h2 && proto.Load() != 2 {
+				t.Fatalf("server saw HTTP/%d, want HTTP/2", proto.Load())
+			}
+			if !errors.Is(err, tt.want) {
+				t.Fatalf("error = %v, want %v", err, tt.want)
+			}
+			if strings.Contains(err.Error(), errStreamLimit.Error()) {
+				t.Fatalf("error = %q, want no internal cause in the message", err)
+			}
+			if !tt.timeout {
+				if strings.Contains(err.Error(), "duration") {
+					t.Fatalf("error = %q, want no duration named", err)
+				}
+				return
+			}
+			classes := diag.Classes(err)
+			if !slices.Contains(classes, diag.ClassTimeout) || slices.Contains(classes, diag.ClassNetwork) {
+				t.Fatalf("classes = %v, want %s and not %s", classes, diag.ClassTimeout, diag.ClassNetwork)
+			}
+			if !strings.Contains(err.Error(), "no answer within the "+short.String()+" duration") {
+				t.Fatalf("error = %q, want it to name the duration", err)
 			}
 		})
 	}

@@ -19,7 +19,7 @@ GET https://api.example.com/notifications
 
 | Token | Description |
 | --- | --- |
-| `duration` / `timeout` | Maximum lifetime of the stream. Resterm cancels the request once the timer elapses. |
+| `duration` / `timeout` | Maximum lifetime of the stream. Resterm cancels the request once the timer elapses. If the server has not answered by then, the request fails with a timeout. |
 | `idle` / `idle-timeout` | Longest time to wait for more data. Resterm cancels the request if no data arrives before this time. This limit is separate from `duration`. |
 | `max-events` | Stop after this many events. |
 | `max-bytes` / `limit-bytes` | Maximum amount of stream data to read, after gzip decoding. The stream ends when it reaches this limit. |

@@ -177,6 +177,15 @@ func (c *Client) StartSSE(
 	start := time.Now()
 	httpResp, err := withDigest(client, effectiveOpts).Do(httpReq)
 	if err != nil {
+		// HTTP/2 does not return the cause, so ask the context.
+		if errors.Is(context.Cause(streamCtx), errStreamLimit) {
+			err = diag.WrapAsf(
+				diag.ClassTimeout,
+				context.DeadlineExceeded,
+				"no answer within the %s duration",
+				streamOpts.TotalTimeout,
+			)
+		}
 		if k8sDiag != nil {
 			err = k8s.AnnotateRequestError(err, start, k8sDiag)
 		}
