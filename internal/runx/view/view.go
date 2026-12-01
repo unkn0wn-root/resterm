@@ -190,6 +190,10 @@ func requestIssues(res runner.Result, sec redact.Set, st styler) string {
 	if res.ScriptErr != nil {
 		parts = append(parts, diagnosticIssue("Script error", diag.Redact(res.ScriptErr, sec.Text), st))
 	}
+	// The report names the request error alone, and after Ctrl+C the stream error only repeats it.
+	if info := res.Stream; res.Err == nil && info != nil && info.Err != nil {
+		parts = append(parts, diagnosticIssue("Stream error", diag.Redact(info.Err, sec.Text), st))
+	}
 	if msg := traceFailureText(res.Trace); msg != "" {
 		parts = append(parts, st.pair("Trace", msg, toneWarn))
 	}

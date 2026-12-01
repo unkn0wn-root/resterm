@@ -19,6 +19,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/coder/websocket"
 	"github.com/unkn0wn-root/resterm/internal/diag"
+	"github.com/unkn0wn-root/resterm/internal/history"
 	"github.com/unkn0wn-root/resterm/internal/protocol/grpcx"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/redact"
@@ -1036,6 +1037,79 @@ func TestRenderRequestMasksAGRPCStreamThatDidNotOpen(t *testing.T) {
 		if strings.Contains(out, sec) || !strings.Contains(out, "•••") {
 			t.Errorf("%s view does not mask the grpc transcript:\n%s", mode, out)
 		}
+	}
+}
+
+func TestRenderPrettyNamesAFailedStream(t *testing.T) {
+	const sec = "st-s3cr3t-9"
+	src := "# @file-secret tok " + sec + "\n\n### A\nGET https://api.example.com/x\n"
+	failed := &runner.StreamInfo{Kind: "websocket", Err: errors.New("websocket stream failed: connection reset")}
+	tests := []struct {
+		name string
+		res  runner.Result
+		want []string
+		not  []string
+	}{
+		{
+			name: "failed stream",
+			res:  runner.Result{Stream: failed},
+			want: []string{"Errors:", "Stream error:", "websocket stream failed: connection reset"},
+		},
+		{
+			name: "secret in the error",
+			res:  runner.Result{Stream: &runner.StreamInfo{Kind: "websocket", Err: errors.New("dial " + sec)}},
+			want: []string{"Stream error:", "dial •••"},
+			not:  []string{sec},
+		},
+		{
+			name: "stream ended normally",
+			res:  runner.Result{Stream: &runner.StreamInfo{Kind: "websocket"}},
+			not:  []string{"Errors:", "Stream error:"},
+		},
+		{
+			name: "request error",
+			res: runner.Result{
+				Err:    errors.New("interrupt signal received"),
+				Stream: &runner.StreamInfo{Kind: "sse", Err: errors.New("interrupt signal received")},
+			},
+			want: []string{"Request error:", "interrupt signal received"},
+			not:  []string{"Stream error:"},
+		},
+		{
+			name: "order",
+			res: runner.Result{
+				ScriptErr: errors.New("script boom"),
+				Stream:    failed,
+				Trace: &runner.TraceInfo{Summary: &history.TraceSummary{
+					Breaches: []history.TraceBreach{{Kind: "total", Over: time.Millisecond}},
+				}},
+			},
+			want: []string{"Script error:", "Stream error:", "Trace:"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rep := runReport(t, src, runner.Select{All: true}, map[string]reply{"/x": {status: "200 OK"}})
+			res := &rep.Results[0]
+			res.Err, res.ScriptErr, res.Trace, res.Stream = tt.res.Err, tt.res.ScriptErr, tt.res.Trace, tt.res.Stream
+			out, err := Render(rep, Options{Mode: ModePretty})
+			if err != nil {
+				t.Fatalf("Render: %v", err)
+			}
+			rest := out
+			for _, w := range tt.want {
+				i := strings.Index(rest, w)
+				if i < 0 {
+					t.Fatalf("output lacks %q after the previous lines:\n%s", w, out)
+				}
+				rest = rest[i+len(w):]
+			}
+			for _, w := range tt.not {
+				if strings.Contains(out, w) {
+					t.Errorf("output shows %q:\n%s", w, out)
+				}
+			}
+		})
 	}
 }
 
