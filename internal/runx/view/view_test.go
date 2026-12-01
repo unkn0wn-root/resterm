@@ -19,6 +19,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/coder/websocket"
+	"github.com/unkn0wn-root/resterm/internal/bodyfmt"
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/history"
 	"github.com/unkn0wn-root/resterm/internal/protocol/grpcx"
@@ -642,6 +643,95 @@ func TestRenderRequestShowsTheDecodedGzipLength(t *testing.T) {
 	}
 	if !strings.Contains(out, "Content-Length: 17 bytes") {
 		t.Fatalf("view lacks the decoded length:\n%s", out)
+	}
+}
+
+func TestRenderRequestLeavesOutADroppedBody(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/empty":
+			w.WriteHeader(http.StatusUnauthorized)
+		case "/big", "/sized":
+			if r.URL.Path == "/sized" {
+				w.Header().Set("Content-Length", "2100")
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, strings.Repeat("a", 2100))
+		case "/never":
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			_, _ = io.WriteString(w, "{}\n")
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	const big = "read response body: response body exceeds the 1024 byte limit"
+	tests := []struct {
+		name   string
+		meta   string
+		path   string
+		want   []string
+		reject []string
+	}{
+		{
+			name:   "an empty body",
+			path:   "/empty",
+			want:   []string{"Content-Length: 0 bytes", "Body:", "<empty>"},
+			reject: []string{"read response body"},
+		},
+		{
+			name:   "a body over the limit",
+			meta:   "# @setting max-response-size 1kb\n",
+			path:   "/big",
+			want:   []string{"Errors:", big},
+			reject: []string{"Body:", "<empty>", "0 bytes", "Content-Length:"},
+		},
+		{
+			name:   "a body over the limit with its length",
+			meta:   "# @setting max-response-size 1kb\n",
+			path:   "/sized",
+			want:   []string{"Content-Length: " + bodyfmt.FormatByteQuantity(2100), "Errors:", big},
+			reject: []string{"Body:", "<empty>", "Content-Length: 0 bytes"},
+		},
+		{
+			name:   "a body cut by a timeout",
+			meta:   "# @timeout 200ms\n",
+			path:   "/never",
+			want:   []string{"Errors:", "read response body: context deadline exceeded"},
+			reject: []string{"Body:", "<empty>", "0 bytes", "Content-Length:"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			file := filepath.Join(dir, "sse.http")
+			src := "# @sse\n" + tt.meta + "GET " + srv.URL + tt.path + "\n"
+			if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+				t.Fatalf("write file: %v", err)
+			}
+			rep, err := runner.RunContext(t.Context(), runner.Options{FilePath: file, WorkspaceRoot: dir})
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			for _, mode := range []Mode{ModePretty, ModeRaw} {
+				out, err := Render(rep, Options{Mode: mode})
+				if err != nil {
+					t.Fatalf("Render(%s): %v", mode, err)
+				}
+				for _, want := range tt.want {
+					if !strings.Contains(out, want) {
+						t.Errorf("%s view lacks %q:\n%s", mode, want, out)
+					}
+				}
+				for _, reject := range tt.reject {
+					if strings.Contains(out, reject) {
+						t.Errorf("%s view has %q:\n%s", mode, reject, out)
+					}
+				}
+			}
+		})
 	}
 }
 

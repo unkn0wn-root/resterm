@@ -313,6 +313,9 @@ func requestBody(
 	def *theme.Definition,
 	st styler,
 ) string {
+	if res.Response != nil && res.Response.BodyDropped {
+		return ""
+	}
 	heading := "Body:"
 	if mode == ModeRaw {
 		heading = "Raw Body:"
@@ -536,6 +539,9 @@ func contentLengthText(res runner.Result) string {
 				}
 				return raw
 			}
+		}
+		if resp.BodyDropped {
+			return ""
 		}
 		return bodyfmt.FormatByteQuantity(int64(len(resp.Body)))
 	}
