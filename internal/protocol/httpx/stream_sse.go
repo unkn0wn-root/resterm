@@ -220,6 +220,10 @@ func (c *Client) StartSSE(
 		if httpResp.StatusCode == http.StatusOK && contentType != "" {
 			why += fmt.Sprintf(" with content type %q", contentType)
 		}
+		if readErr != nil {
+			answer.BodyDropped = true
+			why += "; " + readErr.Error()
+		}
 		return nil, answer, diag.Newf(diag.ClassProtocol, "sse stream not opened: %s", why)
 	}
 	if codingErr != nil {

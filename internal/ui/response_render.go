@@ -121,6 +121,7 @@ func cloneHTTPResponse(resp *httpx.Response) *httpx.Response {
 		ReqLen:         resp.ReqLen,
 		ReqTE:          reqTE,
 		Body:           body,
+		BodyDropped:    resp.BodyDropped,
 		Duration:       resp.Duration,
 		EffectiveURL:   resp.EffectiveURL,
 		Request:        resp.Request,

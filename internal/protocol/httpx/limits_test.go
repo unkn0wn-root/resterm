@@ -350,11 +350,13 @@ func TestSSERefusalBodyStopsAtTheLimit(t *testing.T) {
 		nil,
 		Options{MaxResponseBytes: bytesize.Of(limit)},
 	)
-	if diag.ClassOf(err) != diag.ClassProtocol || !strings.Contains(err.Error(), "sse stream not opened: 200 OK") {
-		t.Fatalf("ExecuteSSE error = %v, want the refusal", err)
+	const want = `sse stream not opened: 200 OK with content type "application/json"; ` +
+		"read response body: response body exceeds the 1048576 byte limit"
+	if diag.ClassOf(err) != diag.ClassProtocol || err.Error() != want {
+		t.Fatalf("ExecuteSSE error = %v, want %q", err, want)
 	}
-	if resp == nil || resp.StatusCode != http.StatusOK || len(resp.Body) != 0 {
-		t.Fatalf("answer = %+v, want the 200 answer without a body", resp)
+	if resp == nil || resp.StatusCode != http.StatusOK || resp.Body != nil || !resp.BodyDropped {
+		t.Fatalf("answer = %+v, want the 200 answer with its body dropped", resp)
 	}
 	if n := read.Load(); n > limit+64<<10 {
 		t.Fatalf("the reader consumed %d bytes of a refused answer against a %d byte limit", n, limit)

@@ -26,6 +26,15 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/theme"
 )
 
+func TestCloneHTTPResponseKeepsBodyDropped(t *testing.T) {
+	for _, dropped := range []bool{false, true} {
+		got := cloneHTTPResponse(&httpx.Response{StatusCode: http.StatusUnauthorized, BodyDropped: dropped})
+		if got.BodyDropped != dropped {
+			t.Errorf("clone of BodyDropped %t has %t", dropped, got.BodyDropped)
+		}
+	}
+}
+
 func TestRenderHTTPResponseCmdRawWrappedPreservesRawBody(t *testing.T) {
 	body := []byte("{\"value\":\"" + strings.Repeat("a", 48) + "\"}")
 	resp := &httpx.Response{

@@ -183,6 +183,7 @@ type Response struct {
 	ReqLen         int64
 	ReqTE          []string
 	Body           []byte
+	BodyDropped    bool
 	Duration       time.Duration
 	EffectiveURL   string
 	Request        *restfile.Request

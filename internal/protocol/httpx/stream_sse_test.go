@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/unkn0wn-root/resterm/internal/bytesize"
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/http/coding"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
@@ -1771,15 +1772,21 @@ func TestSSERefusalKeepsABodyInAnotherCoding(t *testing.T) {
 }
 
 func TestSSERefusalOfABodyThatNeverEnds(t *testing.T) {
-	const wait = 200 * time.Millisecond
+	const (
+		wait       = 200 * time.Millisecond
+		cut        = "sse stream not opened: 202 Accepted; read response body: "
+		byLimit    = cut + "stream duration limit"
+		byDeadline = cut + "context deadline exceeded"
+	)
 	tests := []struct {
 		name    string
 		limit   time.Duration
 		timeout time.Duration
 		cancel  bool
+		want    string
 	}{
-		{name: "a duration limit", limit: wait},
-		{name: "a caller deadline before the duration limit", limit: time.Hour, timeout: wait},
+		{name: "a duration limit", limit: wait, want: byLimit},
+		{name: "a caller deadline before the duration limit", limit: time.Hour, timeout: wait, want: byDeadline},
 		{name: "a caller cancel before the duration limit", limit: time.Hour, cancel: true},
 	}
 	for _, tt := range tests {
@@ -1835,13 +1842,163 @@ func TestSSERefusalOfABodyThatNeverEnds(t *testing.T) {
 				}
 				return
 			}
-			const want = "sse stream not opened: 202 Accepted"
-			if err == nil || err.Error() != want || diag.ClassOf(err) != diag.ClassProtocol {
-				t.Fatalf("StartSSE error = %v (%s), want a protocol error %q", err, diag.ClassOf(err), want)
+			if err == nil || err.Error() != tt.want || diag.ClassOf(err) != diag.ClassProtocol {
+				t.Fatalf("StartSSE error = %v (%s), want a protocol error %q", err, diag.ClassOf(err), tt.want)
 			}
-			if answer == nil || answer.StatusCode != http.StatusAccepted || len(answer.Body) != 0 {
-				t.Fatalf("StartSSE answer = %+v, want status 202 without a body", answer)
+			if answer == nil || answer.StatusCode != http.StatusAccepted || answer.Body != nil || !answer.BodyDropped {
+				t.Fatalf("StartSSE answer = %+v, want status 202 with its body dropped", answer)
 			}
 		})
+	}
+}
+
+func TestSSERefusalTellsADroppedBodyFromAnEmptyOne(t *testing.T) {
+	const limit = 1 << 10
+	denied := func(body string, length bool) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if length {
+				w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+			}
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, body)
+		}
+	}
+	held := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = io.WriteString(w, `{"error":`)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}
+	const (
+		refused = "sse stream not opened: 401 Unauthorized"
+		big     = refused + "; read response body: response body exceeds the 1024 byte limit"
+		h1Cut   = refused + "; read response body: stream duration limit"
+		h2Cut   = refused + "; read response body: context deadline exceeded"
+	)
+	tests := []struct {
+		name    string
+		handler http.HandlerFunc
+		h2      bool
+		total   time.Duration
+		body    int
+		dropped bool
+		want    string
+	}{
+		{name: "an empty body", handler: denied("", false), want: refused},
+		{name: "a body at the limit", handler: denied(strings.Repeat("a", limit), false), body: limit, want: refused},
+		{name: "a body over the limit", handler: denied(strings.Repeat("a", limit+1), false), dropped: true, want: big},
+		{
+			name:    "a body over the limit with its length",
+			handler: denied(strings.Repeat("a", limit+1), true),
+			dropped: true,
+			want:    big,
+		},
+		{name: "a body cut by the duration", handler: held, total: 200 * time.Millisecond, dropped: true, want: h1Cut},
+		{
+			name:    "a body cut by the duration on HTTP/2",
+			handler: held,
+			h2:      true,
+			total:   200 * time.Millisecond,
+			dropped: true,
+			want:    h2Cut,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var proto atomic.Int32
+			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				proto.Store(int32(r.ProtoMajor))
+				tt.handler(w, r)
+			}))
+			if tt.h2 {
+				srv.EnableHTTP2 = true
+				srv.StartTLS()
+			} else {
+				srv.Start()
+			}
+			defer srv.Close()
+
+			req := &restfile.Request{
+				Method: http.MethodGet,
+				URL:    srv.URL,
+				SSE:    &restfile.SSERequest{Options: restfile.SSEOptions{TotalTimeout: tt.total}},
+			}
+			opts := Options{MaxResponseBytes: bytesize.Of(limit), InsecureSkipVerify: true}
+			handle, resp, err := NewClient(nil).StartSSE(t.Context(), req, nil, opts)
+			if handle != nil {
+				t.Fatal("StartSSE gave a stream")
+			}
+			if tt.h2 && proto.Load() != 2 {
+				t.Fatalf("server saw HTTP/%d, want HTTP/2", proto.Load())
+			}
+			if err == nil || err.Error() != tt.want {
+				t.Fatalf("StartSSE error = %v, want %q", err, tt.want)
+			}
+			if classes := diag.Classes(err); !slices.Equal(classes, []diag.Class{diag.ClassProtocol}) {
+				t.Fatalf("classes = %v, want only %s", classes, diag.ClassProtocol)
+			}
+			if resp == nil || resp.StatusCode != http.StatusUnauthorized {
+				t.Fatalf("StartSSE answer = %+v, want the 401", resp)
+			}
+			if resp.BodyDropped != tt.dropped {
+				t.Fatalf("BodyDropped = %t, want %t", resp.BodyDropped, tt.dropped)
+			}
+			if tt.dropped {
+				if resp.Body != nil {
+					t.Fatalf("Body = %q, want nil for a dropped body", resp.Body)
+				}
+				return
+			}
+			if resp.Body == nil || len(resp.Body) != tt.body {
+				t.Fatalf("Body = %q (nil %t), want %d bytes", resp.Body, resp.Body == nil, tt.body)
+			}
+		})
+	}
+}
+
+type lateEOFBody struct {
+	io.Reader
+	ctx context.Context
+}
+
+func (b lateEOFBody) Read(p []byte) (int, error) {
+	n, err := b.Reader.Read(p)
+	if err == io.EOF {
+		<-b.ctx.Done()
+	}
+	return n, err
+}
+
+func (lateEOFBody) Close() error { return nil }
+
+func TestSSERefusalKeepsABodyReadAsTheDeadlinePasses(t *testing.T) {
+	client := newTestClientWithHTTPFactory(func(Options) (*http.Client, error) {
+		rt := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				Status:     "401 Unauthorized",
+				StatusCode: http.StatusUnauthorized,
+				Proto:      "HTTP/1.1",
+				Header:     http.Header{"Content-Type": {"text/plain"}},
+				Body:       lateEOFBody{strings.NewReader("denied"), req.Context()},
+				Request:    req,
+			}, nil
+		})
+		return &http.Client{Transport: rt}, nil
+	})
+
+	req := &restfile.Request{
+		Method: http.MethodGet,
+		URL:    "https://example.com/events",
+		SSE:    &restfile.SSERequest{Options: restfile.SSEOptions{TotalTimeout: 50 * time.Millisecond}},
+	}
+	_, resp, err := client.StartSSE(t.Context(), req, nil, Options{})
+	const want = "sse stream not opened: 401 Unauthorized"
+	if err == nil || err.Error() != want {
+		t.Fatalf("StartSSE error = %v, want %q", err, want)
+	}
+	if resp == nil || string(resp.Body) != "denied" || resp.BodyDropped {
+		t.Fatalf("StartSSE answer = %+v, want the body kept", resp)
 	}
 }
