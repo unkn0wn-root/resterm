@@ -204,11 +204,12 @@ func (c *Client) StartSSE(
 	mediaType, _, _ := mime.ParseMediaType(contentType)
 	if httpResp.StatusCode != http.StatusOK || mediaType != sseMediaType {
 		body, readErr := effectiveOpts.readBody(httpResp)
-		closeErr := httpResp.Body.Close()
-		// The answer is already refused, so a deadline that cuts this read short only costs the body.
+		// The answer is already refused, so a read cut short by a deadline or the size limit only costs the body.
 		late := errors.Is(streamCtx.Err(), context.DeadlineExceeded)
 		cancel()
-		if readErr != nil && !late {
+		closeErr := httpResp.Body.Close()
+		var big *ResponseTooLargeError
+		if readErr != nil && !late && !errors.As(readErr, &big) {
 			return nil, nil, readErr
 		}
 		if closeErr != nil {

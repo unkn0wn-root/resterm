@@ -882,6 +882,36 @@ func TestSSECancelsTheRequestBeforeClosingTheBody(t *testing.T) {
 	}
 }
 
+func TestSSECancelsTheRequestBeforeClosingARefusedBody(t *testing.T) {
+	ctxErr := make(chan error, 1)
+	client := newTestClientWithHTTPFactory(func(Options) (*http.Client, error) {
+		rt := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				Status:     "401 Unauthorized",
+				StatusCode: http.StatusUnauthorized,
+				Proto:      "HTTP/1.1",
+				Header:     http.Header{"Content-Type": {"text/plain"}},
+				Body:       ctxErrBody{strings.NewReader("denied"), req, ctxErr},
+				Request:    req,
+			}, nil
+		})
+		return &http.Client{Transport: rt}, nil
+	})
+
+	req := &restfile.Request{
+		Method: "GET",
+		URL:    "https://example.com/events",
+		SSE:    &restfile.SSERequest{},
+	}
+	_, resp, err := client.StartSSE(t.Context(), req, nil, Options{})
+	if err == nil || resp == nil || string(resp.Body) != "denied" {
+		t.Fatalf("StartSSE = %+v, %v, want the refused answer with its body", resp, err)
+	}
+	if err := <-ctxErr; err == nil {
+		t.Fatal("the refused body was closed while its request was still live")
+	}
+}
+
 func TestSSETellsACallerDeadlineFromTheDurationLimit(t *testing.T) {
 	tests := []struct {
 		name     string

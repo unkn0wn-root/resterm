@@ -335,15 +335,53 @@ func TestMaxResponseSizeSetting(t *testing.T) {
 }
 
 func TestSSERefusalBodyStopsAtTheLimit(t *testing.T) {
-	srv := serveBytes(t, "application/json", 4<<20)
+	const limit = 1 << 20
+	srv := serveBytes(t, "application/json", 4*limit)
+
+	var read atomic.Int64
+	req := &restfile.Request{
+		Method: "GET",
+		URL:    srv.URL,
+		SSE:    &restfile.SSERequest{Options: restfile.SSEOptions{TotalTimeout: 30 * time.Second}},
+	}
+	resp, err := countingDialClient(&read).ExecuteSSE(
+		t.Context(),
+		req,
+		nil,
+		Options{MaxResponseBytes: bytesize.Of(limit)},
+	)
+	if diag.ClassOf(err) != diag.ClassProtocol || !strings.Contains(err.Error(), "sse stream not opened: 200 OK") {
+		t.Fatalf("ExecuteSSE error = %v, want the refusal", err)
+	}
+	if resp == nil || resp.StatusCode != http.StatusOK || len(resp.Body) != 0 {
+		t.Fatalf("answer = %+v, want the 200 answer without a body", resp)
+	}
+	if n := read.Load(); n > limit+64<<10 {
+		t.Fatalf("the reader consumed %d bytes of a refused answer against a %d byte limit", n, limit)
+	}
+}
+
+func TestSSERefusalBodyCutShortFails(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		w.Header().Set("Content-Length", "1000")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte("no stream"))
+	}))
+	defer srv.Close()
 
 	req := &restfile.Request{
 		Method: "GET",
 		URL:    srv.URL,
 		SSE:    &restfile.SSERequest{Options: restfile.SSEOptions{TotalTimeout: 30 * time.Second}},
 	}
-	_, err := NewClient(nil).ExecuteSSE(t.Context(), req, nil, Options{MaxResponseBytes: bytesize.Of(1 << 20)})
-	tooLarge(t, err)
+	handle, resp, err := NewClient(nil).StartSSE(t.Context(), req, nil, Options{})
+	if !errors.Is(err, io.ErrUnexpectedEOF) || !strings.HasPrefix(err.Error(), "read response body: ") {
+		t.Fatalf("StartSSE error = %v, want the body read error", err)
+	}
+	if handle != nil || resp != nil {
+		t.Fatalf("StartSSE = %v, %v, want no answer", handle, resp)
+	}
 }
 
 func TestSSERefusalDecodesGzip(t *testing.T) {
