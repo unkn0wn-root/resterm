@@ -1,7 +1,9 @@
 package fsx
 
 import (
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -10,29 +12,85 @@ import (
 // The file gets perm even if path already existed.
 // A symlink at path is replaced, not followed.
 func WriteAtomic(path string, data []byte, perm os.FileMode) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".resterm-*.tmp")
+	tmp, err := writeTempFile(filepath.Dir(path), data, perm)
 	if err != nil {
 		return err
 	}
-	tmp := f.Name()
 	defer func() { _ = os.Remove(tmp) }()
+	return os.Rename(tmp, path)
+}
 
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
+// WriteAtomicExclusive writes like WriteAtomic but fails with fs.ErrExist instead of replacing path.
+func WriteAtomicExclusive(path string, data []byte, perm os.FileMode) error {
+	tmp, err := writeTempFile(filepath.Dir(path), data, perm)
+	if err != nil {
 		return err
 	}
-	if err := f.Chmod(perm); err != nil {
+	defer func() { _ = os.Remove(tmp) }()
+
+	err = os.Link(tmp, path)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	// Without hard links, as on FAT, O_EXCL still never replaces path, but a reader can see a partial file.
+	return writeFileExclusive(path, data, perm)
+}
+
+func writeTempFile(dir string, data []byte, perm os.FileMode) (string, error) {
+	f, err := os.CreateTemp(dir, ".resterm-*.tmp")
+	if err != nil {
+		return "", err
+	}
+	tmp := f.Name()
+	cleanup := func() {
 		_ = f.Close()
+		_ = os.Remove(tmp)
+	}
+
+	if _, err := f.Write(data); err != nil {
+		cleanup()
+		return "", err
+	}
+	if err := f.Chmod(perm); err != nil {
+		cleanup()
+		return "", err
+	}
+	if err := f.Sync(); err != nil {
+		cleanup()
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return "", err
+	}
+	return tmp, nil
+}
+
+func writeFileExclusive(path string, data []byte, perm os.FileMode) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
+	if err != nil {
+		return err
+	}
+	cleanup := func() {
+		_ = f.Close()
+		_ = os.Remove(path)
+	}
+	if _, err := f.Write(data); err != nil {
+		cleanup()
 		return err
 	}
 	if err := f.Sync(); err != nil {
-		_ = f.Close()
+		cleanup()
 		return err
 	}
 	if err := f.Close(); err != nil {
+		_ = os.Remove(path)
 		return err
 	}
-	return os.Rename(tmp, path)
+	return nil
 }
 
 // WriteInPlace writes data to path like os.WriteFile, but keeps the file itself.
