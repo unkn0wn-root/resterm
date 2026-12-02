@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
+	"io/fs"
 	"maps"
 	"net/http"
 	"os"
@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/unkn0wn-root/resterm/internal/directive"
+	"github.com/unkn0wn-root/resterm/internal/fsx"
 	"github.com/unkn0wn-root/resterm/internal/parser/bodyref"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
@@ -42,37 +43,27 @@ func WriteDocument(ctx context.Context, doc *restfile.Document, dst string, opts
 	return writeFile(dst, content, opts.OverwriteExisting)
 }
 
+const (
+	writerDirPerm  = 0o755
+	writerFilePerm = 0o600
+)
+
 func writeFile(dst, content string, overwrite bool) error {
 	dir := filepath.Dir(dst)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, writerDirPerm); err != nil {
 		return fmt.Errorf("writer: create directory: %w", err)
 	}
-
-	if !overwrite {
-		if _, err := os.Stat(dst); err == nil {
-			return fmt.Errorf("writer: destination %s already exists", dst)
+	if overwrite {
+		if err := fsx.WriteAtomic(dst, []byte(content), writerFilePerm); err != nil {
+			return fmt.Errorf("writer: write file %s: %w", dst, err)
 		}
+		return nil
 	}
-
-	tmp, err := os.CreateTemp(dir, "resterm-*.http")
-	if err != nil {
-		return fmt.Errorf("writer: create temp file: %w", err)
-	}
-	tmpName := tmp.Name()
-	defer func() {
-		_ = os.Remove(tmpName)
-	}()
-
-	if _, err := io.WriteString(tmp, content); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("writer: write temp file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("writer: close temp file: %w", err)
-	}
-
-	if err := os.Rename(tmpName, dst); err != nil {
-		return fmt.Errorf("writer: rename temp file: %w", err)
+	if err := fsx.WriteAtomicExclusive(dst, []byte(content), writerFilePerm); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return fmt.Errorf("writer: destination %s already exists: %w", dst, fs.ErrExist)
+		}
+		return fmt.Errorf("writer: write file %s: %w", dst, err)
 	}
 	return nil
 }

@@ -2,6 +2,9 @@ package restwriter
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -128,4 +131,28 @@ func mustRender(t *testing.T, doc *restfile.Document) string {
 		t.Fatal(err)
 	}
 	return out
+}
+
+func TestWriteDocumentCreatesPrivateFileMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permission bits are not enforced on Windows")
+	}
+	dst := filepath.Join(t.TempDir(), "private.http")
+	doc := &restfile.Document{
+		Requests: []*restfile.Request{{
+			Method:  http.MethodGet,
+			URL:     "https://example.com/secret",
+			Headers: http.Header{"Authorization": {"Bearer secret"}},
+		}},
+	}
+	if err := WriteDocument(t.Context(), doc, dst, Options{OverwriteExisting: true}); err != nil {
+		t.Fatalf("WriteDocument: %v", err)
+	}
+	info, err := os.Stat(dst)
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Fatalf("file mode = %04o, want 0600", got)
+	}
 }
