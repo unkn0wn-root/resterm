@@ -15,6 +15,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/rts"
+	"github.com/unkn0wn-root/resterm/internal/scripts"
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
@@ -237,6 +238,7 @@ type fakeDep struct {
 	each         map[string][]rts.Value
 	execErr      error
 	execCanceled bool
+	stream       *scripts.StreamInfo
 	onExec       func()
 	runVarEvals  int
 	sent         []request.ExecOptions
@@ -298,7 +300,7 @@ func (d *fakeDep) ExecuteWith(
 		return engine.RequestResult{}, d.execErr
 	}
 	if d.execCanceled {
-		return engine.RequestResult{Err: context.Canceled, Executed: req}, nil
+		return engine.RequestResult{Err: context.Canceled, Executed: req, Stream: d.stream}, nil
 	}
 	body := `{"ok":true}`
 	if req != nil && strings.Contains(req.URL, "items") {
@@ -312,6 +314,7 @@ func (d *fakeDep) ExecuteWith(
 			Duration:     5 * time.Millisecond,
 			EffectiveURL: req.URL,
 		},
+		Stream:      d.stream,
 		Executed:    req,
 		RequestText: request.RenderRequestText(req),
 		Environment: env.Label(),

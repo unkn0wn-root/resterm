@@ -177,6 +177,15 @@ func (c *Client) StartSSE(
 	start := time.Now()
 	httpResp, err := withDigest(client, effectiveOpts).Do(httpReq)
 	if err != nil {
+		// HTTP/2 does not return the cause, so ask the context.
+		if errors.Is(context.Cause(streamCtx), errStreamLimit) {
+			err = diag.WrapAsf(
+				diag.ClassTimeout,
+				context.DeadlineExceeded,
+				"no answer within the %s duration",
+				streamOpts.TotalTimeout,
+			)
+		}
 		if k8sDiag != nil {
 			err = k8s.AnnotateRequestError(err, start, k8sDiag)
 		}
@@ -195,11 +204,12 @@ func (c *Client) StartSSE(
 	mediaType, _, _ := mime.ParseMediaType(contentType)
 	if httpResp.StatusCode != http.StatusOK || mediaType != sseMediaType {
 		body, readErr := effectiveOpts.readBody(httpResp)
-		closeErr := httpResp.Body.Close()
-		// The answer is already refused, so a deadline that cuts this read short only costs the body.
+		// The answer is already refused, so a read cut short by a deadline or the size limit only costs the body.
 		late := errors.Is(streamCtx.Err(), context.DeadlineExceeded)
 		cancel()
-		if readErr != nil && !late {
+		closeErr := httpResp.Body.Close()
+		var big *ResponseTooLargeError
+		if readErr != nil && !late && !errors.As(readErr, &big) {
 			return nil, nil, readErr
 		}
 		if closeErr != nil {
@@ -209,6 +219,10 @@ func (c *Client) StartSSE(
 		why := answer.Status
 		if httpResp.StatusCode == http.StatusOK && contentType != "" {
 			why += fmt.Sprintf(" with content type %q", contentType)
+		}
+		if readErr != nil {
+			answer.BodyDropped = true
+			why += "; " + readErr.Error()
 		}
 		return nil, answer, diag.Newf(diag.ClassProtocol, "sse stream not opened: %s", why)
 	}

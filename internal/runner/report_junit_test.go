@@ -8,6 +8,7 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/history"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
+	"github.com/unkn0wn-root/resterm/internal/redact"
 )
 
 func TestReportWriteJUnitIncludesCompareAndProfile(t *testing.T) {
@@ -73,5 +74,25 @@ func TestReportWriteJUnitIncludesCompareAndProfile(t *testing.T) {
 	}
 	if !strings.Contains(xml, `<testcase name="prof" classname="PROFILE prof" time="2.000">`) {
 		t.Fatalf("expected profile testcase timing in junit output, got %q", xml)
+	}
+}
+
+func TestReportWriteJUnitMasksAFailedStream(t *testing.T) {
+	const sec = "ju-s3cr3t-4"
+	rep := &Report{secrets: redact.New(sec)}
+	rep.add(Result{
+		Kind:     ResultKindRequest,
+		Name:     "ws",
+		Method:   "GET",
+		Response: &httpx.Response{Status: "200 OK", StatusCode: 200},
+		Stream:   &StreamInfo{Kind: "websocket", Err: errors.New("websocket stream failed: " + sec)},
+	})
+	var out strings.Builder
+	if err := rep.WriteJUnit(&out); err != nil {
+		t.Fatalf("WriteJUnit: %v", err)
+	}
+	xml := out.String()
+	if strings.Contains(xml, sec) || !strings.Contains(xml, `failure message="websocket stream failed: •••"`) {
+		t.Fatalf("junit output does not mask the stream error:\n%s", xml)
 	}
 }

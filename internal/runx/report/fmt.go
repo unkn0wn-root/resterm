@@ -360,6 +360,9 @@ func resultFailureMessage(res Result) string {
 	case res.ScriptError != "":
 		return res.ScriptError
 	}
+	if msg := streamFailureText(res.Stream); msg != "" {
+		return msg
+	}
 	if failed := failedTests(res.Tests); len(failed) > 0 {
 		return runfail.TestFailureMessage(failed[0].Name, failed[0].Message)
 	}
@@ -386,6 +389,9 @@ func stepFailureMessage(step Step) string {
 			return msg
 		}
 		return "canceled"
+	}
+	if msg := streamFailureText(step.Stream); msg != "" {
+		return msg
 	}
 	if failed := failedTests(step.Tests); len(failed) > 0 {
 		return runfail.TestFailureMessage(failed[0].Name, failed[0].Message)

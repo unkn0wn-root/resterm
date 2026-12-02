@@ -1,11 +1,14 @@
 package headless
 
 import (
+	"errors"
 	"net/http"
 	"testing"
 
 	"github.com/unkn0wn-root/resterm/internal/engine"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
+	"github.com/unkn0wn-root/resterm/internal/scriptapi"
+	"github.com/unkn0wn-root/resterm/internal/scripts"
 )
 
 func TestHeadersEqualOrder(t *testing.T) {
@@ -37,5 +40,51 @@ func TestCompareSummaryHTTPDiffs(t *testing.T) {
 
 	if got := compareSummary(base, row); got != "status, headers, body differ" {
 		t.Fatalf("compareSummary() = %q", got)
+	}
+}
+
+func TestCompareRowFailsOnAFailedStream(t *testing.T) {
+	broken := &scripts.StreamInfo{Kind: "sse", Err: errors.New("sse stream exceeded max-line-bytes")}
+	failed := []scriptapi.TestResult{{Name: "status", Message: "want 201"}}
+	tests := []struct {
+		name    string
+		stream  *scripts.StreamInfo
+		script  error
+		tests   []scriptapi.TestResult
+		success bool
+		summary string
+	}{
+		{name: "failed", stream: broken, summary: "error: sse stream exceeded max-line-bytes"},
+		{name: "clean", stream: &scripts.StreamInfo{Kind: "sse"}, success: true, summary: "match"},
+		{
+			name:    "script error first",
+			stream:  broken,
+			script:  errors.New("script crashed"),
+			summary: "tests error: script crashed",
+		},
+		{
+			name:    "stream before a failed test",
+			stream:  broken,
+			tests:   failed,
+			summary: "error: sse stream exceeded max-line-bytes",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			base := engine.CompareRow{Environment: "base", Response: &httpx.Response{StatusCode: http.StatusOK}}
+			row := engine.CompareRow{
+				Environment: "other",
+				Response:    &httpx.Response{StatusCode: http.StatusOK},
+				Stream:      tt.stream,
+				ScriptErr:   tt.script,
+				Tests:       tt.tests,
+			}
+			if got := compareSuccess(row); got != tt.success {
+				t.Fatalf("compareSuccess() = %v, want %v", got, tt.success)
+			}
+			if got := compareSummary(base, row); got != tt.summary {
+				t.Fatalf("compareSummary() = %q, want %q", got, tt.summary)
+			}
+		})
 	}
 }

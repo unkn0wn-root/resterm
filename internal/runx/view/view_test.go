@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,14 +19,21 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/coder/websocket"
+	"github.com/unkn0wn-root/resterm/internal/bodyfmt"
 	"github.com/unkn0wn-root/resterm/internal/diag"
+	"github.com/unkn0wn-root/resterm/internal/history"
 	"github.com/unkn0wn-root/resterm/internal/protocol/grpcx"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
+	"github.com/unkn0wn-root/resterm/internal/redact"
 	"github.com/unkn0wn-root/resterm/internal/runner"
 	"github.com/unkn0wn-root/resterm/internal/scriptapi"
+	"github.com/unkn0wn-root/resterm/internal/stream"
 	"github.com/unkn0wn-root/resterm/internal/termcolor"
 	"github.com/unkn0wn-root/resterm/internal/theme"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 )
 
 func TestRenderHTTPPrettyWithHeadersAndFailures(t *testing.T) {
@@ -638,6 +646,95 @@ func TestRenderRequestShowsTheDecodedGzipLength(t *testing.T) {
 	}
 }
 
+func TestRenderRequestLeavesOutADroppedBody(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/empty":
+			w.WriteHeader(http.StatusUnauthorized)
+		case "/big", "/sized":
+			if r.URL.Path == "/sized" {
+				w.Header().Set("Content-Length", "2100")
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, strings.Repeat("a", 2100))
+		case "/never":
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			_, _ = io.WriteString(w, "{}\n")
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	const big = "read response body: response body exceeds the 1024 byte limit"
+	tests := []struct {
+		name   string
+		meta   string
+		path   string
+		want   []string
+		reject []string
+	}{
+		{
+			name:   "an empty body",
+			path:   "/empty",
+			want:   []string{"Content-Length: 0 bytes", "Body:", "<empty>"},
+			reject: []string{"read response body"},
+		},
+		{
+			name:   "a body over the limit",
+			meta:   "# @setting max-response-size 1kb\n",
+			path:   "/big",
+			want:   []string{"Errors:", big},
+			reject: []string{"Body:", "<empty>", "0 bytes", "Content-Length:"},
+		},
+		{
+			name:   "a body over the limit with its length",
+			meta:   "# @setting max-response-size 1kb\n",
+			path:   "/sized",
+			want:   []string{"Content-Length: " + bodyfmt.FormatByteQuantity(2100), "Errors:", big},
+			reject: []string{"Body:", "<empty>", "Content-Length: 0 bytes"},
+		},
+		{
+			name:   "a body cut by a timeout",
+			meta:   "# @timeout 200ms\n",
+			path:   "/never",
+			want:   []string{"Errors:", "read response body: context deadline exceeded"},
+			reject: []string{"Body:", "<empty>", "0 bytes", "Content-Length:"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			file := filepath.Join(dir, "sse.http")
+			src := "# @sse\n" + tt.meta + "GET " + srv.URL + tt.path + "\n"
+			if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+				t.Fatalf("write file: %v", err)
+			}
+			rep, err := runner.RunContext(t.Context(), runner.Options{FilePath: file, WorkspaceRoot: dir})
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			for _, mode := range []Mode{ModePretty, ModeRaw} {
+				out, err := Render(rep, Options{Mode: mode})
+				if err != nil {
+					t.Fatalf("Render(%s): %v", mode, err)
+				}
+				for _, want := range tt.want {
+					if !strings.Contains(out, want) {
+						t.Errorf("%s view lacks %q:\n%s", mode, want, out)
+					}
+				}
+				for _, reject := range tt.reject {
+					if strings.Contains(out, reject) {
+						t.Errorf("%s view has %q:\n%s", mode, reject, out)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestRenderBodyKeepsResponse(t *testing.T) {
 	const body = `{"token":"rv-s3c","note":"rv\/s3c"}`
 	rep := runReport(t, viewSource, runner.Select{Request: "login rv-s3c"}, map[string]reply{
@@ -816,6 +913,421 @@ func TestRenderRequestMasksSentFrames(t *testing.T) {
 		if !strings.Contains(f, sec) {
 			t.Errorf("--body changed the sent frame %q", f)
 		}
+	}
+}
+
+func TestMaskTranscriptMasksWhatRestermWrote(t *testing.T) {
+	const sec = "s3cr3t-tok-77"
+	enc := func(v any) []byte {
+		b, err := json.MarshalIndent(v, "", "  ")
+		if err != nil {
+			t.Fatalf("encode transcript: %v", err)
+		}
+		return b
+	}
+	recv := httpx.WebSocketEvent{Direction: "receive", Type: stream.WSText, Text: `a & b <c> "d" ` + sec}
+	recvJSON, err := json.MarshalIndent(recv, "    ", "  ")
+	if err != nil {
+		t.Fatalf("encode event: %v", err)
+	}
+	tests := []struct {
+		name string
+		sec  string
+		in   []byte
+		want []string
+		same bool
+	}{
+		{
+			name: "websocket summary",
+			sec:  sec,
+			in: enc(httpx.WebSocketTranscript{Summary: httpx.WebSocketSummary{
+				ClosedBy:    stream.WSClosedByError,
+				CloseReason: "read websocket payload file " + sec + ".bin",
+			}}),
+			want: []string{`"closeReason": "read websocket payload file •••.bin"`},
+		},
+		{
+			name: "sse summary",
+			sec:  sec,
+			in:   enc(httpx.SSETranscript{Summary: httpx.SSESummary{Reason: "error", Error: "sse " + sec}}),
+			want: []string{`"error": "sse •••"`},
+		},
+		{
+			name: "grpc summary",
+			sec:  sec,
+			in: enc(map[string]any{
+				"summary": map[string]any{"status": "FAILED", "reason": "dial " + sec},
+				"events": []map[string]any{
+					{"direction": "summary", "status": "FAILED", "reason": "dial " + sec},
+				},
+			}),
+			want: []string{"\n    \"reason\": \"dial •••\"", "\n      \"reason\": \"dial •••\""},
+		},
+		{
+			name: "grpc messages",
+			sec:  sec,
+			in:   enc([]map[string]any{{"n": sec}}),
+			same: true,
+		},
+		{
+			name: "sent frame",
+			sec:  sec,
+			in: enc(httpx.WebSocketTranscript{Events: []httpx.WebSocketEvent{
+				{Direction: "send", Type: stream.WSText, Text: sec},
+			}}),
+			want: []string{`"text": "•••"`},
+		},
+		{
+			name: "server close reason",
+			sec:  sec,
+			in: enc(httpx.WebSocketTranscript{
+				Events: []httpx.WebSocketEvent{
+					{Direction: "receive", Type: stream.WSClose, Code: 1000, Reason: sec},
+				},
+				Summary: httpx.WebSocketSummary{ClosedBy: stream.WSClosedByServer, CloseReason: sec},
+			}),
+			want: []string{`"closeReason": "•••"`, `"reason": "` + sec + `"`},
+		},
+		{
+			name: "received frame beside a masked summary",
+			sec:  sec,
+			in: enc(httpx.WebSocketTranscript{
+				Events:  []httpx.WebSocketEvent{recv},
+				Summary: httpx.WebSocketSummary{ClosedBy: stream.WSClosedByError, CloseReason: "fail " + sec},
+			}),
+			want: []string{`"closeReason": "fail •••"`, string(recvJSON)},
+		},
+		{
+			name: "short secret",
+			sec:  "tok9",
+			in: enc(httpx.WebSocketTranscript{Summary: httpx.WebSocketSummary{
+				ClosedBy:    stream.WSClosedByError,
+				CloseReason: "read tok9.bin, kept xtok9",
+			}}),
+			want: []string{`"closeReason": "read •••.bin, kept xtok9"`},
+		},
+		{
+			name: "received frame",
+			sec:  sec,
+			in:   enc(httpx.WebSocketTranscript{Events: []httpx.WebSocketEvent{recv}}),
+			same: true,
+		},
+		{
+			name: "sse event",
+			sec:  sec,
+			in:   enc(httpx.SSETranscript{Events: []httpx.SSEEvent{{Index: 1, Data: "token " + sec}}}),
+			same: true,
+		},
+		{
+			name: "no secret",
+			sec:  sec,
+			in: enc(httpx.WebSocketTranscript{
+				Events:  []httpx.WebSocketEvent{{Direction: "send", Type: stream.WSText, Text: "hi"}},
+				Summary: httpx.WebSocketSummary{ClosedBy: stream.WSClosedByClient, CloseReason: "done"},
+			}),
+			same: true,
+		},
+		{
+			name: "not json",
+			sec:  sec,
+			in:   []byte("closed: " + sec),
+			same: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := maskTranscript(tt.in, redact.New(tt.sec))
+			if tt.same {
+				if string(got) != string(tt.in) {
+					t.Fatalf("maskTranscript changed the transcript:\n%s\nwant\n%s", got, tt.in)
+				}
+				return
+			}
+			for _, w := range tt.want {
+				if !strings.Contains(string(got), w) {
+					t.Errorf("output lacks %q:\n%s", w, got)
+				}
+			}
+		})
+	}
+}
+
+func TestRenderRequestMasksTheStreamSummary(t *testing.T) {
+	const sec = "ws-f1le-55"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		for {
+			if _, _, err := conn.Read(r.Context()); err != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	file := filepath.Join(dir, "ws.http")
+	src := "### ws\n# @name ws\n# @request-secret tok " + sec + "\n# @websocket timeout=5s\n" +
+		"# @ws send-file {{tok}}.bin\n" +
+		"GET " + strings.Replace(srv.URL, "http", "ws", 1) + "/ws\n"
+	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+	rep, err := runner.RunContext(context.Background(), runner.Options{
+		FilePath:      file,
+		WorkspaceRoot: dir,
+		Select:        runner.Select{Request: "ws"},
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	for _, mode := range []Mode{ModePretty, ModeRaw} {
+		out, err := Render(rep, Options{Mode: mode})
+		if err != nil {
+			t.Fatalf("Render(%s): %v", mode, err)
+		}
+		if strings.Contains(out, sec) || !strings.Contains(out, "•••.bin") {
+			t.Errorf("%s view does not mask the stream summary:\n%s", mode, out)
+		}
+	}
+	raw, err := RenderBody(rep, BodyOptions{Mode: ModeRaw})
+	if err != nil {
+		t.Fatalf("RenderBody: %v", err)
+	}
+	if !strings.Contains(raw, sec+".bin") {
+		t.Errorf("--body changed the stream summary:\n%s", raw)
+	}
+}
+
+func TestRenderRequestMasksAGRPCStreamThatDidNotOpen(t *testing.T) {
+	const sec = "st-s3c-41-probe"
+	dir := t.TempDir()
+	proto := "syntax = \"proto3\";\npackage probe;\nmessage Ask { int32 n = 1; }\nmessage Tick {}\n" +
+		"service Feed { rpc Watch(Ask) returns (stream Tick); }\n"
+	if err := os.WriteFile(filepath.Join(dir, "feed.proto"), []byte(proto), 0o644); err != nil {
+		t.Fatalf("write proto: %v", err)
+	}
+	file := filepath.Join(dir, "grpc.http")
+	src := "### g\n# @name g\n# @request-secret tok " + sec + "\n# @grpc probe.Feed/Watch\n" +
+		"# @grpc-proto ./feed.proto\n# @grpc-plaintext true\n# @timeout 3s\nGRPC 127.0.0.1:1\n\n" +
+		"{\"n\": \"{{tok}}\"}\n"
+	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+	rep, err := runner.RunContext(context.Background(), runner.Options{
+		FilePath:      file,
+		WorkspaceRoot: dir,
+		Select:        runner.Select{Request: "g"},
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	for _, mode := range []Mode{ModePretty, ModeRaw} {
+		out, err := Render(rep, Options{Mode: mode})
+		if err != nil {
+			t.Fatalf("Render(%s): %v", mode, err)
+		}
+		if strings.Contains(out, sec) || !strings.Contains(out, "•••") {
+			t.Errorf("%s view does not mask the grpc transcript:\n%s", mode, out)
+		}
+	}
+}
+
+func TestStatusTextMasksTheGRPCMessage(t *testing.T) {
+	rpc := func(code codes.Code, msg string) runner.Result {
+		return runner.Result{GRPC: &grpcx.Response{StatusCode: code, StatusMessage: msg}}
+	}
+	web := func(status string) runner.Result {
+		return runner.Result{Response: &httpx.Response{Status: status}}
+	}
+	tests := []struct {
+		name string
+		sec  string
+		res  runner.Result
+		want string
+	}{
+		{
+			name: "client error",
+			sec:  "vault.internal",
+			res:  rpc(codes.Unavailable, "dial tcp: lookup vault.internal: no such host"),
+			want: "Unavailable (dial tcp: lookup •••: no such host)",
+		},
+		{
+			name: "server message",
+			sec:  "rv-s3c-41",
+			res:  rpc(codes.PermissionDenied, "token rv-s3c-41 revoked"),
+			want: "PermissionDenied (token ••• revoked)",
+		},
+		{
+			name: "no secret",
+			sec:  "rv-s3c-41",
+			res:  rpc(codes.PermissionDenied, "token revoked"),
+			want: "PermissionDenied (token revoked)",
+		},
+		{
+			name: "grpc ok",
+			sec:  "rv-s3c-41",
+			res:  rpc(codes.OK, "OK"),
+			want: "OK",
+		},
+		{
+			name: "secret is the code",
+			sec:  "Unavailable",
+			res:  rpc(codes.Unavailable, "connection refused"),
+			want: "Unavailable (connection refused)",
+		},
+		{
+			name: "short secret",
+			sec:  "tok9",
+			res:  rpc(codes.Internal, "dial tok9:1"),
+			want: "Internal (dial •••:1)",
+		},
+		{
+			name: "short secret in a word",
+			sec:  "tok9",
+			res:  rpc(codes.Internal, "dial xtok9:1"),
+			want: "Internal (dial xtok9:1)",
+		},
+		{
+			name: "http",
+			sec:  "OK",
+			res:  web("200 OK"),
+			want: "200 OK",
+		},
+		{
+			name: "http reason",
+			sec:  "rv-s3c-41",
+			res:  web("200 rv-s3c-41"),
+			want: "200 rv-s3c-41",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := statusText(tt.res, redact.New(tt.sec)); got != tt.want {
+				t.Fatalf("statusText = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRenderRequestMasksTheGRPCStatus(t *testing.T) {
+	const sec = "gs-t0ken-31"
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	srv := grpc.NewServer(grpc.UnknownServiceHandler(func(_ any, ss grpc.ServerStream) error {
+		md, _ := metadata.FromIncomingContext(ss.Context())
+		return status.Error(codes.PermissionDenied, "bad token "+strings.Join(md.Get("x-echo"), ""))
+	}))
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(srv.Stop)
+	dir := t.TempDir()
+	proto := "syntax = \"proto3\";\npackage probe;\nmessage Ask { int32 n = 1; }\nmessage Tick {}\n" +
+		"service Feed { rpc Get(Ask) returns (Tick); }\n"
+	if err := os.WriteFile(filepath.Join(dir, "feed.proto"), []byte(proto), 0o644); err != nil {
+		t.Fatalf("write proto: %v", err)
+	}
+	file := filepath.Join(dir, "grpc.http")
+	src := "### g\n# @name g\n# @request-secret tok " + sec + "\n# @grpc probe.Feed/Get\n" +
+		"# @grpc-proto ./feed.proto\n# @grpc-plaintext true\n# @grpc-metadata x-echo: {{tok}}\n# @timeout 3s\n" +
+		"GRPC " + lis.Addr().String() + "\n\n{\"n\": 1}\n"
+	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+	rep, err := runner.RunContext(context.Background(), runner.Options{
+		FilePath:      file,
+		WorkspaceRoot: dir,
+		Select:        runner.Select{Request: "g"},
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	for _, mode := range []Mode{ModePretty, ModeRaw} {
+		out, err := Render(rep, Options{Mode: mode, Headers: true})
+		if err != nil {
+			t.Fatalf("Render(%s): %v", mode, err)
+		}
+		if strings.Contains(out, sec) || !strings.Contains(out, "Status: PermissionDenied (bad token •••)\n") {
+			t.Errorf("%s view does not mask the grpc status:\n%s", mode, out)
+		}
+	}
+	if !strings.Contains(rep.Results[0].GRPC.StatusMessage, sec) {
+		t.Errorf("result status message = %q, want it raw", rep.Results[0].GRPC.StatusMessage)
+	}
+}
+
+func TestRenderPrettyNamesAFailedStream(t *testing.T) {
+	const sec = "st-s3cr3t-9"
+	src := "# @file-secret tok " + sec + "\n\n### A\nGET https://api.example.com/x\n"
+	failed := &runner.StreamInfo{Kind: "websocket", Err: errors.New("websocket stream failed: connection reset")}
+	tests := []struct {
+		name string
+		res  runner.Result
+		want []string
+		not  []string
+	}{
+		{
+			name: "failed stream",
+			res:  runner.Result{Stream: failed},
+			want: []string{"Errors:", "Stream error:", "websocket stream failed: connection reset"},
+		},
+		{
+			name: "secret in the error",
+			res:  runner.Result{Stream: &runner.StreamInfo{Kind: "websocket", Err: errors.New("dial " + sec)}},
+			want: []string{"Stream error:", "dial •••"},
+			not:  []string{sec},
+		},
+		{
+			name: "stream ended normally",
+			res:  runner.Result{Stream: &runner.StreamInfo{Kind: "websocket"}},
+			not:  []string{"Errors:", "Stream error:"},
+		},
+		{
+			name: "request error",
+			res: runner.Result{
+				Err:    errors.New("interrupt signal received"),
+				Stream: &runner.StreamInfo{Kind: "sse", Err: errors.New("interrupt signal received")},
+			},
+			want: []string{"Request error:", "interrupt signal received"},
+			not:  []string{"Stream error:"},
+		},
+		{
+			name: "order",
+			res: runner.Result{
+				ScriptErr: errors.New("script boom"),
+				Stream:    failed,
+				Trace: &runner.TraceInfo{Summary: &history.TraceSummary{
+					Breaches: []history.TraceBreach{{Kind: "total", Over: time.Millisecond}},
+				}},
+			},
+			want: []string{"Script error:", "Stream error:", "Trace:"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rep := runReport(t, src, runner.Select{All: true}, map[string]reply{"/x": {status: "200 OK"}})
+			res := &rep.Results[0]
+			res.Err, res.ScriptErr, res.Trace, res.Stream = tt.res.Err, tt.res.ScriptErr, tt.res.Trace, tt.res.Stream
+			out, err := Render(rep, Options{Mode: ModePretty})
+			if err != nil {
+				t.Fatalf("Render: %v", err)
+			}
+			rest := out
+			for _, w := range tt.want {
+				i := strings.Index(rest, w)
+				if i < 0 {
+					t.Fatalf("output lacks %q after the previous lines:\n%s", w, out)
+				}
+				rest = rest[i+len(w):]
+			}
+			for _, w := range tt.not {
+				if strings.Contains(out, w) {
+					t.Errorf("output shows %q:\n%s", w, out)
+				}
+			}
+		})
 	}
 }
 

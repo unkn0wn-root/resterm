@@ -35,3 +35,10 @@ func (info *StreamInfo) Clone() *StreamInfo {
 	}
 	return clone
 }
+
+func (info *StreamInfo) Failure() error {
+	if info == nil {
+		return nil
+	}
+	return info.Err
+}

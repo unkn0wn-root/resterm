@@ -14,6 +14,8 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	runfail "github.com/unkn0wn-root/resterm/internal/runx/fail"
+	"github.com/unkn0wn-root/resterm/internal/scriptapi"
+	"github.com/unkn0wn-root/resterm/internal/scripts"
 )
 
 var proT0 = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -303,6 +305,50 @@ func TestIterFailureKeepsAScriptTimeout(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestIterFailureCountsAFailedStream(t *testing.T) {
+	broken := diag.New(diag.ClassProtocol, "sse stream exceeded max-line-bytes")
+	script := diag.New(diag.ClassScript, "boom")
+	failed := []scriptapi.TestResult{{Name: "status", Passed: false}}
+	tests := []struct {
+		name   string
+		err    error
+		script error
+		tests  []scriptapi.TestResult
+		code   runfail.Code
+		reason string
+	}{
+		{name: "protocol", err: broken, code: runfail.CodeProtocol, reason: broken.Error()},
+		{
+			name:   "timeout",
+			err:    diag.New(diag.ClassTimeout, "stream cut by the run deadline"),
+			code:   runfail.CodeTimeout,
+			reason: "stream cut by the run deadline",
+		},
+		{name: "before a failed test", err: broken, tests: failed, code: runfail.CodeProtocol, reason: broken.Error()},
+		{name: "after a script error", err: broken, script: script, code: runfail.CodeScript, reason: script.Error()},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res := proOK(10 * time.Millisecond)
+			res.Stream = &scripts.StreamInfo{Kind: "sse", Err: tt.err}
+			res.ScriptErr = tt.script
+			res.Tests = tt.tests
+			f, ok := iterFailure(IterMeta{}, res)
+			if !ok || f.Failure.Code != tt.code || f.Failure.Source != profileSource || f.Reason != tt.reason ||
+				f.Err != tt.script {
+				t.Fatalf("failure = %+v, want %s from %s with reason %q", f, tt.code, profileSource, tt.reason)
+			}
+		})
+	}
+	t.Run("clean stream", func(t *testing.T) {
+		res := proOK(10 * time.Millisecond)
+		res.Stream = &scripts.StreamInfo{Kind: "sse"}
+		if f, ok := iterFailure(IterMeta{}, res); ok {
+			t.Fatalf("failure = %+v, want none for a stream that ended cleanly", f)
+		}
+	})
 }
 
 func TestPrepareProfileRejectsGRPC(t *testing.T) {

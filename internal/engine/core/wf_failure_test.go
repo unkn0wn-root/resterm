@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/engine/request"
 	"github.com/unkn0wn-root/resterm/internal/mock"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
+	"github.com/unkn0wn-root/resterm/internal/scripts"
 )
 
 func failureDoc() *restfile.Document {
@@ -213,6 +215,71 @@ func TestRunPlanReportsCanceledRunContext(t *testing.T) {
 	}
 	if !canceled {
 		t.Fatal("run was not reported as canceled")
+	}
+}
+
+func TestRunPlanFailedStreamFailsTheStep(t *testing.T) {
+	broken := errors.New("sse stream exceeded max-line-bytes")
+	tests := []struct {
+		name     string
+		dep      *fakeDep
+		sent     int
+		success  bool
+		canceled bool
+	}{
+		{
+			name: "failed stream",
+			dep:  &fakeDep{stream: &scripts.StreamInfo{Kind: "sse", Err: broken}},
+			sent: 1,
+		},
+		{
+			name:    "stream that ended cleanly",
+			dep:     &fakeDep{stream: &scripts.StreamInfo{Kind: "sse"}},
+			sent:    2,
+			success: true,
+		},
+		{
+			name:     "canceled request with a failed stream",
+			dep:      &fakeDep{execCanceled: true, stream: &scripts.StreamInfo{Kind: "sse", Err: broken}},
+			sent:     1,
+			canceled: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pl, err := PrepareWorkflow(failureDoc(), restfile.Workflow{
+				Name:             "demo",
+				DefaultOnFailure: restfile.WorkflowOnFailureStop,
+				Steps: []restfile.WorkflowStep{
+					{Kind: restfile.WorkflowStepKindRequest, Name: "First", Using: "first"},
+					nextStep(),
+				},
+			}, RunMeta{ID: "wf-1", Env: testEnvironment("dev")})
+			if err != nil {
+				t.Fatalf("PrepareWorkflow: %v", err)
+			}
+
+			var sent []string
+			var done RunDone
+			sink := SinkFunc(func(_ context.Context, e Evt) error {
+				switch v := e.(type) {
+				case ReqStart:
+					sent = append(sent, v.Req.Label)
+				case RunDone:
+					done = v
+				}
+				return nil
+			})
+			if err := RunPlan(context.Background(), tt.dep, sink, pl); err != nil {
+				t.Fatalf("RunPlan: %v", err)
+			}
+			if len(sent) != tt.sent {
+				t.Fatalf("sent %v, want %d requests", sent, tt.sent)
+			}
+			if done.Success != tt.success || done.Canceled != tt.canceled {
+				t.Fatalf("run done = %+v, want success=%v canceled=%v", done, tt.success, tt.canceled)
+			}
+		})
 	}
 }
 

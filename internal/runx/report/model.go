@@ -215,7 +215,8 @@ type Stream struct {
 const MaxBodyBytes = 1 << 20
 
 // Response holds a masked response. BodySize is the size of the body as
-// received, before masking and the MaxBodyBytes cut.
+// received, before masking and the MaxBodyBytes cut, or -1 when the body was
+// not read whole.
 type Response struct {
 	Headers       http.Header
 	Body          []byte

@@ -174,6 +174,9 @@ func summarizeCompareDelta(base, target *compareResult) string {
 	if target.ScriptErr != nil {
 		return "test error"
 	}
+	if err := target.Stream.Failure(); err != nil {
+		return fmt.Sprintf("error: %s", err.Error())
+	}
 	if fails := countTestFailures(target.Tests); fails > 0 {
 		return fmt.Sprintf("%d test(s) failed", fails)
 	}
@@ -245,7 +248,7 @@ func headersEqual(a, b http.Header) bool {
 
 func compareResultSuccess(result *compareResult) bool {
 	if result == nil || result.Canceled || result.Skipped || result.Err != nil ||
-		result.ScriptErr != nil {
+		result.ScriptErr != nil || result.Stream.Failure() != nil {
 		return false
 	}
 	if countTestFailures(result.Tests) > 0 {

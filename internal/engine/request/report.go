@@ -19,9 +19,10 @@ import (
 // report, or nil when no response arrived. A non-empty gzip body is decoded
 // before it is masked and loses its Content-Encoding and Content-Length
 // headers. A non-empty body with any other content coding, or one that cannot
-// be decoded, is left out. An empty body keeps its headers. Secrets,
-// sensitive headers and cookies are masked before the body is cut to
-// runfmt.MaxBodyBytes, so the cut cannot leave part of a secret behind.
+// be decoded, is left out. A body that was not read whole is left out with a
+// BodySize of -1. An empty body keeps its headers. Secrets, sensitive headers
+// and cookies are masked before the body is cut to runfmt.MaxBodyBytes, so the
+// cut cannot leave part of a secret behind.
 func ReportResponse(
 	resp *httpx.Response,
 	grpc *grpcx.Response,
@@ -73,6 +74,9 @@ func ReportResponse(
 	// A body left out keeps the headers that explain why. A decoded one drops
 	// them, as net/http's Transport does.
 	switch {
+	case resp != nil && resp.BodyDropped:
+		out.BodySize = -1
+		return out
 	case err != nil:
 		return out
 	case data != nil:

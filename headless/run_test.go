@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1201,6 +1203,79 @@ func TestRunFailsAStreamTheServerDidNotOpen(t *testing.T) {
 			}
 			if got := rep.ExitCode(ExitCodeSummary); got != ExitFailure {
 				t.Fatalf("summary exit code = %d, want %d", got, ExitFailure)
+			}
+		})
+	}
+}
+
+func TestRunLeavesOutADroppedSSEBody(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/empty":
+			w.WriteHeader(http.StatusUnauthorized)
+		case "/big":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, strings.Repeat("a", 2100))
+		case "/never":
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			_, _ = io.WriteString(w, "{}\n")
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		}
+	}))
+	defer srv.Close()
+
+	tests := []struct {
+		name string
+		meta string
+		path string
+		body []byte
+		size int64
+		want string
+	}{
+		{name: "an empty body", path: "/empty", body: []byte{}, want: "sse stream not opened: 401 Unauthorized"},
+		{
+			name: "a body over the limit",
+			meta: "# @setting max-response-size 1kb\n",
+			path: "/big",
+			size: -1,
+			want: "sse stream not opened: 401 Unauthorized; read response body: response body exceeds the 1024 byte limit",
+		},
+		{
+			name: "a body cut by a timeout",
+			meta: "# @timeout 200ms\n",
+			path: "/never",
+			size: -1,
+			want: `sse stream not opened: 200 OK with content type "application/x-ndjson"; ` +
+				"read response body: context deadline exceeded",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "sse.http")
+			src := "# @name refused\n# @sse\n" + tt.meta + "GET " + srv.URL + tt.path + "\n"
+			if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+				t.Fatalf("write file: %v", err)
+			}
+
+			rep, err := Run(t.Context(), Options{Source: Source{Path: file}, Response: ResponseOptions{Enabled: true}})
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			res := rep.Results[0]
+			if res.Response == nil || res.Response.Headers == nil {
+				t.Fatalf("Response = %+v, want one with headers", res.Response)
+			}
+			if !reflect.DeepEqual(res.Response.Body, tt.body) || res.Response.BodySize != tt.size {
+				t.Fatalf("Body = %#v, BodySize = %d, want %#v and %d",
+					res.Response.Body, res.Response.BodySize, tt.body, tt.size)
+			}
+			if res.Failure == nil || res.Failure.Message != tt.want || res.Failure.Code != FailureProtocol {
+				t.Fatalf("Failure = %+v, want %s with %q", res.Failure, FailureProtocol, tt.want)
+			}
+			if got := rep.ExitCode(ExitCodeDetailed); got != ExitProtocol {
+				t.Fatalf("detailed exit code = %d, want %d", got, ExitProtocol)
 			}
 		})
 	}

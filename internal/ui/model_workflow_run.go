@@ -483,6 +483,10 @@ func workflowResultFromRun(
 		ok = false
 		out.Message = res.ScriptErr.Error()
 	}
+	if err := res.Stream.Failure(); ok && err != nil {
+		ok = false
+		out.Message = err.Error()
+	}
 	if ok {
 		for _, test := range res.Tests {
 			if !test.Passed {

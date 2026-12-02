@@ -278,6 +278,7 @@ func iterFailure(it IterMeta, res engine.RequestResult) (engine.ProfileFailure, 
 		f.Status, f.StatusCode, f.Duration = r.Status, r.StatusCode, r.Duration
 	}
 	test := slices.IndexFunc(res.Tests, func(t scriptapi.TestResult) bool { return !t.Passed })
+	streamErr := res.Stream.Failure()
 	switch {
 	case res.Err != nil:
 		f.Failure, f.Err = runfail.FromErrorSource(res.Err, profileSource), res.Err
@@ -285,6 +286,8 @@ func iterFailure(it IterMeta, res engine.RequestResult) (engine.ProfileFailure, 
 		f.Failure = runfail.Assertion(httpReason(f.Status, f.StatusCode), profileSource)
 	case res.ScriptErr != nil:
 		f.Failure, f.Err = runfail.Script(res.ScriptErr, profileSource), res.ScriptErr
+	case streamErr != nil:
+		f.Failure = runfail.FromErrorSource(streamErr, profileSource)
 	case test >= 0:
 		t := res.Tests[test]
 		f.Failure = runfail.Assertion(testReason(t.Name, t.Message), profileSource)

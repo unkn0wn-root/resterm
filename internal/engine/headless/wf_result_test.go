@@ -10,6 +10,8 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/engine"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
+	"github.com/unkn0wn-root/resterm/internal/scriptapi"
+	"github.com/unkn0wn-root/resterm/internal/scripts"
 )
 
 func TestEvaluateStepStatusCode(t *testing.T) {
@@ -99,6 +101,36 @@ func TestEvaluateStepScriptErr(t *testing.T) {
 	}
 	if got.dur != 250*time.Millisecond {
 		t.Fatalf("expected duration %s, got %s", 250*time.Millisecond, got.dur)
+	}
+}
+
+func TestEvaluateStepFailedStream(t *testing.T) {
+	ok := &httpx.Response{Status: http.StatusText(http.StatusOK), StatusCode: http.StatusOK}
+	broken := &scripts.StreamInfo{Kind: "sse", Err: errors.New("sse stream exceeded max-line-bytes")}
+	failed := []scriptapi.TestResult{{Name: "status", Message: "want 201"}}
+	tests := []struct {
+		name   string
+		stream *scripts.StreamInfo
+		script error
+		tests  []scriptapi.TestResult
+		ok     bool
+		msg    string
+	}{
+		{name: "failed", stream: broken, msg: "sse stream exceeded max-line-bytes"},
+		{name: "clean", stream: &scripts.StreamInfo{Kind: "sse"}, ok: true},
+		{name: "script error first", stream: broken, script: errors.New("script crashed"), msg: "script crashed"},
+		{name: "stream before a failed test", stream: broken, tests: failed, msg: "sse stream exceeded max-line-bytes"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := evaluateStep(wfStepRes{http: ok, stream: tt.stream, sErr: tt.script, tests: tt.tests})
+			if got.ok != tt.ok || got.msg != tt.msg {
+				t.Fatalf("ok, msg = %v, %q, want %v, %q", got.ok, got.msg, tt.ok, tt.msg)
+			}
+			if got.status != http.StatusText(http.StatusOK) {
+				t.Fatalf("expected transport status to be preserved, got %q", got.status)
+			}
+		})
 	}
 }
 

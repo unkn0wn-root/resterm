@@ -185,7 +185,7 @@ func compareOutcome(out engine.RequestResult) (bool, bool, bool) {
 	if out.Err != nil {
 		return false, false, errors.Is(out.Err, context.Canceled)
 	}
-	if out.ScriptErr != nil {
+	if out.ScriptErr != nil || out.Stream.Failure() != nil {
 		return false, false, false
 	}
 	for _, t := range out.Tests {

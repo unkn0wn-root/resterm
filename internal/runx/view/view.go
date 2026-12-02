@@ -169,7 +169,7 @@ func requestSummary(res runner.Result, sec redact.Set, st styler) string {
 	}
 	fields = append(fields,
 		summaryField{"Environment", strings.TrimSpace(res.Environment), toneValue},
-		summaryField{"Status", statusText(res), statusTone(res)},
+		summaryField{"Status", statusText(res, sec), statusTone(res)},
 		summaryField{"Duration", durationText(res), toneDur},
 		summaryField{"Content-Length", contentLengthText(res), toneValue},
 	)
@@ -189,6 +189,10 @@ func requestIssues(res runner.Result, sec redact.Set, st styler) string {
 	}
 	if res.ScriptErr != nil {
 		parts = append(parts, diagnosticIssue("Script error", diag.Redact(res.ScriptErr, sec.Text), st))
+	}
+	// The report names the request error alone, and after Ctrl+C the stream error only repeats it.
+	if info := res.Stream; res.Err == nil && info != nil && info.Err != nil {
+		parts = append(parts, diagnosticIssue("Stream error", diag.Redact(info.Err, sec.Text), st))
 	}
 	if msg := traceFailureText(res.Trace); msg != "" {
 		parts = append(parts, st.pair("Trace", msg, toneWarn))
@@ -309,14 +313,17 @@ func requestBody(
 	def *theme.Definition,
 	st styler,
 ) string {
+	if res.Response != nil && res.Response.BodyDropped {
+		return ""
+	}
 	heading := "Body:"
 	if mode == ModeRaw {
 		heading = "Raw Body:"
 	}
 	input := resolveBodyInput(res)
 	if res.Stream != nil {
-		// A stream body is its transcript, and the frames it sent are request data.
-		input.Body, input.ViewBody = maskSent(input.Body, sec), maskSent(input.ViewBody, sec)
+		// A stream body is its transcript, and only its received frames are response data.
+		input.Body, input.ViewBody = maskTranscript(input.Body, sec), maskTranscript(input.ViewBody, sec)
 	}
 	body := requestBodyText(input, mode, color, def, bodyfmt.Display)
 	if body == "" {
@@ -343,17 +350,21 @@ func requestBodyText(
 	return selectBody(bodyfmt.Build(context.Background(), input), mode)
 }
 
-// maskSent returns transcript itself when nothing changed.
-func maskSent(transcript []byte, sec redact.Set) []byte {
+// maskTranscript returns transcript itself when nothing changed.
+func maskTranscript(transcript []byte, sec redact.Set) []byte {
 	var t map[string]json.RawMessage
 	var events []json.RawMessage
 	if json.Unmarshal(transcript, &t) != nil || json.Unmarshal(t["events"], &events) != nil {
 		return transcript
 	}
 	masked := false
+	if m := sec.JSON(t["summary"]); !bytes.Equal(m, t["summary"]) {
+		t["summary"], masked = m, true
+	}
 	for i, ev := range events {
 		var e struct{ Direction string }
-		if json.Unmarshal(ev, &e) != nil || e.Direction != "send" {
+		// A gRPC transcript ends with a summary event that Resterm writes.
+		if json.Unmarshal(ev, &e) != nil || (e.Direction != "send" && e.Direction != "summary") {
 			continue
 		}
 		if m := sec.JSON(ev); !bytes.Equal(m, ev) {
@@ -473,12 +484,15 @@ func requestSourceTargetText(res runner.Result) string {
 	return target
 }
 
-func statusText(res runner.Result) string {
+func statusText(res runner.Result, sec redact.Set) string {
 	switch {
 	case res.Response != nil:
 		return strings.TrimSpace(res.Response.Status)
 	case res.GRPC != nil:
-		return res.GRPC.StatusText()
+		// The client can write a gRPC status message, such as a failed dial.
+		g := *res.GRPC
+		g.StatusMessage = sec.Text(g.StatusMessage)
+		return g.StatusText()
 	default:
 		return ""
 	}
@@ -525,6 +539,9 @@ func contentLengthText(res runner.Result) string {
 				}
 				return raw
 			}
+		}
+		if resp.BodyDropped {
+			return ""
 		}
 		return bodyfmt.FormatByteQuantity(int64(len(resp.Body)))
 	}
