@@ -2,6 +2,36 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [1.18.3](https://github.com/unkn0wn-root/resterm/compare/v1.18.2...v1.18.3) (2026-12-02)
+
+
+### Bug Fixes
+
+* **curl:** accept an empty -x, --cert, --stderr and --connect-to ([36884db](https://github.com/unkn0wn-root/resterm/commit/36884dbabafda8ed88d4a86e367e7683d91957a3))
+* **curl:** import -b the way curl reads it ([3be5d8d](https://github.com/unkn0wn-root/resterm/commit/3be5d8da806da43387027ac59849c17b1118ab0f))
+* **curl:** keep empty quoted arguments ([87cf26d](https://github.com/unkn0wn-root/resterm/commit/87cf26d8578739b961c04f4aba2f03858fdc2172))
+* **curl:** let -H replace the -A, -e and -b headers ([2e3a10f](https://github.com/unkn0wn-root/resterm/commit/2e3a10f3479d3a0b99ab956f0d6fd63e65be9a20))
+* **curl:** reject empty option values ([5ce68dc](https://github.com/unkn0wn-root/resterm/commit/5ce68dc79cf8a5c584e20f9cff0fed90103e2b3c))
+* **curl:** send an empty body for empty data ([326062d](https://github.com/unkn0wn-root/resterm/commit/326062d58e1016f5002ed66795ea2a537c0af998))
+* **engine:** fail a compare row whose stream failed ([2bfacdf](https://github.com/unkn0wn-root/resterm/commit/2bfacdf7404f09c8fbc2c42a2c3b7566f8967b2d))
+* **engine:** fail a workflow step or profile run whose stream failed ([ba7629c](https://github.com/unkn0wn-root/resterm/commit/ba7629c69c5c9e7f25ef8b6d08953da5f5e02d6a))
+* **httpx:** do not read a body after a 101 ([5366ded](https://github.com/unkn0wn-root/resterm/commit/5366ded7dd6e1369db5c65595db54a2f700fc332))
+* **httpx:** fail a websocket request the server did not upgrade ([f897cca](https://github.com/unkn0wn-root/resterm/commit/f897cca6bd7bf1f4f50bd4b19a6039994d7fb8b0))
+* **httpx:** fail an sse request that gets no event stream ([c8b8a5c](https://github.com/unkn0wn-root/resterm/commit/c8b8a5c18facee398f1f6a0b133511693d4ef2c3))
+* **httpx:** give the reason a refused sse answer has no body ([a4ff08a](https://github.com/unkn0wn-root/resterm/commit/a4ff08a1c75a46cc71647c531be74dfcb9e3636a))
+* **httpx:** keep a refused sse answer whose body is over the size limit ([1d3462f](https://github.com/unkn0wn-root/resterm/commit/1d3462f2ec1310630db03c17791de3d7a9cbf098))
+* **httpx:** open an sse stream only on a 200 event stream answer ([2b920d2](https://github.com/unkn0wn-root/resterm/commit/2b920d2b20f00630de364390f07a59d10537d8ce))
+* **httpx:** report a refused sse answer when a deadline cuts its body short ([6cdc04f](https://github.com/unkn0wn-root/resterm/commit/6cdc04f66cbd3b3532c74a1cd5248d287e716c2a))
+* **httpx:** report an sse duration that ends before the answer as a timeout ([50b307f](https://github.com/unkn0wn-root/resterm/commit/50b307fe9672903dd32ec099379ed410549b0b20))
+* **restwriter:** write an empty header without a trailing space ([479102e](https://github.com/unkn0wn-root/resterm/commit/479102e3ed15262839433bc58170a0088f4d2a41))
+* **run:** leave a dropped sse body out of the response report ([65ee120](https://github.com/unkn0wn-root/resterm/commit/65ee12037eed82a005599171f89e96a8dea6862c))
+* **run:** leave a dropped sse body out of the single-request views ([a6c7dc0](https://github.com/unkn0wn-root/resterm/commit/a6c7dc0afd007c8dcafcd26c813745abec310ed1))
+* **run:** mask the grpc status message in the single-request views ([4d3f066](https://github.com/unkn0wn-root/resterm/commit/4d3f066fcfe269137df68a9487aa8865e849b3ee))
+* **run:** mask the stream summary in the single-request views ([14db87a](https://github.com/unkn0wn-root/resterm/commit/14db87a3650b4fd77e1cf92d2597f839204870d1))
+* **run:** name a failed stream in the single-request views and junit ([0357f61](https://github.com/unkn0wn-root/resterm/commit/0357f61ff973cdd95e6f54ee0626a9dd21493a1f))
+* **ui:** report a failing curl line and run the line under the cursor ([55b8488](https://github.com/unkn0wn-root/resterm/commit/55b84889e0b5d80a2e4c869811f63121086f839e))
+* **ui:** show the server's answer when a request fails with one ([34f2e5a](https://github.com/unkn0wn-root/resterm/commit/34f2e5a263c65d7812618bac0a9b3e9022e9e846))
+
 ### [1.18.2](https://github.com/unkn0wn-root/resterm/compare/v1.18.1...v1.18.2) (2026-11-16)
 
 
