@@ -1,6 +1,11 @@
 package openapi
 
 const (
+	defaultOutputFile = "openapi.http"
+	httpFileExt       = ".http"
+)
+
+const (
 	DefaultBaseURLVariable = "baseUrl"
 )
 
