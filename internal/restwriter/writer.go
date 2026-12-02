@@ -88,16 +88,21 @@ func Render(doc *restfile.Document, opts Options) (string, error) {
 		b.WriteString("\n")
 	}
 
+	var prevInlineBody string
 	idx := 0
 	for _, req := range doc.Requests {
 		if req == nil {
 			continue
 		}
 		if idx > 0 {
-			b.WriteString("\n")
+			writeBlockSeparator(&b, prevInlineBody)
 		}
 		if err := renderRequest(w, req); err != nil {
 			return "", err
+		}
+		prevInlineBody = req.Body.Text
+		if req.Body.FilePath != "" || strings.TrimSpace(prevInlineBody) == "" {
+			prevInlineBody = ""
 		}
 		idx++
 	}
@@ -106,17 +111,18 @@ func Render(doc *restfile.Document, opts Options) (string, error) {
 			continue
 		}
 		if idx > 0 {
-			b.WriteString("\n")
+			writeBlockSeparator(&b, prevInlineBody)
 		}
 		if err := renderMock(w, mock); err != nil {
 			return "", err
 		}
+		prevInlineBody = ""
 		idx++
 	}
-	// A mock block runs to the next separator, so a workflow written straight
-	// after one would be read back as part of the mock body.
+	// A request or mock block runs to the next separator, so a workflow after one needs its own.
 	if idx > 0 && len(doc.Workflows) > 0 {
-		b.WriteString("\n###\n")
+		writeBlockSeparator(&b, prevInlineBody)
+		b.WriteString("###\n")
 	}
 	for _, wf := range doc.Workflows {
 		if idx > 0 {
@@ -128,6 +134,13 @@ func Render(doc *restfile.Document, opts Options) (string, error) {
 	}
 
 	return b.String(), nil
+}
+
+// The parser drops one line ending before "###", so only a body that ends in "\n" needs a blank line after it.
+func writeBlockSeparator(b *strings.Builder, prevInlineBody string) {
+	if prevInlineBody == "" || strings.HasSuffix(prevInlineBody, "\n") {
+		b.WriteString("\n")
+	}
 }
 
 func renderHeader(b *strings.Builder, text string) {
