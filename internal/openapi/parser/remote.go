@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/unkn0wn-root/resterm/internal/http/origin"
 	"github.com/unkn0wn-root/resterm/internal/openapi/model"
 )
 
@@ -17,8 +18,12 @@ const (
 	importUserAgent = "resterm-openapi-import"
 	importAccept    = "application/json, application/yaml, application/x-yaml, " +
 		"text/yaml, text/plain;q=0.9, */*;q=0.8"
-	maxSpecBytes = 50 << 20 // 50 MiB
-	FetchTimeout = 30 * time.Second
+	maxRedirects = 10
+
+	maxSpecBytes        = 50 << 20 // 50 MiB
+	FetchTimeout        = 30 * time.Second
+	MaxSpecBytes        = 50 << 20 // 50 MiB
+	DefaultFetchTimeout = 30 * time.Second
 )
 
 var defaultHTTPClient = &http.Client{Timeout: FetchTimeout}
@@ -40,8 +45,7 @@ func (l *Loader) httpClient() *http.Client {
 	return defaultHTTPClient
 }
 
-// ParseSpecURL parses src as an http(s) URL. File paths return false, including
-// Windows drive paths like C:\spec.yaml (the "C:" reads as a scheme, not http).
+// ParseSpecURL reports false for local paths, Windows drive paths like C:\spec.yaml included.
 func ParseSpecURL(src string) (*url.URL, bool) {
 	u, err := url.Parse(strings.TrimSpace(src))
 	if err != nil {
@@ -56,6 +60,37 @@ func ParseSpecURL(src string) (*url.URL, bool) {
 	default:
 		return nil, false
 	}
+}
+
+func clientWithOriginScopedHeaders(base *http.Client, scoped http.Header) *http.Client {
+	if len(scoped) == 0 {
+		return base
+	}
+	scopedSet := make(map[string]struct{}, len(scoped))
+	for k := range scoped {
+		scopedSet[strings.ToLower(k)] = struct{}{}
+	}
+
+	c := *base
+	prev := base.CheckRedirect
+	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if prev != nil {
+			if err := prev(req, via); err != nil {
+				return err
+			}
+		} else if len(via) >= maxRedirects {
+			return fmt.Errorf("stopped after %d redirects", maxRedirects)
+		}
+		if len(via) > 0 && !origin.Same(via[0].URL, req.URL) {
+			for k := range req.Header {
+				if _, drop := scopedSet[strings.ToLower(k)]; drop {
+					delete(req.Header, k)
+				}
+			}
+		}
+		return nil
+	}
+	return &c
 }
 
 func (l *Loader) fetchRemote(ctx context.Context, u *url.URL) ([]byte, error) {

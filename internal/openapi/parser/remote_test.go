@@ -242,3 +242,106 @@ func TestRemoteHandlerRejectsTooLargeRef(t *testing.T) {
 		t.Fatalf("expected size-limit error, got: %v", err)
 	}
 }
+
+func TestClientWithOriginScopedHeadersRedirectGuard(t *testing.T) {
+	t.Parallel()
+
+	var crossGotAuth, crossGotKey bool
+	crossSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		crossGotAuth = r.Header.Get("Authorization") != ""
+		crossGotKey = r.Header.Get("X-API-Key") != ""
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer crossSrv.Close()
+
+	var sameGotKey bool
+	mux := http.NewServeMux()
+	mux.HandleFunc("/same-redirect", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/same-target", http.StatusFound)
+	})
+	mux.HandleFunc("/same-target", func(w http.ResponseWriter, r *http.Request) {
+		sameGotKey = r.Header.Get("X-API-Key") == "secret"
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("/cross-redirect", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, crossSrv.URL+"/target", http.StatusFound)
+	})
+	sameSrv := httptest.NewServer(mux)
+	defer sameSrv.Close()
+
+	scoped := http.Header{
+		"Authorization": []string{"Bearer tok"},
+		"X-API-Key":     []string{"secret"},
+	}
+	client := clientWithOriginScopedHeaders(sameSrv.Client(), scoped)
+
+	req1, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, sameSrv.URL+"/same-redirect", nil)
+	req1.Header = scoped.Clone()
+	resp1, err := client.Do(req1)
+	if err != nil {
+		t.Fatalf("same-origin redirect failed: %v", err)
+	}
+	_ = resp1.Body.Close()
+	if !sameGotKey {
+		t.Fatal("expected custom header preserved on same-origin redirect")
+	}
+
+	req2, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, sameSrv.URL+"/cross-redirect", nil)
+	req2.Header = scoped.Clone()
+	resp2, err := client.Do(req2)
+	if err != nil {
+		t.Fatalf("cross-origin redirect failed: %v", err)
+	}
+	_ = resp2.Body.Close()
+	if crossGotAuth || crossGotKey {
+		t.Fatalf("custom headers leaked across cross-origin redirect: auth=%v key=%v", crossGotAuth, crossGotKey)
+	}
+}
+
+func TestClientWithOriginScopedHeadersRedirectBack(t *testing.T) {
+	t.Parallel()
+
+	var backAuth, backKey, crossAuth, crossKey string
+	var backURL string
+	cross := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		crossAuth = r.Header.Get("Authorization")
+		crossKey = r.Header.Get("X-API-Key")
+		http.Redirect(w, r, backURL, http.StatusFound)
+	}))
+	defer cross.Close()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/start", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, cross.URL+"/bounce", http.StatusFound)
+	})
+	mux.HandleFunc("/back", func(w http.ResponseWriter, r *http.Request) {
+		backAuth = r.Header.Get("Authorization")
+		backKey = r.Header.Get("X-API-Key")
+	})
+	home := httptest.NewServer(mux)
+	defer home.Close()
+	backURL = home.URL + "/back"
+
+	scoped := http.Header{
+		"Authorization": []string{"Bearer tok"},
+		"X-API-Key":     []string{"secret"},
+	}
+	client := clientWithOriginScopedHeaders(home.Client(), scoped)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, home.URL+"/start", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header = scoped.Clone()
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("redirect chain failed: %v", err)
+	}
+	_ = resp.Body.Close()
+
+	if crossAuth != "" || crossKey != "" {
+		t.Fatalf("other origin got auth=%q key=%q, want none", crossAuth, crossKey)
+	}
+	if backAuth != "Bearer tok" || backKey != "secret" {
+		t.Fatalf("return hop got auth=%q key=%q, want both again", backAuth, backKey)
+	}
+}
