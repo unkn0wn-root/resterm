@@ -3,12 +3,19 @@ package parser
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/pb33f/libopenapi/index"
 
 	"github.com/unkn0wn-root/resterm/internal/http/origin"
 	"github.com/unkn0wn-root/resterm/internal/openapi/model"
@@ -20,13 +27,12 @@ const (
 		"text/yaml, text/plain;q=0.9, */*;q=0.8"
 	maxRedirects = 10
 
-	maxSpecBytes        = 50 << 20 // 50 MiB
 	FetchTimeout        = 30 * time.Second
 	MaxSpecBytes        = 50 << 20 // 50 MiB
 	DefaultFetchTimeout = 30 * time.Second
 )
 
-var defaultHTTPClient = &http.Client{Timeout: FetchTimeout}
+var defaultHTTPClient = &http.Client{Timeout: DefaultFetchTimeout}
 
 type Option func(*Loader)
 
@@ -147,12 +153,12 @@ func (l *Loader) remoteHandler(ctx context.Context) func(string) (*http.Response
 }
 
 func readRemoteBody(r io.Reader, subject string) ([]byte, error) {
-	body, err := io.ReadAll(io.LimitReader(r, maxSpecBytes+1))
+	body, err := io.ReadAll(io.LimitReader(r, MaxSpecBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read %s body: %w", subject, err)
 	}
-	if int64(len(body)) > maxSpecBytes {
-		return nil, fmt.Errorf("%s exceeds maximum size of %d bytes", subject, maxSpecBytes)
+	if int64(len(body)) > MaxSpecBytes {
+		return nil, fmt.Errorf("%s exceeds maximum size of %d bytes", subject, MaxSpecBytes)
 	}
 	if len(bytes.TrimSpace(body)) == 0 {
 		return nil, fmt.Errorf("%s response body was empty", subject)
@@ -160,8 +166,7 @@ func readRemoteBody(r io.Reader, subject string) ([]byte, error) {
 	return body, nil
 }
 
-// baseDirURL strips the file name (and query/fragment) off u. libopenapi resolves
-// relative $refs against BaseURL, so it has to point at the directory, not the spec.
+// libopenapi resolves refs against BaseURL as a directory, not as the spec file.
 func baseDirURL(u *url.URL) *url.URL {
 	c := *u
 	c.RawQuery = ""
@@ -174,12 +179,7 @@ func baseDirURL(u *url.URL) *url.URL {
 	return &c
 }
 
-// resolveRelativeServers makes relative server URLs absolute against base, so a
-// spec with servers like {url: /v2} fetched from a URL yields a usable base URL.
 func resolveRelativeServers(spec *model.Spec, base *url.URL) {
-	if spec == nil || base == nil {
-		return
-	}
 	fix := func(servers []model.Server) {
 		for i := range servers {
 			servers[i].URL = absoluteServerURL(base, servers[i].URL)
@@ -201,4 +201,132 @@ func absoluteServerURL(base *url.URL, raw string) string {
 		return raw
 	}
 	return base.ResolveReference(ref).String()
+}
+
+// confinedLocalFS keeps every ref lookup inside baseDir, through symlinks too.
+type confinedLocalFS struct {
+	baseDir     string
+	realBaseDir string
+	inner       *index.LocalFS
+	logger      *slog.Logger
+}
+
+func newConfinedLocalFS(absDir string) *confinedLocalFS {
+	cleanBase := filepath.Clean(absDir)
+	realBase := cleanBase
+	if resolved, err := filepath.EvalSymlinks(cleanBase); err == nil {
+		realBase = filepath.Clean(resolved)
+	}
+	return &confinedLocalFS{
+		baseDir:     cleanBase,
+		realBaseDir: realBase,
+	}
+}
+
+func (c *confinedLocalFS) SetRolodex(r *index.Rolodex) {
+	if r == nil {
+		return
+	}
+	idxCfg := r.GetConfig()
+	if idxCfg != nil {
+		idxCfg.AllowFileLookup = true
+	}
+	lfs, err := index.NewLocalFSWithConfig(&index.LocalFSConfig{
+		BaseDirectory: c.baseDir,
+		IndexConfig:   idxCfg,
+		Logger:        c.logger,
+	})
+	if err != nil {
+		return
+	}
+	lfs.SetRolodex(r)
+	if c.logger != nil {
+		lfs.SetLogger(c.logger)
+	}
+	c.inner = lfs
+}
+
+func (c *confinedLocalFS) SetLogger(logger *slog.Logger) {
+	c.logger = logger
+	if c.inner != nil {
+		c.inner.SetLogger(logger)
+	}
+}
+
+func (c *confinedLocalFS) GetFiles() map[string]index.RolodexFile {
+	if c.inner == nil {
+		return nil
+	}
+	return c.inner.GetFiles()
+}
+
+func (c *confinedLocalFS) Open(name string) (fs.File, error) {
+	return c.OpenWithContext(context.Background(), name)
+}
+
+func (c *confinedLocalFS) OpenWithContext(ctx context.Context, name string) (fs.File, error) {
+	if c.inner == nil {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrClosed}
+	}
+	target, err := c.resolveContained(name)
+	if err != nil {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: err}
+	}
+	return c.inner.OpenWithContext(ctx, target)
+}
+
+func (c *confinedLocalFS) Stat(name string) (fs.FileInfo, error) {
+	target, err := c.resolveContained(name)
+	if err != nil {
+		return nil, &fs.PathError{Op: "stat", Path: name, Err: err}
+	}
+	return os.Stat(target)
+}
+
+func (c *confinedLocalFS) resolveContained(name string) (string, error) {
+	if strings.TrimSpace(name) == "" {
+		return "", fs.ErrInvalid
+	}
+	var cand string
+	if filepath.IsAbs(name) {
+		cand = filepath.Clean(name)
+	} else {
+		cand = filepath.Clean(filepath.Join(c.baseDir, filepath.FromSlash(name)))
+	}
+	if !isWithinDir(c.baseDir, cand) {
+		return "", fs.ErrPermission
+	}
+	realCand, err := filepath.EvalSymlinks(cand)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", fs.ErrNotExist
+		}
+		return "", err
+	}
+	realCand = filepath.Clean(realCand)
+	if !isWithinDir(c.realBaseDir, realCand) {
+		return "", fs.ErrPermission
+	}
+	info, err := os.Stat(realCand)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() && info.Size() > MaxSpecBytes {
+		return "", fmt.Errorf("external ref exceeds maximum size of %d bytes", MaxSpecBytes)
+	}
+	return cand, nil
+}
+
+func isWithinDir(baseDir, target string) bool {
+	rel, err := filepath.Rel(baseDir, target)
+	if err != nil {
+		return false
+	}
+	if rel == "." {
+		return true
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return false
+	}
+	return true
 }

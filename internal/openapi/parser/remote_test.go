@@ -225,7 +225,7 @@ func TestRemoteHandlerRejectsStatusError(t *testing.T) {
 func TestRemoteHandlerRejectsTooLargeRef(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(strings.Repeat("a", maxSpecBytes+1)))
+		_, _ = w.Write([]byte(strings.Repeat("a", MaxSpecBytes+1)))
 	}))
 	defer srv.Close()
 
