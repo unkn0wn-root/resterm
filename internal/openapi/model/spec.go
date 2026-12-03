@@ -120,6 +120,8 @@ const (
 	InCookie ParameterLocation = "cookie"
 )
 
+type ParameterStyle string
+
 type SchemaType string
 
 const (
@@ -163,6 +165,7 @@ type Parameter struct {
 	Required    bool
 	Style       string
 	Explode     *bool
+	ContentType string
 	Example     Example
 	Schema      *SchemaRef
 }
@@ -175,6 +178,7 @@ type RequestBody struct {
 
 type Response struct {
 	StatusCode  string
+	Status      int
 	Description string
 	Headers     []Header
 	MediaTypes  []MediaType
@@ -186,6 +190,12 @@ type Header struct {
 	Example     Example
 	Schema      *SchemaRef
 }
+
+const (
+	MediaTypeJSON           = "application/json"
+	MediaTypeFormURLEncoded = "application/x-www-form-urlencoded"
+	MediaTypeMultipartForm  = "multipart/form-data"
+)
 
 type MediaType struct {
 	ContentType string
@@ -222,13 +232,20 @@ type Schema struct {
 	Types                []SchemaType
 	Format               string
 	Pattern              string
+	ContentEncoding      string
+	XMLName              string
+	Const                any
+	HasConst             bool
 	Example              any
 	HasExample           bool
+	Examples             []any
 	Default              any
 	HasDefault           bool
 	Enum                 []any
 	Min                  *float64
 	Max                  *float64
+	ExclusiveMin         *float64
+	ExclusiveMax         *float64
 	MinLen               *int64
 	MaxLen               *int64
 	Required             []string
@@ -241,6 +258,23 @@ type Schema struct {
 	OneOf                []*SchemaRef
 	AnyOf                []*SchemaRef
 	AllOf                []*SchemaRef
+}
+
+func (s *Schema) ExplicitExample() (Example, bool) {
+	switch {
+	case s.HasConst:
+		return Example{Value: s.Const, HasValue: true}, true
+	case s.HasExample:
+		return Example{Value: s.Example, HasValue: true}, true
+	case len(s.Examples) > 0:
+		return Example{Value: s.Examples[0], HasValue: true}, true
+	case s.HasDefault:
+		return Example{Value: s.Default, HasValue: true}, true
+	case len(s.Enum) > 0:
+		return Example{Value: s.Enum[0], HasValue: true}, true
+	default:
+		return Example{}, false
+	}
 }
 
 func (s *Schema) ExampleValue() (any, bool) {
@@ -263,6 +297,36 @@ type SchemaTypeInfo struct {
 	PrimaryType SchemaType
 	Nullable    bool
 	Explicit    bool
+}
+
+func (s *Schema) InferType(d SchemaType) SchemaTypeInfo {
+	info := SchemaTypeInfo{PrimaryType: d}
+	if s == nil {
+		return info
+	}
+	info.Nullable = s.Nullable != nil && *s.Nullable
+	explicit, concrete := false, false
+	for _, t := range s.Types {
+		switch {
+		case t == TypeNull:
+			info.Nullable = true
+			if !concrete {
+				info.PrimaryType = TypeNull
+				explicit = true
+			}
+		case !concrete:
+			info.PrimaryType = t
+			explicit, concrete = true, true
+		}
+	}
+	switch {
+	case explicit:
+	case len(s.Properties) > 0 || s.AdditionalProperties != nil:
+		info.PrimaryType = TypeObject
+	case s.Items != nil:
+		info.PrimaryType = TypeArray
+	}
+	return info
 }
 
 func InferSchemaType(sch *Schema, d SchemaType) SchemaTypeInfo {
@@ -339,6 +403,9 @@ type SecurityScheme struct {
 	BearerFormat string
 	OAuthFlows   []OAuthFlow
 }
+
+// SecurityRequirementSet lists schemes that apply together. An operation's sets are alternatives.
+type SecurityRequirementSet []SecurityRequirement
 
 type SecurityRequirement struct {
 	SchemeName string
