@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"net/http"
 	"net/url"
 	"slices"
@@ -121,6 +122,32 @@ type converter struct {
 
 func (c *converter) warn(format string, args ...any) {
 	c.warnings = append(c.warnings, fmt.Sprintf(format, args...))
+}
+
+func applySpecInfo(spec *model.Spec, info *hbase.Info) {
+	if info == nil {
+		return
+	}
+	spec.Title = info.Title
+	spec.Version = info.Version
+	spec.Description = info.Description
+}
+
+func convertTags(tags []*hbase.Tag) []model.Tag {
+	if len(tags) == 0 {
+		return nil
+	}
+	out := make([]model.Tag, 0, len(tags))
+	for _, t := range tags {
+		if t == nil || strings.TrimSpace(t.Name) == "" {
+			continue
+		}
+		out = append(out, model.Tag{
+			Name:        strings.TrimSpace(t.Name),
+			Description: t.Description,
+		})
+	}
+	return out
 }
 
 func validateOps(ops []model.Operation) error {
@@ -767,16 +794,226 @@ func convertOAuthFlows(flows *h3.OAuthFlows) []model.OAuthFlow {
 	return out
 }
 
-func mapKeys[V any](m *orderedmap.Map[string, V]) []string {
-	if orderedmap.Len(m) == 0 {
+func (c *converter) example(
+	exp *yaml.Node,
+	exs *orderedmap.Map[string, *hbase.Example],
+	ctx string,
+) model.Example {
+	if examples := c.examples(exp, exs, ctx); len(examples) > 0 {
+		return examples[0]
+	}
+	return model.Example{}
+}
+
+func (c *converter) examples(
+	exp *yaml.Node,
+	exs *orderedmap.Map[string, *hbase.Example],
+	ctx string,
+) []model.Example {
+	if exp != nil {
+		if val, ok := c.decode(exp, ctx+" explicit example"); ok {
+			return []model.Example{{Value: val, HasValue: true}}
+		}
+	}
+	if orderedmap.Len(exs) == 0 {
 		return nil
 	}
-	keys := make([]string, 0, orderedmap.Len(m))
-	for key := range m.KeysFromOldest() {
-		keys = append(keys, key)
+
+	out := make([]model.Example, 0, orderedmap.Len(exs))
+	for name, ex := range exs.FromOldest() {
+		if ex == nil {
+			continue
+		}
+		example, ok := c.exampleObject(ex, ctx+" example "+name)
+		if !ok {
+			if ex.ExternalValue != "" {
+				c.warn("OpenAPI compatibility: %s example %q uses externalValue; example ignored", ctx, name)
+			}
+			continue
+		}
+		example.Name = name
+		example.Summary = ex.Summary
+		out = append(out, example)
 	}
-	sort.Strings(keys)
-	return keys
+	return out
+}
+
+func (c *converter) exampleObject(ex *hbase.Example, ctx string) (model.Example, bool) {
+	switch {
+	case ex.Value != nil:
+		value, ok := c.decode(ex.Value, ctx+" example value")
+		return model.Example{Value: value, HasValue: ok}, ok
+	case ex.DataValue != nil:
+		value, ok := c.decode(ex.DataValue, ctx+" data value")
+		return model.Example{Value: value, HasValue: ok}, ok
+	case ex.SerializedValue != "":
+		return model.Example{Value: ex.SerializedValue, HasValue: true, Serialized: true}, true
+	default:
+		return model.Example{}, false
+	}
+}
+
+func schemaExample(ref *model.SchemaRef) (model.Example, bool) {
+	if ref == nil || ref.Node == nil {
+		return model.Example{}, false
+	}
+	return ref.Node.ExplicitExample()
+}
+
+func (c *converter) requestBody(rb *h3.RequestBody) *model.RequestBody {
+	if rb == nil {
+		return nil
+	}
+	out := &model.RequestBody{
+		Description: rb.Description,
+		Required:    boolVal(rb.Required),
+	}
+	for ct, mt := range sorted(rb.Content) {
+		if media, ok := c.mediaType(ct, mt); ok {
+			out.MediaTypes = append(out.MediaTypes, media)
+		}
+	}
+	return out
+}
+
+func (c *converter) mediaType(contentType string, mt *h3.MediaType) (model.MediaType, bool) {
+	if mt == nil {
+		return model.MediaType{}, false
+	}
+
+	media := model.MediaType{
+		ContentType: contentType,
+		Examples:    c.examples(mt.Example, mt.Examples, "media type"),
+	}
+	sch := mt.Schema
+	if sch == nil {
+		sch = mt.ItemSchema
+	}
+	if sch != nil {
+		media.Schema = c.schemaRef(sch)
+		if len(media.Examples) == 0 {
+			if ex, ok := schemaExample(media.Schema); ok {
+				media.Examples = []model.Example{ex}
+			}
+		}
+	}
+	return media, true
+}
+
+func (c *converter) responses(responses *h3.Responses) []model.Response {
+	if responses == nil {
+		return nil
+	}
+	var out []model.Response
+	for code, raw := range responseCodes(responses.Codes, responses.Default) {
+		resp := model.Response{
+			StatusCode:  code,
+			Description: raw.Description,
+			Headers:     c.responseHeaders(raw.Headers),
+		}
+		for ct, mt := range sorted(raw.Content) {
+			if media, ok := c.mediaType(ct, mt); ok {
+				resp.MediaTypes = append(resp.MediaTypes, media)
+			}
+		}
+		out = append(out, resp)
+	}
+	return out
+}
+
+func (c *converter) responseHeaders(headers *orderedmap.Map[string, *h3.Header]) []model.Header {
+	var out []model.Header
+	for name, raw := range sorted(headers) {
+		if raw == nil {
+			continue
+		}
+		header := model.Header{
+			Name:        name,
+			Description: raw.Description,
+			Example:     c.example(raw.Example, raw.Examples, "response header "+name),
+		}
+		if raw.Schema != nil {
+			header.Schema = c.schemaRef(raw.Schema)
+			if !header.Example.HasValue {
+				if ex, ok := schemaExample(header.Schema); ok {
+					header.Example = ex
+				}
+			}
+		} else {
+			for ct, mt := range sorted(raw.Content) {
+				if media, ok := c.mediaType(ct, mt); ok {
+					header.Schema = media.Schema
+					if !header.Example.HasValue && len(media.Examples) > 0 {
+						header.Example = media.Examples[0]
+					}
+					break
+				}
+			}
+		}
+		out = append(out, header)
+	}
+	return out
+}
+
+func resolveSecurity(
+	opSec, docSec []*hbase.SecurityRequirement,
+	opDeclared bool,
+) ([]model.SecurityRequirementSet, bool) {
+	src := docSec
+	if opDeclared {
+		src = opSec
+	}
+	var out []model.SecurityRequirementSet
+	optional := false
+	for _, req := range src {
+		if req == nil || orderedmap.Len(req.Requirements) == 0 {
+			optional = true
+			continue
+		}
+		set := make(model.SecurityRequirementSet, 0, orderedmap.Len(req.Requirements))
+		for name, scopes := range sorted(req.Requirements) {
+			set = append(set, model.SecurityRequirement{
+				SchemeName: name,
+				Scopes:     slices.Clone(scopes),
+			})
+		}
+		out = append(out, set)
+	}
+	return out, optional
+}
+
+func mapKeys[V any](m *orderedmap.Map[string, V]) []string {
+	return slices.Sorted(m.KeysFromOldest())
+}
+
+// sorted yields m by key, so the output does not depend on file order.
+func sorted[V any](m *orderedmap.Map[string, V]) iter.Seq2[string, V] {
+	return func(yield func(string, V) bool) {
+		for _, k := range mapKeys(m) {
+			if !yield(k, m.GetOrZero(k)) {
+				return
+			}
+		}
+	}
+}
+
+func responseCodes[R any](codes *orderedmap.Map[string, *R], def *R) iter.Seq2[string, *R] {
+	return func(yield func(string, *R) bool) {
+		keys := mapKeys(codes)
+		if def != nil {
+			keys = append(keys, defaultResponseCode)
+			slices.Sort(keys)
+		}
+		for _, code := range keys {
+			raw := def
+			if code != defaultResponseCode {
+				raw = codes.GetOrZero(code)
+			}
+			if raw != nil && !yield(code, raw) {
+				return
+			}
+		}
+	}
 }
 
 func boolVal(ptr *bool) bool {
