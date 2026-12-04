@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"sort"
 	"strings"
@@ -17,6 +18,22 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/openapi"
 	"github.com/unkn0wn-root/resterm/internal/openapi/model"
 )
+
+const (
+	defaultResponseCode     = "default"
+	oasMinMajorOptionalResp = 3
+	oasMinMinorOptionalResp = 1
+)
+
+type Options struct {
+	ResolveExternalRefs bool
+	Headers             http.Header
+}
+
+type Result struct {
+	Spec     *model.Spec
+	Warnings []string
+}
 
 type Loader struct {
 	ws     []string
@@ -93,6 +110,17 @@ func (l *Loader) Parse(
 		resolveRelativeServers(spec, srcURL)
 	}
 	return spec, nil
+}
+
+type converter struct {
+	doc      parsedDoc
+	srcURL   *url.URL
+	schemas  map[*yaml.Node]*model.SchemaRef
+	warnings []string
+}
+
+func (c *converter) warn(format string, args ...any) {
+	c.warnings = append(c.warnings, fmt.Sprintf(format, args...))
 }
 
 func validateOps(ops []model.Operation) error {

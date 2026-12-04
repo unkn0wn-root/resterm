@@ -9,10 +9,18 @@ import (
 
 	"github.com/pb33f/libopenapi"
 	"github.com/pb33f/libopenapi/datamodel"
+	v2 "github.com/pb33f/libopenapi/datamodel/high/v2"
 	v3 "github.com/pb33f/libopenapi/datamodel/high/v3"
-
 	"github.com/unkn0wn-root/resterm/internal/openapi"
+	"go.yaml.in/yaml/v4"
 )
+
+type parsedDoc struct {
+	v2          *v2.Swagger
+	v3          *v3.Document
+	specVersion string
+	origRefs    map[*yaml.Node]string
+}
 
 func (l *Loader) loadDoc(
 	ctx context.Context,
