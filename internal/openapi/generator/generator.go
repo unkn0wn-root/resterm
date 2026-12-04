@@ -26,26 +26,6 @@ type Builder struct {
 	warnings []string
 }
 
-const (
-	globalOAuthClientIDVar     = "oauth.clientId"
-	globalOAuthClientSecretVar = "oauth.clientSecret"
-	globalOAuthScopeVar        = "oauth.scope"
-	globalOAuthUsernameVar     = "oauth.username"
-	globalOAuthPasswordVar     = "oauth.password"
-	globalAuthUsernameVar      = "auth.username"
-	globalAuthPasswordVar      = "auth.password"
-	globalAuthTokenVar         = "auth.token"
-	globalAuthAPIKeyVar        = "auth.apiKey"
-
-	placeholderClientID     = "replace-with-client-id"
-	placeholderClientSecret = "replace-with-client-secret"
-	placeholderPassword     = "replace-with-password"
-	placeholderToken        = "replace-with-token"
-	placeholderAPIKey       = "replace-with-api-key"
-
-	jsonContentType = "application/json"
-)
-
 func NewBuilder() *Builder {
 	return &Builder{samples: newSchemaSampler(), globals: make(map[string]restfile.Variable)}
 }
@@ -79,7 +59,7 @@ func (b *Builder) Generate(
 	doc := &restfile.Document{}
 	baseURL := ""
 	if includeRequests {
-		baseURL = selectBaseURL(spec, opts.PreferredServerIndex)
+		baseURL = spec.ServerURL(opts.PreferredServerIndex)
 		if baseURL != "" {
 			doc.Variables = append(doc.Variables, restfile.Variable{
 				Name:     baseVar,
@@ -239,8 +219,9 @@ func (rb *requestBuilder) build() (*restfile.Request, error) {
 }
 
 func (rb *requestBuilder) buildMetadata() restfile.RequestMetadata {
-	meta := restfile.RequestMetadata{}
-	meta.Name = deriveRequestName(rb.op)
+	meta := restfile.RequestMetadata{
+		Name: rb.op.EffectiveID(),
+	}
 	if desc := composeDescription(rb.op.Summary, rb.op.Description); desc != "" {
 		meta.Description = desc
 	}
@@ -419,7 +400,7 @@ func (rb *requestBuilder) composeURL() string {
 		path = fmt.Sprintf("%s?%s", path, query)
 	}
 
-	operationBase := rb.operationBase()
+	operationBase := cmp.Or(rb.op.OverrideServerURL(), rb.globalBase)
 	useGlobal := rb.globalBase != ""
 
 	switch {
@@ -743,13 +724,6 @@ func (rb *requestBuilder) requestName() string {
 	return deriveRequestName(rb.op)
 }
 
-func (rb *requestBuilder) operationBase() string {
-	if len(rb.op.Servers) > 0 {
-		return rb.op.Servers[0].URL
-	}
-	return rb.globalBase
-}
-
 func (rb *requestBuilder) uniqueVariableName(location model.ParameterLocation, name string) string {
 	base := sanitizeVariableName(location, name)
 	count := rb.usedVarNames[base]
@@ -906,24 +880,6 @@ func joinDeepObject(name string, fields map[string]string) string {
 	return strings.Join(parts, "&")
 }
 
-func selectBaseURL(spec *model.Spec, preferred int) string {
-	if len(spec.Servers) > 0 {
-		idx := preferred
-		if idx < 0 || idx >= len(spec.Servers) {
-			idx = 0
-		}
-		return spec.Servers[idx].URL
-	}
-	for _, op := range spec.Operations {
-		if len(op.Servers) > 0 {
-			return op.Servers[0].URL
-		}
-	}
-	return ""
-}
-
-// Picks client_credentials or password flow over the browser-based ones
-// since those need manual user interaction that can't be automated in a cli.
 func selectOAuthFlow(scheme model.SecurityScheme) *model.OAuthFlow {
 	if len(scheme.OAuthFlows) == 0 {
 		return nil
@@ -949,12 +905,16 @@ func selectRequestMedia(media []model.MediaType) *model.MediaType {
 	if len(media) == 0 {
 		return nil
 	}
-	for i := range media {
-		if strings.EqualFold(media[i].ContentType, jsonContentType) {
-			return &media[i]
+	bestIdx := 0
+	bestRank := requestMediaRank[classifyMedia(media[0].ContentType)]
+	for i := 1; i < len(media); i++ {
+		rank := requestMediaRank[classifyMedia(media[i].ContentType)]
+		if rank < bestRank {
+			bestRank = rank
+			bestIdx = i
 		}
 	}
-	return &media[0]
+	return &media[bestIdx]
 }
 
 func selectResponseContentType(responses []model.Response) (string, bool) {
@@ -969,10 +929,7 @@ func selectResponseContentType(responses []model.Response) (string, bool) {
 		}
 		statusScore := responseStatusScore(resp.StatusCode)
 		for _, mt := range resp.MediaTypes {
-			score := statusScore
-			if strings.EqualFold(mt.ContentType, jsonContentType) {
-				score += 10
-			}
+			score := statusScore + responseMediaBonus[classifyMedia(mt.ContentType)]
 			if score > bestScore {
 				bestScore = score
 				selected = mt.ContentType
@@ -985,19 +942,17 @@ func selectResponseContentType(responses []model.Response) (string, bool) {
 	return selected, true
 }
 
-// 2xx responses score highest (200 gets 100, 299 gets 51).
-// Other numeric codes get 10, "default" gets 1.
-// Lower codes within 2xx range win so we prefer 200 over 201.
+// Lower 2xx codes score higher, so 200 wins over 201.
 func responseStatusScore(code string) int {
-	if code == "default" {
-		return 1
+	if code == defaultResponseCode {
+		return statusScoreDefault
 	}
-	if len(code) == 3 {
+	if len(code) == statusCodeLen {
 		if numeric, err := strconv.Atoi(code); err == nil {
-			if numeric >= 200 && numeric < 300 {
-				return 50 + (300 - numeric)
+			if numeric >= http.StatusOK && numeric < http.StatusMultipleChoices {
+				return statusScore2xxBase + (http.StatusMultipleChoices - numeric)
 			}
-			return 10
+			return statusScoreNon2xx
 		}
 	}
 	return 0
