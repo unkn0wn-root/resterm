@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/pb33f/libopenapi/index"
+	"go.yaml.in/yaml/v4"
 
 	"github.com/unkn0wn-root/resterm/internal/http/origin"
 	"github.com/unkn0wn-root/resterm/internal/openapi/model"
@@ -152,6 +153,20 @@ func (l *Loader) remoteHandler(ctx context.Context) func(string) (*http.Response
 	}
 }
 
+func applyFetchHeaders(req *http.Request, custom http.Header) {
+	req.Header.Set("User-Agent", importUserAgent)
+	req.Header.Set("Accept", importAccept)
+	for name, vals := range custom {
+		if len(vals) == 0 {
+			continue
+		}
+		req.Header.Del(name)
+		for _, v := range vals {
+			req.Header.Add(name, v)
+		}
+	}
+}
+
 func readRemoteBody(r io.Reader, subject string) ([]byte, error) {
 	body, err := io.ReadAll(io.LimitReader(r, MaxSpecBytes+1))
 	if err != nil {
@@ -201,6 +216,52 @@ func absoluteServerURL(base *url.URL, raw string) string {
 		return raw
 	}
 	return base.ResolveReference(ref).String()
+}
+
+// Absolute refs let libopenapi run without a BaseURL, which would move every ref to its host.
+func resolveRootRemoteRefs(root *yaml.Node, base *url.URL) map[*yaml.Node]string {
+	orig := make(map[*yaml.Node]string)
+	for _, n := range refValues(root) {
+		if abs, ok := resolveRemoteRefURI(base, n.Value); ok {
+			orig[n] = n.Value
+			n.Value = abs
+		}
+	}
+	return orig
+}
+
+// refValues asks libopenapi's index, so the refs are the ones its build follows.
+func refValues(root *yaml.Node) []*yaml.Node {
+	cfg := index.CreateClosedAPIIndexConfig()
+	cfg.Logger = slog.New(slog.DiscardHandler)
+	cfg.AvoidBuildIndex = true
+	refs := index.NewSpecIndexWithConfig(root, cfg).GetRawReferencesSequenced()
+	out := make([]*yaml.Node, len(refs))
+	for i, r := range refs {
+		// KeyNode holds the $ref value, not the key.
+		out[i] = r.KeyNode
+	}
+	return out
+}
+
+func resolveRemoteRefURI(base *url.URL, raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+		return "", false
+	}
+	refPath, frag, hasFrag := strings.Cut(trimmed, "#")
+	if refPath == "" {
+		return "", false
+	}
+	refURL, err := url.Parse(refPath)
+	if err != nil || refURL.IsAbs() {
+		return "", false
+	}
+	resolved := base.ResolveReference(refURL).String()
+	if hasFrag {
+		resolved += "#" + frag
+	}
+	return resolved, true
 }
 
 // confinedLocalFS keeps every ref lookup inside baseDir, through symlinks too.
