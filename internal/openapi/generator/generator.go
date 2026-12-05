@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
 	"slices"
 	"sort"
@@ -724,16 +723,6 @@ func (rb *requestBuilder) requestName() string {
 	return deriveRequestName(rb.op)
 }
 
-func (rb *requestBuilder) uniqueVariableName(location model.ParameterLocation, name string) string {
-	base := sanitizeVariableName(location, name)
-	count := rb.usedVarNames[base]
-	rb.usedVarNames[base] = count + 1
-	if count == 0 {
-		return base
-	}
-	return fmt.Sprintf("%s_%d", base, count+1)
-}
-
 func (rb *requestBuilder) resolveMediaExample(media *model.MediaType) (model.Example, bool) {
 	if len(media.Examples) > 0 && media.Examples[0].HasValue {
 		return media.Examples[0], true
@@ -782,102 +771,6 @@ func parsePSty(style string) pSty {
 	default:
 		return pStyUnk
 	}
-}
-
-func parameterSchema(param model.Parameter) *model.Schema {
-	if param.Schema == nil {
-		return nil
-	}
-	return param.Schema.Node
-}
-
-func ensureStringSlice(value any) []string {
-	switch v := value.(type) {
-	case []string:
-		return append([]string(nil), v...)
-	case []any:
-		out := make([]string, 0, len(v))
-		for _, item := range v {
-			out = append(out, fmt.Sprint(item))
-		}
-		return out
-	case string:
-		trimmed := strings.TrimSpace(v)
-		if trimmed == "" {
-			return nil
-		}
-		return []string{trimmed}
-	case nil:
-		return nil
-	default:
-		return []string{fmt.Sprint(v)}
-	}
-}
-
-func ensureStringMap(value any) map[string]string {
-	result := make(map[string]string)
-	switch v := value.(type) {
-	case map[string]string:
-		maps.Copy(result, v)
-	case map[string]any:
-		for key, val := range v {
-			result[key] = fmt.Sprint(val)
-		}
-	}
-	return result
-}
-
-func joinNameValuePairs(name string, values []string, sep string) string {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		name = "value"
-	}
-
-	parts := make([]string, 0, len(values))
-	for _, value := range values {
-		parts = append(parts, fmt.Sprintf("%s=%s", name, strings.TrimSpace(value)))
-	}
-	return strings.Join(parts, sep)
-}
-
-func joinObjectExplode(fields map[string]string, sep string) string {
-	if len(fields) == 0 {
-		return ""
-	}
-
-	keys := slices.Sorted(maps.Keys(fields))
-	parts := make([]string, 0, len(keys))
-	for _, key := range keys {
-		parts = append(parts, fmt.Sprintf("%s=%s", key, strings.TrimSpace(fields[key])))
-	}
-	return strings.Join(parts, sep)
-}
-
-func joinObjectKeyValueList(fields map[string]string, sep string) string {
-	if len(fields) == 0 {
-		return ""
-	}
-
-	keys := slices.Sorted(maps.Keys(fields))
-	parts := make([]string, 0, len(keys)*2)
-	for _, key := range keys {
-		parts = append(parts, key, strings.TrimSpace(fields[key]))
-	}
-	return strings.Join(parts, sep)
-}
-
-func joinDeepObject(name string, fields map[string]string) string {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		name = string(model.TypeObject)
-	}
-
-	keys := slices.Sorted(maps.Keys(fields))
-	parts := make([]string, 0, len(keys))
-	for _, key := range keys {
-		parts = append(parts, fmt.Sprintf("%s[%s]=%s", name, key, strings.TrimSpace(fields[key])))
-	}
-	return strings.Join(parts, "&")
 }
 
 func selectOAuthFlow(scheme model.SecurityScheme) *model.OAuthFlow {
@@ -1072,35 +965,6 @@ func composeDescription(summary, description string) string {
 	}
 }
 
-func sanitizeVariableName(location model.ParameterLocation, name string) string {
-	var builder strings.Builder
-	prefix := strings.ToLower(string(location))
-	if prefix == "" {
-		prefix = "param"
-	}
-	builder.WriteString(prefix)
-	builder.WriteRune('_')
-
-	for _, r := range name {
-		switch {
-		case unicode.IsLetter(r) || unicode.IsDigit(r):
-			builder.WriteRune(unicode.ToLower(r))
-		default:
-			builder.WriteRune('_')
-		}
-	}
-
-	sanitized := builder.String()
-	sanitized = strings.Trim(sanitized, "_")
-	if sanitized == "" {
-		sanitized = prefix + "_value"
-	}
-	if r := []rune(sanitized); len(r) > 0 && !unicode.IsLetter(r[0]) {
-		sanitized = "v_" + sanitized
-	}
-	return sanitized
-}
-
 func stringifySample(value any, pretty bool) string {
 	switch v := value.(type) {
 	case nil:
@@ -1130,11 +994,4 @@ func stringifySample(value any, pretty bool) string {
 		return fmt.Sprint(value)
 	}
 	return string(data)
-}
-
-func defaultParameterValue(param model.Parameter) string {
-	if param.Location == model.InPath {
-		return defaultSampleValue
-	}
-	return ""
 }
