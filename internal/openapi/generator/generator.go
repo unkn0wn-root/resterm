@@ -155,7 +155,36 @@ func (b *Builder) noteWarning(message string) {
 	b.warnings = append(b.warnings, trimmed)
 }
 
+type genSession struct {
+	globals  map[string]restfile.Variable
+	apiKeys  map[string]string
+	warnings []string
+	warned   map[string]bool
+}
+
+func (s *genSession) registerGlobal(name, value string, secret bool) {
+	if _, exists := s.globals[name]; exists {
+		return
+	}
+	s.globals[name] = restfile.Variable{
+		Name:     name,
+		Value:    value,
+		Scope:    directive.ScopeGlobal,
+		Secret:   secret,
+		Authored: true,
+	}
+}
+
+func (s *genSession) noteWarning(message string) {
+	if s.warned[message] {
+		return
+	}
+	s.warned[message] = true
+	s.warnings = append(s.warnings, message)
+}
+
 type requestBuilder struct {
+	sess         *genSession
 	builder      *Builder
 	op           model.Operation
 	spec         *model.Spec
@@ -170,7 +199,15 @@ type requestBuilder struct {
 	pathParams   []paramBinding
 	// apiKey is the parameter an apiKey scheme fills. @auth cannot place a
 	// cookie, so a cookie key is written into the Cookie header.
-	apiKey model.Parameter
+	apiKey         model.Parameter
+	authAPIKeys    []model.Parameter
+	authQueryKeys  []authKeyBinding
+	authCookieKeys []authKeyBinding
+}
+
+type authKeyBinding struct {
+	name    string
+	varName string
 }
 
 type paramBinding struct {
