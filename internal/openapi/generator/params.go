@@ -2,14 +2,29 @@ package generator
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"maps"
+	"net/url"
 	"slices"
 	"strings"
 	"unicode"
 
 	"github.com/unkn0wn-root/resterm/internal/openapi/model"
 )
+
+func (rb *requestBuilder) isAuthAPIKeyParam(param model.Parameter) bool {
+	for _, key := range rb.authAPIKeys {
+		if param.Location != key.Location {
+			continue
+		}
+		if param.Name == key.Name ||
+			(key.Location == model.InHeader && strings.EqualFold(param.Name, key.Name)) {
+			return true
+		}
+	}
+	return false
+}
 
 func inferSchemaKind(param model.Parameter) schemaKind {
 	sch := parameterSchema(param)
@@ -38,6 +53,35 @@ func parameterSample(param model.Parameter, kind schemaKind) any {
 		return map[string]any{defaultSampleKey: defaultSampleMapVal}
 	default:
 		return defaultParameterValue(param)
+	}
+}
+
+func serializeContentParamValue(param model.Parameter, sample any) string {
+	var raw string
+	switch classifyMedia(param.ContentType) {
+	case mediaJSON, mediaVendorJSON:
+		if data, err := json.Marshal(sample); err == nil {
+			raw = string(data)
+		} else {
+			raw = stringifySample(sample, false)
+		}
+	case mediaFormURLEncoded:
+		raw = encodeFormURLEncoded(sample)
+	default:
+		raw = stringifySample(sample, false)
+	}
+
+	return escapeParam(param.Location, raw)
+}
+
+func escapeParam(loc model.ParameterLocation, v string) string {
+	switch loc {
+	case model.InQuery:
+		return url.QueryEscape(v)
+	case model.InPath:
+		return url.PathEscape(v)
+	default:
+		return v
 	}
 }
 

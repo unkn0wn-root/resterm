@@ -1,0 +1,272 @@
+package generator
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"strings"
+	"unicode"
+
+	"github.com/unkn0wn-root/resterm/internal/openapi/model"
+	"github.com/unkn0wn-root/resterm/internal/restfile"
+)
+
+type resolvedSecurityEntry struct {
+	req    model.SecurityRequirement
+	scheme model.SecurityScheme
+	prio   int
+}
+
+const (
+	authPrioNone   = 0
+	authPrioOAuth2 = 1
+	authPrioHTTP   = 2
+	authPrioAPIKey = 3
+)
+
+// classifyScheme serves set selection and @auth both, so they agree on every scheme.
+func classifyScheme(scheme model.SecurityScheme) (prio int, usable, authorization bool) {
+	switch scheme.Type {
+	case model.SecurityHTTP:
+		if scheme.Subtype == string(restfile.AuthBasic) || scheme.Subtype == string(restfile.AuthBearer) {
+			return authPrioHTTP, true, true
+		}
+	case model.SecurityAPIKey:
+		switch scheme.In {
+		case model.InCookie:
+			return authPrioNone, true, false
+		case model.InQuery:
+			return authPrioAPIKey, true, false
+		}
+		return authPrioAPIKey, true, strings.EqualFold(scheme.Name, headerAuthorization)
+	case model.SecurityOAuth2:
+		return authPrioOAuth2, oauthFlowUsable(selectOAuthFlow(scheme)), true
+	}
+	return authPrioNone, false, false
+}
+
+func oauthFlowUsable(flow *model.OAuthFlow) bool {
+	if flow == nil {
+		return false
+	}
+	switch flow.Type {
+	case model.OAuthFlowClientCredentials, model.OAuthFlowPassword:
+		return strings.TrimSpace(flow.TokenURL) != ""
+	case model.OAuthFlowAuthorizationCode:
+		return strings.TrimSpace(flow.AuthorizationURL) != "" &&
+			strings.TrimSpace(flow.TokenURL) != ""
+	case model.OAuthFlowImplicit:
+		return true
+	default:
+		return false
+	}
+}
+
+func (rb *requestBuilder) applySecuritySet(req *restfile.Request, set model.SecurityRequirementSet) {
+	entries := make([]resolvedSecurityEntry, 0, len(set))
+	for _, item := range set {
+		scheme, ok := rb.spec.SecuritySchemes[item.SchemeName]
+		if !ok {
+			rb.sess.noteWarning(fmt.Sprintf(
+				"request %s references unknown security scheme %s",
+				rb.op.EffectiveID(),
+				item.SchemeName,
+			))
+			continue
+		}
+		prio, usable, _ := classifyScheme(scheme)
+		// An oauth2 scheme without a usable flow stays, so its warning names what is missing.
+		if !usable && prio == authPrioNone {
+			rb.sess.noteWarning(fmt.Sprintf(
+				"request %s references unsupported security scheme type %s",
+				rb.op.EffectiveID(),
+				scheme.Type,
+			))
+			continue
+		}
+		entries = append(entries, resolvedSecurityEntry{
+			req:    item,
+			scheme: scheme,
+			prio:   prio,
+		})
+	}
+
+	if len(entries) == 0 {
+		return
+	}
+
+	primaryIdx := -1
+	for i, ent := range entries {
+		if ent.prio == authPrioNone {
+			continue
+		}
+		if primaryIdx == -1 || ent.prio < entries[primaryIdx].prio {
+			primaryIdx = i
+		}
+	}
+
+	authHeaderOwner := ""
+
+	if primaryIdx >= 0 {
+		primary := entries[primaryIdx]
+		spec, owner := rb.buildPrimaryAuth(primary)
+		if spec != nil {
+			req.Metadata.Auth = spec
+			authHeaderOwner = owner
+		} else {
+			// A primary that cannot be built does not own Authorization.
+			primaryIdx = -1
+		}
+	}
+
+	for i, ent := range entries {
+		if i == primaryIdx {
+			continue
+		}
+		rb.applyAdditionalSecurity(req, ent, &authHeaderOwner)
+	}
+}
+
+func (rb *requestBuilder) buildPrimaryAuth(ent resolvedSecurityEntry) (*restfile.AuthSpec, string) {
+	switch ent.scheme.Type {
+	case model.SecurityHTTP:
+		switch ent.scheme.Subtype {
+		case string(restfile.AuthBasic):
+			rb.sess.registerGlobal(globalAuthUsernameVar, placeholderUsername, false)
+			rb.sess.registerGlobal(globalAuthPasswordVar, placeholderPassword, true)
+			return &restfile.AuthSpec{Type: restfile.AuthBasic, Params: map[string]string{
+				authParamUsername: varRef(globalAuthUsernameVar),
+				authParamPassword: varRef(globalAuthPasswordVar),
+			}}, ent.req.SchemeName
+		case string(restfile.AuthBearer):
+			rb.sess.registerGlobal(globalAuthTokenVar, placeholderToken, true)
+			return &restfile.AuthSpec{
+				Type:   restfile.AuthBearer,
+				Params: map[string]string{authParamToken: varRef(globalAuthTokenVar)},
+			}, ent.req.SchemeName
+		}
+	case model.SecurityAPIKey:
+		name := cmp.Or(ent.scheme.Name, restfile.DefaultAPIKeyName)
+		varName := rb.apiKeyVar(ent.req.SchemeName)
+		loc := model.InHeader
+		place := restfile.APIKeyHeader
+		if ent.scheme.In == model.InQuery {
+			loc = model.InQuery
+			place = restfile.APIKeyQuery
+		}
+		rb.authAPIKeys = append(rb.authAPIKeys, model.Parameter{Name: name, Location: loc})
+		owner := ""
+		if loc == model.InHeader && strings.EqualFold(name, headerAuthorization) {
+			owner = ent.req.SchemeName
+		}
+		return &restfile.AuthSpec{Type: restfile.AuthAPIKey, Params: map[string]string{
+			authParamPlacement: string(place),
+			authParamName:      name,
+			authParamValue:     varRef(varName),
+		}}, owner
+	case model.SecurityOAuth2:
+		if spec := rb.buildOAuthAuthSpec(ent.scheme, ent.req); spec != nil {
+			return spec, ent.req.SchemeName
+		}
+	}
+	return nil, ""
+}
+
+func (rb *requestBuilder) applyAdditionalSecurity(
+	req *restfile.Request,
+	ent resolvedSecurityEntry,
+	authHeaderOwner *string,
+) {
+	switch ent.scheme.Type {
+	case model.SecurityAPIKey:
+		name := cmp.Or(ent.scheme.Name, restfile.DefaultAPIKeyName)
+		switch ent.scheme.In {
+		case model.InCookie:
+			varName := rb.apiKeyVar(ent.req.SchemeName)
+			rb.authAPIKeys = append(rb.authAPIKeys, model.Parameter{Name: name, Location: model.InCookie})
+			rb.authCookieKeys = append(rb.authCookieKeys, authKeyBinding{name: name, varName: varName})
+		case model.InQuery:
+			varName := rb.apiKeyVar(ent.req.SchemeName)
+			rb.authAPIKeys = append(rb.authAPIKeys, model.Parameter{Name: name, Location: model.InQuery})
+			rb.authQueryKeys = append(rb.authQueryKeys, authKeyBinding{name: name, varName: varName})
+		default:
+			if strings.EqualFold(name, headerAuthorization) && *authHeaderOwner != "" {
+				rb.sess.noteWarning(fmt.Sprintf(
+					"request %s requires conflicting Authorization header security schemes (%s and %s); %s was omitted",
+					rb.op.EffectiveID(),
+					*authHeaderOwner,
+					ent.req.SchemeName,
+					ent.req.SchemeName,
+				))
+				return
+			}
+			varName := rb.apiKeyVar(ent.req.SchemeName)
+			rb.authAPIKeys = append(rb.authAPIKeys, model.Parameter{Name: name, Location: model.InHeader})
+			rb.headers.Set(name, varRef(varName))
+			if strings.EqualFold(name, headerAuthorization) {
+				*authHeaderOwner = ent.req.SchemeName
+			}
+		}
+	case model.SecurityHTTP, model.SecurityOAuth2:
+		if *authHeaderOwner != "" {
+			rb.sess.noteWarning(fmt.Sprintf(
+				"request %s requires conflicting Authorization header security schemes (%s and %s); %s was omitted",
+				rb.op.EffectiveID(),
+				*authHeaderOwner,
+				ent.req.SchemeName,
+				ent.req.SchemeName,
+			))
+			return
+		}
+		if req.Metadata.Auth == nil {
+			if spec, owner := rb.buildPrimaryAuth(ent); spec != nil {
+				req.Metadata.Auth = spec
+				*authHeaderOwner = owner
+			}
+		}
+	}
+}
+
+func (rb *requestBuilder) apiKeyVar(scheme string) string {
+	name := rb.sess.apiKeys[scheme]
+	rb.sess.registerGlobal(name, placeholderAPIKey, true)
+	return name
+}
+
+// With several apiKey schemes each gets its own variable, so keys never mix.
+func apiKeyVars(schemes map[string]model.SecurityScheme) map[string]string {
+	var names []string
+	for name, scheme := range schemes {
+		if scheme.Type == model.SecurityAPIKey {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 1 {
+		return map[string]string{names[0]: globalAuthAPIKeyVar}
+	}
+	slices.Sort(names)
+	vars := make(map[string]string, len(names))
+	taken := make(map[string]bool, len(names))
+	for _, name := range names {
+		base := globalAuthAPIKeyVar + "." + cmp.Or(sanitizeAuthVarSegment(name), defaultAPIKeySegment)
+		v := base
+		for n := 2; taken[v]; n++ {
+			v = fmt.Sprintf("%s_%d", base, n)
+		}
+		taken[v] = true
+		vars[name] = v
+	}
+	return vars
+}
+
+func sanitizeAuthVarSegment(name string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(name) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' {
+			b.WriteRune(r)
+		} else {
+			b.WriteRune('_')
+		}
+	}
+	return strings.Trim(b.String(), "_")
+}
