@@ -219,6 +219,17 @@ func writeAtomicFile(dst, content string, overwrite bool) error {
 	return nil
 }
 
+func appendWarnings(base string, ws []string) string {
+	var lines []string
+	if base != "" {
+		lines = append(lines, base)
+	}
+	for _, w := range ws {
+		lines = append(lines, "Warning: "+w)
+	}
+	return strings.Join(lines, "\n")
+}
+
 func appendUniqueStrings(dst, src []string) []string {
 	for _, s := range src {
 		s = strings.TrimSpace(s)
