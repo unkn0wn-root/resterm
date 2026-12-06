@@ -46,6 +46,21 @@ var responseMediaBonus = [mediaKinds]int{
 	mediaPlainText:  3,
 }
 
+// Lower ranks win when a mock is picked as the default.
+var mockMediaRank = [mediaKinds]int{
+	mediaJSON:           0,
+	mediaVendorJSON:     1,
+	mediaTextXML:        2,
+	mediaPlainText:      2,
+	mediaText:           2,
+	mediaXML:            3,
+	mediaFormURLEncoded: 3,
+	mediaMultipart:      3,
+	mediaOther:          3,
+}
+
+const mockMediaRankNone = 4
+
 func classifyMedia(contentType string) mediaKind {
 	mt := baseMediaType(contentType)
 	text := strings.HasPrefix(mt, "text/")

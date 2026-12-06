@@ -1,10 +1,11 @@
 package generator
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -62,32 +63,36 @@ func (b *Builder) buildMocks(op model.Operation) []*restfile.Mock {
 }
 
 func sortedMockResponses(responses []model.Response) []model.Response {
-	responses = append([]model.Response(nil), responses...)
-	sort.SliceStable(responses, func(i, j int) bool {
-		l, lok := concreteStatus(responses[i].StatusCode)
-		r, rok := concreteStatus(responses[j].StatusCode)
+	out := slices.Clone(responses)
+	slices.SortStableFunc(out, func(a, b model.Response) int {
+		l, lok := concreteStatus(a.StatusCode)
+		r, rok := concreteStatus(b.StatusCode)
 		if lok != rok {
-			return lok
+			if lok {
+				return -1
+			}
+			return 1
 		}
 		if lok && l != r {
-			return l < r
+			return cmp.Compare(l, r)
 		}
-		return responses[i].StatusCode < responses[j].StatusCode
+		return cmp.Compare(a.StatusCode, b.StatusCode)
 	})
-	return responses
+	return out
 }
 
 func sortedMockMediaTypes(mts []model.MediaType) []model.MediaType {
-	mts = append([]model.MediaType(nil), mts...)
-	sort.SliceStable(mts, func(i, j int) bool {
-		lr := mockMediaRank(mts[i].ContentType)
-		rr := mockMediaRank(mts[j].ContentType)
-		if lr != rr {
-			return lr < rr
+	out := slices.Clone(mts)
+	slices.SortStableFunc(out, func(a, b model.MediaType) int {
+		if c := cmp.Compare(
+			mockMediaRank[classifyMedia(a.ContentType)],
+			mockMediaRank[classifyMedia(b.ContentType)],
+		); c != 0 {
+			return c
 		}
-		return mts[i].ContentType < mts[j].ContentType
+		return cmp.Compare(a.ContentType, b.ContentType)
 	})
-	return mts
+	return out
 }
 
 func (b *Builder) mockCandidatesForResponse(
@@ -117,7 +122,7 @@ func (b *Builder) mockCandidatesForResponse(
 			out = append(out, mockCandidate{
 				mock:      spec,
 				status:    status,
-				mediaRank: mockMediaRank(mt.ContentType),
+				mediaRank: mockMediaRank[classifyMedia(mt.ContentType)],
 			})
 		}
 	}
@@ -223,7 +228,7 @@ func (b *Builder) mockResponseHeaders(op model.Operation, resp model.Response) h
 
 func concreteStatus(raw string) (int, bool) {
 	raw = strings.TrimSpace(raw)
-	if len(raw) != 3 {
+	if len(raw) != statusCodeLen {
 		return 0, false
 	}
 	status, err := strconv.Atoi(raw)
@@ -238,7 +243,7 @@ func mockExampleBody(contentType string, example model.Example) (string, error) 
 	if !ok {
 		return "", fmt.Errorf("serialized example has type %T, want string", example.Value)
 	}
-	return checkedMockBody(body)
+	return restwriter.CheckMockBody(body)
 }
 
 func mockBody(contentType string, value any) (string, error) {
@@ -246,22 +251,16 @@ func mockBody(contentType string, value any) (string, error) {
 	if isBinaryMedia(mt) {
 		return "", fmt.Errorf("binary media type %s requires an external body file", mt)
 	}
-	if isJSONMedia(mt) {
+	if k := classifyMedia(mt); k == mediaJSON || k == mediaVendorJSON {
 		return jsonMockBody(value)
 	}
 	switch v := value.(type) {
 	case string:
-		return checkedMockBody(v)
-	case []byte:
-		return checkedMockBody(string(v))
+		return restwriter.CheckMockBody(v)
 	case nil:
 		return "", nil
-	case bool,
-		int, int8, int16, int32, int64,
-		uint, uint8, uint16, uint32, uint64,
-		float32, float64,
-		json.Number:
-		return checkedMockBody(fmt.Sprint(v))
+	case bool, int, int64, uint64, float64:
+		return restwriter.CheckMockBody(fmt.Sprint(v))
 	default:
 		if mt != "" {
 			return "", fmt.Errorf("cannot encode %T as %s", value, mt)
@@ -271,15 +270,11 @@ func mockBody(contentType string, value any) (string, error) {
 }
 
 func jsonMockBody(value any) (string, error) {
-	data, err := json.MarshalIndent(value, "", "  ")
+	data, err := json.MarshalIndent(value, "", prettyIndent)
 	if err != nil {
 		return "", err
 	}
-	return checkedMockBody(string(data))
-}
-
-func checkedMockBody(body string) (string, error) {
-	return restwriter.CheckMockBody(body)
+	return restwriter.CheckMockBody(string(data))
 }
 
 func checkedBodyText(body string) (string, error) {
@@ -290,15 +285,13 @@ func mockHeaderValue(value any) string {
 	switch v := value.(type) {
 	case string:
 		return v
-	case []string:
-		return strings.Join(v, ",")
 	case []any:
 		parts := make([]string, len(v))
 		for i := range v {
 			parts[i] = fmt.Sprint(v[i])
 		}
 		return strings.Join(parts, ",")
-	case map[string]string, map[string]any:
+	case map[string]any:
 		return joinObjectKeyValueList(ensureStringMap(value), ",")
 	case nil:
 		return ""
@@ -308,7 +301,7 @@ func mockHeaderValue(value any) string {
 }
 
 func mockScenarioName(status int, contentType string, example model.Example, multi bool) string {
-	parts := []string{"status", strconv.Itoa(status)}
+	parts := []string{mockStatusPrefix, strconv.Itoa(status)}
 	if multi {
 		parts = append(parts, restfile.MockNameSlug(contentType))
 	}
@@ -319,13 +312,11 @@ func mockScenarioName(status int, contentType string, example model.Example, mul
 }
 
 func mockTitle(op model.Operation, status int, example model.Example, contentType string, multi bool) string {
-	base := singleLine(op.Summary)
-	if base == "" {
-		base = singleLine(op.ID)
-	}
-	if base == "" {
-		base = fmt.Sprintf("%s %s", op.Method, op.Path)
-	}
+	base := cmp.Or(
+		singleLine(op.Summary),
+		singleLine(op.ID),
+		fmt.Sprintf("%s %s", op.Method, op.Path),
+	)
 	parts := []string{base, strconv.Itoa(status)}
 	if text := http.StatusText(status); text != "" {
 		parts = append(parts, text)
@@ -344,33 +335,16 @@ func singleLine(text string) string {
 	return strings.Join(strings.Fields(text), " ")
 }
 
-func mockMediaRank(contentType string) int {
-	media := baseMediaType(contentType)
-	switch {
-	case media == "application/json":
-		return 0
-	case strings.HasSuffix(media, "+json"):
-		return 1
-	case strings.HasPrefix(media, "text/"):
-		return 2
-	default:
-		return 3
-	}
-}
-
 func betterDefault(l, r mockCandidate) bool {
-	ls := l.status >= 200 && l.status < 300
-	rs := r.status >= 200 && r.status < 300
+	ls := l.status >= http.StatusOK && l.status < http.StatusMultipleChoices
+	rs := r.status >= http.StatusOK && r.status < http.StatusMultipleChoices
 	if ls != rs {
 		return ls
 	}
 	if l.status != r.status {
 		return l.status < r.status
 	}
-	if l.mediaRank != r.mediaRank {
-		return l.mediaRank < r.mediaRank
-	}
-	return false
+	return l.mediaRank < r.mediaRank
 }
 
 func isBinaryMedia(media string) bool {
@@ -381,7 +355,7 @@ func isBinaryMedia(media string) bool {
 	}
 	switch media {
 	case "application/gzip",
-		"application/octet-stream",
+		mediaTypeOctetStream,
 		"application/pdf",
 		"application/vnd.rar",
 		"application/x-7z-compressed",
