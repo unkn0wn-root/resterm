@@ -1,17 +1,19 @@
 package parser
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/pb33f/libopenapi"
 	"github.com/pb33f/libopenapi/datamodel"
 	v2 "github.com/pb33f/libopenapi/datamodel/high/v2"
 	v3 "github.com/pb33f/libopenapi/datamodel/high/v3"
-	"github.com/unkn0wn-root/resterm/internal/openapi"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -22,69 +24,86 @@ type parsedDoc struct {
 	origRefs    map[*yaml.Node]string
 }
 
-func (l *Loader) loadDoc(
+func (l Loader) loadDoc(
 	ctx context.Context,
 	src string,
 	srcURL *url.URL,
-	opts openapi.ParseOptions,
-) (*v3.Document, []string, error) {
-	raw, rErr := l.readSpec(ctx, src, srcURL)
-	if rErr != nil {
-		return nil, nil, rErr
-	}
-
-	doc, err := l.buildDoc(ctx, src, srcURL, raw, opts)
+	opts Options,
+) (parsedDoc, *url.URL, error) {
+	raw, finalURL, err := l.readSpec(ctx, src, srcURL, opts)
 	if err != nil {
-		return nil, nil, err
+		return parsedDoc{}, nil, err
 	}
-	return doc, nil, nil
+	doc, err := l.buildDoc(ctx, src, srcURL, finalURL, raw, opts)
+	if err != nil {
+		return parsedDoc{}, nil, err
+	}
+	return doc, finalURL, nil
 }
 
-func (l *Loader) readSpec(ctx context.Context, src string, srcURL *url.URL) ([]byte, error) {
+func (l Loader) readSpec(
+	ctx context.Context,
+	src string,
+	srcURL *url.URL,
+	opts Options,
+) ([]byte, *url.URL, error) {
 	if srcURL != nil {
-		return l.fetchRemote(ctx, srcURL)
+		return l.fetchRemote(ctx, srcURL, opts.Headers)
 	}
 	raw, err := os.ReadFile(src)
 	if err != nil {
-		return nil, fmt.Errorf("read spec file: %w", err)
+		return nil, nil, fmt.Errorf("read spec file: %w", err)
 	}
-	return raw, nil
+	return raw, nil, nil
 }
 
-func (l *Loader) buildDoc(
+func (l Loader) buildDoc(
 	ctx context.Context,
 	src string,
-	srcURL *url.URL,
+	authOrigin, finalURL *url.URL,
 	raw []byte,
-	opts openapi.ParseOptions,
-) (*v3.Document, error) {
+	opts Options,
+) (parsedDoc, error) {
 	cfg := datamodel.NewDocumentConfiguration()
+	cfg.Logger = slog.New(slog.DiscardHandler)
 	cfg.SkipExternalRefResolution = !opts.ResolveExternalRefs
-	if opts.ResolveExternalRefs {
-		if srcURL != nil {
-			cfg.BaseURL = baseDirURL(srcURL)
-			cfg.AllowRemoteReferences = true
-			cfg.RemoteURLHandler = l.remoteHandler(ctx)
-		} else {
-			cp := filepath.Clean(src)
-			cfg.AllowFileReferences = true
-			cfg.BasePath = filepath.Dir(cp)
-			cfg.SpecFilePath = cp
+
+	remote := opts.ResolveExternalRefs && finalURL != nil
+	switch {
+	case remote:
+		cfg.AllowRemoteReferences = true
+		cfg.RemoteURLHandler = l.remoteHandlerWithHeaders(ctx, authOrigin, opts.Headers, nil)
+	case opts.ResolveExternalRefs:
+		absPath, err := filepath.Abs(src)
+		if err != nil {
+			return parsedDoc{}, fmt.Errorf("resolve spec path: %w", err)
 		}
+		absDir := filepath.Dir(absPath)
+		cfg.AllowFileReferences = true
+		cfg.BasePath = absDir
+		cfg.SpecFilePath = absPath
+		cfg.LocalFS = newConfinedLocalFS(absDir)
 	}
 
 	doc, err := libopenapi.NewDocumentWithConfiguration(raw, cfg)
 	if err != nil {
-		return nil, err
+		return parsedDoc{}, err
 	}
+	info := doc.GetSpecInfo()
+	// An OAS 3.2 $self would turn on remote lookups and libopenapi's host rewriting.
+	info.Self = ""
 
-	mod, mErr := doc.BuildV3Model()
-	if mErr != nil {
-		return nil, mErr
+	var origRefs map[*yaml.Node]string
+	if remote {
+		origRefs = resolveRootRemoteRefs(info.RootNode, finalURL)
 	}
-	if mod == nil {
-		return nil, fmt.Errorf("build OpenAPI model: nil model")
+	mod, err := doc.BuildV3Model()
+	if err != nil {
+		return parsedDoc{}, err
 	}
-
-	return &mod.Model, nil
+	return parsedDoc{
+		v3:          &mod.Model,
+		specVersion: cmp.Or(strings.TrimSpace(mod.Model.Version), strings.TrimSpace(info.Version)),
+		origRefs:    origRefs,
+	}, nil
 }

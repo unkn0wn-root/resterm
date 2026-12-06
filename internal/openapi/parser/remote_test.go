@@ -7,8 +7,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-
-	"github.com/unkn0wn-root/resterm/internal/openapi"
 )
 
 const sampleSpec = `openapi: 3.0.3
@@ -93,10 +91,6 @@ func TestBaseDirURL(t *testing.T) {
 	}
 }
 
-func newURLLoader(c *http.Client) *Loader {
-	return NewLoader(WithHTTPClient(c))
-}
-
 func TestLoaderParseFromURL(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -105,11 +99,12 @@ func TestLoaderParseFromURL(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	loader := newURLLoader(srv.Client())
-	spec, err := loader.Parse(context.Background(), srv.URL+"/openapi.yaml", openapi.ParseOptions{})
+	loader := Loader{Client: srv.Client()}
+	res, err := loader.Parse(context.Background(), srv.URL+"/openapi.yaml", Options{})
 	if err != nil {
-		t.Fatalf("Parse: %v", err)
+		t.Fatalf("ParseSpec: %v", err)
 	}
+	spec := res.Spec
 	if len(spec.Operations) != 1 {
 		t.Fatalf("expected 1 operation, got %d", len(spec.Operations))
 	}
@@ -125,11 +120,12 @@ func TestLoaderParseFromURLResolvesRelativeServers(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	loader := newURLLoader(srv.Client())
-	spec, err := loader.Parse(context.Background(), srv.URL+"/openapi.yaml", openapi.ParseOptions{})
+	loader := Loader{Client: srv.Client()}
+	res, err := loader.Parse(context.Background(), srv.URL+"/openapi.yaml", Options{})
 	if err != nil {
-		t.Fatalf("Parse: %v", err)
+		t.Fatalf("ParseSpec: %v", err)
 	}
+	spec := res.Spec
 	want := srv.URL + "/v2"
 	if len(spec.Servers) != 1 || spec.Servers[0].URL != want {
 		t.Fatalf("expected server %q, got %#v", want, spec.Servers)
@@ -143,8 +139,8 @@ func TestLoaderParseFromURLStatusError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	loader := newURLLoader(srv.Client())
-	_, err := loader.Parse(context.Background(), srv.URL+"/openapi.yaml", openapi.ParseOptions{})
+	loader := Loader{Client: srv.Client()}
+	_, err := loader.Parse(context.Background(), srv.URL+"/openapi.yaml", Options{})
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -160,8 +156,8 @@ func TestLoaderParseFromURLEmptyBody(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	loader := newURLLoader(srv.Client())
-	_, err := loader.Parse(context.Background(), srv.URL+"/openapi.yaml", openapi.ParseOptions{})
+	loader := Loader{Client: srv.Client()}
+	_, err := loader.Parse(context.Background(), srv.URL+"/openapi.yaml", Options{})
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -184,15 +180,16 @@ func TestLoaderParseFromURLResolvesRemoteRef(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
-	loader := newURLLoader(srv.Client())
-	spec, err := loader.Parse(
+	loader := Loader{Client: srv.Client()}
+	res, err := loader.Parse(
 		context.Background(),
 		srv.URL+"/openapi.yaml",
-		openapi.ParseOptions{ResolveExternalRefs: true},
+		Options{ResolveExternalRefs: true},
 	)
 	if err != nil {
-		t.Fatalf("Parse: %v", err)
+		t.Fatalf("ParseSpec: %v", err)
 	}
+	spec := res.Spec
 	if schemaHits.Load() == 0 {
 		t.Fatal("expected remote $ref document to be fetched")
 	}
@@ -208,8 +205,8 @@ func TestRemoteHandlerRejectsStatusError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	loader := newURLLoader(srv.Client())
-	handler := loader.remoteHandler(context.Background())
+	loader := Loader{Client: srv.Client()}
+	handler := loader.remoteHandlerWithHeaders(context.Background(), nil, nil, nil)
 	resp, err := handler(srv.URL + "/schemas/widget.yaml")
 	if resp != nil && resp.Body != nil {
 		_ = resp.Body.Close()
@@ -229,8 +226,8 @@ func TestRemoteHandlerRejectsTooLargeRef(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	loader := newURLLoader(srv.Client())
-	handler := loader.remoteHandler(context.Background())
+	loader := Loader{Client: srv.Client()}
+	handler := loader.remoteHandlerWithHeaders(context.Background(), nil, nil, nil)
 	resp, err := handler(srv.URL + "/schemas/widget.yaml")
 	if resp != nil && resp.Body != nil {
 		_ = resp.Body.Close()

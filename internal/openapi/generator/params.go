@@ -10,8 +10,55 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/openapi/model"
+	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
+
+type paramBinding struct {
+	Param           model.Parameter
+	VarName         string
+	Kind            schemaKind
+	SerializedValue string
+}
+
+type schemaKind int
+
+const (
+	schemaPrimitive schemaKind = iota
+	schemaArray
+	schemaObject
+)
+
+func (rb *requestBuilder) processParameters() {
+	for _, param := range rb.op.Parameters {
+		// The scheme sends the key here. A second value could be the one a server reads.
+		if rb.isAuthAPIKeyParam(param) {
+			continue
+		}
+		if rb.paramScope == ParamScopeRequired && param.Location != model.InPath && !param.Required {
+			continue
+		}
+		varName := rb.uniqueVariableName(param.Location, param.Name)
+		binding := rb.buildParamBinding(param, varName)
+		switch param.Location {
+		case model.InPath:
+			rb.pathParams = append(rb.pathParams, binding)
+		case model.InQuery:
+			rb.queryParams = append(rb.queryParams, binding)
+		case model.InHeader:
+			rb.headerParams = append(rb.headerParams, binding)
+		case model.InCookie:
+			rb.cookieParams = append(rb.cookieParams, binding)
+		}
+		rb.variables = append(rb.variables, restfile.Variable{
+			Name:     binding.VarName,
+			Value:    binding.SerializedValue,
+			Scope:    directive.ScopeRequest,
+			Authored: true,
+		})
+	}
+}
 
 func (rb *requestBuilder) isAuthAPIKeyParam(param model.Parameter) bool {
 	for _, key := range rb.authAPIKeys {
@@ -24,6 +71,31 @@ func (rb *requestBuilder) isAuthAPIKeyParam(param model.Parameter) bool {
 		}
 	}
 	return false
+}
+
+func (rb *requestBuilder) buildParamBinding(param model.Parameter, varName string) paramBinding {
+	kind := inferSchemaKind(param)
+	serialized := ""
+	if param.Example.Serialized {
+		value, ok := param.Example.Value.(string)
+		if ok {
+			serialized = value
+		} else {
+			rb.sess.noteWarning(fmt.Sprintf(
+				"parameter %s has a serialized example of type %T; example ignored",
+				param.Name,
+				param.Example.Value,
+			))
+		}
+	} else {
+		serialized = serializeParamValue(param, kind, parameterSample(param, kind))
+	}
+	return paramBinding{
+		Param:           param,
+		VarName:         varName,
+		Kind:            kind,
+		SerializedValue: serialized,
+	}
 }
 
 func inferSchemaKind(param model.Parameter) schemaKind {
@@ -53,6 +125,59 @@ func parameterSample(param model.Parameter, kind schemaKind) any {
 		return map[string]any{defaultSampleKey: defaultSampleMapVal}
 	default:
 		return defaultParameterValue(param)
+	}
+}
+
+func serializeParamValue(param model.Parameter, kind schemaKind, sample any) string {
+	if param.ContentType != "" {
+		return serializeContentParamValue(param, sample)
+	}
+	switch kind {
+	case schemaArray:
+		values := ensureStringSlice(sample)
+		if len(values) == 0 {
+			values = []string{defaultSampleValue}
+		}
+		for i, v := range values {
+			values[i] = escapeParam(param.Location, v)
+		}
+		switch param.Style {
+		case model.StyleSpaceDelimited:
+			return strings.Join(values, " ")
+		case model.StylePipeDelimited:
+			return strings.Join(values, "|")
+		}
+		if param.Explode {
+			return joinNameValuePairs(param.Name, values, "&")
+		}
+		return strings.Join(values, ",")
+	case schemaObject:
+		raw := ensureStringMap(sample)
+		if len(raw) == 0 {
+			raw = map[string]string{defaultSampleKey: defaultSampleMapVal}
+		}
+		fields := make(map[string]string, len(raw))
+		for k, v := range raw {
+			fields[escapeParam(param.Location, k)] = escapeParam(param.Location, v)
+		}
+		if param.Style == model.StyleDeepObject {
+			return joinDeepObject(param.Name, fields)
+		}
+		if param.Explode {
+			return joinObjectExplode(fields, "&")
+		}
+		return joinObjectKeyValueList(fields, ",")
+	default:
+		var v string
+		switch s := sample.(type) {
+		case nil:
+			return defaultParameterValue(param)
+		case string:
+			v = s
+		default:
+			v = stringifySample(sample, false)
+		}
+		return escapeParam(param.Location, v)
 	}
 }
 
@@ -100,6 +225,62 @@ func parameterSchema(param model.Parameter) *model.Schema {
 		return nil
 	}
 	return param.Schema.Node
+}
+
+type querySegment struct {
+	sortKey string
+	text    string
+}
+
+func buildQueryString(params []paramBinding, authKeys []authKeyBinding) string {
+	if len(params) == 0 && len(authKeys) == 0 {
+		return ""
+	}
+	segments := make([]querySegment, 0, len(params)+len(authKeys))
+	for _, binding := range params {
+		segments = append(segments, querySegment{
+			sortKey: binding.Param.Name,
+			text:    serializeQueryBinding(binding),
+		})
+	}
+	for _, key := range authKeys {
+		name := cmp.Or(strings.TrimSpace(key.name), defaultParamName)
+		segments = append(segments, querySegment{
+			sortKey: name,
+			text:    fmt.Sprintf("%s=%s", name, varRef(key.varName)),
+		})
+	}
+	slices.SortStableFunc(segments, func(a, b querySegment) int {
+		return cmp.Compare(a.sortKey, b.sortKey)
+	})
+	out := make([]string, len(segments))
+	for i, seg := range segments {
+		out[i] = seg.text
+	}
+	return strings.Join(out, "&")
+}
+
+// An exploded array or object variable already holds name=value pairs.
+func serializeQueryBinding(binding paramBinding) string {
+	name := cmp.Or(strings.TrimSpace(binding.Param.Name), defaultParamName)
+	if binding.Param.ContentType != "" {
+		return fmt.Sprintf("%s=%s", name, varRef(binding.VarName))
+	}
+	style, explode := binding.Param.Style, binding.Param.Explode
+	switch binding.Kind {
+	case schemaArray:
+		if style == model.StyleForm && explode {
+			return varRef(binding.VarName)
+		}
+		return fmt.Sprintf("%s=%s", name, varRef(binding.VarName))
+	case schemaObject:
+		if style == model.StyleDeepObject || (style == model.StyleForm && explode) {
+			return varRef(binding.VarName)
+		}
+		return fmt.Sprintf("%s=%s", name, varRef(binding.VarName))
+	default:
+		return fmt.Sprintf("%s=%s", name, varRef(binding.VarName))
+	}
 }
 
 func ensureStringSlice(value any) []string {

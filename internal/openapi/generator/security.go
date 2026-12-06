@@ -24,6 +24,58 @@ const (
 	authPrioAPIKey = 3
 )
 
+func (rb *requestBuilder) applySecurity(req *restfile.Request) {
+	if len(rb.op.Security) == 0 {
+		return
+	}
+	set, ok := rb.selectSecuritySet()
+	if !ok {
+		return
+	}
+	rb.applySecuritySet(req, set)
+}
+
+func (rb *requestBuilder) selectSecuritySet() (model.SecurityRequirementSet, bool) {
+	firstNonEmpty := -1
+	firstPartial := -1
+
+	for i, set := range rb.op.Security {
+		if len(set) == 0 {
+			continue
+		}
+		if firstNonEmpty == -1 {
+			firstNonEmpty = i
+		}
+		usable, owners := 0, 0
+		for _, item := range set {
+			scheme, ok := rb.spec.SecuritySchemes[item.SchemeName]
+			if !ok {
+				continue
+			}
+			if _, ok, authz := classifyScheme(scheme); ok {
+				usable++
+				if authz {
+					owners++
+				}
+			}
+		}
+		if usable == len(set) && owners <= 1 {
+			return set, true
+		}
+		if usable > 0 && firstPartial == -1 {
+			firstPartial = i
+		}
+	}
+
+	if firstPartial >= 0 {
+		return rb.op.Security[firstPartial], true
+	}
+	if firstNonEmpty >= 0 {
+		return rb.op.Security[firstNonEmpty], true
+	}
+	return nil, false
+}
+
 // classifyScheme serves set selection and @auth both, so they agree on every scheme.
 func classifyScheme(scheme model.SecurityScheme) (prio int, usable, authorization bool) {
 	switch scheme.Type {
@@ -269,4 +321,140 @@ func sanitizeAuthVarSegment(name string) string {
 		}
 	}
 	return strings.Trim(b.String(), "_")
+}
+
+func (rb *requestBuilder) buildOAuthAuthSpec(
+	scheme model.SecurityScheme,
+	requirement model.SecurityRequirement,
+) *restfile.AuthSpec {
+	flow := selectOAuthFlow(scheme)
+	if flow == nil {
+		rb.sess.noteWarning(fmt.Sprintf(
+			"request %s uses OAuth2 scheme without supported flow",
+			rb.op.EffectiveID(),
+		))
+		return nil
+	}
+
+	scopes := slices.Clone(requirement.Scopes)
+	if len(scopes) == 0 {
+		scopes = slices.Clone(flow.Scopes)
+	}
+
+	switch flow.Type {
+	case model.OAuthFlowClientCredentials:
+		params, ok := rb.oauthBaseParams(
+			flow.TokenURL,
+			oauthGrantClientCredentials,
+			"client credentials",
+		)
+		if !ok {
+			return nil
+		}
+		rb.finalizeOAuthParams(params, scopes)
+		return &restfile.AuthSpec{Type: restfile.AuthOAuth2, Params: params}
+	case model.OAuthFlowPassword:
+		params, ok := rb.oauthBaseParams(flow.TokenURL, oauthGrantPassword, "password")
+		if !ok {
+			return nil
+		}
+		params[oauthParamUsername] = varRef(globalOAuthUsernameVar)
+		params[oauthParamPassword] = varRef(globalOAuthPasswordVar)
+		rb.sess.registerGlobal(globalOAuthUsernameVar, placeholderEmail, false)
+		rb.sess.registerGlobal(globalOAuthPasswordVar, placeholderPassword, true)
+		rb.finalizeOAuthParams(params, scopes)
+		return &restfile.AuthSpec{Type: restfile.AuthOAuth2, Params: params}
+	case model.OAuthFlowAuthorizationCode:
+		authURL := strings.TrimSpace(flow.AuthorizationURL)
+		if authURL == "" {
+			rb.sess.noteWarning(fmt.Sprintf(
+				"request %s uses oauth2 authorization_code flow without auth_url",
+				rb.op.EffectiveID(),
+			))
+			return nil
+		}
+		params, ok := rb.oauthBaseParams(
+			flow.TokenURL,
+			oauthGrantAuthorizationCode,
+			oauthGrantAuthorizationCode,
+		)
+		if !ok {
+			return nil
+		}
+		params[oauthParamAuthURL] = authURL
+		params[oauthParamCodeMethod] = oauthPKCEMethod
+		rb.finalizeOAuthParams(params, scopes)
+		return &restfile.AuthSpec{Type: restfile.AuthOAuth2, Params: params}
+	case model.OAuthFlowImplicit:
+		rb.sess.registerGlobal(globalAuthTokenVar, placeholderToken, true)
+		rb.sess.noteWarning(fmt.Sprintf(
+			"request %s uses unsupported oauth flow %s; generated bearer token placeholder",
+			rb.op.EffectiveID(),
+			flow.Type,
+		))
+		return &restfile.AuthSpec{
+			Type:   restfile.AuthBearer,
+			Params: map[string]string{authParamToken: varRef(globalAuthTokenVar)},
+		}
+	default:
+		rb.sess.noteWarning(fmt.Sprintf(
+			"request %s uses unsupported oauth flow %s",
+			rb.op.EffectiveID(),
+			flow.Type,
+		))
+		return nil
+	}
+}
+
+func (rb *requestBuilder) oauthBaseParams(tok, grant, fl string) (map[string]string, bool) {
+	tok = strings.TrimSpace(tok)
+	if tok == "" {
+		rb.sess.noteWarning(fmt.Sprintf(
+			"request %s uses oauth2 %s flow without token_url",
+			rb.op.EffectiveID(),
+			fl,
+		))
+		return nil, false
+	}
+	return map[string]string{
+		oauthParamTokenURL:     tok,
+		oauthParamClientID:     varRef(globalOAuthClientIDVar),
+		oauthParamClientSecret: varRef(globalOAuthClientSecretVar),
+		oauthParamClientAuth:   string(restfile.AuthBasic),
+		oauthParamGrant:        grant,
+	}, true
+}
+
+func (rb *requestBuilder) finalizeOAuthParams(ps map[string]string, sc []string) {
+	rb.sess.registerGlobal(globalOAuthClientIDVar, placeholderClientID, false)
+	rb.sess.registerGlobal(globalOAuthClientSecretVar, placeholderClientSecret, true)
+	if len(sc) == 0 {
+		return
+	}
+	scope := strings.Join(sc, " ")
+	ps[oauthParamScope] = scope
+	if trimmed := strings.TrimSpace(scope); trimmed != "" {
+		rb.sess.registerGlobal(globalOAuthScopeVar, trimmed, false)
+	}
+}
+
+func selectOAuthFlow(scheme model.SecurityScheme) *model.OAuthFlow {
+	if len(scheme.OAuthFlows) == 0 {
+		return nil
+	}
+	// Flows a CLI can run without a browser come first.
+	order := [...]model.OAuthFlowType{
+		model.OAuthFlowClientCredentials,
+		model.OAuthFlowPassword,
+		model.OAuthFlowAuthorizationCode,
+		model.OAuthFlowImplicit,
+	}
+	for _, target := range order {
+		for i := range scheme.OAuthFlows {
+			if scheme.OAuthFlows[i].Type == target {
+				return &scheme.OAuthFlows[i]
+			}
+		}
+	}
+	return nil
 }

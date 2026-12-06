@@ -5,72 +5,67 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
-	hbase "github.com/pb33f/libopenapi/datamodel/high/base"
-	h3 "github.com/pb33f/libopenapi/datamodel/high/v3"
-	yamlv4 "go.yaml.in/yaml/v4"
-
-	"github.com/unkn0wn-root/resterm/internal/openapi"
 	"github.com/unkn0wn-root/resterm/internal/openapi/model"
 )
 
-func TestConvertMediaTypeExplicitExamplePreferred(t *testing.T) {
+func TestMediaTypeExamples(t *testing.T) {
 	t.Parallel()
 
-	mt := &h3.MediaType{
-		Example: node("explicit"),
-		Schema:  hbase.CreateSchemaProxyRef("#/components/schemas/Demo"),
+	res, err := parseFile(t, "spec.yaml", `openapi: 3.0.3
+info: {title: t, version: "1"}
+paths:
+  /explicit:
+    get:
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              example: explicit
+              schema: {$ref: '#/components/schemas/Demo'}
+  /fallback:
+    get:
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema: {default: schema-default}
+components:
+  schemas:
+    Demo: {type: string, default: other}
+`)
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	media, ok := convertMediaType("application/json", mt, newSchMap())
-	if !ok {
-		t.Fatalf("expected media type conversion")
+	explicit := res.Spec.Operations[0].Responses[0].MediaTypes[0]
+	if len(explicit.Examples) != 1 || explicit.Examples[0].Value != "explicit" {
+		t.Errorf("explicit examples = %#v", explicit.Examples)
 	}
-	if media.ContentType != "application/json" {
-		t.Fatalf("unexpected content type: %s", media.ContentType)
+	if explicit.Schema == nil || explicit.Schema.Node == nil || explicit.Schema.Node.Default != "other" {
+		t.Errorf("schema ref = %#v", explicit.Schema)
 	}
-	if len(media.Examples) != 1 || !media.Examples[0].HasValue ||
-		media.Examples[0].Source != model.ExampleFromExplicit ||
-		media.Examples[0].Value != "explicit" {
-		t.Fatalf("unexpected examples: %#v", media.Examples)
-	}
-	if media.Schema == nil || media.Schema.Identifier != "#/components/schemas/Demo" {
-		t.Fatalf("unexpected schema ref: %#v", media.Schema)
-	}
-}
-
-func TestConvertMediaTypeSchemaFallbackExample(t *testing.T) {
-	t.Parallel()
-
-	mt := &h3.MediaType{
-		Schema: hbase.CreateSchemaProxy(&hbase.Schema{
-			Default: node("schema-default"),
-		}),
-	}
-
-	media, ok := convertMediaType("application/json", mt, newSchMap())
-	if !ok {
-		t.Fatalf("expected media type conversion")
-	}
-	if len(media.Examples) != 1 || !media.Examples[0].HasValue ||
-		media.Examples[0].Source != model.ExampleFromDefault ||
-		media.Examples[0].Value != "schema-default" {
-		t.Fatalf("unexpected fallback examples: %#v", media.Examples)
+	fallback := res.Spec.Operations[1].Responses[0].MediaTypes[0]
+	if len(fallback.Examples) != 1 || fallback.Examples[0].Value != "schema-default" {
+		t.Errorf("fallback examples = %#v", fallback.Examples)
 	}
 }
 
 func TestLoaderParse(t *testing.T) {
 	t.Parallel()
 
-	loader := NewLoader()
+	loader := Loader{}
 	ctx := context.Background()
 	path := filepath.Join("..", "testdata", "deviceinventory.yaml")
 
-	spec, err := loader.Parse(ctx, path, openapi.ParseOptions{})
+	res, err := loader.Parse(ctx, path, Options{})
 	if err != nil {
-		t.Fatalf("Parse() error = %v", err)
+		t.Fatalf("ParseSpec() error = %v", err)
 	}
+	spec := res.Spec
 
 	if spec.Title != "Device Inventory API" {
 		t.Fatalf("unexpected title: %q", spec.Title)
@@ -133,7 +128,7 @@ func TestLoaderParse(t *testing.T) {
 	}
 
 	if listDevices.Security == nil || len(listDevices.Security) != 1 ||
-		listDevices.Security[0].SchemeName != "bearerAuth" {
+		len(listDevices.Security[0]) != 1 || listDevices.Security[0][0].SchemeName != "bearerAuth" {
 		t.Fatalf("listDevices security not captured: %#v", listDevices.Security)
 	}
 
@@ -154,7 +149,8 @@ func TestLoaderParse(t *testing.T) {
 	if len(mt.Examples) == 0 || !mt.Examples[0].HasValue {
 		t.Fatalf("request body example missing")
 	}
-	if len(registerDevice.Security) == 0 || registerDevice.Security[0].SchemeName != "oauthDemo" {
+	if len(registerDevice.Security) == 0 || len(registerDevice.Security[0]) == 0 ||
+		registerDevice.Security[0][0].SchemeName != "oauthDemo" {
 		t.Fatalf("registerDevice oauth security missing: %#v", registerDevice.Security)
 	}
 
@@ -168,7 +164,8 @@ func TestLoaderParse(t *testing.T) {
 	if getDevice.ID == "" {
 		t.Fatalf("getDevice operation missing")
 	}
-	if getDevice.Security == nil || getDevice.Security[0].SchemeName != "apiKeyAuth" {
+	if len(getDevice.Security) == 0 || len(getDevice.Security[0]) == 0 ||
+		getDevice.Security[0][0].SchemeName != "apiKeyAuth" {
 		t.Fatalf("operation-specific security not parsed: %#v", getDevice.Security)
 	}
 }
@@ -198,10 +195,11 @@ paths:
 	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	spec, err := NewLoader().Parse(context.Background(), path, openapi.ParseOptions{})
+	res, err := Loader{}.Parse(context.Background(), path, Options{})
 	if err != nil {
-		t.Fatalf("Parse() error = %v", err)
+		t.Fatalf("ParseSpec() error = %v", err)
 	}
+	spec := res.Spec
 
 	want := map[string]string{
 		"GET /plain": "",
@@ -237,16 +235,62 @@ paths:
 		t.Fatalf("write spec: %v", err)
 	}
 
-	loader := NewLoader()
-	_, err := loader.Parse(context.Background(), p, openapi.ParseOptions{})
+	loader := Loader{}
+	_, err := loader.Parse(context.Background(), p, Options{})
 	if err == nil {
-		t.Fatalf("expected Parse() error")
+		t.Fatalf("expected ParseSpec() error")
 	}
 	if !strings.Contains(err.Error(), "validate OpenAPI spec") {
 		t.Fatalf("expected validation error, got: %v", err)
 	}
 	if !strings.Contains(err.Error(), "operation must define at least one response") {
 		t.Fatalf("expected missing responses detail, got: %v", err)
+	}
+}
+
+func TestLoaderParseHeaderRefParamNative(t *testing.T) {
+	t.Parallel()
+
+	spec := `openapi: 3.0.3
+info:
+  title: Header Ref Native
+  version: 1.0.0
+paths:
+  /demo:
+    get:
+      responses:
+        '200':
+          description: ok
+          headers:
+            credential:
+              $ref: '#/components/parameters/credential'
+components:
+  parameters:
+    credential:
+      name: credential
+      in: header
+      required: true
+      schema:
+        type: string
+`
+	p := filepath.Join(t.TempDir(), "spec.yaml")
+	if err := os.WriteFile(p, []byte(spec), 0o644); err != nil {
+		t.Fatalf("write spec: %v", err)
+	}
+
+	res, err := Loader{}.Parse(t.Context(), p, Options{})
+	if err != nil {
+		t.Fatalf("ParseSpec() error = %v", err)
+	}
+	if res.Spec == nil || len(res.Spec.Operations) != 1 {
+		t.Fatalf("expected 1 operation, got %#v", res.Spec)
+	}
+	if len(res.Warnings) != 0 {
+		t.Fatalf("expected no rewriter warnings, got %v", res.Warnings)
+	}
+	hdrs := res.Spec.Operations[0].Responses[0].Headers
+	if len(hdrs) != 1 || hdrs[0].Name != "credential" {
+		t.Fatalf("expected response header credential, got %#v", hdrs)
 	}
 }
 
@@ -276,13 +320,14 @@ paths:
 		t.Fatalf("write spec: %v", err)
 	}
 
-	ldr := NewLoader()
-	got, err := ldr.Parse(context.Background(), p, openapi.ParseOptions{})
+	ldr := Loader{}
+	res, err := ldr.Parse(context.Background(), p, Options{})
 	if err != nil {
-		t.Fatalf("Parse() error = %v", err)
+		t.Fatalf("ParseSpec() error = %v", err)
 	}
+	got := res.Spec
 	if got == nil {
-		t.Fatalf("Parse() returned nil spec")
+		t.Fatalf("ParseSpec() returned nil spec")
 	}
 	if len(got.Operations) != 2 {
 		t.Fatalf("expected 2 operations, got %d", len(got.Operations))
@@ -304,8 +349,30 @@ paths:
 	}
 }
 
-func node(v any) *yamlv4.Node {
-	n := &yamlv4.Node{}
-	_ = n.Encode(v)
-	return n
+func TestLoaderParseSpecConcurrent(t *testing.T) {
+	t.Parallel()
+
+	specPath := filepath.Join("..", "testdata", "deviceinventory.yaml")
+	loader := Loader{}
+
+	var wg sync.WaitGroup
+	errs := make([]error, 8)
+	for i := range 8 {
+		wg.Go(func() {
+			res, err := loader.Parse(t.Context(), specPath, Options{})
+			if err != nil {
+				errs[i] = err
+				return
+			}
+			if res == nil || res.Spec == nil || len(res.Spec.Operations) != 3 {
+				t.Errorf("worker %d: unexpected result %#v", i, res)
+			}
+		})
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("worker %d failed: %v", i, err)
+		}
+	}
 }

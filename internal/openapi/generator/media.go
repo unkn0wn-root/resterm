@@ -104,8 +104,3 @@ func safeContentType(contentType string) (string, bool) {
 	}
 	return contentType, true
 }
-
-func isJSONMedia(contentType string) bool {
-	contentType = baseMediaType(contentType)
-	return contentType == "application/json" || strings.HasSuffix(contentType, "+json")
-}

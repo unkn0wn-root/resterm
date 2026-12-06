@@ -28,29 +28,11 @@ const (
 		"text/yaml, text/plain;q=0.9, */*;q=0.8"
 	maxRedirects = 10
 
-	FetchTimeout        = 30 * time.Second
 	MaxSpecBytes        = 50 << 20 // 50 MiB
 	DefaultFetchTimeout = 30 * time.Second
 )
 
 var defaultHTTPClient = &http.Client{Timeout: DefaultFetchTimeout}
-
-type Option func(*Loader)
-
-// WithHTTPClient sets the client for fetching remote specs and external refs.
-// nil keeps the package default.
-func WithHTTPClient(c *http.Client) Option {
-	return func(l *Loader) {
-		l.client = c
-	}
-}
-
-func (l *Loader) httpClient() *http.Client {
-	if l.client != nil {
-		return l.client
-	}
-	return defaultHTTPClient
-}
 
 // ParseSpecURL reports false for local paths, Windows drive paths like C:\spec.yaml included.
 func ParseSpecURL(src string) (*url.URL, bool) {
@@ -67,6 +49,14 @@ func ParseSpecURL(src string) (*url.URL, bool) {
 	default:
 		return nil, false
 	}
+}
+
+func (l Loader) httpClient(headers http.Header) *http.Client {
+	base := defaultHTTPClient
+	if l.Client != nil {
+		base = l.Client
+	}
+	return clientWithOriginScopedHeaders(base, headers)
 }
 
 func clientWithOriginScopedHeaders(base *http.Client, scoped http.Header) *http.Client {
@@ -100,45 +90,64 @@ func clientWithOriginScopedHeaders(base *http.Client, scoped http.Header) *http.
 	return &c
 }
 
-func (l *Loader) fetchRemote(ctx context.Context, u *url.URL) ([]byte, error) {
+func (l Loader) fetchRemote(
+	ctx context.Context,
+	u *url.URL,
+	headers http.Header,
+) ([]byte, *url.URL, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return nil, fmt.Errorf("build request: %w", err)
+		return nil, nil, fmt.Errorf("build request: %w", err)
 	}
-	req.Header.Set("User-Agent", importUserAgent)
-	req.Header.Set("Accept", importAccept)
+	applyFetchHeaders(req, headers)
 
-	resp, err := l.httpClient().Do(req)
+	resp, err := l.httpClient(headers).Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetch spec: %w", err)
+		return nil, nil, fmt.Errorf("fetch spec: %w", err)
 	}
 	defer func() {
 		_ = resp.Body.Close()
 	}()
 
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("fetch spec: unexpected status %s", resp.Status)
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return nil, nil, fmt.Errorf("fetch spec: unexpected status %s", resp.Status)
 	}
 
-	return readRemoteBody(resp.Body, "spec")
+	body, err := readRemoteBody(resp.Body, "spec")
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return body, resp.Request.URL, nil
 }
 
-// remoteHandler fetches external $refs for libopenapi. We supply our own so the
-// fetch uses our client and ctx; libopenapi's default getter ignores both.
-func (l *Loader) remoteHandler(ctx context.Context) func(string) (*http.Response, error) {
-	client := l.httpClient()
+func (l Loader) remoteHandlerWithHeaders(
+	ctx context.Context,
+	authOrigin *url.URL,
+	headers http.Header,
+	check func(u *url.URL, body []byte) error,
+) func(string) (*http.Response, error) {
+	client := l.httpClient(headers)
 	return func(raw string) (*http.Response, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
 		if err != nil {
 			return nil, err
 		}
-		req.Header.Set("User-Agent", importUserAgent)
-		req.Header.Set("Accept", importAccept)
+		if !strings.EqualFold(req.URL.Scheme, "http") && !strings.EqualFold(req.URL.Scheme, "https") {
+			return nil, fmt.Errorf("fetch external ref: unsupported scheme %q", req.URL.Scheme)
+		}
+		// A ref on another origin, a redirect target included, never sees the headers.
+		var reqHeaders http.Header
+		if len(headers) > 0 && authOrigin != nil && origin.Same(authOrigin, req.URL) {
+			reqHeaders = headers
+		}
+		applyFetchHeaders(req, reqHeaders)
+
 		resp, err := client.Do(req)
 		if err != nil {
 			return nil, err
 		}
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 			_ = resp.Body.Close()
 			return nil, fmt.Errorf("fetch external ref: unexpected status %s", resp.Status)
 		}
@@ -146,6 +155,11 @@ func (l *Loader) remoteHandler(ctx context.Context) func(string) (*http.Response
 		_ = resp.Body.Close()
 		if err != nil {
 			return nil, err
+		}
+		if check != nil {
+			if err := check(req.URL, body); err != nil {
+				return nil, err
+			}
 		}
 		resp.Body = io.NopCloser(bytes.NewReader(body))
 		resp.ContentLength = int64(len(body))

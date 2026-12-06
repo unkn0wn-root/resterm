@@ -81,26 +81,6 @@ const (
 	statusScore2xxBase = 50
 )
 
-const (
-	authTypeBasic  = "basic"
-	authTypeBearer = "bearer"
-
-	styleDeepObjectTok     = "deepobject"
-	styleSpaceDelimitedTok = "spacedelimited"
-	stylePipeDelimitedTok  = "pipedelimited"
-)
-
-type pSty uint8
-
-const (
-	pStyUnk pSty = iota
-	pStyForm
-	pStySimple
-	pStyDeepObj
-	pStySpaceDel
-	pStyPipeDel
-)
-
 func varRef(name string) string {
 	return "{{" + name + "}}"
 }

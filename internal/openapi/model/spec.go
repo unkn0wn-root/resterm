@@ -53,18 +53,19 @@ const (
 )
 
 type Operation struct {
-	ID          string
-	Method      HTTPMethod
-	Path        string
-	Summary     string
-	Description string
-	Tags        []string
-	Deprecated  bool
-	Servers     []Server
-	Parameters  []Parameter
-	RequestBody *RequestBody
-	Responses   []Response
-	Security    []SecurityRequirement
+	ID               string
+	Method           HTTPMethod
+	Path             string
+	Summary          string
+	Description      string
+	Tags             []string
+	Deprecated       bool
+	Servers          []Server
+	Parameters       []Parameter
+	RequestBody      *RequestBody
+	Responses        []Response
+	Security         []SecurityRequirementSet
+	SecurityOptional bool
 }
 
 func (o Operation) Key() string {
@@ -122,6 +123,14 @@ const (
 
 type ParameterStyle string
 
+const (
+	StyleForm           ParameterStyle = "form"
+	StyleSimple         ParameterStyle = "simple"
+	StyleDeepObject     ParameterStyle = "deepObject"
+	StyleSpaceDelimited ParameterStyle = "spaceDelimited"
+	StylePipeDelimited  ParameterStyle = "pipeDelimited"
+)
+
 type SchemaType string
 
 const (
@@ -134,37 +143,13 @@ const (
 	TypeNull    SchemaType = "null"
 )
 
-// SchemaTypesFromStrings normalizes supported OpenAPI schema type names.
-func SchemaTypesFromStrings(src []string) []SchemaType {
-	if len(src) == 0 {
-		return nil
-	}
-	out := make([]SchemaType, 0, len(src))
-	for _, s := range src {
-		t := normalizeSchemaType(SchemaType(s))
-		if t == "" {
-			continue
-		}
-		out = append(out, t)
-	}
-	return out
-}
-
-const (
-	StyleForm           = "form"
-	StyleSimple         = "simple"
-	StyleDeepObject     = "deepObject"
-	StyleSpaceDelimited = "spaceDelimited"
-	StylePipeDelimited  = "pipeDelimited"
-)
-
 type Parameter struct {
 	Name        string
 	Location    ParameterLocation
 	Description string
 	Required    bool
-	Style       string
-	Explode     *bool
+	Style       ParameterStyle
+	Explode     bool
 	ContentType string
 	Example     Example
 	Schema      *SchemaRef
@@ -203,27 +188,16 @@ type MediaType struct {
 	Schema      *SchemaRef
 }
 
-type ExampleSource string
-
-const (
-	ExampleFromExplicit ExampleSource = "explicit"
-	ExampleFromDefault  ExampleSource = "default"
-	ExampleFromEnum     ExampleSource = "enum"
-	ExampleFromSchema   ExampleSource = "schema"
-)
-
 type Example struct {
 	Name       string
 	Summary    string
 	Value      any
-	Source     ExampleSource
 	HasValue   bool
 	Serialized bool
 }
 
 type SchemaRef struct {
-	Identifier string
-	Node       *Schema
+	Node *Schema
 }
 
 type Schema struct {
@@ -246,8 +220,6 @@ type Schema struct {
 	Max                  *float64
 	ExclusiveMin         *float64
 	ExclusiveMax         *float64
-	MinLen               *int64
-	MaxLen               *int64
 	Required             []string
 	Nullable             *bool
 	ReadOnly             *bool
@@ -277,26 +249,9 @@ func (s *Schema) ExplicitExample() (Example, bool) {
 	}
 }
 
-func (s *Schema) ExampleValue() (any, bool) {
-	if s == nil {
-		return nil, false
-	}
-	return s.Example, s.HasExample || s.Example != nil
-}
-
-func (s *Schema) DefaultValue() (any, bool) {
-	if s == nil {
-		return nil, false
-	}
-	return s.Default, s.HasDefault || s.Default != nil
-}
-
-// PrimaryType is the first concrete (non-null) type when one is declared,
-// TypeNull for null-only schemas, and the caller's default otherwise.
 type SchemaTypeInfo struct {
 	PrimaryType SchemaType
 	Nullable    bool
-	Explicit    bool
 }
 
 func (s *Schema) InferType(d SchemaType) SchemaTypeInfo {
@@ -329,62 +284,6 @@ func (s *Schema) InferType(d SchemaType) SchemaTypeInfo {
 	return info
 }
 
-func InferSchemaType(sch *Schema, d SchemaType) SchemaTypeInfo {
-	info := SchemaTypeInfo{PrimaryType: d}
-	if sch == nil {
-		return info
-	}
-	if sch.Nullable != nil && *sch.Nullable {
-		info.Nullable = true
-	}
-	hasConcrete := false
-	for _, raw := range sch.Types {
-		t := normalizeSchemaType(raw)
-		switch t {
-		case "":
-			continue
-		case TypeNull:
-			info.Nullable = true
-			if !hasConcrete {
-				info.PrimaryType = TypeNull
-				info.Explicit = true
-			}
-		default:
-			if !hasConcrete {
-				info.PrimaryType = t
-				info.Explicit = true
-				hasConcrete = true
-			}
-		}
-	}
-	if info.Explicit {
-		return info
-	}
-	if len(sch.Properties) > 0 || sch.AdditionalProperties != nil {
-		info.PrimaryType = TypeObject
-		return info
-	}
-	if sch.Items != nil {
-		info.PrimaryType = TypeArray
-		return info
-	}
-	return info
-}
-
-func normalizeSchemaType(t SchemaType) SchemaType {
-	s := strings.ToLower(strings.TrimSpace(string(t)))
-	if s == "" {
-		return ""
-	}
-	n := SchemaType(s)
-	switch n {
-	case TypeString, TypeInteger, TypeNumber, TypeBoolean, TypeArray, TypeObject, TypeNull:
-		return n
-	default:
-		return ""
-	}
-}
-
 type SecuritySchemeType string
 
 const (
@@ -395,13 +294,13 @@ const (
 )
 
 type SecurityScheme struct {
-	Type         SecuritySchemeType
-	Subtype      string
-	Name         string
-	In           ParameterLocation
-	Description  string
-	BearerFormat string
-	OAuthFlows   []OAuthFlow
+	Type             SecuritySchemeType
+	Subtype          string
+	Name             string
+	In               ParameterLocation
+	Description      string
+	OpenIDConnectURL string
+	OAuthFlows       []OAuthFlow
 }
 
 // SecurityRequirementSet lists schemes that apply together. An operation's sets are alternatives.
@@ -425,6 +324,5 @@ type OAuthFlow struct {
 	Type             OAuthFlowType
 	AuthorizationURL string
 	TokenURL         string
-	RefreshURL       string
 	Scopes           []string
 }

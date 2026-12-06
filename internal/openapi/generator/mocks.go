@@ -22,14 +22,17 @@ type mockCandidate struct {
 	mediaRank int
 }
 
-// mockWarnf goes through noteWarning so repeated warnings collapse into one entry.
-func (b *Builder) mockWarnf(op model.Operation, format string, args ...any) {
-	b.noteWarning(fmt.Sprintf("OpenAPI %s %s "+format, append([]any{op.Method, op.Path}, args...)...))
+func (s *genSession) mockWarnf(op model.Operation, format string, args ...any) {
+	s.noteWarning(fmt.Sprintf("OpenAPI %s %s "+format, append([]any{op.Method, op.Path}, args...)...))
 }
 
-func (b *Builder) buildMocks(op model.Operation) []*restfile.Mock {
+func (s *genSession) buildMocks(op model.Operation) []*restfile.Mock {
 	if err := restfile.ValidateMockPath(op.Path); err != nil {
-		b.mockWarnf(op, "cannot be represented as a mock route and was skipped: %v", err)
+		s.mockWarnf(op, "cannot be represented as a mock route and was skipped: %v", err)
+		return nil
+	}
+	if len(op.Responses) == 0 {
+		s.mockWarnf(op, "defines no responses and was skipped for mocks")
 		return nil
 	}
 
@@ -38,10 +41,10 @@ func (b *Builder) buildMocks(op model.Operation) []*restfile.Mock {
 	for _, resp := range sortedMockResponses(op.Responses) {
 		status, ok := concreteStatus(resp.StatusCode)
 		if !ok {
-			b.mockWarnf(op, "response %q is not a concrete 200-599 status and was skipped for mocks", resp.StatusCode)
+			s.mockWarnf(op, "response %q is not a concrete 200-599 status and was skipped for mocks", resp.StatusCode)
 			continue
 		}
-		candidates = append(candidates, b.mockCandidatesForResponse(op, resp, status, used)...)
+		candidates = append(candidates, s.mockCandidatesForResponse(op, resp, status, used)...)
 	}
 
 	if len(candidates) == 0 {
@@ -95,29 +98,29 @@ func sortedMockMediaTypes(mts []model.MediaType) []model.MediaType {
 	return out
 }
 
-func (b *Builder) mockCandidatesForResponse(
+func (s *genSession) mockCandidatesForResponse(
 	op model.Operation,
 	resp model.Response,
 	status int,
 	used restfile.Names,
 ) []mockCandidate {
-	hdrs := b.mockResponseHeaders(op, resp)
+	hdrs := s.mockResponseHeaders(op, resp)
 	mts := sortedMockMediaTypes(resp.MediaTypes)
 	if len(mts) == 0 {
-		spec := b.mockForResponse(op, model.MediaType{}, model.Example{}, hdrs, status, false)
-		spec.Name = restfile.UniqueMockName("status-"+strconv.Itoa(status), used)
-		return []mockCandidate{{mock: spec, status: status, mediaRank: 99}}
+		spec := s.mockForResponse(op, model.MediaType{}, model.Example{}, hdrs, status, false)
+		spec.Name = restfile.UniqueMockName(mockStatusPrefix+"-"+strconv.Itoa(status), used)
+		return []mockCandidate{{mock: spec, status: status, mediaRank: mockMediaRankNone}}
 	}
 
 	multi := len(mts) > 1
 	var out []mockCandidate
 	for _, mt := range mts {
-		examples := b.mockExamples(mt)
+		examples := s.mockExamples(mt)
 		if len(examples) == 0 {
 			examples = []model.Example{{}}
 		}
 		for _, ex := range examples {
-			spec := b.mockForResponse(op, mt, ex, hdrs, status, multi)
+			spec := s.mockForResponse(op, mt, ex, hdrs, status, multi)
 			spec.Name = restfile.UniqueMockName(mockScenarioName(status, mt.ContentType, ex, multi), used)
 			out = append(out, mockCandidate{
 				mock:      spec,
@@ -129,17 +132,17 @@ func (b *Builder) mockCandidatesForResponse(
 	return out
 }
 
-func (b *Builder) mockExamples(media model.MediaType) []model.Example {
+func (s *genSession) mockExamples(media model.MediaType) []model.Example {
 	if len(media.Examples) > 0 {
 		return media.Examples
 	}
-	if value, ok := b.samples.sample(media.Schema, sampleResponse); ok {
-		return []model.Example{{Value: value, Source: model.ExampleFromSchema, HasValue: true}}
+	if value, ok := sample(media.Schema, sampleResponse); ok {
+		return []model.Example{{Value: value, HasValue: true}}
 	}
 	return nil
 }
 
-func (b *Builder) mockForResponse(
+func (s *genSession) mockForResponse(
 	op model.Operation,
 	media model.MediaType,
 	example model.Example,
@@ -147,10 +150,10 @@ func (b *Builder) mockForResponse(
 	status int,
 	multi bool,
 ) *restfile.Mock {
-	body, ct := b.mockBodyFor(op, media, example, status)
+	body, ct := s.mockBodyFor(op, media, example, status)
 	headers := hdrs.Clone()
 	if ct != "" {
-		headers.Set("Content-Type", ct)
+		headers.Set(headerContentType, ct)
 	}
 	response := restfile.MockResponse{
 		Status:  status,
@@ -167,7 +170,7 @@ func (b *Builder) mockForResponse(
 }
 
 // mockBodyFor warns on an unsafe content type even when the body is later omitted.
-func (b *Builder) mockBodyFor(
+func (s *genSession) mockBodyFor(
 	op model.Operation,
 	media model.MediaType,
 	example model.Example,
@@ -175,7 +178,7 @@ func (b *Builder) mockBodyFor(
 ) (string, string) {
 	ct, ok := safeContentType(media.ContentType)
 	if !ok {
-		b.mockWarnf(
+		s.mockWarnf(
 			op,
 			"response %d has an invalid content type %q; Content-Type was omitted",
 			status,
@@ -187,7 +190,7 @@ func (b *Builder) mockBodyFor(
 		var err error
 		body, err = mockExampleBody(ct, example)
 		if err != nil {
-			b.mockWarnf(op, "response %d %s example %q was omitted: %v", status, ct, example.Name, err)
+			s.mockWarnf(op, "response %d %s example %q was omitted: %v", status, ct, example.Name, err)
 		}
 	}
 	if body == "" {
@@ -196,29 +199,29 @@ func (b *Builder) mockBodyFor(
 	return body, ct
 }
 
-func (b *Builder) mockResponseHeaders(op model.Operation, resp model.Response) http.Header {
+func (s *genSession) mockResponseHeaders(op model.Operation, resp model.Response) http.Header {
 	headers := make(http.Header)
 	for _, h := range resp.Headers {
 		name := strings.TrimSpace(h.Name)
 		if !httpguts.ValidHeaderFieldName(name) {
-			b.mockWarnf(op, "response header %q has an invalid name and was skipped", name)
+			s.mockWarnf(op, "response header %q has an invalid name and was skipped", name)
 			continue
 		}
 		if restfile.IsManagedMockResponseHeader(name) {
-			b.mockWarnf(op, "response header %q is managed by the mock server and was skipped", name)
+			s.mockWarnf(op, "response header %q is managed by the mock server and was skipped", name)
 			continue
 		}
 		value := h.Example.Value
 		ok := h.Example.HasValue
 		if !ok {
-			value, ok = b.samples.sample(h.Schema, sampleResponse)
+			value, ok = sample(h.Schema, sampleResponse)
 		}
 		if !ok {
 			continue
 		}
 		v := mockHeaderValue(value)
 		if !httpguts.ValidHeaderFieldValue(v) {
-			b.mockWarnf(op, "response header %q example has an invalid value and was skipped", name)
+			s.mockWarnf(op, "response header %q example has an invalid value and was skipped", name)
 			continue
 		}
 		headers.Set(name, v)
@@ -275,10 +278,6 @@ func jsonMockBody(value any) (string, error) {
 		return "", err
 	}
 	return restwriter.CheckMockBody(string(data))
-}
-
-func checkedBodyText(body string) (string, error) {
-	return restwriter.CheckInlineBody(body)
 }
 
 func mockHeaderValue(value any) string {

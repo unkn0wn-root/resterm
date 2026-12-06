@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/unkn0wn-root/resterm/internal/openapi"
 	"github.com/unkn0wn-root/resterm/internal/openapi/model"
 	"github.com/unkn0wn-root/resterm/internal/openapi/parser"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
@@ -16,24 +15,24 @@ import (
 func TestBuilderGenerate(t *testing.T) {
 	t.Parallel()
 
-	loader := parser.NewLoader()
+	loader := parser.Loader{}
 	specPath := filepath.Join("..", "testdata", "deviceinventory.yaml")
-	spec, err := loader.Parse(context.Background(), specPath, openapi.ParseOptions{})
+	parsed, err := loader.Parse(context.Background(), specPath, parser.Options{})
 	if err != nil {
 		t.Fatalf("parse spec: %v", err)
 	}
 
-	builder := NewBuilder()
-	doc, err := builder.Generate(context.Background(), spec, openapi.GeneratorOptions{})
+	genRes, err := Generate(context.Background(), parsed.Spec, Options{})
 	if err != nil {
 		t.Fatalf("generate document: %v", err)
 	}
+	doc := genRes.Document
 
 	if len(doc.Requests) != 3 {
 		t.Fatalf("expected 3 requests, got %d", len(doc.Requests))
 	}
 
-	if len(doc.Variables) == 0 || doc.Variables[0].Name != openapi.DefaultBaseURLVariable ||
+	if len(doc.Variables) == 0 || doc.Variables[0].Name != DefaultBaseURLVariable ||
 		doc.Variables[0].Value != "https://api.example.com/v1" {
 		t.Fatalf("unexpected base variable: %#v", doc.Variables)
 	}
@@ -98,10 +97,10 @@ func TestBuilderGenerate(t *testing.T) {
 	if params["token_url"] != "https://auth.example.com/oauth/token" {
 		t.Fatalf("unexpected token_url: %s", params["token_url"])
 	}
-	if grant := params[openapi.OAuthParamGrant]; grant != openapi.OAuthGrantClientCredentials {
+	if grant := params[oauthParamGrant]; grant != oauthGrantClientCredentials {
 		t.Fatalf("unexpected grant: %s", grant)
 	}
-	if scope := params[openapi.OAuthParamScope]; scope != "devices.write" {
+	if scope := params[oauthParamScope]; scope != "devices.write" {
 		t.Fatalf("unexpected scope: %s", scope)
 	}
 }
@@ -109,25 +108,30 @@ func TestBuilderGenerate(t *testing.T) {
 func TestBuilderGenerateUsesPreferredServer(t *testing.T) {
 	t.Parallel()
 
-	spec, err := parser.NewLoader().Parse(
+	parsed, err := parser.Loader{}.Parse(
 		context.Background(),
 		filepath.Join("..", "testdata", "deviceinventory.yaml"),
-		openapi.ParseOptions{},
+		parser.Options{},
 	)
 	if err != nil {
 		t.Fatalf("parse spec: %v", err)
 	}
-	doc, err := NewBuilder().Generate(context.Background(), spec, openapi.GeneratorOptions{PreferredServerIndex: 1})
+	genRes, err := Generate(
+		context.Background(),
+		parsed.Spec,
+		Options{PreferredServerIndex: 1},
+	)
 	if err != nil {
 		t.Fatalf("generate document: %v", err)
 	}
+	doc := genRes.Document
 
 	if len(doc.Variables) == 0 || doc.Variables[0].Value != "https://staging.example.com/v2" {
 		t.Fatalf("base variable = %#v, want the second server", doc.Variables)
 	}
 	for _, req := range doc.Requests {
 		for _, v := range req.Variables {
-			if v.Name == openapi.DefaultBaseURLVariable {
+			if v.Name == DefaultBaseURLVariable {
 				t.Errorf("%s overrides the base URL with %q", req.Metadata.Name, v.Value)
 			}
 		}
@@ -136,9 +140,6 @@ func TestBuilderGenerateUsesPreferredServer(t *testing.T) {
 
 func TestBuilderGenerateQueryParameterStyles(t *testing.T) {
 	t.Parallel()
-
-	builder := NewBuilder()
-	explode := true
 
 	arraySchema := &model.Schema{
 		Types: []model.SchemaType{model.TypeArray},
@@ -161,8 +162,8 @@ func TestBuilderGenerateQueryParameterStyles(t *testing.T) {
 					{
 						Name:     "tags",
 						Location: model.InQuery,
-						Style:    "form",
-						Explode:  &explode,
+						Style:    model.StyleForm,
+						Explode:  true,
 						Example:  model.Example{Value: []any{"red", "blue"}, HasValue: true},
 						Schema: &model.SchemaRef{
 							Node: arraySchema,
@@ -171,8 +172,8 @@ func TestBuilderGenerateQueryParameterStyles(t *testing.T) {
 					{
 						Name:     "filters",
 						Location: model.InQuery,
-						Style:    "deepObject",
-						Explode:  &explode,
+						Style:    model.StyleDeepObject,
+						Explode:  true,
 						Example: model.Example{
 							Value:    map[string]any{"name": "gizmo", "owner": "alice"},
 							HasValue: true,
@@ -186,10 +187,11 @@ func TestBuilderGenerateQueryParameterStyles(t *testing.T) {
 		},
 	}
 
-	doc, err := builder.Generate(context.Background(), spec, openapi.GeneratorOptions{})
+	genRes, err := Generate(context.Background(), spec, Options{})
 	if err != nil {
 		t.Fatalf("generate spec: %v", err)
 	}
+	doc := genRes.Document
 
 	if len(doc.Requests) != 1 {
 		t.Fatalf("expected 1 request, got %d", len(doc.Requests))
@@ -218,54 +220,9 @@ func TestBuilderGenerateQueryParameterStyles(t *testing.T) {
 	}
 }
 
-func TestBuilderGenerateCaseInsensitiveSchemaTypes(t *testing.T) {
-	t.Parallel()
-
-	b := NewBuilder()
-	spec := &model.Spec{
-		Operations: []model.Operation{
-			{
-				Method: model.MethodGet,
-				Path:   "/items",
-				Parameters: []model.Parameter{
-					{
-						Name:     "tags",
-						Location: model.InQuery,
-						Schema: &model.SchemaRef{
-							Node: &model.Schema{
-								Types: []model.SchemaType{" ARRAY "},
-								Items: &model.SchemaRef{
-									Node: &model.Schema{Types: []model.SchemaType{"STRING"}},
-								},
-							},
-						},
-					},
-				},
-			},
-		},
-	}
-
-	doc, err := b.Generate(context.Background(), spec, openapi.GeneratorOptions{})
-	if err != nil {
-		t.Fatalf("generate spec: %v", err)
-	}
-	if len(doc.Requests) != 1 {
-		t.Fatalf("expected 1 request, got %d", len(doc.Requests))
-	}
-	req := doc.Requests[0]
-	v, ok := findVariable(req.Variables, "query_tags")
-	if !ok {
-		t.Fatalf("missing query_tags variable")
-	}
-	if v.Value != "tags=sample" {
-		t.Fatalf("unexpected query_tags value: %q", v.Value)
-	}
-}
-
 func TestBuilderGenerateOAuthAuthorizationCode(t *testing.T) {
 	t.Parallel()
 
-	builder := NewBuilder()
 	scheme := model.SecurityScheme{
 		Type: model.SecurityOAuth2,
 		OAuthFlows: []model.OAuthFlow{
@@ -285,15 +242,16 @@ func TestBuilderGenerateOAuthAuthorizationCode(t *testing.T) {
 			{
 				Method:   model.MethodGet,
 				Path:     "/secure",
-				Security: []model.SecurityRequirement{{SchemeName: "authCode"}},
+				Security: []model.SecurityRequirementSet{{{SchemeName: "authCode"}}},
 			},
 		},
 	}
 
-	doc, err := builder.Generate(context.Background(), spec, openapi.GeneratorOptions{})
+	genRes, err := Generate(context.Background(), spec, Options{})
 	if err != nil {
 		t.Fatalf("generate spec: %v", err)
 	}
+	doc := genRes.Document
 
 	if len(doc.Requests) != 1 {
 		t.Fatalf("expected 1 request, got %d", len(doc.Requests))
@@ -306,19 +264,19 @@ func TestBuilderGenerateOAuthAuthorizationCode(t *testing.T) {
 		t.Fatalf("expected oauth2, got %s", req.Metadata.Auth.Type)
 	}
 	params := req.Metadata.Auth.Params
-	if params[openapi.OAuthParamGrant] != openapi.OAuthGrantAuthorizationCode {
-		t.Fatalf("unexpected grant %s", params[openapi.OAuthParamGrant])
+	if params[oauthParamGrant] != oauthGrantAuthorizationCode {
+		t.Fatalf("unexpected grant %s", params[oauthParamGrant])
 	}
-	if params[openapi.OAuthParamTokenURL] != "https://example.com/token" {
-		t.Fatalf("unexpected token_url %s", params[openapi.OAuthParamTokenURL])
+	if params[oauthParamTokenURL] != "https://example.com/token" {
+		t.Fatalf("unexpected token_url %s", params[oauthParamTokenURL])
 	}
-	if params[openapi.OAuthParamAuthURL] != "https://example.com/auth" {
-		t.Fatalf("unexpected auth_url %s", params[openapi.OAuthParamAuthURL])
+	if params[oauthParamAuthURL] != "https://example.com/auth" {
+		t.Fatalf("unexpected auth_url %s", params[oauthParamAuthURL])
 	}
-	if params[openapi.OAuthParamCodeMethod] != "s256" {
+	if params[oauthParamCodeMethod] != "s256" {
 		t.Fatalf(
 			"expected code_challenge_method s256, got %s",
-			params[openapi.OAuthParamCodeMethod],
+			params[oauthParamCodeMethod],
 		)
 	}
 
@@ -341,8 +299,8 @@ func TestBuilderGenerateOAuthAuthorizationCode(t *testing.T) {
 		}
 	}
 
-	if warnings := builder.Warnings(); len(warnings) != 0 {
-		t.Fatalf("unexpected warnings: %v", warnings)
+	if len(genRes.Warnings) != 0 {
+		t.Fatalf("unexpected warnings: %v", genRes.Warnings)
 	}
 }
 
@@ -386,51 +344,26 @@ func TestSelectRequestMediaFallbackToFirst(t *testing.T) {
 func TestSerializeParamValueDefaults(t *testing.T) {
 	t.Parallel()
 
-	rb := requestBuilder{}
-
-	arrayParam := model.Parameter{Name: "tags", Location: model.InQuery}
-	if got := rb.serializeParamValue(
-		arrayParam,
-		schemaArray,
-		pStyForm,
-		false,
-		[]any{"red", "blue"},
-	); got != "red,blue" {
-		t.Fatalf("unexpected array value: %s", got)
+	cases := []struct {
+		style   model.ParameterStyle
+		explode bool
+		kind    schemaKind
+		sample  any
+		want    string
+	}{
+		{model.StyleForm, false, schemaArray, []any{"red", "blue"}, "red,blue"},
+		{model.StyleForm, true, schemaArray, []any{"red", "blue"}, "tags=red&tags=blue"},
+		{model.StyleDeepObject, true, schemaObject, map[string]any{"b": "2", "a": "1"}, "tags[a]=1&tags[b]=2"},
+		{model.StyleForm, false, schemaObject, map[string]any{"b": "2", "a": "1"}, "a,1,b,2"},
 	}
-	if got := rb.serializeParamValue(
-		arrayParam,
-		schemaArray,
-		pStyUnk,
-		true,
-		[]any{"red", "blue"},
-	); got != "tags=red&tags=blue" {
-		t.Fatalf("unexpected exploded array value: %s", got)
-	}
-
-	objectParam := model.Parameter{Name: "filters", Location: model.InQuery}
-	sampleObject := map[string]any{"b": "2", "a": "1"}
-	if got := rb.serializeParamValue(
-		objectParam,
-		schemaObject,
-		pStyDeepObj,
-		true,
-		sampleObject,
-	); got != "filters[a]=1&filters[b]=2" {
-		t.Fatalf("unexpected deepobject value: %s", got)
-	}
-	if got := rb.serializeParamValue(
-		objectParam,
-		schemaObject,
-		pStyUnk,
-		false,
-		sampleObject,
-	); got != "a,1,b,2" {
-		t.Fatalf("unexpected object key/value value: %s", got)
+	for _, tc := range cases {
+		param := model.Parameter{Name: "tags", Location: model.InQuery, Style: tc.style, Explode: tc.explode}
+		if got := serializeParamValue(param, tc.kind, tc.sample); got != tc.want {
+			t.Errorf("%s explode=%v = %q, want %q", tc.style, tc.explode, got, tc.want)
+		}
 	}
 }
 
-// @auth apikey has no cookie placement, so the key joins the Cookie header.
 func TestBuilderGenerateCookieAPIKey(t *testing.T) {
 	spec := &model.Spec{
 		Servers: []model.Server{{URL: "https://api.example.com"}},
@@ -443,13 +376,17 @@ func TestBuilderGenerateCookieAPIKey(t *testing.T) {
 			Method:     model.MethodGet,
 			Path:       "/me",
 			Parameters: []model.Parameter{{Name: "theme", Location: model.InCookie}},
-			Security:   []model.SecurityRequirement{{SchemeName: "cookieKey"}, {SchemeName: "bearer"}},
+			Security: []model.SecurityRequirementSet{
+				{{SchemeName: "cookieKey"}},
+				{{SchemeName: "bearer"}},
+			},
 		}},
 	}
-	doc, err := NewBuilder().Generate(context.Background(), spec, openapi.GeneratorOptions{})
+	genRes, err := Generate(context.Background(), spec, Options{})
 	if err != nil {
 		t.Fatalf("generate document: %v", err)
 	}
+	doc := genRes.Document
 
 	req := findRequestByName(t, doc, "getMe")
 	if req.Metadata.Auth != nil {
@@ -464,8 +401,6 @@ func TestBuilderGenerateCookieAPIKey(t *testing.T) {
 	}
 }
 
-// A parameter the API key scheme already fills would send a second value, and
-// a server that reads the first one gets the parameter instead of the key.
 func TestBuilderGenerateDropsParameterTheAPIKeyFills(t *testing.T) {
 	for _, tt := range []struct {
 		in     model.ParameterLocation
@@ -517,14 +452,14 @@ func TestBuilderGenerateDropsParameterTheAPIKeyFills(t *testing.T) {
 				Method:     model.MethodGet,
 				Path:       "/me",
 				Parameters: tt.params,
-				Security:   []model.SecurityRequirement{{SchemeName: "key"}},
+				Security:   []model.SecurityRequirementSet{{{SchemeName: "key"}}},
 			}},
 		}
-		doc, err := NewBuilder().Generate(context.Background(), spec, openapi.GeneratorOptions{})
+		genRes, err := Generate(context.Background(), spec, Options{})
 		if err != nil {
 			t.Fatalf("%s: generate document: %v", tt.in, err)
 		}
-		req := findRequestByName(t, doc, "getMe")
+		req := findRequestByName(t, genRes.Document, "getMe")
 		if !tt.check(req) {
 			t.Fatalf("%s: url = %q, headers = %v, auth = %+v", tt.in, req.URL, req.Headers, req.Metadata.Auth)
 		}
@@ -552,4 +487,43 @@ func findVariable(vars []restfile.Variable, name string) (restfile.Variable, boo
 		}
 	}
 	return restfile.Variable{}, false
+}
+
+func TestBuilderGenerateOperationWithoutServerDoesNotInheritOtherOpServer(t *testing.T) {
+	t.Parallel()
+
+	spec := &model.Spec{
+		Title: "Partial Operation Servers",
+		Operations: []model.Operation{
+			{
+				ID:      "customHostOp",
+				Method:  model.MethodGet,
+				Path:    "/custom",
+				Servers: []model.Server{{URL: "https://special.example.com/api"}},
+			},
+			{
+				ID:     "relativeOp",
+				Method: model.MethodGet,
+				Path:   "/plain",
+			},
+		},
+	}
+
+	res, err := Generate(t.Context(), spec, Options{})
+	if err != nil {
+		t.Fatalf("GenerateDocument: %v", err)
+	}
+	if len(res.Document.Variables) != 0 {
+		t.Fatalf("expected no document baseUrl variable when Spec.Servers is empty, got %#v", res.Document.Variables)
+	}
+
+	custom := findRequestByName(t, res.Document, "customHostOp")
+	if custom.URL != "https://special.example.com/api/custom" {
+		t.Fatalf("customHostOp URL = %q, want https://special.example.com/api/custom", custom.URL)
+	}
+
+	plain := findRequestByName(t, res.Document, "relativeOp")
+	if plain.URL != "/plain" {
+		t.Fatalf("relativeOp URL = %q, want /plain (must not inherit customHostOp server)", plain.URL)
+	}
 }

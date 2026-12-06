@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/unkn0wn-root/resterm/internal/mock"
-	"github.com/unkn0wn-root/resterm/internal/openapi"
 	"github.com/unkn0wn-root/resterm/internal/openapi/model"
 	"github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
@@ -49,14 +48,15 @@ func TestGenerateOpenAPIMocks(t *testing.T) {
 		},
 	}}}
 
-	doc, err := NewBuilder().Generate(
+	res, err := Generate(
 		context.Background(),
 		spec,
-		openapi.GeneratorOptions{Mode: openapi.GenerationMocks},
+		Options{Mode: ModeMocks},
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
+	doc := res.Document
 	if len(doc.Requests) != 0 || len(doc.Mocks) != 3 {
 		t.Fatalf("requests=%d mocks=%d", len(doc.Requests), len(doc.Mocks))
 	}
@@ -86,14 +86,15 @@ func TestGenerateOpenAPIBoth(t *testing.T) {
 			StatusCode: "200",
 		}},
 	}}}
-	doc, err := NewBuilder().Generate(
+	res, err := Generate(
 		context.Background(),
 		spec,
-		openapi.GeneratorOptions{Mode: openapi.GenerationBoth},
+		Options{Mode: ModeBoth},
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
+	doc := res.Document
 	if len(doc.Requests) != 1 || len(doc.Mocks) != 1 {
 		t.Fatalf("requests=%d mocks=%d", len(doc.Requests), len(doc.Mocks))
 	}
@@ -114,14 +115,15 @@ func TestGenerateOpenAPIMockPreservesLiteralTemplates(t *testing.T) {
 			}},
 		}},
 	}}}
-	doc, err := NewBuilder().Generate(
+	res, err := Generate(
 		context.Background(),
 		spec,
-		openapi.GeneratorOptions{Mode: openapi.GenerationMocks},
+		Options{Mode: ModeMocks},
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
+	doc := res.Document
 	if len(doc.Mocks) != 1 || !doc.Mocks[0].DisableInterpolation {
 		t.Fatalf("generated mocks = %+v", doc.Mocks)
 	}
