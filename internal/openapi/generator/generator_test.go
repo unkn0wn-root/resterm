@@ -2,6 +2,9 @@ package generator
 
 import (
 	"context"
+	"encoding/json"
+	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -526,4 +529,131 @@ func TestBuilderGenerateOperationWithoutServerDoesNotInheritOtherOpServer(t *tes
 	if plain.URL != "/plain" {
 		t.Fatalf("relativeOp URL = %q, want /plain (must not inherit customHostOp server)", plain.URL)
 	}
+}
+
+func TestBuilderGenerateDatesAndContentBasedParameters(t *testing.T) {
+	t.Parallel()
+
+	t.Run("YAML unquoted dates and content parameters end to end", func(t *testing.T) {
+		t.Parallel()
+		specYAML := `openapi: 3.0.3
+info: {title: Dates & Content Params, version: "1.0.0"}
+servers:
+  - url: https://api.example.com
+paths:
+  /events/{meta}:
+    post:
+      operationId: postEvent
+      parameters:
+        - name: meta
+          in: path
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tag: {type: string, example: v1}
+        - name: since
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+            default: 2025-01-15
+        - name: filter
+          in: query
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  color: {type: string}
+              example:
+                color: blue
+        - name: X-Filter
+          in: header
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  mode: {type: string, example: fast}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example:
+              eventDate: 2025-01-15
+              publishedAt: 2025-01-15T10:30:00Z
+            schema:
+              type: object
+      responses:
+        '200': {description: ok}
+`
+		p := filepath.Join(t.TempDir(), "dates_content.yaml")
+		if err := os.WriteFile(p, []byte(specYAML), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		parsed, err := parser.Loader{}.Parse(t.Context(), p, parser.Options{})
+		if err != nil {
+			t.Fatalf("ParseSpec: %v", err)
+		}
+		genRes, err := Generate(t.Context(), parsed.Spec, Options{})
+		if err != nil {
+			t.Fatalf("GenerateDocument: %v", err)
+		}
+		req := findRequestByName(t, genRes.Document, "postEvent")
+
+		sinceVar, ok := findVariable(req.Variables, "query_since")
+		if !ok || sinceVar.Value != "2025-01-15" {
+			t.Fatalf("query_since = %+v, want 2025-01-15", sinceVar)
+		}
+
+		var bodyObj map[string]any
+		if err := json.Unmarshal([]byte(req.Body.Text), &bodyObj); err != nil {
+			t.Fatalf("invalid body JSON: %v\n%s", err, req.Body.Text)
+		}
+		if bodyObj["eventDate"] != "2025-01-15" || bodyObj["publishedAt"] != "2025-01-15T10:30:00Z" {
+			t.Fatalf("unexpected body dates: %#v", bodyObj)
+		}
+
+		if !strings.Contains(req.URL, "filter={{query_filter}}") {
+			t.Fatalf("expected filter={{query_filter}} in URL, got %q", req.URL)
+		}
+		filterVar, ok := findVariable(req.Variables, "query_filter")
+		if !ok {
+			t.Fatalf("missing query_filter variable")
+		}
+		decodedFilter, err := url.QueryUnescape(filterVar.Value)
+		if err != nil || decodedFilter != `{"color":"blue"}` {
+			t.Fatalf(
+				"query_filter = %q (decoded %q, err %v), want URL-encoded {\"color\":\"blue\"}",
+				filterVar.Value,
+				decodedFilter,
+				err,
+			)
+		}
+
+		metaVar, ok := findVariable(req.Variables, "path_meta")
+		if !ok {
+			t.Fatalf("missing path_meta variable")
+		}
+		decodedMeta, err := url.PathUnescape(metaVar.Value)
+		if err != nil || decodedMeta != `{"tag":"v1"}` {
+			t.Fatalf(
+				"path_meta = %q (decoded %q, err %v), want PathEscaped {\"tag\":\"v1\"}",
+				metaVar.Value,
+				decodedMeta,
+				err,
+			)
+		}
+
+		hdrVar, ok := findVariable(req.Variables, "header_x_filter")
+		if !ok || hdrVar.Value != `{"mode":"fast"}` {
+			t.Fatalf("header_x_filter = %+v, want {\"mode\":\"fast\"}", hdrVar)
+		}
+	})
 }
