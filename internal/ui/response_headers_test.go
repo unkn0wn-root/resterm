@@ -8,9 +8,11 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
 
 	"github.com/unkn0wn-root/resterm/internal/protocol/grpcx"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
+	"github.com/unkn0wn-root/resterm/internal/theme"
 )
 
 func TestHeadersDisplayShowsSwitcher(t *testing.T) {
@@ -110,8 +112,8 @@ func TestHeaderSwitchTextMarksActiveItem(t *testing.T) {
 
 func TestHeaderSwitchStyleUsesTabTextStateOnly(t *testing.T) {
 	model := New(Config{})
-	active := headerSwitchStyle(model.theme, true)
-	inactive := headerSwitchStyle(model.theme, false)
+	active := model.themeRuntime.headerSwitchStyle(model.theme, true)
+	inactive := model.themeRuntime.headerSwitchStyle(model.theme, false)
 
 	if got := active.GetForeground(); got != model.theme.TabActive.GetForeground() {
 		t.Fatalf("expected active tab foreground, got %v", got)
@@ -137,6 +139,41 @@ func TestHeaderSwitchStyleUsesTabTextStateOnly(t *testing.T) {
 	}
 	if !inactive.GetFaint() {
 		t.Fatalf("expected inactive item to be faint")
+	}
+}
+
+func TestHeadersSwitchColorsFollowAppearance(t *testing.T) {
+	prev := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	defer lipgloss.SetColorProfile(prev)
+
+	th := theme.DefaultTheme()
+	act := lipgloss.NewStyle().Foreground(th.TabActive.GetForeground()).Bold(true)
+	inact := lipgloss.NewStyle().Foreground(th.TabInactive.GetForeground())
+	tests := []struct {
+		name     string
+		tags     []string
+		active   lipgloss.Style
+		inactive lipgloss.Style
+	}{
+		{name: "dark", tags: []string{"dark"}, active: act, inactive: inact.Faint(true)},
+		{name: "untagged", active: act, inactive: inact.Faint(true)},
+		{name: "light", tags: []string{"light"}, active: theme.ActiveTextStyle(th).Bold(true), inactive: inact},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			model := New(Config{})
+			model.applyThemeDefinition(theme.Definition{Metadata: theme.Metadata{Tags: tt.tags}, Theme: th})
+			got := model.renderHeaderSubviewSwitch(model.pane(responsePanePrimary))
+			for _, want := range []string{
+				tt.active.Render(headerActiveMark + " " + headerResponseLabel),
+				tt.inactive.Render(headerRequestLabel),
+			} {
+				if !strings.Contains(got, want) {
+					t.Fatalf("expected %q in %q", want, got)
+				}
+			}
+		})
 	}
 }
 

@@ -48,7 +48,7 @@ func (m *Model) renderHeaderSwitchItem(pane *responsePaneState, view headersView
 		label = headerRequestLabel
 	}
 	active := pane.headersView == view
-	item := headerSwitchStyle(m.theme, active).Render(headerSwitchText(label, active))
+	item := m.themeRuntime.headerSwitchStyle(m.theme, active).Render(headerSwitchText(label, active))
 	if active {
 		return item
 	}
@@ -66,11 +66,15 @@ func headerSwitchText(label string, active bool) string {
 }
 
 // Take only the text color from the tab styles, not their padding or borders.
-func headerSwitchStyle(th theme.Theme, active bool) lipgloss.Style {
+// Light themes draw the active tab text on a fill, so it uses the pane text color.
+func (rt themeRuntime) headerSwitchStyle(th theme.Theme, active bool) lipgloss.Style {
 	if active {
+		if rt.isLight() {
+			return theme.ActiveTextStyle(th).Bold(true)
+		}
 		return lipgloss.NewStyle().Foreground(th.TabActive.GetForeground()).Bold(true)
 	}
-	return lipgloss.NewStyle().Foreground(th.TabInactive.GetForeground()).Faint(true)
+	return rt.inactiveStyle(lipgloss.NewStyle().Foreground(th.TabInactive.GetForeground()))
 }
 
 func (m *Model) cycleHeaderSubview() tea.Cmd {
