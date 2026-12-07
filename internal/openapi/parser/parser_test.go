@@ -608,6 +608,125 @@ paths:
 	}
 }
 
+func TestLoaderParseLocalRefConfinement(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	specDir := filepath.Join(root, "api")
+	schemasDir := filepath.Join(specDir, "schemas")
+	if err := os.MkdirAll(schemasDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	outsideSecret := filepath.Join(root, "secret.yaml")
+	if err := os.WriteFile(
+		outsideSecret,
+		[]byte("Secret:\n  type: object\n  properties:\n    leaked:\n      type: string\n"),
+		0o600,
+	); err != nil {
+		t.Fatalf("write secret: %v", err)
+	}
+	insidePet := filepath.Join(schemasDir, "pet.yaml")
+	if err := os.WriteFile(
+		insidePet,
+		[]byte("Pet:\n  type: object\n  properties:\n    name:\n      type: string\n"),
+		0o600,
+	); err != nil {
+		t.Fatalf("write pet: %v", err)
+	}
+
+	validSpec := `openapi: 3.0.3
+info: {title: Local Refs, version: "1.0.0"}
+paths:
+  /pets:
+    get:
+      operationId: getPet
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                $ref: './schemas/pet.yaml#/Pet'
+`
+	validPath := filepath.Join(specDir, "openapi.yaml")
+	if err := os.WriteFile(validPath, []byte(validSpec), 0o600); err != nil {
+		t.Fatalf("write valid spec: %v", err)
+	}
+	res, err := Loader{}.Parse(t.Context(), validPath, Options{ResolveExternalRefs: true})
+	if err != nil {
+		t.Fatalf("ParseSpec(valid local ref): %v", err)
+	}
+	petSchema := res.Spec.Operations[0].Responses[0].MediaTypes[0].Schema
+	if petSchema == nil || petSchema.Node == nil || petSchema.Node.Properties["name"] == nil {
+		t.Fatalf("expected inside-dir $ref schema to resolve, got %#v", petSchema)
+	}
+
+	escapeSpec := `openapi: 3.0.3
+info: {title: Escape Ref, version: "1.0.0"}
+paths:
+  /leak:
+    get:
+      operationId: leak
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                $ref: '../secret.yaml#/Secret'
+`
+	escapePath := filepath.Join(specDir, "escape.yaml")
+	if err := os.WriteFile(escapePath, []byte(escapeSpec), 0o600); err != nil {
+		t.Fatalf("write escape spec: %v", err)
+	}
+	res2, err := Loader{}.Parse(t.Context(), escapePath, Options{ResolveExternalRefs: true})
+	if err == nil {
+		sch := res2.Spec.Operations[0].Responses[0].MediaTypes[0].Schema
+		if sch != nil && sch.Node != nil && sch.Node.Properties["leaked"] != nil {
+			t.Fatalf("parent traversal $ref leaked outside secret schema: %#v", sch.Node)
+		}
+	}
+
+	symlinkPath := filepath.Join(schemasDir, "link.yaml")
+	if err := os.Symlink(outsideSecret, symlinkPath); err == nil {
+		symSpec := `openapi: 3.0.3
+info: {title: Symlink Escape, version: "1.0.0"}
+paths:
+  /leak:
+    get:
+      operationId: leakSym
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                $ref: './schemas/link.yaml#/Secret'
+`
+		symSpecPath := filepath.Join(specDir, "sym.yaml")
+		if err := os.WriteFile(symSpecPath, []byte(symSpec), 0o600); err != nil {
+			t.Fatalf("write sym spec: %v", err)
+		}
+		resSym, err := Loader{}.Parse(t.Context(), symSpecPath, Options{ResolveExternalRefs: true})
+		if err == nil {
+			sch := resSym.Spec.Operations[0].Responses[0].MediaTypes[0].Schema
+			if sch != nil && sch.Node != nil && sch.Node.Properties["leaked"] != nil {
+				t.Fatalf("symlink escape $ref leaked outside secret schema: %#v", sch.Node)
+			}
+		}
+	}
+
+	res3, err := Loader{}.Parse(t.Context(), validPath, Options{ResolveExternalRefs: false})
+	if err != nil {
+		t.Fatalf("ParseSpec(ResolveExternalRefs=false): %v", err)
+	}
+	sch3 := res3.Spec.Operations[0].Responses[0].MediaTypes[0].Schema
+	if sch3 != nil && sch3.Node != nil && sch3.Node.Properties["name"] != nil {
+		t.Fatalf("external local ref resolved despite ResolveExternalRefs=false: %#v", sch3.Node)
+	}
+}
+
 func TestLoaderParseOpenAPI32Methods(t *testing.T) {
 	t.Parallel()
 
