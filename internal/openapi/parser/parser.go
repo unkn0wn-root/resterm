@@ -60,7 +60,11 @@ func (l Loader) Parse(ctx context.Context, src string, opts Options) (*Result, e
 		schemas: make(map[*yaml.Node]*model.SchemaRef),
 	}
 	var spec *model.Spec
-	spec, err = c.openAPI3(ctx)
+	if doc.v2 != nil {
+		spec, err = c.swagger2(ctx)
+	} else {
+		spec, err = c.openAPI3(ctx)
+	}
 	if err != nil {
 		return nil, err
 	}

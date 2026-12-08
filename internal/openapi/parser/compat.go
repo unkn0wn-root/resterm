@@ -93,6 +93,49 @@ func (l Loader) buildDoc(
 	// An OAS 3.2 $self would turn on remote lookups and libopenapi's host rewriting.
 	info.Self = ""
 
+	if info.SpecFormat == datamodel.OAS2 {
+		refused := make(chan error, 1)
+		if remote {
+			if err := checkSwagger2Refs(info.RootNode, finalURL); err != nil {
+				return parsedDoc{}, err
+			}
+			// libopenapi reads the config when it builds the model.
+			cfg.BaseURL = baseDirURL(finalURL)
+			cfg.RemoteURLHandler = l.remoteHandlerWithHeaders(
+				ctx,
+				authOrigin,
+				opts.Headers,
+				func(u *url.URL, body []byte) error {
+					var root yaml.Node
+					if yaml.Unmarshal(body, &root) != nil {
+						return nil
+					}
+					err := checkSwagger2Refs(&root, u)
+					if err != nil {
+						select {
+						case refused <- err:
+						default:
+						}
+					}
+					return err
+				},
+			)
+		}
+		mod, err := doc.BuildV2Model()
+		select {
+		case refusal := <-refused:
+			return parsedDoc{}, refusal
+		default:
+		}
+		if err != nil {
+			return parsedDoc{}, err
+		}
+		return parsedDoc{
+			v2:          &mod.Model,
+			specVersion: cmp.Or(strings.TrimSpace(mod.Model.Swagger), strings.TrimSpace(info.Version)),
+		}, nil
+	}
+
 	var origRefs map[*yaml.Node]string
 	if remote {
 		origRefs = resolveRootRemoteRefs(info.RootNode, finalURL)

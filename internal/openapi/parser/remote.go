@@ -244,6 +244,26 @@ func resolveRootRemoteRefs(root *yaml.Node, base *url.URL) map[*yaml.Node]string
 	return orig
 }
 
+// libopenapi fetches every Swagger 2.0 ref from the spec's host, so refs elsewhere are refused.
+func checkSwagger2Refs(root *yaml.Node, base *url.URL) error {
+	for _, n := range refValues(root) {
+		path, _, _ := strings.Cut(n.Value, "#")
+		ref, err := url.Parse(path)
+		if path == "" || err != nil {
+			continue
+		}
+		u := base.ResolveReference(ref)
+		if (u.Scheme == "http" || u.Scheme == "https") && !origin.Same(base, u) {
+			return fmt.Errorf(
+				"unsupported Swagger 2.0 $ref %q on another host than the spec (%s)",
+				n.Value,
+				origin.Of(base),
+			)
+		}
+	}
+	return nil
+}
+
 // refValues asks libopenapi's index, so the refs are the ones its build follows.
 func refValues(root *yaml.Node) []*yaml.Node {
 	cfg := index.CreateClosedAPIIndexConfig()
