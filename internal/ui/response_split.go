@@ -1028,7 +1028,7 @@ func (m *Model) paneContentBase(
 		if bundle == nil {
 			return "Compare data unavailable.\n", tab
 		}
-		content := renderCompareBundle(bundle, m.compareFocusEnv(snapshot))
+		content := renderCompareBundle(bundle, m.compareFocusEnv(snapshot), m.themeRuntime.statsPalette(m.theme))
 		return content, tab
 	case responseTabDiff:
 		baseTab := pane.ensureContentTab()
