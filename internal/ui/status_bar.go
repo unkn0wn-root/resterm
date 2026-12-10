@@ -644,6 +644,9 @@ func (m *Model) statusBarEditorPosSection(
 		return statusBarSection{text: text, style: editor}
 	}
 	style := statusBarModeInlineStyle(m.theme.StatusBarValue).Faint(true)
+	if m.themeRuntime.isLight() {
+		style = m.themeRuntime.subtleTextStyle(m.theme)
+	}
 	return statusBarSection{
 		text:       text,
 		runs:       []styledRun{{text: text, style: style}},

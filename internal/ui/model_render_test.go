@@ -1259,6 +1259,49 @@ func TestStatusBarEditorPositionStyling(t *testing.T) {
 	}
 }
 
+func TestStatusBarEditorPositionFollowsAppearance(t *testing.T) {
+	prev := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	defer lipgloss.SetColorProfile(prev)
+
+	th := theme.DefaultTheme()
+	pos := "Ln 3/3 Col 6"
+	faint := statusBarModeInlineStyle(th.StatusBarValue).Faint(true).Render(pos)
+	tests := []struct {
+		name   string
+		tags   []string
+		editor lipgloss.Color
+		want   string
+	}{
+		{name: "dark", tags: []string{"dark"}, want: faint},
+		{name: "untagged", want: faint},
+		{
+			name: "light",
+			tags: []string{"light"},
+			want: themeRuntime{appearance: theme.AppearanceLight}.subtleTextStyle(th).Render(pos),
+		},
+		{name: "light with editor color", tags: []string{"light"}, editor: "#33AAFF", want: "38;2;51;170;255m"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := New(Config{})
+			m.applyThemeDefinition(theme.Definition{Metadata: theme.Metadata{Tags: tt.tags}, Theme: th})
+			if tt.editor != "" {
+				m.theme.StatusBarPalette.Editor = theme.StatusBarSegmentStyle{Foreground: tt.editor}
+			}
+			m.width = 120
+			m.focus = focusEditor
+			m.statusUser = ""
+			m.statusHost = ""
+			m.editor.SetValue("alpha\nbeta\ngamma")
+
+			if bar := m.renderStatusBar(); !strings.Contains(bar, tt.want) {
+				t.Fatalf("expected %q in %q", tt.want, bar)
+			}
+		})
+	}
+}
+
 func TestStatusBarSectionsDoNotRenderExplicitSeparators(t *testing.T) {
 	styleA := theme.StatusBarSegmentStyle{
 		Foreground: lipgloss.Color("#ffffff"),
