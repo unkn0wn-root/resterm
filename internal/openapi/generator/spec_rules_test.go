@@ -321,3 +321,474 @@ paths:
 		})
 	}
 }
+
+func TestSwagger2CollectionFormat(t *testing.T) {
+	g := generate(t, "swagger.yaml", `swagger: "2.0"
+info: {title: t, version: "1"}
+host: api.example.com
+paths:
+  /p/{ids}:
+    get:
+      parameters:
+        - {name: ids, in: path, required: true, type: array, items: {type: string}, default: [a, b]}
+        - {name: plain, in: query, type: array, items: {type: string}, default: [a, b]}
+        - {name: csv, in: query, type: array, collectionFormat: csv, items: {type: string}, default: [a, b]}
+        - {name: multi, in: query, type: array, collectionFormat: multi, items: {type: string}, default: [a, b]}
+        - {name: pipes, in: query, type: array, collectionFormat: pipes, items: {type: string}, default: [a, b]}
+        - {name: one, in: query, type: string, default: x}
+      responses:
+        "200": {description: ok}
+`, generator.Options{})
+	g.wantLines(t,
+		"# @var request path_ids a,b",
+		"# @var request query_plain a,b",
+		"# @var request query_csv a,b",
+		"# @var request query_multi multi=a&multi=b",
+		"# @var request query_pipes a|b",
+		"# @var request query_one x",
+		"GET {{baseUrl}}/p/{{path_ids}}?csv={{query_csv}}&{{query_multi}}&one={{query_one}}"+
+			"&pipes={{query_pipes}}&plain={{query_plain}}",
+	)
+	g.wantNoWarnings(t)
+}
+
+func TestSwagger2ConsumesProduces(t *testing.T) {
+	g := generate(t, "swagger.yaml", `swagger: "2.0"
+info: {title: t, version: "1"}
+host: api.example.com
+consumes: [application/xml]
+produces: [application/xml]
+paths:
+  /inherit:
+    post:
+      parameters:
+        - {name: b, in: body, schema: {type: object, properties: {a: {type: string}}}}
+      responses:
+        "200": {description: ok, schema: {type: object}}
+  /clear:
+    post:
+      consumes: []
+      produces: []
+      parameters:
+        - {name: b, in: body, schema: {type: object, properties: {a: {type: string}}}}
+      responses:
+        "200": {description: ok, schema: {type: object}}
+  /override:
+    post:
+      consumes: [text/plain]
+      produces: [text/plain]
+      parameters:
+        - {name: b, in: body, schema: {type: string}}
+      responses:
+        "200": {description: ok, schema: {type: string}}
+`, generator.Options{})
+	want := map[string]string{
+		"postInherit":  "application/xml",
+		"postClear":    "application/json",
+		"postOverride": "text/plain",
+	}
+	for _, req := range g.doc.Requests {
+		name := req.Metadata.Name
+		if got := req.Headers.Get("Content-Type"); got != want[name] {
+			t.Errorf("%s Content-Type = %q, want %q", name, got, want[name])
+		}
+		if got := req.Headers.Get("Accept"); got != want[name] {
+			t.Errorf("%s Accept = %q, want %q", name, got, want[name])
+		}
+	}
+	g.wantNoWarnings(t)
+}
+
+func TestReservedHeaderParameters(t *testing.T) {
+	t.Run("openapi 3 ignores them", func(t *testing.T) {
+		g := generate(t, "spec.yaml", `openapi: 3.0.3
+info: {title: t, version: "1"}
+servers: [{url: https://api.example.com}]
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer}
+paths:
+  /a:
+    parameters:
+      - {name: Accept, in: header, schema: {type: string}, example: text/csv}
+      - {name: content-type, in: header, schema: {type: string}, example: text/csv}
+    post:
+      security: [{bearer: []}]
+      parameters:
+        - {name: AUTHORIZATION, in: header, schema: {type: string}, example: Basic abc}
+        - {name: X-Trace, in: header, schema: {type: string}, example: t1}
+        - {name: Accept, in: query, schema: {type: string}, example: q1}
+      requestBody:
+        content:
+          application/json: {schema: {type: object, properties: {n: {type: string}}}}
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {type: object}}}}
+`, generator.Options{})
+		req := g.doc.Requests[0]
+		want := map[string][]string{
+			"Accept":       {"application/json"},
+			"Content-Type": {"application/json"},
+			"X-Trace":      {"{{header_x_trace}}"},
+		}
+		if len(req.Headers) != len(want) {
+			t.Errorf("headers = %v, want %v", req.Headers, want)
+		}
+		for name, vals := range want {
+			if got := req.Headers.Values(name); !slices.Equal(got, vals) {
+				t.Errorf("%s = %q, want %q", name, got, vals)
+			}
+		}
+		if a := req.Metadata.Auth; a == nil || a.Type != restfile.AuthBearer {
+			t.Errorf("auth = %+v, want bearer", a)
+		}
+		g.wantLines(t, "# @var request query_accept q1", "POST {{baseUrl}}/a?Accept={{query_accept}}")
+		g.wantNoText(t, "Basic abc", "text/csv")
+	})
+	t.Run("swagger 2.0 keeps them", func(t *testing.T) {
+		g := generate(t, "swagger.yaml", `swagger: "2.0"
+info: {title: t, version: "1"}
+host: api.example.com
+paths:
+  /me:
+    post:
+      consumes: [application/json]
+      produces: [application/json]
+      parameters:
+        - {name: Authorization, in: header, required: true, type: string, default: Bearer abc}
+        - {name: Accept, in: header, type: string, default: text/csv}
+        - {name: Content-Type, in: header, type: string, default: text/plain}
+        - {name: b, in: body, schema: {type: object, properties: {n: {type: string}}}}
+      responses:
+        "200": {description: ok, schema: {type: object}}
+`, generator.Options{})
+		g.wantLines(t,
+			"# @var request header_authorization Bearer abc",
+			"# @var request header_accept text/csv",
+			"# @var request header_content_type text/plain",
+			"Authorization: {{header_authorization}}",
+			"Accept: {{header_accept}}",
+			"Content-Type: {{header_content_type}}",
+		)
+		g.wantNoWarnings(t)
+	})
+}
+
+func TestParameterContent(t *testing.T) {
+	g := generate(t, "spec.yaml", `openapi: 3.0.3
+info: {title: t, version: "1"}
+servers: [{url: https://api.example.com}]
+paths:
+  /a:
+    get:
+      parameters:
+        - name: filter
+          in: query
+          content:
+            application/json:
+              schema: {type: object, properties: {a: {type: integer}}}
+              example: {a: 1}
+        - name: sampled
+          in: query
+          content:
+            application/json:
+              schema: {type: object, properties: {b: {type: boolean}}}
+        - {name: obj, in: query, schema: {type: object, properties: {k: {type: string}}}, example: {k: v}}
+        - {name: q, in: query, schema: {type: string}, example: plain}
+      responses:
+        "200": {description: ok}
+`, generator.Options{})
+	g.wantLines(t,
+		"# @var request query_filter %7B%22a%22%3A1%7D",
+		"# @var request query_sampled %7B%22b%22%3Afalse%7D",
+		"# @var request query_obj k=v",
+		"# @var request query_q plain",
+		"GET {{baseUrl}}/a?filter={{query_filter}}&{{query_obj}}&q={{query_q}}&sampled={{query_sampled}}",
+	)
+}
+
+func TestParameterValueEscaping(t *testing.T) {
+	g := generate(t, "spec.yaml", `openapi: 3.2.0
+info: {title: t, version: "1"}
+servers: [{url: https://api.example.com}]
+paths:
+  /a/{id}/{ids}:
+    get:
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}, example: "x/y z"}
+        - {name: ids, in: path, required: true, schema: {type: array, items: {type: string}}, example: ["a/b", c]}
+        - {name: q, in: query, schema: {type: string}, example: "a&b c"}
+        - {name: plain, in: query, schema: {type: string}, example: abc}
+        - {name: tags, in: query, schema: {type: array, items: {type: string}}, example: ["a&b", "c d"]}
+        - name: list
+          in: query
+          explode: false
+          schema: {type: array, items: {type: string}}
+          example: ["x,y", z]
+        - {name: obj, in: query, schema: {type: object}, example: {"k&": "v w"}}
+        - {name: deep, in: query, style: deepObject, schema: {type: object}, example: {k: "a=b"}}
+        - {name: X-H, in: header, schema: {type: string}, example: "a&b c"}
+        - {name: c, in: cookie, schema: {type: string}, example: "a b"}
+        - name: raw
+          in: query
+          schema: {type: string}
+          examples:
+            wire: {serializedValue: "a%20b&c"}
+        - name: f
+          in: query
+          content:
+            application/json:
+              example: {a: "b c"}
+      responses: {"200": {description: ok}}
+`, generator.Options{})
+	g.wantLines(t,
+		"# @var request path_id x%2Fy%20z",
+		"# @var request path_ids a%2Fb,c",
+		"# @var request query_q a%26b+c",
+		"# @var request query_plain abc",
+		"# @var request query_tags tags=a%26b&tags=c+d",
+		"# @var request query_list x%2Cy,z",
+		"# @var request query_obj k%26=v+w",
+		"# @var request query_deep deep[k]=a%3Db",
+		"# @var request header_x_h a&b c",
+		"# @var request cookie_c a b",
+		"# @var request query_raw a%20b&c",
+		"# @var request query_f %7B%22a%22%3A%22b+c%22%7D",
+	)
+	g.wantNoWarnings(t)
+}
+
+const sampleSpecHead = `openapi: 3.0.3
+info: {title: t, version: "1"}
+servers: [{url: https://api.example.com}]
+paths:
+  /a:
+    post:
+      operationId: op
+      requestBody:
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/Root'}}
+      responses: {"200": {description: ok}}
+components:
+  schemas:
+`
+
+func compactBody(g generated) string {
+	return strings.Join(strings.Fields(g.doc.Requests[0].Body.Text), "")
+}
+
+func TestRecursiveSchemaSample(t *testing.T) {
+	cases := []struct {
+		name, schemas, body string
+	}{
+		{
+			name: "self reference stops at the first repeat",
+			schemas: `    Root:
+      type: object
+      properties:
+        self: {$ref: '#/components/schemas/Root'}
+        kids: {type: array, items: {$ref: '#/components/schemas/Root'}}
+        name: {type: string}
+`,
+			body: `{"kids":[{}],"name":"sample","self":{}}`,
+		},
+		{
+			name: "mutual reference stops at the first repeat",
+			schemas: `    Root:
+      type: object
+      properties:
+        b: {$ref: '#/components/schemas/B'}
+    B:
+      type: object
+      properties:
+        root: {$ref: '#/components/schemas/Root'}
+        n: {type: integer}
+`,
+			body: `{"b":{"n":0,"root":{}}}`,
+		},
+		{
+			name: "shared schema without a cycle is sampled at every use",
+			schemas: `    Root:
+      type: object
+      properties:
+        left: {$ref: '#/components/schemas/Leaf'}
+        right: {$ref: '#/components/schemas/Leaf'}
+        list: {type: array, items: {$ref: '#/components/schemas/Leaf'}}
+    Leaf:
+      type: object
+      properties:
+        inner: {$ref: '#/components/schemas/Inner'}
+    Inner:
+      type: object
+      properties:
+        x: {type: string}
+`,
+			body: `{"left":{"inner":{"x":"sample"}},"list":[{"inner":{"x":"sample"}}],"right":{"inner":{"x":"sample"}}}`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := generate(t, "spec.yaml", sampleSpecHead+tc.schemas, generator.Options{})
+			if got := compactBody(g); got != tc.body {
+				t.Errorf("body = %s, want %s", got, tc.body)
+			}
+		})
+	}
+
+	const width = 12
+	const perField = len(`"p00":{},`)
+	var wide strings.Builder
+	wide.WriteString(sampleSpecHead + "    Root:\n      type: object\n      properties:\n")
+	for i := range width {
+		fmt.Fprintf(&wide, "        p%02d: {$ref: '#/components/schemas/Root'}\n", i)
+	}
+	g := generate(t, "spec.yaml", wide.String(), generator.Options{})
+	if got := len(compactBody(g)); got > width*perField+2 {
+		t.Errorf("body for %d self references is %d bytes, want at most %d", width, got, width*perField+2)
+	}
+
+	g = generate(t, "swagger.yaml", `swagger: "2.0"
+info: {title: t, version: "1"}
+host: api.example.com
+paths:
+  /n:
+    post:
+      parameters:
+        - {name: b, in: body, schema: {$ref: '#/definitions/Node'}}
+      responses: {"200": {description: ok}}
+definitions:
+  Node:
+    type: object
+    properties:
+      a: {$ref: '#/definitions/Node'}
+      b: {$ref: '#/definitions/Node'}
+      name: {type: string}
+`, generator.Options{})
+	if got, want := compactBody(g), `{"a":{},"b":{},"name":"sample"}`; got != want {
+		t.Errorf("swagger 2.0 body = %s, want %s", got, want)
+	}
+}
+
+func TestSchemaSampleKeepsFilesApart(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"spec.yaml": `openapi: 3.0.3
+info: {title: t, version: "1"}
+servers: [{url: https://api.example.com}]
+paths:
+  /x:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                fromA: {$ref: './a/item.yaml'}
+                fromB: {$ref: './b/item.yaml'}
+      responses: {"200": {description: ok}}
+`,
+		"a/item.yaml":   "type: object\nproperties:\n  common: {$ref: './common.yaml'}\n",
+		"b/item.yaml":   "type: object\nproperties:\n  common: {$ref: './common.yaml'}\n",
+		"a/common.yaml": "type: object\nproperties:\n  onlyA: {type: string}\n",
+		"b/common.yaml": "type: object\nproperties:\n  onlyB: {type: integer}\n",
+	}
+	for name, src := range files {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g := generatePath(
+		t,
+		filepath.Join(dir, "spec.yaml"),
+		parser.Options{ResolveExternalRefs: true},
+		generator.Options{},
+	)
+	if got, want := compactBody(
+		g,
+	), `{"fromA":{"common":{"onlyA":"sample"}},"fromB":{"common":{"onlyB":0}}}`; got != want {
+		t.Errorf("body = %s, want %s", got, want)
+	}
+}
+
+func TestYAMLTimestampExamples(t *testing.T) {
+	g := generate(t, "spec.yaml", `openapi: 3.0.3
+info: {title: t, version: "1"}
+servers: [{url: https://api.example.com}]
+paths:
+  /a:
+    post:
+      parameters:
+        - {name: since, in: query, schema: {type: string, format: date}, example: 2024-01-15}
+        - {name: at, in: query, schema: {type: string, format: date-time, default: 2024-01-15T10:00:00Z}}
+        - {name: quoted, in: query, schema: {type: string}, example: "2024-01-16"}
+        - {name: day, in: query, schema: {type: string, enum: [2024-01-17, 2024-01-18]}}
+        - {name: count, in: query, schema: {type: integer}, example: 5}
+      requestBody:
+        content:
+          application/json:
+            example: {day: 2024-01-15, days: [2024-01-16], n: 5, ok: true, text: "2024-01-17"}
+      responses:
+        "200":
+          description: ok
+          content:
+            text/plain: {example: 2024-01-15}
+`, generator.Options{Mode: generator.ModeBoth})
+	g.wantNoWarnings(t)
+	g.wantLines(t,
+		"# @var request query_since 2024-01-15",
+		"# @var request query_at 2024-01-15T10%3A00%3A00Z",
+		"# @var request query_quoted 2024-01-16",
+		"# @var request query_day 2024-01-17",
+		"# @var request query_count 5",
+		`  "day": "2024-01-15",`,
+		`    "2024-01-16"`,
+		`  "n": 5,`,
+		`  "ok": true,`,
+		`  "text": "2024-01-17"`,
+	)
+	if got := g.doc.Mocks[0].Responses[0].Body.Text; got != "2024-01-15" {
+		t.Errorf("mock body = %q, want the date as written", got)
+	}
+}
+
+func TestOperationServer(t *testing.T) {
+	const paths = `paths:
+  /a:
+    get:
+      servers: [{url: https://a.example.com}]
+      responses: {"200": {description: ok}}
+  /b:
+    get:
+      responses: {"200": {description: ok}}
+`
+	head := "openapi: 3.0.3\ninfo: {title: t, version: \"1\"}\n"
+
+	g := generate(t, "spec.yaml", head+paths, generator.Options{})
+	g.wantLines(t, "GET https://a.example.com/a", "GET /b")
+	g.wantNoText(t, "baseUrl")
+
+	g = generate(t, "spec.yaml", head+"servers: [{url: https://doc.example.com}]\n"+paths, generator.Options{})
+	g.wantLines(t,
+		"# @var file baseUrl https://doc.example.com",
+		"# @var request baseUrl https://a.example.com",
+		"GET {{baseUrl}}/a",
+		"GET {{baseUrl}}/b",
+	)
+}
+
+func TestSchemaTypeCase(t *testing.T) {
+	g := generate(t, "spec.yaml", `openapi: 3.0.3
+info: {title: t, version: "1"}
+paths:
+  /items:
+    get:
+      parameters:
+        - {name: tags, in: query, schema: {type: " ARRAY ", items: {type: STRING}}}
+      responses: {"200": {description: ok}}
+`, generator.Options{})
+	g.wantLines(t, "# @var request query_tags tags=sample", "GET /items?{{query_tags}}")
+}
