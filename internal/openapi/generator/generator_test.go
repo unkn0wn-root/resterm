@@ -531,6 +531,110 @@ func TestBuilderGenerateOperationWithoutServerDoesNotInheritOtherOpServer(t *tes
 	}
 }
 
+func TestBuilderGenerateSecurityANDSetsAndConflicts(t *testing.T) {
+	t.Parallel()
+
+	t.Run("AND set with bearer and apiKey header emits both", func(t *testing.T) {
+		t.Parallel()
+		spec := &model.Spec{
+			Servers: []model.Server{{URL: "https://api.example.com"}},
+			SecuritySchemes: map[string]model.SecurityScheme{
+				"bearerAuth":   {Type: model.SecurityHTTP, Subtype: "bearer"},
+				"apiKeyHeader": {Type: model.SecurityAPIKey, Name: "X-API-Key", In: model.InHeader},
+			},
+			Operations: []model.Operation{{
+				ID:     "dualHeader",
+				Method: model.MethodGet,
+				Path:   "/dual",
+				Security: []model.SecurityRequirementSet{
+					{{SchemeName: "apiKeyHeader"}, {SchemeName: "bearerAuth"}},
+				},
+			}},
+		}
+		res, err := Generate(t.Context(), spec, Options{})
+		if err != nil {
+			t.Fatalf("GenerateDocument: %v", err)
+		}
+		if len(res.Warnings) != 0 {
+			t.Fatalf("unexpected warnings: %v", res.Warnings)
+		}
+		req := findRequestByName(t, res.Document, "dualHeader")
+		if req.Metadata.Auth == nil || req.Metadata.Auth.Type != restfile.AuthBearer {
+			t.Fatalf("expected primary bearer @auth, got %+v", req.Metadata.Auth)
+		}
+		if got := req.Headers.Get("X-API-Key"); got != "{{auth.apiKey}}" {
+			t.Fatalf("X-API-Key header = %q, want {{auth.apiKey}}", got)
+		}
+	})
+
+	t.Run("AND set with apiKey header and apiKey query emits both", func(t *testing.T) {
+		t.Parallel()
+		spec := &model.Spec{
+			Servers: []model.Server{{URL: "https://api.example.com"}},
+			SecuritySchemes: map[string]model.SecurityScheme{
+				"apiKeyHeader": {Type: model.SecurityAPIKey, Name: "X-API-Key", In: model.InHeader},
+				"apiKeyQuery":  {Type: model.SecurityAPIKey, Name: "api_key", In: model.InQuery},
+			},
+			Operations: []model.Operation{{
+				ID:     "dualKey",
+				Method: model.MethodGet,
+				Path:   "/items",
+				Security: []model.SecurityRequirementSet{
+					{{SchemeName: "apiKeyHeader"}, {SchemeName: "apiKeyQuery"}},
+				},
+			}},
+		}
+		res, err := Generate(t.Context(), spec, Options{})
+		if err != nil {
+			t.Fatalf("GenerateDocument: %v", err)
+		}
+		if len(res.Warnings) != 0 {
+			t.Fatalf("unexpected warnings: %v", res.Warnings)
+		}
+		req := findRequestByName(t, res.Document, "dualKey")
+		if req.Metadata.Auth == nil || req.Metadata.Auth.Type != restfile.AuthAPIKey ||
+			req.Metadata.Auth.Params[authParamName] != "X-API-Key" {
+			t.Fatalf("expected primary header apiKey @auth, got %+v", req.Metadata.Auth)
+		}
+		if !strings.Contains(req.URL, "api_key={{auth.apiKey.apiKeyQuery}}") {
+			t.Fatalf("expected secondary query apiKey in URL, got %q", req.URL)
+		}
+		if v, ok := findVariable(res.Document.Globals, "auth.apiKey.apiKeyQuery"); !ok || !v.Secret {
+			t.Fatalf("expected secret global auth.apiKey.apiKeyQuery, got %+v", res.Document.Globals)
+		}
+	})
+
+	t.Run("AND set with conflicting Authorization schemes emits warning", func(t *testing.T) {
+		t.Parallel()
+		spec := &model.Spec{
+			Servers: []model.Server{{URL: "https://api.example.com"}},
+			SecuritySchemes: map[string]model.SecurityScheme{
+				"basicAuth":  {Type: model.SecurityHTTP, Subtype: "basic"},
+				"bearerAuth": {Type: model.SecurityHTTP, Subtype: "bearer"},
+			},
+			Operations: []model.Operation{{
+				ID:     "conflictAuth",
+				Method: model.MethodGet,
+				Path:   "/conflict",
+				Security: []model.SecurityRequirementSet{
+					{{SchemeName: "basicAuth"}, {SchemeName: "bearerAuth"}},
+				},
+			}},
+		}
+		res, err := Generate(t.Context(), spec, Options{})
+		if err != nil {
+			t.Fatalf("GenerateDocument: %v", err)
+		}
+		req := findRequestByName(t, res.Document, "conflictAuth")
+		if req.Metadata.Auth == nil || req.Metadata.Auth.Type != restfile.AuthBasic {
+			t.Fatalf("expected primary basic @auth, got %+v", req.Metadata.Auth)
+		}
+		if len(res.Warnings) == 0 || !strings.Contains(res.Warnings[0], "Authorization") {
+			t.Fatalf("expected Authorization conflict warning, got %v", res.Warnings)
+		}
+	})
+}
+
 func TestBuilderGenerateDatesAndContentBasedParameters(t *testing.T) {
 	t.Parallel()
 
