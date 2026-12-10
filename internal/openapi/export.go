@@ -81,22 +81,65 @@ func Export(ctx context.Context, spec *model.Spec, opts ExportOptions) (*WriteSu
 }
 
 func renderExport(ctx context.Context, spec *model.Spec, opts ExportOptions) ([]exportFile, []string, error) {
-	doc, warnings, err := Generate(ctx, spec, opts)
-	if err != nil {
-		return nil, nil, err
+	if opts.Layout != LayoutSplitByTag {
+		doc, warnings, err := Generate(ctx, spec, opts)
+		if err != nil {
+			return nil, nil, err
+		}
+		content, err := restwriter.Render(doc, restwriter.Options{
+			HeaderComment: appendWarnings(opts.HeaderComment, warnings),
+		})
+		if err != nil {
+			return nil, nil, fmt.Errorf("render document: %w", err)
+		}
+		return []exportFile{{
+			path:    filepath.Clean(opts.DestPath),
+			content: content,
+			reqs:    len(doc.Requests),
+			mocks:   len(doc.Mocks),
+		}}, warnings, nil
 	}
-	content, err := restwriter.Render(doc, restwriter.Options{
-		HeaderComment: appendWarnings(opts.HeaderComment, warnings),
-	})
-	if err != nil {
-		return nil, nil, fmt.Errorf("render document: %w", err)
+
+	filtered := opts.Filter.apply(spec)
+	if len(filtered.Operations) == 0 {
+		return nil, nil, ErrNoOperationsMatched
 	}
-	return []exportFile{{
-		path:    filepath.Clean(opts.DestPath),
-		content: content,
-		reqs:    len(doc.Requests),
-		mocks:   len(doc.Mocks),
-	}}, warnings, nil
+	dir := filepath.Clean(opts.DestPath)
+	baseWarnings := appendUniqueStrings(nil, opts.SpecWarnings)
+	warnings := slices.Clone(baseWarnings)
+	var files []exportFile
+	for _, ts := range splitByTag(filtered) {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		subSpec := *filtered
+		subSpec.Operations = ts.Operations
+
+		res, err := generator.Generate(ctx, &subSpec, opts.Generator)
+		if err != nil {
+			return nil, nil, err
+		}
+		warnings = appendUniqueStrings(warnings, res.Warnings)
+		if len(res.Document.Requests) == 0 && len(res.Document.Mocks) == 0 {
+			continue
+		}
+
+		header := appendWarnings(opts.HeaderComment, appendUniqueStrings(slices.Clone(baseWarnings), res.Warnings))
+		content, err := restwriter.Render(res.Document, restwriter.Options{HeaderComment: header})
+		if err != nil {
+			return nil, nil, fmt.Errorf("render %s: %w", ts.Filename, err)
+		}
+		files = append(files, exportFile{
+			path:    filepath.Join(dir, ts.Filename),
+			content: content,
+			reqs:    len(res.Document.Requests),
+			mocks:   len(res.Document.Mocks),
+		})
+	}
+	if len(files) == 0 {
+		return nil, nil, ErrNoOperationsMatched
+	}
+	return files, warnings, nil
 }
 
 func writeExport(
