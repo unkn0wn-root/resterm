@@ -1,9 +1,6 @@
 package ui
 
 import (
-	"strings"
-	"sync"
-
 	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/lipgloss"
 
@@ -23,13 +20,41 @@ const (
 type themeRuntime struct {
 	appearance      theme.Appearance
 	syntaxHighlight string
+	history         statusColors
+	diff            diffColors
 }
 
 func newThemeRuntime(def theme.Definition) themeRuntime {
-	return themeRuntime{
+	rt := themeRuntime{
 		appearance:      def.Appearance(),
 		syntaxHighlight: theme.SyntaxHighlightStyle(def),
 	}
+	pal := rt.statsPalette(def.Theme)
+	rt.history = statusColors{
+		success: pal.Success.GetForeground(),
+		warn:    pal.Warn.GetForeground(),
+		caution: pal.Caution.GetForeground(),
+	}
+	// File themes inherit the built-in dark foregrounds. Keep the original
+	// History and Diff defaults for omitted keys without changing Compare.
+	if rt.isLight() {
+		if def.Inherited.Success {
+			rt.history.success = statsSuccessStyle.GetForeground()
+		}
+		if def.Inherited.Error {
+			rt.history.warn = statsWarnStyle.GetForeground()
+		}
+		if def.Inherited.StatusBarKey {
+			rt.history.caution = statsCautionStyle.GetForeground()
+		}
+	}
+	rt.diff = diffColors{
+		added:   rt.history.success,
+		removed: rt.history.warn,
+		hunk:    pal.Title.GetForeground(),
+		meta:    pal.Label.GetForeground(),
+	}
+	return rt
 }
 
 func (rt themeRuntime) isLight() bool {
@@ -141,34 +166,6 @@ func (rt themeRuntime) statsPalette(th theme.Theme) statsPalette {
 		return lightStatsPalette(th)
 	}
 	return defaultStatsPalette()
-}
-
-var darkDefaults = sync.OnceValue(theme.DefaultTheme)
-
-// historyPalette returns the palette for History status codes and the Diff tab.
-// A light theme that leaves success, error or status_bar_key at the dark default
-// keeps the color these views used before they took colors from the theme.
-func (rt themeRuntime) historyPalette(th theme.Theme) statsPalette {
-	pal := rt.statsPalette(th)
-	if !rt.isLight() {
-		return pal
-	}
-	def, old := darkDefaults(), defaultStatsPalette()
-	inherited := func(st, defSt lipgloss.Style) bool {
-		c, ok := st.GetForeground().(lipgloss.Color)
-		d, defOK := defSt.GetForeground().(lipgloss.Color)
-		return ok && defOK && strings.EqualFold(string(c), string(d))
-	}
-	if inherited(th.Success, def.Success) {
-		pal.Success = old.Success
-	}
-	if inherited(th.Error, def.Error) {
-		pal.Warn = old.Warn
-	}
-	if inherited(th.StatusBarKey, def.StatusBarKey) {
-		pal.Caution = old.Caution
-	}
-	return pal
 }
 
 func (rt themeRuntime) syntaxHighlightStyle() string {

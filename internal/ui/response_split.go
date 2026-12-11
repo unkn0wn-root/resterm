@@ -1126,15 +1126,19 @@ func (m *Model) computeDiffFor(id responsePaneID, baseTab responseTab) (string, 
 		return "Responses are identical", true
 	}
 	combined := strings.Join(sections, "\n\n")
-	return colorizeDiff(combined, m.themeRuntime.historyPalette(m.theme)), true
+	return colorizeDiff(combined, m.themeRuntime.diff), true
 }
 
-func colorizeDiff(diff string, pal statsPalette) string {
+type diffColors struct {
+	added, removed, hunk, meta lipgloss.TerminalColor
+}
+
+func colorizeDiff(diff string, colors diffColors) string {
 	lines := strings.Split(diff, "\n")
-	added := lipgloss.NewStyle().Foreground(pal.Success.GetForeground())
-	removed := lipgloss.NewStyle().Foreground(pal.Warn.GetForeground())
-	hunk := lipgloss.NewStyle().Foreground(pal.Title.GetForeground()).Bold(true)
-	meta := lipgloss.NewStyle().Foreground(pal.Label.GetForeground()).Italic(true)
+	added := lipgloss.NewStyle().Foreground(colors.added)
+	removed := lipgloss.NewStyle().Foreground(colors.removed)
+	hunk := lipgloss.NewStyle().Foreground(colors.hunk).Bold(true)
+	meta := lipgloss.NewStyle().Foreground(colors.meta).Italic(true)
 
 	var builder strings.Builder
 	for i, line := range lines {

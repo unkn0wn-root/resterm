@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -83,8 +85,9 @@ func TestHistoryStatusStyleUsesProfileStatus(t *testing.T) {
 			want:  base.GetForeground(),
 		},
 	}
+	colors := newThemeRuntime(theme.DefaultDefinition()).history
 	for _, test := range tests {
-		if got := historyStatusStyle(base, test.entry, defaultStatsPalette()).GetForeground(); got != test.want {
+		if got := historyStatusStyle(base, test.entry, colors).GetForeground(); got != test.want {
 			t.Fatalf("%s: color = %v, want %v", test.name, got, test.want)
 		}
 	}
@@ -95,33 +98,22 @@ func TestHistoryListStatusColorsFollowAppearance(t *testing.T) {
 	lipgloss.SetColorProfile(termenv.TrueColor)
 	defer lipgloss.SetColorProfile(prev)
 
-	at := time.Now()
-	entry := func(name string, code int, status string, profile string) history.Entry {
-		e := history.Entry{ID: name, RequestName: name, StatusCode: code, Status: status, ExecutedAt: at}
-		if profile != "" {
-			e.ProfileResults = &history.ProfileResults{Status: profile}
-		}
-		return e
-	}
 	entries := []history.Entry{
-		entry("server-error", 500, "500 Internal Server Error", ""),
-		entry("redirect", 302, "302 Found", ""),
-		entry("created", 201, "201 Created", ""),
-		entry("plain-ok", 0, "ok", ""),
-		entry("profile-pass", 0, "PASS 2/2", "pass"),
-		entry("profile-error", 0, "ERROR 1/2", "error"),
-		entry("profile-skipped", 0, "SKIPPED", "skipped"),
+		{ID: "a", RequestName: "server-error", StatusCode: 500},
+		{ID: "b", RequestName: "redirect", StatusCode: 302},
+		{ID: "c", RequestName: "created", StatusCode: 201},
+		{ID: "d", RequestName: "plain-ok", Status: "ok"},
+		{ID: "e", RequestName: "profile-pass", ProfileResults: &history.ProfileResults{Status: "pass"}},
+		{ID: "f", RequestName: "profile-error", ProfileResults: &history.ProfileResults{Status: "error"}},
+		{ID: "g", RequestName: "profile-skipped", ProfileResults: &history.ProfileResults{Status: "skipped"}},
 	}
-	// A row style with a background and no bold, which the status color must keep.
-	base := lipgloss.NewStyle().Background(lipgloss.Color("#bfdbfe")).Italic(true)
 	for _, row := range paletteRows {
 		t.Run(row.name, func(t *testing.T) {
-			model := New(Config{})
-			model.applyThemeDefinition(theme.Definition{Metadata: theme.Metadata{Tags: row.tags}, Theme: row.th})
-			model.historyEntries = entries
-			model.historyList.SetItems(makeHistoryItems(model.historyEntries, model.historyScope))
-			model.historyList.SetSize(120, 60)
-			view := model.historyList.View()
+			m := New(Config{})
+			m.applyThemeDefinition(theme.Definition{Metadata: theme.Metadata{Tags: row.tags}, Theme: row.th})
+			m.historyList.SetItems(makeHistoryItems(entries, m.historyScope))
+			m.historyList.SetSize(120, 60)
+			view := m.historyList.View()
 
 			pal := row.pal
 			colors := map[string]lipgloss.Style{
@@ -133,24 +125,69 @@ func TestHistoryListStatusColorsFollowAppearance(t *testing.T) {
 				"profile-error":   pal.Warn,
 				"profile-skipped": pal.Caution,
 			}
-			for _, e := range entries {
-				want := base.Foreground(colors[e.RequestName].GetForeground()).Render("x")
-				if got := historyStatusStyle(base, e, pal).Render("x"); got != want {
-					t.Errorf("%s: status style renders %q, want %q", e.RequestName, got, want)
-				}
-			}
-			for name, st := range colors {
+			for _, entry := range entries {
+				fg := colors[entry.RequestName].GetForeground()
+				code := lipgloss.NewStyle().Foreground(fg).Render(strconv.Itoa(entry.StatusCode))
 				var title string
 				for line := range strings.SplitSeq(view, "\n") {
-					if strings.Contains(line, name+" (") {
+					if strings.Contains(line, entry.RequestName+" (") {
 						title = line
 						break
 					}
 				}
-				if want := fgSGR(t, st); !strings.Contains(title, want) {
-					t.Errorf("%s: expected %s in title %q", name, want, title)
+				if !strings.Contains(title, code) {
+					t.Errorf("%s: expected %q in %q", entry.RequestName, code, title)
 				}
 			}
 		})
+	}
+}
+
+func TestSelectedHistoryStatusContrast(t *testing.T) {
+	prev := lipgloss.ColorProfile()
+	t.Cleanup(func() { lipgloss.SetColorProfile(prev) })
+
+	for _, tt := range []struct {
+		name, tag, background, foreground, want string
+	}{
+		{"same color", "light", "#166534", "#ffffff", "#ffffff"},
+		{"dark selection", "light", "#1e293b", "#ffffff", "#ffffff"},
+		{"indexed selection", "light", "0", "15", "15"},
+		{"light selection", "light", "#bfdbfe", "#0f172a", "#166534"},
+		{"worse alternative", "light", "#1e293b", "#0f172a", "#166534"},
+		{"dark theme", "dark", "#44C25B", "#ffffff", "#44C25B"},
+	} {
+		for _, profile := range []termenv.Profile{termenv.TrueColor, termenv.ANSI256} {
+			t.Run(fmt.Sprintf("%s/%s", tt.name, profile.Name()), func(t *testing.T) {
+				lipgloss.SetColorProfile(profile)
+				def := loadThemeFile(t, "custom.toml", fmt.Sprintf(`[metadata]
+tags = [%q]
+[styles.list_item_selected_title]
+background = %q
+foreground = %q
+bold = true
+[styles.success]
+foreground = "#166534"
+`, tt.tag, tt.background, tt.foreground))
+				m := New(Config{})
+				m.applyThemeDefinition(def)
+				m.historyList.SetSize(100, 40)
+				m.historyList.SetItems(makeHistoryItems([]history.Entry{
+					{ID: "a", RequestName: "first", StatusCode: 200},
+					{ID: "b", RequestName: "second", StatusCode: 201},
+				}, m.historyScope))
+				m.historyList.Select(0)
+				view := m.historyList.View()
+				want := lipgloss.NewStyle().Background(lipgloss.Color(tt.background)).
+					Foreground(lipgloss.Color(tt.want)).Bold(true).Render("200")
+				if !strings.Contains(view, want) {
+					t.Errorf("selected status missing %q in %q", want, view)
+				}
+				normal := lipgloss.NewStyle().Foreground(m.themeRuntime.history.success).Render("201")
+				if !strings.Contains(view, normal) {
+					t.Errorf("normal status missing %q in %q", normal, view)
+				}
+			})
+		}
 	}
 }

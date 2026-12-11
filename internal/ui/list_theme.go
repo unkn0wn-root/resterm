@@ -35,16 +35,16 @@ func listRowStyles(
 	s list.DefaultItemStyles,
 	m list.Model,
 	index int,
-) (title, desc lipgloss.Style) {
+) (title, desc lipgloss.Style, selected bool) {
 	emptyFilter := m.FilterState() == list.Filtering && m.FilterValue() == ""
-	selected := index == m.Index() && m.FilterState() != list.Filtering
+	selected = index == m.Index() && m.FilterState() != list.Filtering
 	switch {
 	case emptyFilter:
-		return s.DimmedTitle, s.DimmedDesc
+		return s.DimmedTitle, s.DimmedDesc, false
 	case selected:
-		return s.SelectedTitle, s.SelectedDesc
+		return s.SelectedTitle, s.SelectedDesc, true
 	default:
-		return s.NormalTitle, s.NormalDesc
+		return s.NormalTitle, s.NormalDesc, false
 	}
 }
 
@@ -73,22 +73,25 @@ func envDelegateForTheme(th theme.Theme, cat vars.Catalog) envDelegate {
 
 func historyDelegateForTheme(
 	th theme.Theme,
-	pal statsPalette,
-	height int,
+	rt themeRuntime,
 	selected map[string]struct{},
 ) historyDelegate {
-	delegate := list.NewDefaultDelegate()
-	delegate.ShowDescription = true
-	if height > 0 {
-		delegate.SetHeight(height)
+	delegate := listDelegateForTheme(th, true, historyListDelegateHeight)
+	selectedColors := rt.history
+	if rt.isLight() {
+		selectedColors = rt.history.forSelection(delegate.Styles.SelectedTitle)
 	}
-	delegate.Styles = listItemStylesForTheme(th)
-	return historyDelegate{DefaultDelegate: delegate, th: th, pal: pal, selected: selected}
+	return historyDelegate{
+		DefaultDelegate: delegate,
+		methods:         th.MethodColors,
+		colors:          rt.history,
+		selectedColors:  selectedColors,
+		selected:        selected,
+	}
 }
 
 func historyMouseRowHeight() int {
-	delegate := historyDelegateForTheme(theme.Theme{}, statsPalette{}, historyListDelegateHeight, nil)
-	return delegate.Height() + delegate.Spacing()
+	return historyListDelegateHeight + list.NewDefaultDelegate().Spacing()
 }
 
 func applyListTheme(th theme.Theme, model *list.Model, showDescription bool, height int) {
@@ -96,28 +99,11 @@ func applyListTheme(th theme.Theme, model *list.Model, showDescription bool, hei
 	model.SetDelegate(delegate)
 }
 
-func applyHistoryListTheme(
-	th theme.Theme,
-	pal statsPalette,
-	model *list.Model,
-	height int,
-	selected map[string]struct{},
-) {
-	delegate := historyDelegateForTheme(th, pal, height, selected)
-	model.SetDelegate(delegate)
-}
-
 func (m *Model) applyThemeToLists() {
 	applyListTheme(m.theme, &m.fileList, false, 0)
 	applyListTheme(m.theme, &m.requestList, !m.reqCompactMode(), 3)
 	applyListTheme(m.theme, &m.workflowList, !m.wfCompactMode(), 3)
-	applyHistoryListTheme(
-		m.theme,
-		m.themeRuntime.historyPalette(m.theme),
-		&m.historyList,
-		historyListDelegateHeight,
-		m.historySelected,
-	)
+	m.historyList.SetDelegate(historyDelegateForTheme(m.theme, m.themeRuntime, m.historySelected))
 	m.historyList.Styles.PaginationStyle = mergeListStyle(
 		list.DefaultStyles().PaginationStyle,
 		m.theme.ListItemDescription,

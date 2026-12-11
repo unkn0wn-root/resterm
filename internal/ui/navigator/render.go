@@ -299,7 +299,7 @@ func dirIcon(expanded bool) string {
 
 func renderMethodBadge(method string, th theme.Theme, selected bool) string {
 	label := strings.ToUpper(strings.TrimSpace(method))
-	style := th.NavigatorBadge.Foreground(methodColor(th, label)).Bold(true)
+	style := th.NavigatorBadge.Foreground(th.MethodColors.For(label)).Bold(true)
 	if selected {
 		style = withSelectedBackground(style, th)
 	}
@@ -385,31 +385,6 @@ func withSelectedBackground(style lipgloss.Style, th theme.Theme) lipgloss.Style
 		return style.Background(bg)
 	}
 	return style
-}
-
-func methodColor(th theme.Theme, method string) lipgloss.Color {
-	switch strings.ToUpper(strings.TrimSpace(method)) {
-	case "GET":
-		return th.MethodColors.GET
-	case "POST":
-		return th.MethodColors.POST
-	case "PUT":
-		return th.MethodColors.PUT
-	case "PATCH":
-		return th.MethodColors.PATCH
-	case "DELETE":
-		return th.MethodColors.DELETE
-	case "HEAD":
-		return th.MethodColors.HEAD
-	case "OPTIONS":
-		return th.MethodColors.OPTIONS
-	case "GRPC":
-		return th.MethodColors.GRPC
-	case "WS", "WEBSOCKET":
-		return th.MethodColors.WS
-	default:
-		return th.MethodColors.Default
-	}
 }
 
 func trimPath(val string, limit int) string {
