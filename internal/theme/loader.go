@@ -30,6 +30,12 @@ const (
 	FormatTOML    Format = "toml"
 )
 
+// InheritedForegrounds distinguishes omitted colors from explicit values equal
+// to the base theme. History and Diff have their own defaults for these colors.
+type InheritedForegrounds struct {
+	Success, Error, StatusBarKey bool
+}
+
 type Definition struct {
 	Key         string
 	DisplayName string
@@ -38,6 +44,7 @@ type Definition struct {
 	Source      Source
 	Format      Format
 	Path        string
+	Inherited   InheritedForegrounds
 }
 
 type Catalog struct {
@@ -163,7 +170,15 @@ func loadUserTheme(path string, format Format, base Theme) (Definition, error) {
 		baseName := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 		slug = slugify(baseName)
 	}
+	inherited := func(style *StyleSpec) bool {
+		return style == nil || style.Foreground == nil
+	}
 	def := Definition{
+		Inherited: InheritedForegrounds{
+			Success:      inherited(spec.Styles.Success),
+			Error:        inherited(spec.Styles.Error),
+			StatusBarKey: inherited(spec.Styles.StatusBarKey),
+		},
 		Key:         slug,
 		DisplayName: displayName,
 		Metadata:    meta,

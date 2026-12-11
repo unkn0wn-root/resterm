@@ -1126,15 +1126,19 @@ func (m *Model) computeDiffFor(id responsePaneID, baseTab responseTab) (string, 
 		return "Responses are identical", true
 	}
 	combined := strings.Join(sections, "\n\n")
-	return colorizeDiff(combined), true
+	return colorizeDiff(combined, m.themeRuntime.diff), true
 }
 
-func colorizeDiff(diff string) string {
+type diffColors struct {
+	added, removed, hunk, meta lipgloss.TerminalColor
+}
+
+func colorizeDiff(diff string, colors diffColors) string {
 	lines := strings.Split(diff, "\n")
-	green := lipgloss.NewStyle().Foreground(lipgloss.Color("#44C25B"))
-	red := lipgloss.NewStyle().Foreground(lipgloss.Color("#F25F5C"))
-	hunk := lipgloss.NewStyle().Foreground(lipgloss.Color("#7D56F4")).Bold(true)
-	meta := lipgloss.NewStyle().Foreground(lipgloss.Color("#A6A1BB")).Italic(true)
+	added := lipgloss.NewStyle().Foreground(colors.added)
+	removed := lipgloss.NewStyle().Foreground(colors.removed)
+	hunk := lipgloss.NewStyle().Foreground(colors.hunk).Bold(true)
+	meta := lipgloss.NewStyle().Foreground(colors.meta).Italic(true)
 
 	var builder strings.Builder
 	for i, line := range lines {
@@ -1145,9 +1149,9 @@ func colorizeDiff(diff string) string {
 		case strings.HasPrefix(line, "@@"):
 			styled = hunk.Render(line)
 		case strings.HasPrefix(line, "+"):
-			styled = green.Render(stripANSIEscape(line))
+			styled = added.Render(stripANSIEscape(line))
 		case strings.HasPrefix(line, "-"):
-			styled = red.Render(stripANSIEscape(line))
+			styled = removed.Render(stripANSIEscape(line))
 		}
 		builder.WriteString(styled)
 		if i < len(lines)-1 {

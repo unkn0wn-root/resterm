@@ -549,7 +549,7 @@ func New(cfg Config) Model {
 	workflowList.DisableQuitKeybindings()
 
 	historySelected := make(map[string]struct{})
-	histDelegate := historyDelegateForTheme(th, historyListDelegateHeight, historySelected)
+	histDelegate := listDelegateForTheme(th, true, historyListDelegateHeight)
 	historyList := list.New(nil, histDelegate, 0, 0)
 	historyList.SetShowStatusBar(false)
 	historyList.SetShowHelp(false)

@@ -306,7 +306,7 @@ func (m *Model) headerActiveCell(styles headerStyles, request string) headerCell
 		separator: styles.fill.Render(" "),
 	}
 	if m.currentRequest != nil {
-		cell.style = cell.style.Foreground(methodColor(m.theme, m.currentRequest.Method))
+		cell.style = cell.style.Foreground(m.theme.MethodColors.For(m.currentRequest.Method))
 	}
 	return cell
 }

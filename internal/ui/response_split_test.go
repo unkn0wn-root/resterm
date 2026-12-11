@@ -7,7 +7,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
+
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
+	"github.com/unkn0wn-root/resterm/internal/theme"
 )
 
 func TestWrapDiffContentPreservesMarkers(t *testing.T) {
@@ -197,5 +201,38 @@ func TestComputeDiffForPrettyDetectsLeadingWhitespaceChanges(t *testing.T) {
 				t.Fatalf("expected shared line to appear only in context, got %q", line)
 			}
 		}
+	}
+}
+
+func TestDiffColorsFollowAppearance(t *testing.T) {
+	prev := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	defer lipgloss.SetColorProfile(prev)
+
+	for _, row := range paletteRows {
+		t.Run(row.name, func(t *testing.T) {
+			model := New(Config{})
+			model.applyThemeDefinition(theme.Definition{Metadata: theme.Metadata{Tags: row.tags}, Theme: row.th})
+			model.responseSplit = true
+			model.responsePanes[0].snapshot = &responseSnapshot{pretty: "same\nold\n", ready: true}
+			model.responsePanes[1].snapshot = &responseSnapshot{pretty: "same\nnew\n", ready: true}
+
+			diff, ok := model.computeDiffFor(responsePanePrimary, responseTabPretty)
+			if !ok {
+				t.Fatal("expected a diff")
+			}
+			pal := row.pal
+			for _, want := range []string{
+				pal.Label.Italic(true).Render("--- pane-primary"),
+				pal.Label.Italic(true).Render("+++ pane-secondary"),
+				pal.Title.Render("@@ -1,2 +1,2 @@"),
+				pal.Warn.UnsetBold().Render("-old"),
+				pal.Success.UnsetBold().Render("+new"),
+			} {
+				if !strings.Contains(diff, want) {
+					t.Errorf("expected %q in diff %q", want, diff)
+				}
+			}
+		})
 	}
 }

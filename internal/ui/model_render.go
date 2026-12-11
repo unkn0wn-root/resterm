@@ -546,7 +546,7 @@ func (m *Model) navigatorMethodChips() string {
 	parts := make([]string, 0, len(methods))
 	for _, method := range methods {
 		on := active[strings.ToUpper(method)]
-		style := badge.Foreground(methodColor(m.theme, method))
+		style := badge.Foreground(m.theme.MethodColors.For(method))
 		if on {
 			style = style.Bold(true).Underline(true)
 		} else if dim {
@@ -667,31 +667,6 @@ func tagMatchesQuery(tag string, query []string) bool {
 		}
 	}
 	return false
-}
-
-func methodColor(th theme.Theme, method string) lipgloss.Color {
-	switch strings.ToUpper(strings.TrimSpace(method)) {
-	case "GET":
-		return th.MethodColors.GET
-	case "POST":
-		return th.MethodColors.POST
-	case "PUT":
-		return th.MethodColors.PUT
-	case "PATCH":
-		return th.MethodColors.PATCH
-	case "DELETE":
-		return th.MethodColors.DELETE
-	case "HEAD":
-		return th.MethodColors.HEAD
-	case "OPTIONS":
-		return th.MethodColors.OPTIONS
-	case "GRPC":
-		return th.MethodColors.GRPC
-	case "WS", "WEBSOCKET":
-		return th.MethodColors.WS
-	default:
-		return th.MethodColors.Default
-	}
 }
 
 func (m Model) renderEditorPane(rc renderContext) string {
@@ -1279,6 +1254,9 @@ func (m *Model) buildTabRowContent(
 	}
 	badgeSt := lipgloss.NewStyle().
 		Foreground(lipgloss.Color("#A6A1BB"))
+	if m.themeRuntime.isLight() {
+		badgeSt = m.themeRuntime.subtleTextStyle(m.theme)
+	}
 	if !focused || m.focus != focusResponse {
 		badgeSt = m.themeRuntime.inactiveStyle(badgeSt)
 	}

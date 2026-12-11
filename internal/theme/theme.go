@@ -1,6 +1,10 @@
 package theme
 
-import "github.com/charmbracelet/lipgloss"
+import (
+	"strings"
+
+	"github.com/charmbracelet/lipgloss"
+)
 
 type CommandSegmentStyle struct {
 	Background lipgloss.Color
@@ -156,6 +160,31 @@ type MethodColors struct {
 	GRPC    lipgloss.Color
 	WS      lipgloss.Color
 	Default lipgloss.Color
+}
+
+func (c MethodColors) For(method string) lipgloss.Color {
+	switch strings.ToUpper(strings.TrimSpace(method)) {
+	case "GET":
+		return c.GET
+	case "POST":
+		return c.POST
+	case "PUT":
+		return c.PUT
+	case "PATCH":
+		return c.PATCH
+	case "DELETE":
+		return c.DELETE
+	case "HEAD":
+		return c.HEAD
+	case "OPTIONS":
+		return c.OPTIONS
+	case "GRPC":
+		return c.GRPC
+	case "WS", "WEBSOCKET":
+		return c.WS
+	default:
+		return c.Default
+	}
 }
 
 func DefaultTheme() Theme {

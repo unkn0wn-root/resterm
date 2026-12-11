@@ -180,20 +180,6 @@ func TestBuildCompareBundleMatchesGroupedBaselineProfile(t *testing.T) {
 	}
 }
 
-type compareThemeRow struct {
-	name string
-	tags []string
-	pal  statsPalette
-}
-
-var (
-	compareDark     = compareThemeRow{name: "dark", tags: []string{"dark"}, pal: defaultStatsPalette()}
-	compareUntagged = compareThemeRow{name: "untagged", pal: defaultStatsPalette()}
-	// A theme with no colors makes the light palette fall back to its own colors,
-	// which differ from every dark style.
-	compareLight = compareThemeRow{name: "light", tags: []string{"light"}, pal: lightStatsPalette(theme.Theme{})}
-)
-
 func TestCompareTabUsesThemeStatsPalette(t *testing.T) {
 	prev := lipgloss.ColorProfile()
 	lipgloss.SetColorProfile(termenv.TrueColor)
@@ -224,10 +210,10 @@ func TestCompareTabUsesThemeStatsPalette(t *testing.T) {
 			{},
 		},
 	}
-	for _, tt := range []compareThemeRow{compareDark, compareUntagged, compareLight} {
+	for _, tt := range paletteRows {
 		t.Run(tt.name, func(t *testing.T) {
 			model := New(Config{})
-			model.applyThemeDefinition(theme.Definition{Metadata: theme.Metadata{Tags: tt.tags}})
+			model.applyThemeDefinition(theme.Definition{Metadata: theme.Metadata{Tags: tt.tags}, Theme: tt.th})
 			model.compareBundle = bundle
 			model.compareFocusedEnv = "stage"
 			model.pane(responsePanePrimary).snapshot = &responseSnapshot{ready: true}
@@ -285,10 +271,10 @@ func TestHistoryCompareUsesThemeStatsPalette(t *testing.T) {
 			},
 		},
 	}
-	load := func(t *testing.T, tags []string, cycles int) Model {
+	load := func(t *testing.T, row paletteRow, cycles int) Model {
 		t.Helper()
 		model := New(Config{})
-		model.applyThemeDefinition(theme.Definition{Metadata: theme.Metadata{Tags: tags}})
+		model.applyThemeDefinition(theme.Definition{Metadata: theme.Metadata{Tags: row.tags}, Theme: row.th})
 		model.historyEntries = []history.Entry{entry}
 		model.historyList.SetItems(makeHistoryItems(model.historyEntries, model.historyScope))
 		model.historyList.Select(0)
@@ -302,16 +288,18 @@ func TestHistoryCompareUsesThemeStatsPalette(t *testing.T) {
 		return model
 	}
 	for _, tt := range []struct {
-		from, to compareThemeRow
+		from, to paletteRow
 		cycles   int
 	}{
-		{from: compareDark, to: compareLight},
-		{from: compareUntagged, to: compareLight, cycles: 1},
-		{from: compareLight, to: compareDark, cycles: 1},
-		{from: compareLight, to: compareUntagged, cycles: 3},
+		{from: darkRow, to: lightRow},
+		{from: untaggedRow, to: lightRow, cycles: 1},
+		{from: lightRow, to: darkRow, cycles: 1},
+		{from: lightRow, to: untaggedRow, cycles: 3},
+		{from: themedLightRow, to: darkRow},
+		{from: darkRow, to: themedLightRow, cycles: 1},
 	} {
 		t.Run(tt.from.name+" to "+tt.to.name, func(t *testing.T) {
-			model := load(t, tt.from.tags, 0)
+			model := load(t, tt.from, 0)
 			want := tt.from.pal.Title.Render("Baseline: dev")
 			if got := model.responseLatest.pretty; !strings.Contains(got, want) {
 				t.Fatalf("expected %q after load, got %q", want, got)
@@ -330,11 +318,11 @@ func TestHistoryCompareUsesThemeStatsPalette(t *testing.T) {
 				Baseline: "prod",
 				Rows:     []compareRow{{Result: &compareResult{Environment: "prod"}}},
 			}
-			model.applyThemeDefinition(theme.Definition{Metadata: theme.Metadata{Tags: tt.to.tags}})
+			model.applyThemeDefinition(theme.Definition{Metadata: theme.Metadata{Tags: tt.to.tags}, Theme: tt.to.th})
 			collectMsgs(model.syncThemedResponseState())
 
 			snap := model.responseLatest
-			fresh := load(t, tt.to.tags, tt.cycles).responseLatest
+			fresh := load(t, tt.to, tt.cycles).responseLatest
 			if snap.pretty != fresh.pretty {
 				t.Fatalf("pretty after switch = %q, want %q", snap.pretty, fresh.pretty)
 			}
@@ -345,7 +333,7 @@ func TestHistoryCompareUsesThemeStatsPalette(t *testing.T) {
 				t.Fatalf("raw mode after switch = %v, want %v", snap.rawMode, fresh.rawMode)
 			}
 			collectMsgs(model.cycleRawViewMode())
-			if again := load(t, tt.to.tags, tt.cycles+1).responseLatest; snap.raw != again.raw {
+			if again := load(t, tt.to, tt.cycles+1).responseLatest; snap.raw != again.raw {
 				t.Fatalf("raw after the next cycle = %q, want %q", snap.raw, again.raw)
 			}
 			stage := model.compareSnapshot("stage")

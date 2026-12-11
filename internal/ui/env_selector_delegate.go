@@ -32,7 +32,7 @@ func (d envDelegate) Render(w io.Writer, m list.Model, index int, item list.Item
 		return
 	}
 
-	style, _ := listRowStyles(d.Styles, m, index)
+	style, _, _ := listRowStyles(d.Styles, m, index)
 	pad := d.Styles.NormalTitle.GetPaddingLeft() + d.Styles.NormalTitle.GetPaddingRight()
 	line, offset := d.itemLine(m, index, env)
 	line = ansi.Truncate(line, max(m.Width()-pad, 0), "…")

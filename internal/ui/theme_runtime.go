@@ -20,13 +20,41 @@ const (
 type themeRuntime struct {
 	appearance      theme.Appearance
 	syntaxHighlight string
+	history         statusColors
+	diff            diffColors
 }
 
 func newThemeRuntime(def theme.Definition) themeRuntime {
-	return themeRuntime{
+	rt := themeRuntime{
 		appearance:      def.Appearance(),
 		syntaxHighlight: theme.SyntaxHighlightStyle(def),
 	}
+	pal := rt.statsPalette(def.Theme)
+	rt.history = statusColors{
+		success: pal.Success.GetForeground(),
+		warn:    pal.Warn.GetForeground(),
+		caution: pal.Caution.GetForeground(),
+	}
+	// File themes inherit the built-in dark foregrounds. Keep the original
+	// History and Diff defaults for omitted keys without changing Compare.
+	if rt.isLight() {
+		if def.Inherited.Success {
+			rt.history.success = statsSuccessStyle.GetForeground()
+		}
+		if def.Inherited.Error {
+			rt.history.warn = statsWarnStyle.GetForeground()
+		}
+		if def.Inherited.StatusBarKey {
+			rt.history.caution = statsCautionStyle.GetForeground()
+		}
+	}
+	rt.diff = diffColors{
+		added:   rt.history.success,
+		removed: rt.history.warn,
+		hunk:    pal.Title.GetForeground(),
+		meta:    pal.Label.GetForeground(),
+	}
+	return rt
 }
 
 func (rt themeRuntime) isLight() bool {

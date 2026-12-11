@@ -2,11 +2,13 @@ package ui
 
 import (
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/list"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 
 	"github.com/unkn0wn-root/resterm/internal/engine/core"
 	"github.com/unkn0wn-root/resterm/internal/history"
@@ -15,10 +17,68 @@ import (
 
 const historyLineEllipsis = "..."
 
+type statusColors struct {
+	success, warn, caution lipgloss.TerminalColor
+}
+
+// A light theme can use a dark selection. Keep the status color if it
+// reads well, or if the row foreground would make the contrast worse.
+func (c statusColors) forSelection(row lipgloss.Style) statusColors {
+	bg, ok := historyLuminance(row.GetBackground())
+	if !ok {
+		return c
+	}
+	fg, ok := historyLuminance(row.GetForeground())
+	if !ok {
+		return c
+	}
+	contrast := func(y float64) float64 {
+		return (max(y, bg) + 0.05) / (min(y, bg) + 0.05)
+	}
+	const textContrast = 4.5
+	minimum := min(textContrast, contrast(fg))
+	readable := func(color lipgloss.TerminalColor) lipgloss.TerminalColor {
+		if y, ok := historyLuminance(color); ok && contrast(y) < minimum {
+			return row.GetForeground()
+		}
+		return color
+	}
+	return statusColors{
+		success: readable(c.success),
+		warn:    readable(c.warn),
+		caution: readable(c.caution),
+	}
+}
+
+func historyLuminance(color lipgloss.TerminalColor) (float64, bool) {
+	value := theme.ColorText(color)
+	if adaptive, ok := color.(lipgloss.AdaptiveColor); ok {
+		value = adaptive.Light
+		if lipgloss.HasDarkBackground() {
+			value = adaptive.Dark
+		}
+	}
+	// Check indexed colors before termenv uses them as palette offsets.
+	if !strings.HasPrefix(value, "#") {
+		if _, err := strconv.ParseUint(value, 10, 8); err != nil {
+			return 0, false
+		}
+	}
+	// Compare the colors the terminal can display after palette conversion.
+	c := lipgloss.ColorProfile().Color(value)
+	if c == nil || c == (termenv.NoColor{}) {
+		return 0, false
+	}
+	_, y, _ := termenv.ConvertToRGB(c).Xyz()
+	return y, true
+}
+
 type historyDelegate struct {
 	list.DefaultDelegate
-	th       theme.Theme
-	selected map[string]struct{}
+	methods        theme.MethodColors
+	colors         statusColors
+	selectedColors statusColors
+	selected       map[string]struct{}
 }
 
 type historyLineFrame struct {
@@ -43,7 +103,11 @@ func (d historyDelegate) Render(w io.Writer, m list.Model, index int, item list.
 		return
 	}
 
-	titleStyle, descStyle := listRowStyles(d.Styles, m, index)
+	titleStyle, descStyle, selected := listRowStyles(d.Styles, m, index)
+	colors := d.colors
+	if selected {
+		colors = d.selectedColors
+	}
 	titleSeg := historySegmentStyle(titleStyle)
 	descSeg := historySegmentStyle(descStyle)
 
@@ -51,7 +115,7 @@ func (d historyDelegate) Render(w io.Writer, m list.Model, index int, item list.
 	descFrame := newHistoryLineFrame(descStyle, width)
 
 	marker := historySelectionMarker(d.selected, hi.entry.ID)
-	title := renderHistoryTitleLine(hi, titleSeg, titleFrame, marker)
+	title := renderHistoryTitleLine(hi, titleSeg, titleFrame, marker, colors)
 	_, _ = io.WriteString(w, title)
 
 	if !d.ShowDescription {
@@ -68,7 +132,7 @@ func (d historyDelegate) Render(w io.Writer, m list.Model, index int, item list.
 	for _, line := range lines {
 		content := ""
 		if line == baseLine {
-			content = renderHistoryMethodLine(hi.entry, descSeg, d.th)
+			content = renderHistoryMethodLine(hi.entry, descSeg, d.methods)
 		} else {
 			content = descSeg.Render(line)
 		}
@@ -145,6 +209,7 @@ func renderHistoryTitleLine(
 	base lipgloss.Style,
 	frame historyLineFrame,
 	marker string,
+	colors statusColors,
 ) string {
 	parts := buildHistoryTitleParts(item)
 	content := ""
@@ -152,7 +217,7 @@ func renderHistoryTitleLine(
 		content = base.Render(marker) + base.Render(parts.line)
 	} else {
 		entry := item.entry
-		codeStyle := historyStatusStyle(base, entry)
+		codeStyle := historyStatusStyle(base, entry, colors)
 		content = base.Render(marker+parts.prefix) +
 			codeStyle.Render(parts.code) +
 			base.Render(parts.suffix)
@@ -177,7 +242,7 @@ func historySelectionMarker(selected map[string]struct{}, id string) string {
 func renderHistoryMethodLine(
 	entry history.Entry,
 	base lipgloss.Style,
-	th theme.Theme,
+	methods theme.MethodColors,
 ) string {
 	baseLine := historyBaseLine(entry)
 	method := entry.Method
@@ -185,40 +250,40 @@ func renderHistoryMethodLine(
 		return base.Render(baseLine)
 	}
 	rest := strings.TrimPrefix(baseLine, method)
-	methodStyle := base.Foreground(methodColor(th, method))
+	methodStyle := base.Foreground(methods.For(method))
 	return methodStyle.Render(method) + base.Render(rest)
 }
 
-func historyStatusStyle(base lipgloss.Style, entry history.Entry) lipgloss.Style {
+func historyStatusStyle(base lipgloss.Style, entry history.Entry, colors statusColors) lipgloss.Style {
 	code := entry.StatusCode
 	switch {
 	case code >= 400:
-		return base.Foreground(statsWarnStyle.GetForeground())
+		return base.Foreground(colors.warn)
 	case code >= 300:
-		return base.Foreground(statsCautionStyle.GetForeground())
+		return base.Foreground(colors.caution)
 	case code > 0:
-		return base.Foreground(statsSuccessStyle.GetForeground())
+		return base.Foreground(colors.success)
 	case strings.EqualFold(strings.TrimSpace(entry.Status), "ok"):
-		return base.Foreground(statsSuccessStyle.GetForeground())
+		return base.Foreground(colors.success)
 	case entry.ProfileResults != nil:
-		return profileHistoryStyle(base, entry.ProfileResults.Status)
+		return profileHistoryStyle(base, entry.ProfileResults.Status, colors)
 	default:
 		return base
 	}
 }
 
-func profileHistoryStyle(base lipgloss.Style, name string) lipgloss.Style {
+func profileHistoryStyle(base lipgloss.Style, name string, colors statusColors) lipgloss.Style {
 	st, ok := core.ParseProfileStatus(name)
 	if !ok {
 		return base
 	}
 	switch st {
 	case core.ProfilePass:
-		return base.Foreground(statsSuccessStyle.GetForeground())
+		return base.Foreground(colors.success)
 	case core.ProfileFail, core.ProfileError:
-		return base.Foreground(statsWarnStyle.GetForeground())
+		return base.Foreground(colors.warn)
 	case core.ProfileCanceled, core.ProfileSkipped:
-		return base.Foreground(statsCautionStyle.GetForeground())
+		return base.Foreground(colors.caution)
 	default:
 		return base
 	}
