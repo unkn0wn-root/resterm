@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const maxDurationFloat = float64(^uint64(0) >> 1)
@@ -12,6 +13,8 @@ const maxDurationFloat = float64(^uint64(0) >> 1)
 var unitTable = map[string]time.Duration{
 	"ns": time.Nanosecond,
 	"us": time.Microsecond,
+	"µs": time.Microsecond,
+	"μs": time.Microsecond,
 	"ms": time.Millisecond,
 	"s":  time.Second,
 	"m":  time.Minute,
@@ -129,9 +132,8 @@ func scanNumber(s string) int {
 // scanUnit returns the length of the contiguous alphabetic unit suffix.
 // Example: "h30m" -> 1 (unit "h").
 func scanUnit(s string) int {
-	for i := 0; i < len(s); i++ {
-		ch := s[i]
-		if (ch < 'a' || ch > 'z') && (ch < 'A' || ch > 'Z') {
+	for i, ch := range s {
+		if !unicode.IsLetter(ch) {
 			return i
 		}
 	}
