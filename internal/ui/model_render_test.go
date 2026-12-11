@@ -2028,3 +2028,39 @@ func TestPaneTabsKeepBadgeAtEveryWidth(t *testing.T) {
 		}
 	}
 }
+
+func TestTabBadgeFollowsAppearance(t *testing.T) {
+	prev := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	defer lipgloss.SetColorProfile(prev)
+
+	dark := lipgloss.NewStyle().Foreground(lipgloss.Color("#A6A1BB"))
+	for _, row := range paletteRows {
+		light := slices.Contains(row.tags, "light")
+		for _, f := range []struct {
+			name  string
+			focus paneFocus
+		}{{"response", focusResponse}, {"editor", focusEditor}} {
+			for _, focused := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s focus=%s focused=%v", row.name, f.name, focused), func(t *testing.T) {
+					m := New(Config{})
+					m.applyThemeDefinition(theme.Definition{Metadata: theme.Metadata{Tags: row.tags}, Theme: row.th})
+					m.focus = f.focus
+					m.pane(responsePanePrimary).followLatest = true
+
+					want := dark
+					switch {
+					case light:
+						want = themeRuntime{appearance: theme.AppearanceLight}.subtleTextStyle(row.th)
+					case !focused || f.focus != focusResponse:
+						want = want.Faint(true)
+					}
+					badge := want.PaddingLeft(2).Render("LIVE")
+					if got := m.renderPaneTabs(responsePanePrimary, focused, 140); !strings.Contains(got, badge) {
+						t.Errorf("expected badge %q in %q", badge, got)
+					}
+				})
+			}
+		}
+	}
+}

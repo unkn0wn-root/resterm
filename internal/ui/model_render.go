@@ -1279,6 +1279,9 @@ func (m *Model) buildTabRowContent(
 	}
 	badgeSt := lipgloss.NewStyle().
 		Foreground(lipgloss.Color("#A6A1BB"))
+	if m.themeRuntime.isLight() {
+		badgeSt = m.themeRuntime.subtleTextStyle(m.theme)
+	}
 	if !focused || m.focus != focusResponse {
 		badgeSt = m.themeRuntime.inactiveStyle(badgeSt)
 	}
