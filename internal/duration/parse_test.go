@@ -25,6 +25,8 @@ func TestParse(t *testing.T) {
 		{name: "decimal", input: "1.5d", want: 36 * time.Hour},
 		{name: "spaces", input: "1h 30m", want: time.Hour + 30*time.Minute},
 		{name: "negative", input: "-6d", want: -6 * 24 * time.Hour},
+		{name: "days with micro sign", input: "1d2µs", want: 24*time.Hour + 2*time.Microsecond},
+		{name: "days with Greek mu", input: "1d2μs", want: 24*time.Hour + 2*time.Microsecond},
 	}
 
 	for _, tc := range cases {
