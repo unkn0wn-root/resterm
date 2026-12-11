@@ -1,6 +1,9 @@
 package ui
 
 import (
+	"strings"
+	"sync"
+
 	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/lipgloss"
 
@@ -138,6 +141,34 @@ func (rt themeRuntime) statsPalette(th theme.Theme) statsPalette {
 		return lightStatsPalette(th)
 	}
 	return defaultStatsPalette()
+}
+
+var darkDefaults = sync.OnceValue(theme.DefaultTheme)
+
+// historyPalette returns the palette for History status codes and the Diff tab.
+// A light theme that leaves success, error or status_bar_key at the dark default
+// keeps the color these views used before they took colors from the theme.
+func (rt themeRuntime) historyPalette(th theme.Theme) statsPalette {
+	pal := rt.statsPalette(th)
+	if !rt.isLight() {
+		return pal
+	}
+	def, old := darkDefaults(), defaultStatsPalette()
+	inherited := func(st, defSt lipgloss.Style) bool {
+		c, ok := st.GetForeground().(lipgloss.Color)
+		d, defOK := defSt.GetForeground().(lipgloss.Color)
+		return ok && defOK && strings.EqualFold(string(c), string(d))
+	}
+	if inherited(th.Success, def.Success) {
+		pal.Success = old.Success
+	}
+	if inherited(th.Error, def.Error) {
+		pal.Warn = old.Warn
+	}
+	if inherited(th.StatusBarKey, def.StatusBarKey) {
+		pal.Caution = old.Caution
+	}
+	return pal
 }
 
 func (rt themeRuntime) syntaxHighlightStyle() string {

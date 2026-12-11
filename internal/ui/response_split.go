@@ -1126,7 +1126,7 @@ func (m *Model) computeDiffFor(id responsePaneID, baseTab responseTab) (string, 
 		return "Responses are identical", true
 	}
 	combined := strings.Join(sections, "\n\n")
-	return colorizeDiff(combined, m.themeRuntime.statsPalette(m.theme)), true
+	return colorizeDiff(combined, m.themeRuntime.historyPalette(m.theme)), true
 }
 
 func colorizeDiff(diff string, pal statsPalette) string {

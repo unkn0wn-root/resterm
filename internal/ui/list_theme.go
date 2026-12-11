@@ -113,7 +113,7 @@ func (m *Model) applyThemeToLists() {
 	applyListTheme(m.theme, &m.workflowList, !m.wfCompactMode(), 3)
 	applyHistoryListTheme(
 		m.theme,
-		m.themeRuntime.statsPalette(m.theme),
+		m.themeRuntime.historyPalette(m.theme),
 		&m.historyList,
 		historyListDelegateHeight,
 		m.historySelected,
