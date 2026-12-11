@@ -18,6 +18,7 @@ const historyLineEllipsis = "..."
 type historyDelegate struct {
 	list.DefaultDelegate
 	th       theme.Theme
+	pal      statsPalette
 	selected map[string]struct{}
 }
 
@@ -51,7 +52,7 @@ func (d historyDelegate) Render(w io.Writer, m list.Model, index int, item list.
 	descFrame := newHistoryLineFrame(descStyle, width)
 
 	marker := historySelectionMarker(d.selected, hi.entry.ID)
-	title := renderHistoryTitleLine(hi, titleSeg, titleFrame, marker)
+	title := renderHistoryTitleLine(hi, titleSeg, titleFrame, marker, d.pal)
 	_, _ = io.WriteString(w, title)
 
 	if !d.ShowDescription {
@@ -145,6 +146,7 @@ func renderHistoryTitleLine(
 	base lipgloss.Style,
 	frame historyLineFrame,
 	marker string,
+	pal statsPalette,
 ) string {
 	parts := buildHistoryTitleParts(item)
 	content := ""
@@ -152,7 +154,7 @@ func renderHistoryTitleLine(
 		content = base.Render(marker) + base.Render(parts.line)
 	} else {
 		entry := item.entry
-		codeStyle := historyStatusStyle(base, entry)
+		codeStyle := historyStatusStyle(base, entry, pal)
 		content = base.Render(marker+parts.prefix) +
 			codeStyle.Render(parts.code) +
 			base.Render(parts.suffix)
@@ -189,36 +191,36 @@ func renderHistoryMethodLine(
 	return methodStyle.Render(method) + base.Render(rest)
 }
 
-func historyStatusStyle(base lipgloss.Style, entry history.Entry) lipgloss.Style {
+func historyStatusStyle(base lipgloss.Style, entry history.Entry, pal statsPalette) lipgloss.Style {
 	code := entry.StatusCode
 	switch {
 	case code >= 400:
-		return base.Foreground(statsWarnStyle.GetForeground())
+		return base.Foreground(pal.Warn.GetForeground())
 	case code >= 300:
-		return base.Foreground(statsCautionStyle.GetForeground())
+		return base.Foreground(pal.Caution.GetForeground())
 	case code > 0:
-		return base.Foreground(statsSuccessStyle.GetForeground())
+		return base.Foreground(pal.Success.GetForeground())
 	case strings.EqualFold(strings.TrimSpace(entry.Status), "ok"):
-		return base.Foreground(statsSuccessStyle.GetForeground())
+		return base.Foreground(pal.Success.GetForeground())
 	case entry.ProfileResults != nil:
-		return profileHistoryStyle(base, entry.ProfileResults.Status)
+		return profileHistoryStyle(base, entry.ProfileResults.Status, pal)
 	default:
 		return base
 	}
 }
 
-func profileHistoryStyle(base lipgloss.Style, name string) lipgloss.Style {
+func profileHistoryStyle(base lipgloss.Style, name string, pal statsPalette) lipgloss.Style {
 	st, ok := core.ParseProfileStatus(name)
 	if !ok {
 		return base
 	}
 	switch st {
 	case core.ProfilePass:
-		return base.Foreground(statsSuccessStyle.GetForeground())
+		return base.Foreground(pal.Success.GetForeground())
 	case core.ProfileFail, core.ProfileError:
-		return base.Foreground(statsWarnStyle.GetForeground())
+		return base.Foreground(pal.Warn.GetForeground())
 	case core.ProfileCanceled, core.ProfileSkipped:
-		return base.Foreground(statsCautionStyle.GetForeground())
+		return base.Foreground(pal.Caution.GetForeground())
 	default:
 		return base
 	}

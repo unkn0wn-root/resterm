@@ -6,8 +6,10 @@ import (
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
 
 	"github.com/unkn0wn-root/resterm/internal/history"
+	"github.com/unkn0wn-root/resterm/internal/theme"
 )
 
 func TestHistoryTimestampLabelToday(t *testing.T) {
@@ -82,8 +84,73 @@ func TestHistoryStatusStyleUsesProfileStatus(t *testing.T) {
 		},
 	}
 	for _, test := range tests {
-		if got := historyStatusStyle(base, test.entry).GetForeground(); got != test.want {
+		if got := historyStatusStyle(base, test.entry, defaultStatsPalette()).GetForeground(); got != test.want {
 			t.Fatalf("%s: color = %v, want %v", test.name, got, test.want)
 		}
+	}
+}
+
+func TestHistoryListStatusColorsFollowAppearance(t *testing.T) {
+	prev := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	defer lipgloss.SetColorProfile(prev)
+
+	at := time.Now()
+	entry := func(name string, code int, status string, profile string) history.Entry {
+		e := history.Entry{ID: name, RequestName: name, StatusCode: code, Status: status, ExecutedAt: at}
+		if profile != "" {
+			e.ProfileResults = &history.ProfileResults{Status: profile}
+		}
+		return e
+	}
+	entries := []history.Entry{
+		entry("server-error", 500, "500 Internal Server Error", ""),
+		entry("redirect", 302, "302 Found", ""),
+		entry("created", 201, "201 Created", ""),
+		entry("plain-ok", 0, "ok", ""),
+		entry("profile-pass", 0, "PASS 2/2", "pass"),
+		entry("profile-error", 0, "ERROR 1/2", "error"),
+		entry("profile-skipped", 0, "SKIPPED", "skipped"),
+	}
+	// A row style with a background and no bold, which the status color must keep.
+	base := lipgloss.NewStyle().Background(lipgloss.Color("#bfdbfe")).Italic(true)
+	for _, row := range paletteRows {
+		t.Run(row.name, func(t *testing.T) {
+			model := New(Config{})
+			model.applyThemeDefinition(theme.Definition{Metadata: theme.Metadata{Tags: row.tags}, Theme: row.th})
+			model.historyEntries = entries
+			model.historyList.SetItems(makeHistoryItems(model.historyEntries, model.historyScope))
+			model.historyList.SetSize(120, 60)
+			view := model.historyList.View()
+
+			pal := row.pal
+			colors := map[string]lipgloss.Style{
+				"server-error":    pal.Warn,
+				"redirect":        pal.Caution,
+				"created":         pal.Success,
+				"plain-ok":        pal.Success,
+				"profile-pass":    pal.Success,
+				"profile-error":   pal.Warn,
+				"profile-skipped": pal.Caution,
+			}
+			for _, e := range entries {
+				want := base.Foreground(colors[e.RequestName].GetForeground()).Render("x")
+				if got := historyStatusStyle(base, e, pal).Render("x"); got != want {
+					t.Errorf("%s: status style renders %q, want %q", e.RequestName, got, want)
+				}
+			}
+			for name, st := range colors {
+				var title string
+				for line := range strings.SplitSeq(view, "\n") {
+					if strings.Contains(line, name+" (") {
+						title = line
+						break
+					}
+				}
+				if want := fgSGR(t, st); !strings.Contains(title, want) {
+					t.Errorf("%s: expected %s in title %q", name, want, title)
+				}
+			}
+		})
 	}
 }
