@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [1.18.4](https://github.com/unkn0wn-root/resterm/compare/v1.18.3...v1.18.4) (2026-12-11)
+
+
+### Bug Fixes
+
+* **duration:** accept micro sign units and non-ASCII unit letters ([28d176b](https://github.com/unkn0wn-root/resterm/commit/28d176b88e58ece8c8738387cc5505d89d4124e2))
+* **theme:** give daybreak readable method colors ([345c8cb](https://github.com/unkn0wn-root/resterm/commit/345c8cbb1c7a766c954b88247070c456d389df40))
+* **ui:** color history status codes from the theme ([20d4aae](https://github.com/unkn0wn-root/resterm/commit/20d4aae16fd8bf3027a1f8e7837489d6412541e9))
+* **ui:** color the diff view from the theme ([ab56e1c](https://github.com/unkn0wn-root/resterm/commit/ab56e1c308d6106f9ce66704d20cecb5b5202022))
+* **ui:** honor explicit light theme colors and keep selected history readable ([8805297](https://github.com/unkn0wn-root/resterm/commit/8805297d4a81da034e0c4db5321d88a41d469a71))
+* **ui:** keep header switch readable on light themes ([afa7efe](https://github.com/unkn0wn-root/resterm/commit/afa7efe67820c2ff0e12f42475882c1bda6a81ff))
+* **ui:** keep history and diff colors when a light theme leaves them out ([68eb286](https://github.com/unkn0wn-root/resterm/commit/68eb286dc6b9e4a288334577044c35f9cba3eccf))
+* **ui:** keep the response tab badge readable on light themes ([9081dde](https://github.com/unkn0wn-root/resterm/commit/9081ddef2dc7a8f396fae027e95296051281f853))
+
 ### [1.18.3](https://github.com/unkn0wn-root/resterm/compare/v1.18.2...v1.18.3) (2026-12-02)
 
 
