@@ -13,12 +13,14 @@ import (
 )
 
 type responseRenderSource struct {
-	http       *httpx.Response
-	grpc       *grpcx.Response
-	grpcReq    *restfile.Request
-	grpcMethod string
-	tests      []scriptapi.TestResult
-	scriptErr  error
+	http         *httpx.Response
+	grpc         *grpcx.Response
+	grpcReq      *restfile.Request
+	grpcMethod   string
+	tests        []scriptapi.TestResult
+	scriptErr    error
+	compare      *compareBundle
+	compareFocus string
 }
 
 func newHTTPResponseRenderSource(
@@ -88,6 +90,15 @@ func (m *Model) rerenderThemedSnapshot(snapshot *responseSnapshot, renderer resp
 		m.rerenderHTTPResponseSnapshot(snapshot, renderer)
 	case snapshot.source.hasGRPC():
 		m.rerenderGRPCResponseSnapshot(snapshot, renderer)
+	case snapshot.source.compare != nil:
+		content := renderCompareBundle(snapshot.source.compare, snapshot.source.compareFocus, renderer.stats)
+		snapshot.pretty = content
+		snapshot.raw = content
+		// A raw view cycle caches the old table in rawText, so rebuild it the same way.
+		if snapshot.rawText != "" {
+			snapshot.rawText = ""
+			applyRawViewMode(snapshot, snapshot.rawMode)
+		}
 	}
 }
 

@@ -759,7 +759,7 @@ func isBodyEmpty(body string) bool {
 	return bodyfmt.IsEmpty(body)
 }
 
-func renderCompareBundle(bundle *compareBundle, focusedEnv string) string {
+func renderCompareBundle(bundle *compareBundle, focusedEnv string, pal statsPalette) string {
 	if bundle == nil {
 		return "Compare data unavailable"
 	}
@@ -769,19 +769,19 @@ func renderCompareBundle(bundle *compareBundle, focusedEnv string) string {
 	if baseline != "" {
 		title = "Baseline: " + baseline
 	}
-	buf.WriteString(statsTitleStyle.Render(title))
+	buf.WriteString(pal.Title.Render(title))
 	buf.WriteString("\n\n")
-	buf.WriteString(formatCompareHeader())
+	buf.WriteString(formatCompareHeader(pal))
 	buf.WriteString("\n")
 	buf.WriteString(formatCompareSeparator())
 	buf.WriteString("\n")
 	for _, row := range bundle.Rows {
 		buf.WriteString(formatCompareRow(
-			formatCompareEnvLabel(row, baseline, focusedEnv),
-			formatCompareStatus(row),
-			formatCompareCode(row),
-			statsDurationStyle.Render(formatDurationShort(row.Duration)),
-			formatCompareDiff(row),
+			formatCompareEnvLabel(row, baseline, focusedEnv, pal),
+			formatCompareStatus(row, pal),
+			formatCompareCode(row, pal),
+			pal.Duration.Render(formatDurationShort(row.Duration)),
+			formatCompareDiff(row, pal),
 		))
 		buf.WriteString("\n")
 	}
@@ -820,13 +820,13 @@ func formatDurationShort(d time.Duration) string {
 	return d.Round(time.Millisecond).String()
 }
 
-func formatCompareHeader() string {
+func formatCompareHeader(pal statsPalette) string {
 	return formatCompareRow(
-		statsHeadingStyle.Render("Env"),
-		statsHeadingStyle.Render("Status"),
-		statsHeadingStyle.Render("Code"),
-		statsHeadingStyle.Render("Duration"),
-		statsHeadingStyle.Render("Diff"),
+		pal.Heading.Render("Env"),
+		pal.Heading.Render("Status"),
+		pal.Heading.Render("Code"),
+		pal.Heading.Render("Duration"),
+		pal.Heading.Render("Diff"),
 	)
 }
 
@@ -860,7 +860,7 @@ func padStyled(content string, width int) string {
 	return content + strings.Repeat(" ", width-w)
 }
 
-func formatCompareEnvLabel(row compareRow, baseline, focused string) string {
+func formatCompareEnvLabel(row compareRow, baseline, focused string, pal statsPalette) string {
 	env := ""
 	if row.Result != nil {
 		env = strings.TrimSpace(row.Result.Environment)
@@ -872,34 +872,34 @@ func formatCompareEnvLabel(row compareRow, baseline, focused string) string {
 	if baseline != "" && strings.EqualFold(env, baseline) {
 		label = label + " *"
 	}
-	style := statsLabelStyle
+	style := pal.Label
 	if baseline != "" && strings.EqualFold(env, baseline) {
-		style = statsHeadingStyle
+		style = pal.Heading
 	}
 	if focused != "" && strings.EqualFold(env, focused) {
 		label = "> " + label
-		style = statsSelectedStyle
+		style = pal.Selected
 	}
 	return style.Render(label)
 }
 
-func formatCompareStatus(row compareRow) string {
+func formatCompareStatus(row compareRow, pal statsPalette) string {
 	status := strings.TrimSpace(row.Status)
 	if status == "" {
 		status = "pending"
 	}
 	indicator := compareRowIndicator(row.Result)
-	style := statsMessageStyle
+	style := pal.Message
 	indicatorRendered := ""
 	switch indicator {
 	case "✓":
-		style = statsSuccessStyle
-		indicatorRendered = statsSuccessStyle.Render(indicator)
+		style = pal.Success
+		indicatorRendered = pal.Success.Render(indicator)
 	case "✗":
-		style = statsWarnStyle
-		indicatorRendered = statsWarnStyle.Render(indicator)
+		style = pal.Warn
+		indicatorRendered = pal.Warn.Render(indicator)
 	case "…":
-		indicatorRendered = statsNeutralStyle.Render(indicator)
+		indicatorRendered = pal.Neutral.Render(indicator)
 	}
 	if indicatorRendered != "" {
 		return fmt.Sprintf("%s %s", indicatorRendered, style.Render(status))
@@ -907,7 +907,7 @@ func formatCompareStatus(row compareRow) string {
 	return style.Render(status)
 }
 
-func formatCompareCode(row compareRow) string {
+func formatCompareCode(row compareRow, pal statsPalette) string {
 	code := strings.TrimSpace(row.Code)
 	if code == "" && row.Result != nil {
 		switch {
@@ -920,25 +920,25 @@ func formatCompareCode(row compareRow) string {
 	if code == "" {
 		code = "-"
 	}
-	style := statsValueStyle
+	style := pal.Value
 	if code == "-" {
-		style = statsLabelStyle
+		style = pal.Label
 	} else if row.Result != nil && !compareResultSuccess(row.Result) {
-		style = statsWarnStyle
+		style = pal.Warn
 	}
 	return style.Render(code)
 }
 
-func formatCompareDiff(row compareRow) string {
+func formatCompareDiff(row compareRow, pal statsPalette) string {
 	diff := truncateCompareField(row.Summary, 48)
 	if diff == "" {
 		diff = "n/a"
 	}
-	style := statsMessageStyle
+	style := pal.Message
 	if compareResultSuccess(row.Result) && strings.EqualFold(diff, "match") {
-		style = statsSuccessStyle
+		style = pal.Success
 	} else if row.Result != nil && !compareResultSuccess(row.Result) && diff != "n/a" {
-		style = statsWarnStyle
+		style = pal.Warn
 	}
 	return style.Render(diff)
 }

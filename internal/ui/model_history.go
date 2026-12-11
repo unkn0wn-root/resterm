@@ -1913,7 +1913,7 @@ func (m *Model) loadHistorySelection(send bool) tea.Cmd {
 			if focusEnv == "" {
 				focusEnv = targetEnv
 			}
-			content := renderCompareBundle(compareBundle, focusEnv)
+			content := renderCompareBundle(compareBundle, focusEnv, m.themeRuntime.statsPalette(m.theme))
 			snap := &responseSnapshot{
 				id:            nextResponseRenderToken(),
 				pretty:        content,
@@ -1922,6 +1922,7 @@ func (m *Model) loadHistorySelection(send bool) tea.Cmd {
 				ready:         true,
 				compareBundle: compareBundle,
 				environment:   focusEnv,
+				source:        responseRenderSource{compare: compareBundle, compareFocus: focusEnv},
 			}
 			m.applyHistorySnapshot(snap)
 			return m.syncResponsePanes()
