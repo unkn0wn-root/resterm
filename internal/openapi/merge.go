@@ -1,0 +1,134 @@
+package openapi
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	restparser "github.com/unkn0wn-root/resterm/internal/parser"
+	"github.com/unkn0wn-root/resterm/internal/restfile"
+	"github.com/unkn0wn-root/resterm/internal/restwriter"
+)
+
+const mergeSeparatorLine = "###\n"
+
+var errAltersExisting = errors.New(
+	"appending imported OpenAPI items would alter existing content. End the file with ### and retry",
+)
+
+type MergeOptions struct {
+	HeaderComment string
+	Warnings      []string
+}
+
+type MergeResult struct {
+	Text         string
+	Document     *restfile.Document
+	RequestCount int
+	MockCount    int
+	Warnings     []string
+}
+
+// MergeIntoBuffer appends doc to existing and verifies the merged text parses with the old items unchanged.
+func MergeIntoBuffer(path, existing string, doc *restfile.Document, opts MergeOptions) (MergeResult, error) {
+	before := restparser.Parse(path, []byte(existing))
+	if err := restparser.Check(before); err != nil {
+		return MergeResult{}, fmt.Errorf("cannot insert into a document with parse errors. Fix them first: %w", err)
+	}
+
+	trimmed, mergeWarnings := deduplicateBufferVars(before, doc)
+	headerWarnings := appendUniqueStrings(nil, opts.Warnings)
+	headerWarnings = appendUniqueStrings(headerWarnings, mergeWarnings)
+	block, err := restwriter.Render(trimmed, restwriter.Options{
+		HeaderComment: appendWarnings(opts.HeaderComment, headerWarnings),
+	})
+	if err != nil {
+		return MergeResult{}, fmt.Errorf("render import block: %w", err)
+	}
+
+	text := block
+	if strings.TrimSpace(existing) != "" {
+		if !strings.HasSuffix(existing, "\n") {
+			existing += "\n"
+		}
+		text = existing + mergeSeparatorLine + block
+	}
+	after := restparser.Parse(path, []byte(text))
+	if restparser.Check(after) != nil {
+		return MergeResult{}, errAltersExisting
+	}
+	if len(after.Requests) != len(before.Requests)+len(doc.Requests) ||
+		len(after.Mocks) != len(before.Mocks)+len(doc.Mocks) {
+		return MergeResult{}, errors.New("the file ends inside an open /* comment. Close it and retry")
+	}
+	// preservedPrefix indexes after by the items of before, so the count check comes first.
+	if !preservedPrefix(before, after) {
+		return MergeResult{}, errAltersExisting
+	}
+
+	return MergeResult{
+		Text:         text,
+		Document:     after,
+		RequestCount: len(doc.Requests),
+		MockCount:    len(doc.Mocks),
+		Warnings:     mergeWarnings,
+	}, nil
+}
+
+func deduplicateBufferVars(before, doc *restfile.Document) (*restfile.Document, []string) {
+	clone := *doc
+	vars, varWarnings := filterVars(doc.Variables, indexVars(before.Variables), "file variable")
+	globals, globalWarnings := filterVars(doc.Globals, indexVars(before.Globals), "global variable")
+	clone.Variables = vars
+	clone.Globals = globals
+	return &clone, append(varWarnings, globalWarnings...)
+}
+
+func indexVars(vars []restfile.Variable) map[string]string {
+	out := make(map[string]string, len(vars))
+	for _, v := range vars {
+		out[strings.ToLower(strings.TrimSpace(v.Name))] = strings.TrimSpace(v.Value)
+	}
+	return out
+}
+
+func filterVars(src []restfile.Variable, existing map[string]string, kind string) ([]restfile.Variable, []string) {
+	if len(src) == 0 {
+		return nil, nil
+	}
+	out := make([]restfile.Variable, 0, len(src))
+	var warnings []string
+	for _, v := range src {
+		key := strings.ToLower(strings.TrimSpace(v.Name))
+		prevVal, exists := existing[key]
+		if !exists {
+			out = append(out, v)
+			continue
+		}
+		if prevVal != strings.TrimSpace(v.Value) {
+			warnings = append(warnings, fmt.Sprintf(
+				"%s %q already defined with a different value. Kept the existing declaration",
+				kind,
+				v.Name,
+			))
+		}
+	}
+	return out, warnings
+}
+
+func preservedPrefix(before, after *restfile.Document) bool {
+	for i, want := range before.Requests {
+		got := after.Requests[i]
+		if got.Method != want.Method || got.URL != want.URL || got.Metadata.Name != want.Metadata.Name ||
+			got.Body.Text != want.Body.Text {
+			return false
+		}
+	}
+	for i, want := range before.Mocks {
+		got := after.Mocks[i]
+		if got.Method != want.Method || got.Path != want.Path || got.Name != want.Name {
+			return false
+		}
+	}
+	return true
+}
