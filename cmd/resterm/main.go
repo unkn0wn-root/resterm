@@ -72,6 +72,9 @@ func run(a []string) error {
 	if ok, err := handleSkillSubcommand(a); ok {
 		return err
 	}
+	if ok, err := handleOpenAPISubcommand(a); ok {
+		return err
+	}
 
 	var (
 		filePath                 string
