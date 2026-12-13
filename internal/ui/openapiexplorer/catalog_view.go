@@ -2,10 +2,13 @@ package openapiexplorer
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/bubbles/viewport"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/unkn0wn-root/resterm/internal/openapi"
 	"github.com/unkn0wn-root/resterm/internal/openapi/generator"
@@ -138,4 +141,346 @@ func (b *browseScreen) countSelected(ops []model.Operation) int {
 		}
 	}
 	return n
+}
+
+func (m *Model) cycleGenMode() {
+	switch m.browse.genMode {
+	case generator.ModeRequests:
+		m.browse.genMode = generator.ModeMocks
+	case generator.ModeMocks:
+		m.browse.genMode = generator.ModeBoth
+	default:
+		m.browse.genMode = generator.ModeRequests
+	}
+}
+
+func (m *Model) currentBrowseFilter() openapi.OperationFilter {
+	f := openapi.OperationFilter{
+		Query:             strings.TrimSpace(m.browse.searchInput.Value()),
+		IncludeDeprecated: m.browse.includeDeprecated,
+	}
+	if m.browse.methodFilterIdx > 0 {
+		f.Methods = []model.HTTPMethod{m.browse.availableMethods[m.browse.methodFilterIdx-1]}
+	}
+	return f
+}
+
+func (m *Model) rebuildCatalog() {
+	var prevKey, prevTag string
+	var prevKind catalogRowKind
+	hasPrev := m.browse.cursor >= 0 && m.browse.cursor < len(m.browse.rows)
+	if hasPrev {
+		prevKind = m.browse.rows[m.browse.cursor].kind
+		prevTag = m.browse.rows[m.browse.cursor].tag
+		if prevKind == rowOp {
+			prevKey = m.browse.rows[m.browse.cursor].op.Key()
+		}
+	}
+
+	m.browse.catalog = openapi.BuildCatalog(m.browse.spec, m.currentBrowseFilter())
+	m.browse.rows = m.browse.rows[:0]
+	for _, grp := range m.browse.catalog.Groups {
+		m.browse.rows = append(m.browse.rows, catalogRow{
+			kind:    rowTag,
+			tag:     grp.Name,
+			tagDesc: grp.Description,
+			tagOps:  len(grp.Operations),
+		})
+		if m.browse.collapsed[grp.Name] {
+			continue
+		}
+		for _, op := range grp.Operations {
+			m.browse.rows = append(m.browse.rows, catalogRow{
+				kind: rowOp,
+				tag:  grp.Name,
+				op:   op,
+			})
+		}
+	}
+	if len(m.browse.rows) == 0 {
+		m.browse.cursor = 0
+		m.browse.scrollTop = 0
+		return
+	}
+
+	if hasPrev {
+		if idx := m.findRow(prevKind, prevTag, prevKey); idx >= 0 {
+			m.browse.cursor = idx
+			m.ensureCursorVisible()
+			return
+		}
+	}
+	m.browse.cursor = min(max(m.browse.cursor, 0), len(m.browse.rows)-1)
+	m.ensureCursorVisible()
+}
+
+func (m *Model) findRow(kind catalogRowKind, tag, opKey string) int {
+	if kind == rowOp && opKey != "" {
+		for i, r := range m.browse.rows {
+			if r.kind == rowOp && r.tag == tag && r.op.Key() == opKey {
+				return i
+			}
+		}
+		for i, r := range m.browse.rows {
+			if r.kind == rowOp && r.op.Key() == opKey {
+				return i
+			}
+		}
+	}
+	if tag != "" {
+		for i, r := range m.browse.rows {
+			if r.kind == rowTag && r.tag == tag {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func (m *Model) moveCursor(delta int) {
+	if len(m.browse.rows) == 0 {
+		return
+	}
+	m.browse.cursor = min(max(m.browse.cursor+delta, 0), len(m.browse.rows)-1)
+	m.ensureCursorVisible()
+	m.refreshInspector(false)
+}
+
+func (m *Model) visibleCatalogRows() int {
+	_, _, bodyH := m.browsePaneDims()
+	rows := bodyH - catalogChromeRows
+	if m.browse.searchActive || strings.TrimSpace(m.browse.searchInput.Value()) != "" {
+		rows--
+	}
+	return rows
+}
+
+func (m *Model) ensureCursorVisible() {
+	vis := max(m.visibleCatalogRows(), 1)
+	m.browse.scrollTop = scrollTop(m.browse.cursor, m.browse.scrollTop, len(m.browse.rows), vis)
+}
+
+func (m *Model) toggleHighlighted() {
+	if m.browse.cursor < 0 || m.browse.cursor >= len(m.browse.rows) {
+		return
+	}
+	row := m.browse.rows[m.browse.cursor]
+	if row.kind == rowOp {
+		m.browse.selected.Toggle(row.op)
+		return
+	}
+	ops := m.browse.catalog.GroupOperations(row.tag)
+	if len(ops) == 0 {
+		return
+	}
+	allSelected := m.browse.countSelected(ops) == len(ops)
+	for _, op := range ops {
+		if allSelected {
+			m.browse.selected.Remove(op)
+		} else {
+			m.browse.selected.Add(op)
+		}
+	}
+}
+
+func (m *Model) setCurrentTagCollapsed(collapse bool) {
+	if m.browse.cursor < 0 || m.browse.cursor >= len(m.browse.rows) {
+		return
+	}
+	tag := m.browse.rows[m.browse.cursor].tag
+	if tag == "" {
+		return
+	}
+	m.browse.collapsed[tag] = collapse
+	m.rebuildCatalog()
+	if collapse {
+		if idx := m.findRow(rowTag, tag, ""); idx >= 0 {
+			m.browse.cursor = idx
+		}
+	}
+	m.ensureCursorVisible()
+	m.refreshInspector(false)
+}
+
+func (m *Model) selectAllVisible() {
+	for _, grp := range m.browse.catalog.Groups {
+		for _, op := range grp.Operations {
+			m.browse.selected.Add(op)
+		}
+	}
+}
+
+func (m *Model) tagSelectionMark(tag string) string {
+	ops := m.browse.catalog.GroupOperations(tag)
+	if len(ops) == 0 {
+		return m.st.checkOff.Render(checkBoxOff)
+	}
+	count := m.browse.countSelected(ops)
+	switch {
+	case count == 0:
+		return m.st.checkOff.Render(checkBoxOff)
+	case count == len(ops):
+		return m.st.checkOn.Render(checkBoxOn)
+	default:
+		return m.st.badgeWarn.Render(checkBoxPartial)
+	}
+}
+
+func (m *Model) currentCatalogRow() (catalogRow, bool) {
+	if m.browse.cursor < 0 || m.browse.cursor >= len(m.browse.rows) {
+		return catalogRow{}, false
+	}
+	return m.browse.rows[m.browse.cursor], true
+}
+
+func (m *Model) highlightedOperation() (model.Operation, bool) {
+	row, ok := m.currentCatalogRow()
+	if !ok {
+		return model.Operation{}, false
+	}
+	if row.kind == rowOp {
+		return row.op, true
+	}
+	ops := m.browse.catalog.GroupOperations(row.tag)
+	if len(ops) > 0 {
+		return ops[0], true
+	}
+	return model.Operation{}, false
+}
+
+func (m *Model) renderTopBar() string {
+	spec := m.browse.spec
+	title := "OpenAPI Explorer"
+	if strings.TrimSpace(spec.Title) != "" {
+		title = spec.Title
+	}
+	ver := ""
+	if spec.Version != "" {
+		ver = " v" + spec.Version
+	}
+	if spec.SpecVersion != "" {
+		ver += " (OAS " + spec.SpecVersion + ")"
+	}
+
+	line1 := m.st.title.Render(title) + m.st.muted.Render(ver)
+	if m.browse.source != "" {
+		line1 += "  " + m.st.subtitle.Render(m.browse.source)
+	}
+
+	methodLabel := "ALL"
+	if m.browse.methodFilterIdx > 0 {
+		methodLabel = string(m.browse.availableMethods[m.browse.methodFilterIdx-1])
+	}
+	depLabel := "off"
+	if m.browse.includeDeprecated {
+		depLabel = "on"
+	}
+	srvLabel := "(none)"
+	if len(spec.Servers) > 0 {
+		idx := m.browse.serverIdx
+		srvLabel = spec.Servers[idx].URL
+		if len(spec.Servers) > 1 {
+			srvLabel = fmt.Sprintf("[%d/%d] %s", idx+1, len(spec.Servers), srvLabel)
+		}
+	}
+
+	pills := []string{
+		m.st.badge.Render(fmt.Sprintf("%d/%d selected", len(m.browse.selected), len(spec.Operations))),
+		m.st.badge.Render("mode:" + string(m.browse.genMode)),
+		m.st.badge.Render("params:" + string(m.browse.paramScope)),
+		m.st.badge.Render("method:" + methodLabel),
+		m.st.badge.Render("deprecated:" + depLabel),
+		m.st.subtitle.Render("server:" + srvLabel),
+	}
+	if len(m.browse.warnings) > 0 {
+		pills = append(pills, m.st.badgeWarn.Render(fmt.Sprintf("%d warn", len(m.browse.warnings))))
+	}
+	line1 = ansi.Truncate(line1, m.width, truncEllipsis)
+	line2 := ansi.Truncate(strings.Join(pills, "  "), m.width, truncEllipsis)
+	return line1 + "\n" + line2
+}
+
+func (m *Model) renderCatalogPane(w, h int) string {
+	border := m.st.paneBorder
+	titleSt := m.st.paneTitle
+	if m.browse.focus == focusCatalog {
+		border = m.st.paneFocus
+		titleSt = m.st.paneTitleFocus
+	}
+
+	boxInnerW := max(w-paneBorderWidth, 1)
+	boxInnerH := max(h-paneBorderHeight, 1)
+	innerW := max(w-paneInnerHorizontalPad, 1)
+	header := titleSt.Render(ansi.Truncate(
+		fmt.Sprintf("Operations (%d visible)", m.browse.catalog.TotalOperations),
+		innerW,
+		truncEllipsis,
+	))
+	lines := []string{header}
+
+	if m.browse.searchActive {
+		searchLine := m.st.rowSel.Render("/") + " " + m.browse.searchInput.View()
+		lines = append(lines, ansi.Truncate(searchLine, innerW, ""))
+	} else if q := strings.TrimSpace(m.browse.searchInput.Value()); q != "" {
+		lines = append(lines, m.st.muted.Render(ansi.Truncate(
+			"Filter: "+q+"  (/ edit, Esc in / clears)",
+			innerW,
+			truncEllipsis,
+		)))
+	}
+
+	vis := m.visibleCatalogRows()
+	if len(m.browse.rows) == 0 {
+		lines = append(lines, m.st.muted.Render(ansi.Truncate(
+			"No operations match current filter.",
+			innerW,
+			truncEllipsis,
+		)))
+	} else {
+		end := min(m.browse.scrollTop+vis, len(m.browse.rows))
+		for i := m.browse.scrollTop; i < end; i++ {
+			lines = append(lines, m.renderCatalogRow(m.browse.rows[i], i == m.browse.cursor, innerW))
+		}
+	}
+
+	content := clampLines(strings.Join(lines, "\n"), boxInnerH)
+	return border.Width(boxInnerW).
+		Height(boxInnerH).
+		MaxWidth(max(w, 1)).
+		MaxHeight(max(h, 1)).
+		Padding(0, panePadX).
+		Render(content)
+}
+
+func (m *Model) renderCatalogRow(row catalogRow, isCur bool, innerW int) string {
+	if row.kind == rowTag {
+		arrow := "▾"
+		if m.browse.collapsed[row.tag] {
+			arrow = "▸"
+		}
+		mark := m.tagSelectionMark(row.tag)
+		label := fmt.Sprintf("%s %s %s (%d)", arrow, mark, row.tag, row.tagOps)
+		st := m.st.tagHeader
+		if isCur {
+			st = m.st.tagHeaderSel
+		}
+		return st.Render(ansi.Truncate(label, innerW, truncEllipsis))
+	}
+
+	check := m.st.checkOff.Render(checkBoxOff)
+	if m.browse.selected.Has(row.op) {
+		check = m.st.checkOn.Render(checkBoxOn)
+	}
+	cur := " "
+	rowSt := m.st.row
+	if isCur {
+		cur = ">"
+		rowSt = m.st.rowSel
+	}
+	dep := ""
+	if row.op.Deprecated {
+		dep = " " + m.st.badgeWarn.Render("[depr]")
+	}
+	raw := fmt.Sprintf("%s %s %s %s%s", cur, check, m.st.methodBadge(string(row.op.Method)), row.op.Path, dep)
+	return rowSt.Render(ansi.Truncate(raw, innerW, truncEllipsis))
 }
