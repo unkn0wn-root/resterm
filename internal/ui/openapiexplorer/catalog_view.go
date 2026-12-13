@@ -8,6 +8,8 @@ import (
 
 	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/bubbles/viewport"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/unkn0wn-root/resterm/internal/openapi"
@@ -141,6 +143,162 @@ func (b *browseScreen) countSelected(ops []model.Operation) int {
 		}
 	}
 	return n
+}
+
+func (m *Model) handleBrowseKey(msg tea.KeyMsg) tea.Cmd {
+	if m.browse.searchActive {
+		return m.handleSearchKey(msg)
+	}
+
+	m.statusErr = ""
+	switch msg.String() {
+	case "esc", "q", "ctrl+c":
+		return emitClose()
+	case "tab":
+		if m.browse.focus == focusCatalog {
+			m.browse.focus = focusInspector
+		} else {
+			m.browse.focus = focusCatalog
+		}
+		return nil
+	case "j", "down":
+		if m.browse.focus == focusInspector {
+			m.browse.inspector.ScrollDown(1)
+			return nil
+		}
+		m.moveCursor(1)
+		return nil
+	case "k", "up":
+		if m.browse.focus == focusInspector {
+			m.browse.inspector.ScrollUp(1)
+			return nil
+		}
+		m.moveCursor(-1)
+		return nil
+	case "pgdown", "ctrl+f", "ctrl+d":
+		if m.browse.focus == focusInspector {
+			m.browse.inspector.ScrollDown(max(m.browse.inspector.Height/2, 1))
+			return nil
+		}
+		m.moveCursor(max(m.visibleCatalogRows()/2, 1))
+		return nil
+	case "pgup", "ctrl+b", "ctrl+u":
+		if m.browse.focus == focusInspector {
+			m.browse.inspector.ScrollUp(max(m.browse.inspector.Height/2, 1))
+			return nil
+		}
+		m.moveCursor(-max(m.visibleCatalogRows()/2, 1))
+		return nil
+	case "g", "home":
+		if m.browse.focus == focusInspector {
+			m.browse.inspector.GotoTop()
+			return nil
+		}
+		m.browse.cursor = 0
+		m.ensureCursorVisible()
+		m.refreshInspector(false)
+		return nil
+	case "G", "end":
+		if m.browse.focus == focusInspector {
+			m.browse.inspector.GotoBottom()
+			return nil
+		}
+		if len(m.browse.rows) > 0 {
+			m.browse.cursor = len(m.browse.rows) - 1
+			m.ensureCursorVisible()
+			m.refreshInspector(false)
+		}
+		return nil
+	case " ":
+		m.toggleHighlighted()
+		return nil
+	case "h", "left":
+		if m.browse.focus == focusCatalog {
+			m.setCurrentTagCollapsed(true)
+		}
+		return nil
+	case "l", "right":
+		if m.browse.focus == focusCatalog {
+			m.setCurrentTagCollapsed(false)
+		}
+		return nil
+	case "a":
+		m.selectAllVisible()
+		return nil
+	case "A":
+		clear(m.browse.selected)
+		return nil
+	case "/":
+		m.browse.searchActive = true
+		m.browse.focus = focusCatalog
+		m.browse.searchInput.Focus()
+		return textinput.Blink
+	case "f":
+		if len(m.browse.availableMethods) > 0 {
+			m.browse.methodFilterIdx = stepIndex(
+				m.browse.methodFilterIdx,
+				len(m.browse.availableMethods)+1,
+				1,
+			)
+			m.rebuildCatalog()
+			m.refreshInspector(true)
+		}
+		return nil
+	case "m":
+		m.cycleGenMode()
+		return nil
+	case "p":
+		if m.browse.paramScope == generator.ParamScopeAll {
+			m.browse.paramScope = generator.ParamScopeRequired
+		} else {
+			m.browse.paramScope = generator.ParamScopeAll
+		}
+		return nil
+	case "d":
+		m.browse.includeDeprecated = !m.browse.includeDeprecated
+		m.rebuildCatalog()
+		m.refreshInspector(true)
+		return nil
+	case "s":
+		if len(m.browse.spec.Servers) > 1 {
+			m.browse.serverIdx = stepIndex(m.browse.serverIdx, len(m.browse.spec.Servers), 1)
+			m.refreshInspector(true)
+		}
+		return nil
+	case "o":
+		m.openSourcePrompt()
+		return textinput.Blink
+	case "enter":
+		if row, ok := m.currentCatalogRow(); ok && row.kind == rowTag {
+			m.setCurrentTagCollapsed(!m.browse.collapsed[row.tag])
+			return nil
+		}
+	}
+	return nil
+}
+
+func (m *Model) handleSearchKey(msg tea.KeyMsg) tea.Cmd {
+	switch msg.String() {
+	case "esc":
+		m.browse.searchActive = false
+		m.browse.searchInput.SetValue("")
+		m.browse.searchInput.Blur()
+		m.rebuildCatalog()
+		m.refreshInspector(true)
+		return nil
+	case "enter":
+		m.browse.searchActive = false
+		m.browse.searchInput.Blur()
+		return nil
+	}
+	prev := m.browse.searchInput.Value()
+	var cmd tea.Cmd
+	m.browse.searchInput, cmd = m.browse.searchInput.Update(msg)
+	if m.browse.searchInput.Value() != prev {
+		m.rebuildCatalog()
+		m.refreshInspector(true)
+	}
+	return cmd
 }
 
 func (m *Model) cycleGenMode() {
@@ -348,6 +506,30 @@ func (m *Model) highlightedOperation() (model.Operation, bool) {
 	return model.Operation{}, false
 }
 
+func (m *Model) renderBrowseView() string {
+	if m.tooSmall() {
+		notice := m.st.muted.Render(ansi.Truncate(tooSmallNotice, m.width, truncEllipsis))
+		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, notice)
+	}
+	topBar := m.renderTopBar()
+	leftW, rightW, bodyH := m.browsePaneDims()
+
+	var body string
+	if m.width >= minSplitWidth {
+		left := m.renderCatalogPane(leftW, bodyH)
+		right := m.renderInspectorPane(rightW, bodyH)
+		body = lipgloss.JoinHorizontal(lipgloss.Top, left, " ", right)
+	} else if m.browse.focus == focusInspector {
+		body = m.renderInspectorPane(rightW, bodyH)
+	} else {
+		body = m.renderCatalogPane(leftW, bodyH)
+	}
+
+	footer := m.renderBrowseFooter()
+	view := lipgloss.JoinVertical(lipgloss.Left, topBar, body, footer)
+	return clampDimensions(view, m.width, m.height)
+}
+
 func (m *Model) renderTopBar() string {
 	spec := m.browse.spec
 	title := "OpenAPI Explorer"
@@ -483,4 +665,12 @@ func (m *Model) renderCatalogRow(row catalogRow, isCur bool, innerW int) string 
 	}
 	raw := fmt.Sprintf("%s %s %s %s%s", cur, check, m.st.methodBadge(string(row.op.Method)), row.op.Path, dep)
 	return rowSt.Render(ansi.Truncate(raw, innerW, truncEllipsis))
+}
+
+func (m *Model) renderBrowseFooter() string {
+	if m.statusErr != "" {
+		return m.st.errText.Render(ansi.Truncate("Error: "+m.statusErr, m.width, truncEllipsis))
+	}
+	hints := "Space Select · a/A All/None · / Search · f/m/p/d/s Opts · o Source · Tab Pane · e Export · q Close"
+	return m.st.hint.Render(ansi.Truncate(hints, m.width, truncEllipsis))
 }

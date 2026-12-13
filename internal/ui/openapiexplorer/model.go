@@ -1,7 +1,9 @@
 package openapiexplorer
 
 import (
+	"cmp"
 	"context"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -15,6 +17,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/fsx"
 	"github.com/unkn0wn-root/resterm/internal/openapi"
 	"github.com/unkn0wn-root/resterm/internal/openapi/generator"
+	"github.com/unkn0wn-root/resterm/internal/openapi/model"
 	"github.com/unkn0wn-root/resterm/internal/openapi/parser"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/theme"
@@ -165,6 +168,23 @@ type Model struct {
 	browse   browseScreen
 }
 
+func New(cfg Config) *Model {
+	baseVar := cmp.Or(cfg.InitialOptions.BaseURLVariable, generator.DefaultBaseURLVariable)
+
+	m := &Model{
+		cfg:    cfg,
+		id:     lastID.Add(1),
+		st:     newStyles(cfg.Theme),
+		width:  defaultWidth,
+		height: defaultHeight,
+		source: newSourceScreen(cfg.InitialSource, cfg.InitialResolveRefs),
+		browse: newBrowseScreen(cfg.InitialOptions, cfg.IncludeDeprecated, baseVar),
+	}
+	m.source.input.Focus()
+	m.syncLayout()
+	return m
+}
+
 func (m *Model) Init() tea.Cmd {
 	src := m.cfg.InitialSource
 	if src == "" {
@@ -204,6 +224,38 @@ func (m *Model) Stop() {
 	m.loadSlot.stop()
 }
 
+func (m *Model) SetSize(w, h int) {
+	if w > 0 {
+		m.width = w
+	}
+	if h > 0 {
+		m.height = h
+	}
+	m.syncLayout()
+}
+
+func (m *Model) syncLayout() {
+	fieldExtra := fieldChromeCompact
+	if !m.isCompactCard() {
+		fieldExtra = fieldChromeRegular
+	}
+	inW := max(m.cardInnerWidth()-fieldExtra, 1)
+	m.source.syncWidth(inW)
+
+	leftW, rightW, bodyH := m.browsePaneDims()
+	m.browse.searchInput.Width = max(leftW-searchInputPadding, 1)
+	m.browse.inspector.Width = max(rightW-paneInnerHorizontalPad, 1)
+	m.browse.inspector.Height = max(bodyH-inspectorVerticalChrome, 1)
+
+	if m.mode == modeBrowse {
+		m.ensureCursorVisible()
+		m.refreshInspector(true)
+	}
+	if m.mode == modeDiscover {
+		m.discover.clamp(m.discoverVisibleRows())
+	}
+}
+
 func (m *Model) browsePaneDims() (leftW, rightW, bodyH int) {
 	bodyH = max(m.height-browseVerticalChrome, 1)
 	if m.width >= minSplitWidth {
@@ -213,6 +265,149 @@ func (m *Model) browsePaneDims() (leftW, rightW, bodyH int) {
 	}
 	singleW := max(m.width, 1)
 	return singleW, singleW, bodyH
+}
+
+func (m *Model) Update(msg tea.Msg) tea.Cmd {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.SetSize(msg.Width, msg.Height)
+		return nil
+	case loadedMsg:
+		if msg.id == m.id && msg.seq == m.loadSlot.seq {
+			m.applyLoad(msg.result, msg.err)
+		}
+		return nil
+	case tea.KeyMsg:
+		return m.handleKey(msg)
+	default:
+		return m.updateInputs(msg)
+	}
+}
+
+func (m *Model) applyLoad(res openapi.SourceLoadResult, err error) {
+	m.loading = false
+	m.loadingMsg = ""
+	if res.Kind == openapi.SourceKindDirectory {
+		switch {
+		case err != nil:
+			m.mode = modeSource
+			m.source.resetForError(err.Error())
+		case len(res.Discovered) == 0:
+			m.mode = modeSource
+			m.source.resetForError(fmt.Sprintf("No OpenAPI/Swagger specs found in %s", res.Source))
+		default:
+			m.discover.reset(res.Source, res.Discovered, res.Truncated)
+			m.mode = modeDiscover
+			m.discover.clamp(m.discoverVisibleRows())
+		}
+		return
+	}
+	if err != nil {
+		switch {
+		case m.mode == modeDiscover:
+			m.discover.err = err.Error()
+			m.discover.clamp(m.discoverVisibleRows())
+		case m.browse.spec == nil || m.mode == modeSource:
+			m.mode = modeSource
+			m.source.resetForError(err.Error())
+		default:
+			m.statusErr = err.Error()
+		}
+		return
+	}
+	m.applySpec(res.Source, res.Spec, res.Warnings)
+	m.syncLayout()
+}
+
+func (m *Model) updateInputs(msg tea.Msg) tea.Cmd {
+	switch m.mode {
+	case modeSource:
+		return m.source.updateInputs(msg)
+	case modeBrowse:
+		if m.browse.searchActive {
+			var cmd tea.Cmd
+			m.browse.searchInput, cmd = m.browse.searchInput.Update(msg)
+			return cmd
+		}
+	}
+	return nil
+}
+
+func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
+	if m.loading {
+		switch msg.String() {
+		case "ctrl+c":
+			return emitClose()
+		case "esc":
+			m.loadSlot.stop()
+			m.cancelLoading()
+		}
+		return nil
+	}
+	if k := msg.String(); m.tooSmall() && k != "esc" && k != "ctrl+c" {
+		return nil
+	}
+
+	switch m.mode {
+	case modeSource:
+		return m.handleSourceKey(msg)
+	case modeDiscover:
+		return m.handleDiscoverKey(msg)
+	default:
+		return m.handleBrowseKey(msg)
+	}
+}
+
+func (m *Model) cancelLoading() {
+	m.loading = false
+	m.loadingMsg = ""
+	switch m.mode {
+	case modeSource:
+		m.source.err = "Loading cancelled"
+		m.source.syncFocus()
+	case modeDiscover:
+		m.discover.err = "Loading cancelled"
+		m.discover.clamp(m.discoverVisibleRows())
+	default:
+		m.statusErr = "Loading cancelled"
+	}
+}
+
+func (m *Model) applySpec(src string, spec *model.Spec, warnings []string) {
+	m.statusErr = ""
+	m.discover.err = ""
+	// A typed header is one-shot, so the next source starts with an empty field.
+	m.source.clearHeader()
+	m.browse.applySpec(src, spec, warnings)
+	m.mode = modeBrowse
+	m.rebuildCatalog()
+	m.refreshInspector(true)
+}
+
+func (m *Model) View() string {
+	if m.loading {
+		msg := ansi.Truncate(m.loadingMsg, m.cardInnerWidth(), truncEllipsis)
+		return m.renderCenteredCard("OpenAPI Explorer", m.st.subtitle.Render(msg), "", "Esc Cancel · Ctrl+C Close")
+	}
+	switch m.mode {
+	case modeSource:
+		return m.renderSourceView()
+	case modeDiscover:
+		return m.renderDiscoverView()
+	default:
+		return m.renderBrowseView()
+	}
+}
+
+func (m *Model) tooSmall() bool {
+	switch m.mode {
+	case modeSource:
+		return !m.cardFits(m.sourceBody())
+	case modeDiscover:
+		return !m.cardFits(m.discoverBody())
+	default:
+		return m.visibleCatalogRows() < 1
+	}
 }
 
 func (m *Model) cardFits(body string) bool {
