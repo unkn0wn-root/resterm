@@ -187,6 +187,95 @@ func (l *authLog) take() string {
 	return out
 }
 
+func TestExplorerBrowseFilterSelectAndExport(t *testing.T) {
+	t.Parallel()
+
+	m := browsing(Config{
+		Theme:         theme.DefaultTheme(),
+		InitialSource: "petstore.yaml",
+		InsertFile:    "api.http",
+		OpenAfter:     true,
+		Dirty:         true,
+	}, sampleExplorerSpec())
+	m.SetSize(120, 36)
+
+	if m.mode != modeBrowse {
+		t.Fatalf("mode = %v, want modeBrowse", m.mode)
+	}
+	if m.browse.catalog.TotalOperations != 3 {
+		t.Fatalf("expected 3 visible ops, got %d", m.browse.catalog.TotalOperations)
+	}
+
+	pressKey(m, "d")
+	if m.browse.catalog.TotalOperations != 4 {
+		t.Fatalf("expected 4 visible ops with deprecated on, got %d", m.browse.catalog.TotalOperations)
+	}
+
+	pressKey(m, " ")
+	if len(m.browse.selected.Keys()) != 3 {
+		t.Fatalf("expected 3 selected ops under pets tag, got %v", m.browse.selected.Keys())
+	}
+
+	pressKey(m, "m")
+	pressKey(m, "m")
+	pressKey(m, "p")
+	pressKey(m, "s")
+
+	wideView := m.View()
+	if !strings.Contains(wideView, "Operations") || !strings.Contains(wideView, "Operation Details") {
+		t.Fatalf("expected split panes in wide view:\n%s", wideView)
+	}
+
+	m.SetSize(80, 28)
+	narrowList := m.View()
+	if !strings.Contains(narrowList, "Operations") {
+		t.Fatalf("expected catalog pane in narrow view:\n%s", narrowList)
+	}
+	pressKey(m, "tab")
+	narrowInspector := m.View()
+	if !strings.Contains(narrowInspector, "Operation Details") {
+		t.Fatalf("expected inspector pane after Tab in narrow view:\n%s", narrowInspector)
+	}
+
+	pressKey(m, "e")
+	if m.mode != modeExport {
+		t.Fatalf("mode = %v, want modeExport", m.mode)
+	}
+	pressKey(m, "right")
+	out := filepath.Join(t.TempDir(), "out.http")
+	m.export.destInput.SetValue(out)
+	msgs := runCmd(m, pressKey(m, "enter"))
+	if len(msgs) != 1 {
+		t.Fatalf("export messages = %#v, want one ExportedMsg", msgs)
+	}
+	done, ok := msgs[0].(ExportedMsg)
+	if !ok || done.Layout != openapi.LayoutSingleFile || done.OpenAfter {
+		t.Fatalf("got %#v, want a single-file export without OpenAfter for a dirty buffer", msgs[0])
+	}
+	if done.Summary.RequestCount != 3 || done.Summary.MockCount != 1 {
+		t.Fatalf("summary = %#v, want 3 requests and 1 mock", done.Summary)
+	}
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "https://staging.petstore.example.com/v1") ||
+		!strings.Contains(string(b), "GET {{baseUrl}}/pets\n") {
+		t.Fatalf("export ignored the server or param scope choice:\n%s", b)
+	}
+
+	m.Update(exportedMsg{id: m.id, seq: m.exportSlot.seq, err: errors.New("file already exists")})
+	if m.mode != modeExport {
+		t.Fatalf("expected modeExport preserved on error, got %v", m.mode)
+	}
+	if !strings.Contains(m.View(), "file already exists") {
+		t.Fatalf("expected inline export error in view:\n%s", m.View())
+	}
+	if len(m.browse.selected.Keys()) != 3 {
+		t.Fatalf("expected selection preserved after export error, got %d", len(m.browse.selected.Keys()))
+	}
+}
+
 func TestExplorerSourceAndDiscoverFlow(t *testing.T) {
 	t.Parallel()
 
@@ -333,6 +422,60 @@ func TestExplorerSourceHeaderClearedOnOriginChange(t *testing.T) {
 	})
 }
 
+func TestExplorerTagRowEnterAndExportDoNotAutoSelectFirstOp(t *testing.T) {
+	t.Parallel()
+
+	m := browsing(Config{
+		Theme:         theme.DefaultTheme(),
+		InitialSource: "petstore.yaml",
+	}, sampleExplorerSpec())
+	m.SetSize(100, 30)
+
+	row, ok := m.currentCatalogRow()
+	if !ok || row.kind != rowTag {
+		t.Fatalf("expected cursor on tag row, got %+v (ok=%v)", row, ok)
+	}
+
+	pressKey(m, "enter")
+	if m.mode != modeBrowse {
+		t.Fatalf("mode = %v after Enter on tag row, want modeBrowse", m.mode)
+	}
+	if len(m.browse.selected.Keys()) != 0 {
+		t.Fatalf("Enter on tag row unexpectedly selected operations: %v", m.browse.selected.Keys())
+	}
+	if !m.browse.collapsed[row.tag] {
+		t.Fatalf("expected tag %q collapsed after Enter", row.tag)
+	}
+
+	pressKey(m, "enter")
+	if m.browse.collapsed[row.tag] {
+		t.Fatalf("expected tag %q expanded after second Enter", row.tag)
+	}
+	if len(m.browse.selected.Keys()) != 0 {
+		t.Fatalf("second Enter on tag row unexpectedly selected operations: %v", m.browse.selected.Keys())
+	}
+
+	pressKey(m, "e")
+	if m.mode != modeBrowse {
+		t.Fatalf("mode = %v after 'e' on tag row with empty selection, want modeBrowse", m.mode)
+	}
+	if len(m.browse.selected.Keys()) != 0 {
+		t.Fatalf("'e' on tag row unexpectedly selected operations: %v", m.browse.selected.Keys())
+	}
+	if !strings.Contains(m.statusErr, "Space") {
+		t.Fatalf("expected selection hint in statusErr, got %q", m.statusErr)
+	}
+
+	pressKey(m, "j")
+	pressKey(m, "e")
+	if m.mode != modeExport {
+		t.Fatalf("mode = %v after 'e' on op row, want modeExport", m.mode)
+	}
+	if keys := m.browse.selected.Keys(); len(keys) != 1 || keys[0] != "GET /pets" {
+		t.Fatalf("expected highlighted op selected, got %v", keys)
+	}
+}
+
 func TestExplorerSourceHeaderMasking(t *testing.T) {
 	t.Parallel()
 
@@ -389,6 +532,45 @@ func writeServerSpec(t *testing.T, dir, name, server string) string {
 		t.Fatal(err)
 	}
 	return p
+}
+
+func TestExplorerInsertSendsDocumentAndUniqueWarnings(t *testing.T) {
+	t.Parallel()
+
+	spec := &model.Spec{
+		Title: "Insert",
+		Operations: []model.Operation{{
+			ID:       "ping",
+			Method:   model.MethodGet,
+			Path:     "/ping",
+			Security: []model.SecurityRequirementSet{{{SchemeName: "missing"}}},
+		}},
+	}
+	m := New(Config{Theme: theme.DefaultTheme(), InsertFile: "work.http"})
+	m.SetSize(120, 36)
+	deliverLoad(m, openapi.SourceLoadResult{
+		Kind:     openapi.SourceKindSpec,
+		Source:   "spec.yaml",
+		Spec:     spec,
+		Warnings: []string{"spec warning", " spec warning ", "", "spec warning"},
+	}, nil)
+	pressKey(m, "j")
+	pressKey(m, "e")
+	msgs := runCmd(m, pressKey(m, "enter"))
+	if len(msgs) != 1 {
+		t.Fatalf("messages = %#v, want one InsertMsg", msgs)
+	}
+	ins, ok := msgs[0].(InsertMsg)
+	if !ok {
+		t.Fatalf("got %#v, want InsertMsg", msgs[0])
+	}
+	want := []string{"spec warning", "request ping references unknown security scheme missing"}
+	if !slices.Equal(ins.Warnings, want) {
+		t.Fatalf("warnings = %q, want %q", ins.Warnings, want)
+	}
+	if len(ins.Document.Requests) != 1 || ins.Document.Requests[0].URL != "/ping" {
+		t.Fatalf("document = %#v, want the ping request", ins.Document.Requests)
+	}
 }
 
 func TestExplorerMethodFilterOrder(t *testing.T) {

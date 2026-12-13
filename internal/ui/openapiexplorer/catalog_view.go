@@ -273,6 +273,9 @@ func (m *Model) handleBrowseKey(msg tea.KeyMsg) tea.Cmd {
 			m.setCurrentTagCollapsed(!m.browse.collapsed[row.tag])
 			return nil
 		}
+		return m.openExportDialog()
+	case "e":
+		return m.openExportDialog()
 	}
 	return nil
 }

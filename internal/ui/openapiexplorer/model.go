@@ -166,6 +166,7 @@ type Model struct {
 	source   sourceScreen
 	discover discoverScreen
 	browse   browseScreen
+	export   exportScreen
 }
 
 func New(cfg Config) *Model {
@@ -179,6 +180,7 @@ func New(cfg Config) *Model {
 		height: defaultHeight,
 		source: newSourceScreen(cfg.InitialSource, cfg.InitialResolveRefs),
 		browse: newBrowseScreen(cfg.InitialOptions, cfg.IncludeDeprecated, baseVar),
+		export: newExportScreen(baseVar, cfg.OpenAfter && !cfg.Dirty, cfg.InsertFile != ""),
 	}
 	m.source.input.Focus()
 	m.syncLayout()
@@ -222,6 +224,7 @@ func (m *Model) resolvePath(p string) string {
 
 func (m *Model) Stop() {
 	m.loadSlot.stop()
+	m.exportSlot.stop()
 }
 
 func (m *Model) SetSize(w, h int) {
@@ -241,6 +244,7 @@ func (m *Model) syncLayout() {
 	}
 	inW := max(m.cardInnerWidth()-fieldExtra, 1)
 	m.source.syncWidth(inW)
+	m.export.syncWidth(inW)
 
 	leftW, rightW, bodyH := m.browsePaneDims()
 	m.browse.searchInput.Width = max(leftW-searchInputPadding, 1)
@@ -276,6 +280,20 @@ func (m *Model) Update(msg tea.Msg) tea.Cmd {
 		if msg.id == m.id && msg.seq == m.loadSlot.seq {
 			m.applyLoad(msg.result, msg.err)
 		}
+		return nil
+	case exportedMsg:
+		if msg.id != m.id || msg.seq != m.exportSlot.seq {
+			return nil
+		}
+		if msg.err != nil {
+			m.export.inFlight = false
+			m.export.err = msg.err.Error()
+			return nil
+		}
+		return func() tea.Msg { return msg.done }
+	case InsertFailedMsg:
+		m.export.inFlight = false
+		m.export.err = msg.Err.Error()
 		return nil
 	case tea.KeyMsg:
 		return m.handleKey(msg)
@@ -329,6 +347,8 @@ func (m *Model) updateInputs(msg tea.Msg) tea.Cmd {
 			m.browse.searchInput, cmd = m.browse.searchInput.Update(msg)
 			return cmd
 		}
+	case modeExport:
+		return m.export.updateInputs(msg)
 	}
 	return nil
 }
@@ -344,6 +364,12 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 		}
 		return nil
 	}
+	if m.export.inFlight {
+		if msg.String() == "ctrl+c" {
+			return emitClose()
+		}
+		return nil
+	}
 	if k := msg.String(); m.tooSmall() && k != "esc" && k != "ctrl+c" {
 		return nil
 	}
@@ -353,6 +379,8 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 		return m.handleSourceKey(msg)
 	case modeDiscover:
 		return m.handleDiscoverKey(msg)
+	case modeExport:
+		return m.handleExportKey(msg)
 	default:
 		return m.handleBrowseKey(msg)
 	}
@@ -394,6 +422,8 @@ func (m *Model) View() string {
 		return m.renderSourceView()
 	case modeDiscover:
 		return m.renderDiscoverView()
+	case modeExport:
+		return m.renderExportView()
 	default:
 		return m.renderBrowseView()
 	}
@@ -405,6 +435,8 @@ func (m *Model) tooSmall() bool {
 		return !m.cardFits(m.sourceBody())
 	case modeDiscover:
 		return !m.cardFits(m.discoverBody())
+	case modeExport:
+		return !m.cardFits(m.exportBody())
 	default:
 		return m.visibleCatalogRows() < 1
 	}
