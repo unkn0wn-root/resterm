@@ -140,21 +140,25 @@ func savedStatus(path string, doc *restfile.Document) statusMsg {
 }
 
 func (m *Model) reloadWorkspace() tea.Cmd {
-	entries, err := m.listWorkspaceEntries()
+	cmd, err := m.refreshWorkspace()
 	if err != nil {
 		return func() tea.Msg {
 			return statusMsg{text: fmt.Sprintf("workspace error: %v", err), level: statusError}
 		}
 	}
+	return batchCommands(cmd, func() tea.Msg {
+		return statusMsg{text: "Workspace refreshed", level: statusSuccess}
+	})
+}
+
+func (m *Model) refreshWorkspace() (tea.Cmd, error) {
+	entries, err := m.listWorkspaceEntries()
+	if err != nil {
+		return nil, err
+	}
 	m.fileList.SetItems(makeFileItems(entries))
 	m.rebuildNavigator(entries)
-	return batchCommands(
-		m.refreshGitStatusCmd(),
-		m.scheduleMockReload(0),
-		func() tea.Msg {
-			return statusMsg{text: "Workspace refreshed", level: statusSuccess}
-		},
-	)
+	return batchCommands(m.refreshGitStatusCmd(), m.scheduleMockReload(0)), nil
 }
 
 func (m *Model) selectFileByPath(path string) bool {
