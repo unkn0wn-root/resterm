@@ -8,6 +8,7 @@ resterm run [flags] <file|->
 
 - Pass a file path to run a request file from disk.
 - Pass `-` to read the request file from stdin.
+- With stdin, pass `--stdin-path requests/orders.http` to resolve relative files and environments as if the input came from that path. The file need not exist. Without this flag, stdin uses `stdin.http` in the workspace.
 - Flags may appear before or after the file argument. See [Argument Order](README.md#argument-order).
 
 ## Selecting What To Run
