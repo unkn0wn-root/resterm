@@ -63,6 +63,8 @@ func runOpenAPI(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	op := strings.ToLower(strings.TrimSpace(args[0]))
 	var err error
 	switch op {
+	case "explore":
+		err = runOpenAPIExplore(ctx, args[1:], stdout, stderr)
 	case "import":
 		err = runOpenAPIImport(ctx, args[1:], stdout, stderr)
 	case "list":
@@ -82,6 +84,7 @@ func openAPIUsageText() string {
 Usage: resterm openapi <subcommand> [flags] [path|url]
 
 Subcommands:
+  explore [path|url]   Interactively explore local or remote OpenAPI/Swagger specs and export selected operations
   import  <path|url>   Convert an OpenAPI/Swagger spec to .http file(s) with filtering and split-by-tag support
   list    [path|url]   Inspect operations in a spec or discover local OpenAPI/Swagger specs in a directory
 

@@ -224,6 +224,13 @@ func TestCLIOpenAPIUsageErrors(t *testing.T) {
 		},
 		{"list file header", []string{"list", spec, "-H", "X-API-Key: k"}, "need an http(s) spec URL"},
 		{"list missing bearer", []string{"list", missing, "--bearer", "tok"}, "need an http(s) spec URL"},
+		{"explore dir bearer", []string{"explore", dir, "--bearer", "tok"}, "need an http(s) spec URL"},
+		{"explore file header", []string{"explore", spec, "-H", "X-API-Key: k"}, "need an http(s) spec URL"},
+		{
+			"explore URL bearer reaches the terminal check",
+			[]string{"explore", "https://example.com/spec.yaml", "--bearer", "tok"},
+			"requires an interactive terminal",
+		},
 		{"bad proxy", []string{"import", missing, "--proxy", "://bad", "--out", out}, "parse proxy url"},
 		{
 			"method with a space",

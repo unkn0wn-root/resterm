@@ -440,6 +440,9 @@ func printMainUsage(w io.Writer, fs *cli.FlagSet) {
 	if _, err := fmt.Fprintln(w, "  skill       Print or install the skill for coding agents"); err != nil {
 		return
 	}
+	if _, err := fmt.Fprintln(w, "  openapi     Explore, inspect, or import OpenAPI/Swagger specs"); err != nil {
+		return
+	}
 	if _, err := fmt.Fprintln(w); err != nil {
 		return
 	}
