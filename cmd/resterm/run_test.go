@@ -70,6 +70,13 @@ func TestRunRunRequiresFile(t *testing.T) {
 	}
 }
 
+func TestRunRunRejectsExtraArgs(t *testing.T) {
+	err := runRun([]string{"a.http", "b.http"})
+	if cli.ExitCode(err) != cli.ExitUsage || !strings.Contains(err.Error(), "unexpected args: b.http") {
+		t.Fatalf("runRun(a.http, b.http) error = %v, want an unexpected args usage error", err)
+	}
+}
+
 func TestRunRunHelpFlagShowsUsage(t *testing.T) {
 	stdout, stderr, err := captureRunIO(t, func() error {
 		return runRun([]string{"-h"})
@@ -256,14 +263,15 @@ func TestRunDispatchesRunSubcommand(t *testing.T) {
 	}
 }
 
-func TestRunCmdLoadSourceFromStdinUsesSyntheticPath(t *testing.T) {
+func TestRunCmdStdinUsesSyntheticPath(t *testing.T) {
 	cmd := newRunCmd()
 	cmd.exec.Workspace = t.TempDir()
-	cmd.in = strings.NewReader("GET https://example.com\n")
-
-	src, err := cmd.loadSource("-")
+	if err := cmd.parse([]string{"-"}); err != nil {
+		t.Fatal(err)
+	}
+	src, err := cmd.source.Source(cmd.fs, cmd.exec.Workspace)
 	if err != nil {
-		t.Fatalf("loadSource(-): %v", err)
+		t.Fatalf("source: %v", err)
 	}
 	if !src.Stdin {
 		t.Fatalf("expected stdin source")
@@ -271,6 +279,57 @@ func TestRunCmdLoadSourceFromStdinUsesSyntheticPath(t *testing.T) {
 	want := cli.StdinRunPath(cmd.exec.Workspace)
 	if src.Path != want {
 		t.Fatalf("unexpected stdin path: got %q want %q", src.Path, want)
+	}
+}
+
+func TestRunStdinPath(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "my requests")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "orders.http")
+	env := filepath.Join(dir, "resterm.env.json")
+	if err := os.WriteFile(env, []byte(`{"dev":{"value":"local"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("GET https://example.org/stale"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const input = "GET https://example.org/{{value}}\n"
+	cmd := newRunCmd()
+	cmd.in, cmd.out = strings.NewReader(input), io.Discard
+	cmd.newClient = stubRunClient
+	var got runner.Options
+	cmd.runFn = func(_ context.Context, opts runner.Options) (*runner.Report, error) {
+		got = opts
+		return stubRunReport(true), nil
+	}
+	if err := cmd.parse([]string{"--workspace", root, "--stdin-path", path, "-"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.run(); err != nil {
+		t.Fatal(err)
+	}
+	if got.FilePath != path || string(got.FileContent) != input {
+		t.Fatalf("source %q, content %q", got.FilePath, got.FileContent)
+	}
+	if got.HTTPOptions.BaseDir != dir || got.EnvironmentFile != env {
+		t.Fatalf("base %q, env %q", got.HTTPOptions.BaseDir, got.EnvironmentFile)
+	}
+
+	// A nil FileContent would make the runner read the stale disk copy.
+	cmd.in = strings.NewReader("")
+	if err := cmd.run(); err != nil {
+		t.Fatal(err)
+	}
+	if got.FileContent == nil || len(got.FileContent) != 0 {
+		t.Fatalf("expected empty stdin, got %#v", got.FileContent)
+	}
+	for _, args := range [][]string{{"--stdin-path=", "-"}, {"--stdin-path", path, path}} {
+		if err := runRun(args); cli.ExitCode(err) != cli.ExitUsage || !strings.Contains(err.Error(), "--stdin-path") {
+			t.Fatalf("%q: expected usage error, got %v", args, err)
+		}
 	}
 }
 

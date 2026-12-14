@@ -95,7 +95,8 @@ func isRunUsageError(err error) bool {
 type runCmd struct {
 	fs *cli.FlagSet
 
-	exec cli.ExecFlags
+	exec   cli.ExecFlags
+	source cli.SourceFlags
 
 	runFn     runExecFn
 	newClient runClientFn
@@ -151,6 +152,7 @@ func newRunCmd() *runCmd {
 
 func (c *runCmd) bind() {
 	c.exec.Bind(c.fs)
+	c.source.Bind(c.fs)
 	c.fs.StringVarAliases(&c.request, "", "Run a named request", "request", "r")
 	c.fs.StringVarAliases(&c.workflow, "", "Run a named workflow", "workflow", "W")
 	c.fs.StringVarAliases(&c.tag, "", "Run requests matching a tag", "tag", "g")
@@ -182,20 +184,16 @@ func (c *runCmd) parse(args []string) error {
 }
 
 func (c *runCmd) run() error {
-	args := c.fs.Args()
-	switch len(args) {
-	case 0:
-		return runExit(errors.New("request file path is required"), runExitCodeUsage)
-	case 1:
-	default:
-		return runExit(
-			fmt.Errorf("unexpected args: %s", strings.Join(args[1:], " ")),
-			runExitCodeUsage,
-		)
+	src, err := c.source.Source(c.fs, c.exec.Workspace)
+	if err != nil {
+		return runExit(err, runExitCodeUsage)
+	}
+	cfg, err := c.exec.Resolve(src.Path)
+	if err != nil {
+		return runExit(err, runExitCodeUsage)
 	}
 
-	src, err := c.loadSource(args[0])
-	if err != nil {
+	if err := src.Read(c.stdin()); err != nil {
 		return runExit(err, runExitCodeUsage)
 	}
 	doc, err := cli.ParseRunDoc(src)
@@ -206,11 +204,6 @@ func (c *runCmd) run() error {
 		return err
 	}
 	if err := c.validateFormat(); err != nil {
-		return runExit(err, runExitCodeUsage)
-	}
-
-	cfg, err := c.exec.Resolve(src.Path)
-	if err != nil {
 		return runExit(err, runExitCodeUsage)
 	}
 
@@ -263,34 +256,6 @@ func (c *runCmd) hasRequestSelector() bool {
 		return true
 	default:
 		return false
-	}
-}
-
-func (c *runCmd) loadSource(arg string) (cli.RunSource, error) {
-	path := strings.TrimSpace(arg)
-	switch path {
-	case "":
-		return cli.RunSource{}, errors.New("run: request file path is required")
-	case "-":
-		cfg, err := c.exec.Resolve(cli.StdinRunPath(c.exec.Workspace))
-		if err != nil {
-			return cli.RunSource{}, err
-		}
-		data, err := io.ReadAll(c.stdin())
-		if err != nil {
-			return cli.RunSource{}, fmt.Errorf("run: read stdin: %w", err)
-		}
-		return cli.RunSource{Path: cfg.FilePath, Data: data, Stdin: true}, nil
-	default:
-		cfg, err := c.exec.Resolve(path)
-		if err != nil {
-			return cli.RunSource{}, err
-		}
-		data, err := os.ReadFile(cfg.FilePath)
-		if err != nil {
-			return cli.RunSource{}, fmt.Errorf("read file: %w", err)
-		}
-		return cli.RunSource{Path: cfg.FilePath, Data: data}, nil
 	}
 }
 
