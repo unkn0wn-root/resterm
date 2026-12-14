@@ -13,6 +13,9 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 
 	"github.com/unkn0wn-root/resterm/internal/openapi"
 	"github.com/unkn0wn-root/resterm/internal/openapi/model"
@@ -422,6 +425,61 @@ func TestExplorerSourceHeaderClearedOnOriginChange(t *testing.T) {
 	})
 }
 
+func TestExplorerExportDialogFits80x24(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		embedded bool
+		w, h     int
+	}{
+		{name: "standalone 80x24", embedded: false, w: 80, h: 24},
+		{name: "embedded modal inner 72x18", embedded: true, w: 72, h: 18},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := browsing(Config{
+				Theme:         theme.DefaultTheme(),
+				Embedded:      tc.embedded,
+				InitialSource: "petstore.yaml",
+				InsertFile:    "work.http",
+				OpenAfter:     true,
+				Dirty:         true,
+			}, sampleExplorerSpec())
+			m.SetSize(tc.w, tc.h)
+
+			pressKey(m, " ")
+			pressKey(m, "e")
+			if m.mode != modeExport {
+				t.Fatalf("mode = %v, want modeExport", m.mode)
+			}
+
+			m.export.err = "destination already exists"
+			for range 3 {
+				view := m.View()
+				if gotH := lipgloss.Height(view); gotH > tc.h {
+					t.Errorf(
+						"target=%d rendered height %d exceeds %d:\n%s",
+						m.export.currentTarget(),
+						gotH,
+						tc.h,
+						view,
+					)
+				}
+				if gotW := lipgloss.Width(view); gotW > tc.w {
+					t.Errorf(
+						"target=%d rendered width %d exceeds %d:\n%s",
+						m.export.currentTarget(),
+						gotW,
+						tc.w,
+						view,
+					)
+				}
+				pressKey(m, "right")
+			}
+		})
+	}
+}
+
 func TestExplorerDiscoverLoadErrorStaysOnDiscoverAndClears(t *testing.T) {
 	t.Parallel()
 
@@ -717,6 +775,109 @@ func TestExplorerSourceHeaderMasking(t *testing.T) {
 	}
 }
 
+func TestExplorerFitsSmallTerminals(t *testing.T) {
+	t.Parallel()
+
+	sizes := []struct {
+		w, h int
+	}{
+		{80, 24},
+		{60, 18},
+		{50, 14},
+		{40, 12},
+		{30, 10},
+	}
+
+	assertFits := func(t *testing.T, label, view string, w, h int) {
+		t.Helper()
+		if gotH := lipgloss.Height(view); gotH > h {
+			t.Errorf("%s: height %d exceeds %d:\n%s", label, gotH, h, view)
+		}
+		if gotW := lipgloss.Width(view); gotW > w {
+			t.Errorf("%s: width %d exceeds %d:\n%s", label, gotW, w, view)
+		}
+	}
+
+	for _, embedded := range []bool{false, true} {
+		for _, sz := range sizes {
+			name := "standalone"
+			if embedded {
+				name = "embedded"
+			}
+			t.Run(fmt.Sprintf("%s_%dx%d", name, sz.w, sz.h), func(t *testing.T) {
+				m := browsing(Config{
+					Theme:         theme.DefaultTheme(),
+					Embedded:      embedded,
+					InitialSource: "https://very-long-hostname.example.com/api/v1/petstore/openapi.yaml",
+					InsertFile:    "workspace-collection.http",
+					OpenAfter:     true,
+					Dirty:         true,
+				}, sampleExplorerSpec())
+				m.SetSize(sz.w, sz.h)
+
+				assertFits(t, "browse/catalog", m.View(), sz.w, sz.h)
+				pressKey(m, "/")
+				pressKey(m, "p")
+				assertFits(t, "browse/search", m.View(), sz.w, sz.h)
+				pressKey(m, "esc")
+				pressKey(m, "tab")
+				inspView := m.View()
+				assertFits(t, "browse/inspector", inspView, sz.w, sz.h)
+				if !strings.Contains(inspView, "Operation") {
+					t.Errorf("narrow browse inspector should render focused inspector pane:\n%s", inspView)
+				}
+				pressKey(m, "tab")
+
+				pressKey(m, " ")
+				pressKey(m, "e")
+				m.export.err = "destination file already exists on disk"
+				for range 3 {
+					assertFits(t, fmt.Sprintf("export/%d", m.export.currentTarget()), m.View(), sz.w, sz.h)
+					pressKey(m, "right")
+				}
+				pressKey(m, "esc")
+
+				pressKey(m, "o")
+				m.source.err = "failed to fetch remote specification: connection refused by host"
+				assertFits(t, "source", m.View(), sz.w, sz.h)
+
+				m.source.input.SetValue("https://very-long-hostname.example.com/api/v1/openapi.yaml")
+				pressKey(m, "enter")
+				assertFits(t, "loading", m.View(), sz.w, sz.h)
+				pressKey(m, "esc")
+
+				deliverDiscovered(m, "/Users/example/projects/very-long-workspace-path/specs",
+					[]openapi.DiscoveredSpec{
+						{
+							Path:        "/a.yaml",
+							RelPath:     "services/orders/openapi.yaml",
+							SpecVersion: "3.1.0",
+							Title:       "Orders Service API",
+						},
+						{
+							Path:        "/b.yaml",
+							RelPath:     "services/payments/openapi.yaml",
+							SpecVersion: "3.0.3",
+							Title:       "Payments API",
+						},
+						{
+							Path:        "/c.yaml",
+							RelPath:     "services/users/openapi.yaml",
+							SpecVersion: "3.1.0",
+							Title:       "Users API",
+						},
+					})
+				deliverLoad(
+					m,
+					openapi.SourceLoadResult{Source: "/a.yaml"},
+					errors.New("unexpected end of YAML document"),
+				)
+				assertFits(t, "discover", m.View(), sz.w, sz.h)
+			})
+		}
+	}
+}
+
 func writeServerSpec(t *testing.T, dir, name, server string) string {
 	t.Helper()
 	p := filepath.Join(dir, name)
@@ -830,6 +991,243 @@ func TestExplorerLoadingTextNamesWhatLoads(t *testing.T) {
 	}
 }
 
+func trueColorSeq(c lipgloss.Color) string {
+	return termenv.TrueColor.Color(string(c)).Sequence(false)
+}
+
+func loadTestTheme(t *testing.T, key string) theme.Theme {
+	t.Helper()
+	dir := t.TempDir()
+	paper := "[metadata]\nname = \"Paper\"\ntags = [\"light\"]\n\n[styles.browser_border]\nborder_color = \"#cbd5f5\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "paper.toml"), []byte(paper), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cat, err := theme.LoadCatalog([]string{dir, filepath.Join("..", "..", "..", "_examples", "themes")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	def, ok := cat.Get(key)
+	if !ok {
+		t.Fatalf("theme %q not found", key)
+	}
+	return def.Theme
+}
+
+func TestExplorerUsesPaneFocusColors(t *testing.T) {
+	prev := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	t.Cleanup(func() { lipgloss.SetColorProfile(prev) })
+
+	for _, key := range []string{"paper", "daybreak"} {
+		th := loadTestTheme(t, key)
+		for _, embedded := range []bool{false, true} {
+			m := browsing(Config{
+				Theme:         th,
+				Embedded:      embedded,
+				InitialSource: "petstore.yaml",
+			}, sampleExplorerSpec())
+			m.SetSize(120, 40)
+			name := fmt.Sprintf("%s embedded=%v", key, embedded)
+			if got := m.st.paneFocus.GetBorderTopForeground(); got != th.PaneBorderFocusRequests {
+				t.Errorf("%s: focus border = %v, want %v", name, got, th.PaneBorderFocusRequests)
+			}
+			if !strings.Contains(m.View(), trueColorSeq(th.PaneBorderFocusRequests)) {
+				t.Errorf("%s: browse view lacks the focus border color", name)
+			}
+			if key != "paper" {
+				continue
+			}
+			active := trueColorSeq(th.PaneActiveForeground)
+			views := map[string]string{"browse": m.View()}
+			pressKey(m, "tab")
+			views["inspector"] = m.View()
+			pressKey(m, "tab")
+			pressKey(m, "/")
+			views["search"] = m.View()
+			pressKey(m, "esc")
+			pressKey(m, "j")
+			pressKey(m, " ")
+			pressKey(m, "e")
+			views["export"] = m.View()
+			pressKey(m, "enter")
+			views["exporting"] = m.View()
+			m.Update(exportedMsg{id: m.id, seq: m.exportSlot.seq, err: errors.New("boom")})
+			pressKey(m, "esc")
+			pressKey(m, "o")
+			views["source"] = m.View()
+			pressKey(m, "enter")
+			views["loading"] = m.View()
+			for screen, v := range views {
+				if strings.Contains(v, active) {
+					t.Errorf("%s %s: drawn with PaneActiveForeground %v", name, screen, th.PaneActiveForeground)
+				}
+			}
+		}
+	}
+}
+
+func TestExplorerViewsUseASCIISentencePunctuation(t *testing.T) {
+	t.Parallel()
+
+	for _, embedded := range []bool{false, true} {
+		m := browsing(Config{
+			Theme:         theme.DefaultTheme(),
+			Embedded:      embedded,
+			InitialSource: "petstore.yaml",
+			InsertFile:    "work.http",
+			OpenAfter:     true,
+		}, sampleExplorerSpec())
+		m.SetSize(120, 40)
+		views := map[string]string{"browse": m.View()}
+		pressKey(m, "j")
+		pressKey(m, " ")
+		pressKey(m, "e")
+		for _, layout := range []string{"insert", "file", "split"} {
+			views["export "+layout] = m.View()
+			pressKey(m, "right")
+		}
+		pressKey(m, "esc")
+		pressKey(m, "o")
+		views["source"] = m.View()
+		m.source.input.SetValue("https://a.example/spec.yaml")
+		pressKey(m, "tab")
+		pressKey(m, "X-Api-Key: k")
+		m.source.input.SetValue("https://b.example/spec.yaml")
+		pressKey(m, "enter")
+		views["source origin change"] = m.View()
+		m.source.input.SetValue("petstore.yaml")
+		pressKey(m, "enter")
+		views["loading"] = m.View()
+		pressKey(m, "esc")
+		deliverDiscovered(
+			m,
+			"/w",
+			[]openapi.DiscoveredSpec{{Path: "/w/a.yaml", RelPath: "a.yaml", SpecVersion: "3.1.0"}},
+		)
+		views["discover"] = m.View()
+		for name, v := range views {
+			if strings.ContainsAny(v, "—;") {
+				t.Errorf("embedded=%v %s: em dash or semicolon in view:\n%s", embedded, name, v)
+			}
+		}
+	}
+}
+
+func TestExplorerSmallCardShowsWholeFormOrNotice(t *testing.T) {
+	t.Parallel()
+
+	exportFile := func(m *Model) { pressKey(m, "j"); pressKey(m, " "); pressKey(m, "e") }
+	discover := func(m *Model) {
+		var specs []openapi.DiscoveredSpec
+		for i := range 5 {
+			specs = append(
+				specs,
+				openapi.DiscoveredSpec{Path: fmt.Sprintf("/w/a%d.yaml", i), RelPath: fmt.Sprintf("a%d.yaml", i)},
+			)
+		}
+		deliverDiscovered(m, "/w", specs)
+	}
+	discoverLabels := []string{"Found 5 OpenAPI", "a0.yaml"}
+	fileLabels := []string{"Export Target", "Output .http File Path", "Base URL Variable", "Overwrite existing"}
+	for _, tc := range []struct {
+		name     string
+		embedded bool
+		w, h     int
+		open     func(m *Model)
+		err      func(m *Model)
+		labels   []string
+		notice   bool
+	}{
+		{"export file", false, 50, 13, exportFile, nil, fileLabels, false},
+		{"export file with error", false, 50, 13, exportFile, func(m *Model) { m.export.err = "exists" }, fileLabels, false},
+		{"export file", false, 50, 12, exportFile, nil, fileLabels, true},
+		{"export file with error", false, 50, 12, exportFile, func(m *Model) { m.export.err = "exists" }, fileLabels, true},
+		{"export file with error", false, 40, 12, exportFile, func(m *Model) { m.export.err = "exists" }, fileLabels, true},
+		{
+			"export split with error", false, 50, 13,
+			func(m *Model) { exportFile(m); pressKey(m, "right") },
+			func(m *Model) { m.export.err = "exists" },
+			[]string{"Export Target", "Output Directory", "Base URL Variable", "Overwrite existing"},
+			false,
+		},
+		{
+			"source with error", false, 40, 10,
+			func(m *Model) { pressKey(m, "o") },
+			func(m *Model) { m.source.err = "boom" },
+			[]string{"Spec Path", "Remote Header", "Resolve external"},
+			false,
+		},
+		{
+			"source with error", false, 40, 9,
+			func(m *Model) { pressKey(m, "o") },
+			func(m *Model) { m.source.err = "boom" },
+			[]string{"Spec Path", "Remote Header", "Resolve external"},
+			true,
+		},
+		{
+			"export file with error", true, 44, 12,
+			func(m *Model) { exportFile(m); pressKey(m, "right") },
+			func(m *Model) { m.export.err = "exists" },
+			append(fileLabels, "Open generated"),
+			false,
+		},
+		{
+			"export file", true, 44, 11,
+			func(m *Model) { exportFile(m); pressKey(m, "right") },
+			nil,
+			append(fileLabels, "Open generated"),
+			true,
+		},
+		{
+			"export insert with error", true, 44, 8, exportFile,
+			func(m *Model) { m.export.err = "exists" },
+			[]string{"Export Target", "Base URL Variable"},
+			false,
+		},
+		{"discover", false, 40, 8, discover, nil, discoverLabels, false},
+		{"discover with error", false, 40, 8, discover, func(m *Model) { m.discover.err = "boom" }, discoverLabels, false},
+		{"discover with error", false, 40, 6, discover, func(m *Model) { m.discover.err = "boom" }, discoverLabels, true},
+		{"browse", false, 40, 7, func(*Model) {}, nil, []string{"] pets ("}, false},
+		{"browse", false, 40, 6, func(*Model) {}, nil, []string{"] pets ("}, true},
+	} {
+		name := fmt.Sprintf("%s embedded=%v %dx%d", tc.name, tc.embedded, tc.w, tc.h)
+		t.Run(name, func(t *testing.T) {
+			cfg := Config{Theme: theme.DefaultTheme(), Embedded: tc.embedded, InitialSource: "petstore.yaml"}
+			if tc.embedded {
+				cfg.InsertFile, cfg.OpenAfter = "work.http", true
+			}
+			m := browsing(cfg, sampleExplorerSpec())
+			m.SetSize(tc.w, tc.h)
+			tc.open(m)
+			if tc.err != nil {
+				tc.err(m)
+			}
+			checks := 5
+			if tc.name == "browse" {
+				checks = 1
+			}
+			for range checks {
+				v := ansi.Strip(m.View())
+				if gotH, gotW := lipgloss.Height(v), lipgloss.Width(v); gotH > tc.h || gotW > tc.w {
+					t.Fatalf("view %dx%d exceeds %dx%d:\n%s", gotW, gotH, tc.w, tc.h, v)
+				}
+				if got := strings.Contains(v, "Terminal too small"); got != tc.notice {
+					t.Fatalf("notice shown = %v, want %v:\n%s", got, tc.notice, v)
+				}
+				for _, label := range tc.labels {
+					if shown := strings.Contains(v, label); shown == tc.notice {
+						t.Fatalf("label %q shown = %v with notice = %v:\n%s", label, shown, tc.notice, v)
+					}
+				}
+				if tc.err != nil && !tc.notice && !strings.Contains(v, "Error: ") {
+					t.Fatalf("error line hidden:\n%s", v)
+				}
+				pressKey(m, "tab")
+			}
+		})
+	}
+}
+
 func TestExplorerInsertSendsDocumentAndUniqueWarnings(t *testing.T) {
 	t.Parallel()
 
@@ -894,6 +1292,74 @@ func TestExplorerDiscoverNotesSpecCap(t *testing.T) {
 		}
 		if got := strings.Contains(m.View(), "Stopped at 200 specs"); got != tt.note {
 			t.Errorf("%d specs: note = %v, want %v:\n%s", tt.count, got, tt.note, m.View())
+		}
+	}
+}
+
+func TestExplorerTooSmallNoticeIgnoresKeys(t *testing.T) {
+	t.Parallel()
+
+	exportAt := func(field exportField, err string) func(m *Model) {
+		return func(m *Model) {
+			pressKey(m, "j")
+			pressKey(m, " ")
+			pressKey(m, "e")
+			m.export.destInput.SetValue(filepath.Join(t.TempDir(), "out.http"))
+			m.export.field = field
+			m.export.syncFocus()
+			m.export.err = err
+		}
+	}
+	discover := func(m *Model) {
+		deliverDiscovered(m, "/w", []openapi.DiscoveredSpec{{Path: "/w/a.yaml", RelPath: "a.yaml"}})
+		m.discover.err = "boom"
+	}
+	for _, tc := range []struct {
+		name          string
+		w, fitH, notH int
+		open          func(m *Model)
+		key           string
+		changed       func(m *Model) bool
+	}{
+		{"export overwrite", 50, 13, 12, exportAt(exportFieldOverwrite, ""), " ", func(m *Model) bool { return m.export.overwrite }},
+		{"export overwrite with error", 50, 13, 12, exportAt(exportFieldOverwrite, "exists"), " ", func(m *Model) bool { return m.export.overwrite }},
+		{"export enter", 50, 13, 12, exportAt(exportFieldDest, ""), "enter", func(m *Model) bool { return m.export.inFlight }},
+		{"export typing", 50, 13, 12, exportAt(exportFieldBaseVar, ""), "x", func(m *Model) bool { return m.export.baseInput.Value() != "baseUrl" }},
+		{"source toggle", 40, 10, 9, func(m *Model) { pressKey(m, "o"); m.source.field = sourceFieldResolveRefs }, " ", func(m *Model) bool { return m.source.resolveRefs }},
+		{"browse select", 40, 7, 6, func(*Model) {}, " ", func(m *Model) bool { return len(m.browse.selected) > 0 }},
+		{"browse export", 40, 7, 6, func(*Model) {}, "e", func(m *Model) bool { return m.mode != modeBrowse || m.statusErr != "" }},
+		{"discover enter", 40, 8, 6, discover, "enter", func(m *Model) bool { return m.loading }},
+	} {
+		for _, small := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s small=%v", tc.name, small), func(t *testing.T) {
+				m := browsing(Config{Theme: theme.DefaultTheme(), InitialSource: "petstore.yaml"}, sampleExplorerSpec())
+				m.SetSize(tc.w, tc.fitH)
+				tc.open(m)
+				if small {
+					m.SetSize(tc.w, tc.notH)
+				}
+				if got := strings.Contains(ansi.Strip(m.View()), "Terminal too small"); got != small {
+					t.Fatalf("notice shown = %v, want %v", got, small)
+				}
+				cmd := pressKey(m, tc.key)
+				if got := tc.changed(m); got == small {
+					t.Fatalf("key %q changed state = %v, want %v", tc.key, got, !small)
+				}
+				if small && cmd != nil {
+					t.Fatalf("key %q under the notice returned a command", tc.key)
+				}
+				if !small {
+					return
+				}
+				mode := m.mode
+				closed := false
+				if cmd := pressKey(m, "esc"); cmd != nil {
+					_, closed = cmd().(CloseMsg)
+				}
+				if m.mode == mode && !closed {
+					t.Fatal("esc under the notice neither went back nor closed")
+				}
+			})
 		}
 	}
 }
