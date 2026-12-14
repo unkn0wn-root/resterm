@@ -422,6 +422,200 @@ func TestExplorerSourceHeaderClearedOnOriginChange(t *testing.T) {
 	})
 }
 
+func TestExplorerDiscoverLoadErrorStaysOnDiscoverAndClears(t *testing.T) {
+	t.Parallel()
+
+	specs := []openapi.DiscoveredSpec{
+		{Path: "/tmp/broken.yaml", RelPath: "broken.yaml", SpecVersion: "3.1.0", Title: "Broken"},
+		{Path: "/tmp/good.yaml", RelPath: "good.yaml", SpecVersion: "3.1.0", Title: "Good"},
+	}
+
+	t.Run("no prior spec stays on modeDiscover and renders error", func(t *testing.T) {
+		m := New(Config{
+			Theme: theme.DefaultTheme(),
+		})
+		m.SetSize(80, 24)
+		deliverDiscovered(m, "/tmp", specs)
+		if m.mode != modeDiscover {
+			t.Fatalf("mode = %v, want modeDiscover", m.mode)
+		}
+
+		if cmd := pressKey(m, "enter"); cmd == nil || !m.loading {
+			t.Fatal("expected a load to start")
+		}
+		deliverLoad(m, openapi.SourceLoadResult{Source: "/tmp/broken.yaml"}, errors.New("invalid yaml syntax"))
+
+		if m.mode != modeDiscover {
+			t.Fatalf("mode = %v after load failure, want modeDiscover", m.mode)
+		}
+		if view := m.View(); !strings.Contains(view, "invalid yaml syntax") {
+			t.Fatalf("expected error rendered on modeDiscover:\n%s", view)
+		}
+
+		pressKey(m, "j")
+		pressKey(m, "enter")
+		if m.discover.err != "" {
+			t.Fatalf("expected discover error cleared on new pick, got %q", m.discover.err)
+		}
+	})
+
+	t.Run("with prior spec stays on modeDiscover and clears on screen switch", func(t *testing.T) {
+		m := browsing(Config{
+			Theme:         theme.DefaultTheme(),
+			InitialSource: "petstore.yaml",
+		}, sampleExplorerSpec())
+		m.SetSize(80, 24)
+		deliverDiscovered(m, "/tmp", specs)
+		if m.mode != modeDiscover {
+			t.Fatalf("mode = %v, want modeDiscover", m.mode)
+		}
+
+		deliverLoad(m, openapi.SourceLoadResult{Source: "/tmp/broken.yaml"}, errors.New("parse boom"))
+		if m.mode != modeDiscover {
+			t.Fatalf("mode = %v, want modeDiscover", m.mode)
+		}
+		if !strings.Contains(m.View(), "parse boom") {
+			t.Fatalf("expected error visible on modeDiscover:\n%s", m.View())
+		}
+
+		pressKey(m, "esc")
+		if m.mode != modeBrowse {
+			t.Fatalf("mode = %v after Esc, want modeBrowse", m.mode)
+		}
+		if m.discover.err != "" {
+			t.Fatalf("expected discover error cleared on Esc to browse, got %q", m.discover.err)
+		}
+
+		deliverDiscovered(m, "/tmp", specs)
+		deliverLoad(m, openapi.SourceLoadResult{Source: "/tmp/broken.yaml"}, errors.New("parse boom 2"))
+		pressKey(m, "o")
+		if m.mode != modeSource {
+			t.Fatalf("mode = %v after 'o', want modeSource", m.mode)
+		}
+		if m.discover.err != "" {
+			t.Fatalf("expected discover error cleared on 'o', got %q", m.discover.err)
+		}
+	})
+}
+
+func TestExplorerCancelLoadPreservesStateAndIgnoresLateResult(t *testing.T) {
+	t.Parallel()
+
+	t.Run("esc cancels loading without closing or losing selections", func(t *testing.T) {
+		m := browsing(Config{
+			Theme:         theme.DefaultTheme(),
+			InitialSource: "petstore.yaml",
+		}, sampleExplorerSpec())
+		m.SetSize(100, 30)
+
+		pressKey(m, " ")
+		wantSelected := m.browse.selected.Keys()
+		if len(wantSelected) == 0 {
+			t.Fatal("expected selected operations")
+		}
+
+		pressKey(m, "o")
+		m.source.input.SetValue("https://slow.example.com/spec.yaml")
+		if cmd := pressKey(m, "enter"); cmd == nil || !m.loading {
+			t.Fatal("expected a load to start")
+		}
+
+		if cmd := pressKey(m, "esc"); cmd != nil {
+			t.Fatalf("Esc while loading returned %T, want no command", cmd())
+		}
+		if m.loading {
+			t.Fatal("expected loading cleared after Esc")
+		}
+		if m.mode != modeSource {
+			t.Fatalf("mode = %v, want modeSource", m.mode)
+		}
+		if !strings.Contains(m.View(), "Loading cancelled") {
+			t.Fatalf("expected cancel message in view:\n%s", m.View())
+		}
+		if m.browse.spec == nil {
+			t.Fatal("expected loaded spec preserved after cancelling load")
+		}
+		if got := m.browse.selected.Keys(); len(got) != len(wantSelected) {
+			t.Fatalf("selected keys lost after cancel: got %v, want %v", got, wantSelected)
+		}
+
+		if cmd := pressKey(m, "esc"); cmd != nil {
+			t.Fatalf("expected returning to modeBrowse without closing, got cmd=%T", cmd())
+		}
+		if m.mode != modeBrowse {
+			t.Fatalf("mode = %v, want modeBrowse", m.mode)
+		}
+		if got := m.browse.selected.Keys(); len(got) != len(wantSelected) {
+			t.Fatalf("selected keys lost returning to browse: got %v, want %v", got, wantSelected)
+		}
+
+		pressKey(m, "o")
+		pressKey(m, "enter")
+		closeCmd := pressKey(m, "ctrl+c")
+		if closeCmd == nil {
+			t.Fatal("expected CloseMsg on Ctrl+C while loading")
+		}
+		if _, ok := closeCmd().(CloseMsg); !ok {
+			t.Fatalf("expected CloseMsg on Ctrl+C, got %T", closeCmd())
+		}
+	})
+
+	t.Run("esc cancels loading from modeDiscover", func(t *testing.T) {
+		m := browsing(Config{
+			Theme:         theme.DefaultTheme(),
+			InitialSource: "petstore.yaml",
+		}, sampleExplorerSpec())
+		pressKey(m, " ")
+		wantCount := len(m.browse.selected.Keys())
+
+		deliverDiscovered(
+			m,
+			"/tmp",
+			[]openapi.DiscoveredSpec{{Path: "/tmp/a.yaml", RelPath: "a.yaml", SpecVersion: "3.1.0"}},
+		)
+		pressKey(m, "enter")
+		if !m.loading {
+			t.Fatal("expected loading state")
+		}
+		if cmd := pressKey(m, "esc"); cmd != nil {
+			t.Fatalf("Esc while loading returned %T, want no command", cmd())
+		}
+		if m.mode != modeDiscover {
+			t.Fatalf("mode = %v, want modeDiscover", m.mode)
+		}
+		if !strings.Contains(m.View(), "Loading cancelled") {
+			t.Fatalf("expected cancel message on modeDiscover:\n%s", m.View())
+		}
+		if len(m.browse.selected.Keys()) != wantCount {
+			t.Fatalf("selection lost: got %d, want %d", len(m.browse.selected.Keys()), wantCount)
+		}
+	})
+
+	t.Run("a newer load is not affected by the cancelled one", func(t *testing.T) {
+		dir := t.TempDir()
+		first := writeServerSpec(t, dir, "first.yaml", "https://first.example")
+		second := writeServerSpec(t, dir, "second.yaml", "https://second.example")
+		m := New(Config{
+			Theme:  theme.DefaultTheme(),
+			Loader: newSourceLoader(),
+		})
+		m.source.input.SetValue(first)
+		load1 := pressKey(m, "enter")
+		pressKey(m, "esc")
+		m.source.input.SetValue(second)
+		load2 := pressKey(m, "enter")
+
+		runCmd(m, load1)
+		if !m.loading {
+			t.Fatal("the cancelled load ended the newer one")
+		}
+		runCmd(m, load2)
+		if m.loading || m.browse.source != second {
+			t.Fatalf("loading=%v source=%q, want the newer load applied", m.loading, m.browse.source)
+		}
+	})
+}
+
 func TestExplorerTagRowEnterAndExportDoNotAutoSelectFirstOp(t *testing.T) {
 	t.Parallel()
 
@@ -534,6 +728,108 @@ func writeServerSpec(t *testing.T, dir, name, server string) string {
 	return p
 }
 
+func TestExplorerDropsLoadResultAfterEsc(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name string
+		src  string
+	}{
+		{"spec", writeServerSpec(t, dir, "s.yaml", "https://s.example")},
+		{"directory", dir},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := New(Config{
+				Theme:  theme.DefaultTheme(),
+				Loader: newSourceLoader(),
+			})
+			m.source.input.SetValue(tc.src)
+			res := pressKey(m, "enter")()
+			pressKey(m, "esc")
+			m.Update(res)
+
+			if m.mode != modeSource || m.loading {
+				t.Fatalf("mode=%v loading=%v, want source and not loading", m.mode, m.loading)
+			}
+			if !strings.Contains(m.View(), "Loading cancelled") {
+				t.Fatalf("cancel notice gone:\n%s", m.View())
+			}
+		})
+	}
+}
+
+func TestExplorerExportAfterCancelledLoadUsesShownSpec(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	x := writeServerSpec(t, dir, "x.yaml", "https://x.example")
+	y := writeServerSpec(t, dir, "y.yaml", "https://y.example")
+	m := New(Config{
+		Theme:  theme.DefaultTheme(),
+		Loader: newSourceLoader(),
+	})
+	m.SetSize(120, 40)
+
+	m.source.input.SetValue(x)
+	runCmd(m, pressKey(m, "enter"))
+	pressKey(m, "a")
+	pressKey(m, "o")
+	m.source.input.SetValue(y)
+	res := pressKey(m, "enter")()
+	pressKey(m, "esc")
+	m.Update(res)
+	pressKey(m, "esc")
+	if m.browse.source != x {
+		t.Fatalf("browse source = %q, want %q", m.browse.source, x)
+	}
+
+	out := filepath.Join(dir, "out.http")
+	pressKey(m, "e")
+	m.export.destInput.SetValue(out)
+	if msgs := runCmd(m, pressKey(m, "enter")); len(msgs) != 1 {
+		t.Fatalf("export messages = %#v, export error %q", msgs, m.export.err)
+	}
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "x.example") || strings.Contains(string(b), "y.example") {
+		t.Fatalf("export did not use the shown spec x:\n%s", b)
+	}
+}
+
+func TestExplorerLoadingTextNamesWhatLoads(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "specs", "api"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeServerSpec(t, filepath.Join(dir, "specs", "api"), "spec.yaml", "https://s.example")
+	m := New(Config{
+		Theme:         theme.DefaultTheme(),
+		Dir:           dir,
+		Loader:        newSourceLoader(),
+		InitialSource: "specs",
+	})
+	m.SetSize(120, 40)
+
+	initial := m.Init()
+	if v := m.View(); !strings.Contains(v, "Loading specs...") {
+		t.Fatalf("initial loading text:\n%s", v)
+	}
+	runCmd(m, initial)
+	if m.mode != modeDiscover {
+		t.Fatalf("mode=%v, want discover", m.mode)
+	}
+	pressKey(m, "enter")
+	want := "Loading " + filepath.Join("api", "spec.yaml") + "..."
+	if v := m.View(); !strings.Contains(v, want) {
+		t.Fatalf("want %q in:\n%s", want, v)
+	}
+}
+
 func TestExplorerInsertSendsDocumentAndUniqueWarnings(t *testing.T) {
 	t.Parallel()
 
@@ -570,6 +866,35 @@ func TestExplorerInsertSendsDocumentAndUniqueWarnings(t *testing.T) {
 	}
 	if len(ins.Document.Requests) != 1 || ins.Document.Requests[0].URL != "/ping" {
 		t.Fatalf("document = %#v, want the ping request", ins.Document.Requests)
+	}
+}
+
+func TestExplorerDiscoverNotesSpecCap(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		count int
+		note  bool
+	}{{200, false}, {201, true}} {
+		dir := t.TempDir()
+		for i := range tt.count {
+			p := filepath.Join(dir, fmt.Sprintf("spec-%03d.yaml", i))
+			if err := os.WriteFile(p, []byte("openapi: 3.0.3\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(dir, "zz-notes.yaml"), []byte("notes: none\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		m := New(Config{Theme: theme.DefaultTheme(), Loader: newSourceLoader(), InitialSource: dir})
+		m.SetSize(120, 40)
+		runCmd(m, m.Init())
+		if m.mode != modeDiscover || len(m.discover.items) != 200 {
+			t.Fatalf("%d specs: mode=%v items=%d, want discover with 200", tt.count, m.mode, len(m.discover.items))
+		}
+		if got := strings.Contains(m.View(), "Stopped at 200 specs"); got != tt.note {
+			t.Errorf("%d specs: note = %v, want %v:\n%s", tt.count, got, tt.note, m.View())
+		}
 	}
 }
 
