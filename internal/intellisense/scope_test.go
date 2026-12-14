@@ -1,11 +1,10 @@
-package ui
+package intellisense
 
 import (
 	"reflect"
 	"testing"
 
 	"github.com/unkn0wn-root/resterm/internal/directive"
-	"github.com/unkn0wn-root/resterm/internal/intellisense"
 	"github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/registry"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
@@ -49,9 +48,9 @@ func TestBuildCompletionScope(t *testing.T) {
 	if err != nil {
 		t.Fatalf("selection: %v", err)
 	}
-	scope := buildCompletionScope(doc, nil, cat, sel)
+	scope := BuildScope(doc, nil, cat, sel)
 
-	byName := make(map[string]intellisense.VarRef, len(scope.Variables))
+	byName := make(map[string]VarRef, len(scope.Variables))
 	for _, v := range scope.Variables {
 		byName[v.Name] = v
 	}
@@ -86,7 +85,7 @@ func TestBuildCompletionScope(t *testing.T) {
 		)
 	}
 
-	wantProfiles := intellisense.ProfileSet{
+	wantProfiles := ProfileSet{
 		Auth:  []string{"gh"},
 		Patch: []string{"jsonApi"},
 		SSH:   []string{"edge"},
@@ -106,14 +105,14 @@ func TestBuildCompletionScopeOffersWorkspaceProfiles(t *testing.T) {
 	ix.Sync(parser.Parse("/ws/auth/defs.http", []byte("# @auth global command name=gh cmd=\"gh auth token\"\n")))
 	doc := parser.Parse("/ws/api.http", []byte("### r\n# @auth use=gh\nGET https://example.com\n"))
 
-	scope := buildCompletionScope(doc, ix, vars.Catalog{}, vars.Selection{})
+	scope := BuildScope(doc, ix, vars.Catalog{}, vars.Selection{})
 	if want := []string{"gh"}; !reflect.DeepEqual(scope.Profiles.Auth, want) {
 		t.Fatalf("auth profiles = %v, want %v", scope.Profiles.Auth, want)
 	}
 }
 
 func TestBuildCompletionScopeNilDocument(t *testing.T) {
-	scope := buildCompletionScope(nil, nil, vars.Catalog{}, vars.Selection{})
+	scope := BuildScope(nil, nil, vars.Catalog{}, vars.Selection{})
 	if len(scope.Variables) != 0 || len(scope.Environments) != 0 {
 		t.Fatalf("expected empty scope for nil document, got %+v", scope)
 	}
@@ -139,7 +138,7 @@ func TestBuildCompletionScopeGroupedEnvironments(t *testing.T) {
 	if err != nil {
 		t.Fatalf("catalog: %v", err)
 	}
-	scope := buildCompletionScope(nil, nil, cat, cat.DefaultSelection())
+	scope := BuildScope(nil, nil, cat, cat.DefaultSelection())
 	if len(scope.Environments) != 0 {
 		t.Fatalf("flat environments = %#v, want none", scope.Environments)
 	}
