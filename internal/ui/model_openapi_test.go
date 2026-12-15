@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -246,5 +247,327 @@ func TestTUIOpenAPIModalFits80x24(t *testing.T) {
 			t.Fatalf("80x24 TUI export modal overflowed width: got %d > 80\n%s", gotW, view)
 		}
 		openAPIKeys(m, tea.KeyMsg{Type: tea.KeyRight})
+	}
+}
+
+func TestTUIOpenAPILateResultFromPriorExplorerIgnored(t *testing.T) {
+	dir, httpPath := openAPIWorkspace(t, map[string]string{
+		"first.yaml":  titledSpec("First API", "/first"),
+		"second.yaml": titledSpec("Second API", "/second"),
+	})
+	m := newOpenAPIModel(t, 120, 40, Config{FilePath: httpPath, InitialContent: tuiOpenAPIInitial, WorkspaceRoot: dir})
+
+	firstLoad := openAPIMsgs(m.executeExCommand("openapi first.yaml"))
+	for _, msg := range firstLoad {
+		m.update(msg)
+	}
+	openAPIKeys(m, runeKey('j'), runeKey('e'))
+	insert := openAPIMsgs(m.update(tea.KeyMsg{Type: tea.KeyEnter}))
+	insert = openAPIMsgs(m.update(insert[0]))
+	insertResult := openAPIMsgs(m.update(insert[0]))
+
+	openAPIKeys(m, tea.KeyMsg{Type: tea.KeyCtrlC})
+	pumpOpenAPI(m, m.executeExCommand("openapi second.yaml"))
+	openAPIKeys(m, runeKey('j'), runeKey('e'), tea.KeyMsg{Type: tea.KeyRight}, tea.KeyMsg{Type: tea.KeyTab})
+	typeOpenAPIText(m, filepath.Join(dir, "stale-out.http"))
+	fileExport := openAPIMsgs(m.update(tea.KeyMsg{Type: tea.KeyEnter}))
+
+	openAPIKeys(m, tea.KeyMsg{Type: tea.KeyCtrlC})
+	pumpOpenAPI(m, m.executeExCommand("openapi second.yaml"))
+	for _, msg := range slices.Concat(firstLoad, insertResult, fileExport) {
+		pumpOpenAPI(m, m.update(msg))
+	}
+
+	if m.openapi == nil {
+		t.Fatal("delayed export/insert from closed Explorer closed the new Explorer modal")
+	}
+	if m.dirty {
+		t.Fatal("delayed insert from closed Explorer mutated the editor buffer")
+	}
+	if view := m.View(); !strings.Contains(view, "/second") || strings.Contains(view, "/first") {
+		t.Fatalf("delayed load from closed Explorer replaced current spec:\n%s", view)
+	}
+}
+
+func TestTUIOpenAPICancelLoadKeepsModalOpenAndIgnoresLateLoad(t *testing.T) {
+	dir, httpPath := openAPIWorkspace(t, map[string]string{
+		"first.yaml":  tuiOpenAPISpec,
+		"second.yaml": titledSpec("Replacement API", "/replaced"),
+	})
+	m := newOpenAPIModel(t, 100, 30, Config{FilePath: httpPath, InitialContent: tuiOpenAPIInitial, WorkspaceRoot: dir})
+
+	pumpOpenAPI(m, m.executeExCommand("openapi first.yaml"))
+	openAPIKeys(m, tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}})
+	if !strings.Contains(m.View(), "1/1 selected") {
+		t.Fatalf("expected GET /ping selected:\n%s", m.View())
+	}
+
+	openAPIKeys(m, runeKey('o'))
+	typeOpenAPIText(m, "second.yaml")
+	delayed := openAPIMsgs(m.update(tea.KeyMsg{Type: tea.KeyEnter}))
+	openAPIKeys(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.openapi == nil {
+		t.Fatal("cancelling load unexpectedly closed OpenAPI modal")
+	}
+
+	for _, msg := range delayed {
+		m.update(msg)
+	}
+	openAPIKeys(m, tea.KeyMsg{Type: tea.KeyEsc})
+	view := m.View()
+	if !strings.Contains(view, "1/1 selected") {
+		t.Fatalf("expected original selection preserved:\n%s", view)
+	}
+	if !strings.Contains(view, "TUI Demo API") || strings.Contains(view, "Replacement API") {
+		t.Fatalf("delayed cancelled load replaced active spec:\n%s", view)
+	}
+}
+
+func TestTUIOpenAPIModalFitsSmallTerminals(t *testing.T) {
+	dir, httpPath := openAPIWorkspace(t, map[string]string{"spec.yaml": tuiOpenAPISpec})
+
+	assertFits := func(t *testing.T, label, view string, w, h int) {
+		t.Helper()
+		if gotH := lipgloss.Height(view); gotH > h {
+			t.Errorf("%s: height %d exceeds %d:\n%s", label, gotH, h, view)
+		}
+		if gotW := lipgloss.Width(view); gotW > w {
+			t.Errorf("%s: width %d exceeds %d:\n%s", label, gotW, w, view)
+		}
+	}
+
+	for _, sz := range []struct{ w, h int }{{80, 24}, {60, 18}, {50, 14}, {40, 12}, {30, 10}} {
+		t.Run(fmt.Sprintf("%dx%d", sz.w, sz.h), func(t *testing.T) {
+			m := newOpenAPIModel(t, sz.w, sz.h, Config{
+				FilePath:       httpPath,
+				InitialContent: tuiOpenAPIInitial,
+				WorkspaceRoot:  dir,
+			})
+			fitsAt := func(label string) {
+				t.Helper()
+				m.update(tea.WindowSizeMsg{Width: sz.w, Height: sz.h})
+				assertFits(t, label, m.View(), sz.w, sz.h)
+				m.update(tea.WindowSizeMsg{Width: 120, Height: 40})
+			}
+
+			cmd := m.executeExCommand("openapi")
+			fitsAt("loading")
+			pumpOpenAPI(m, cmd)
+			fitsAt("discover")
+
+			openAPIKeys(m, tea.KeyMsg{Type: tea.KeyEnter})
+			fitsAt("browse/catalog")
+
+			openAPIKeys(m, tea.KeyMsg{Type: tea.KeyTab})
+			fitsAt("browse/inspector")
+			openAPIKeys(m, tea.KeyMsg{Type: tea.KeyTab})
+
+			openAPIKeys(m, tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}}, runeKey('e'))
+			for range 3 {
+				fitsAt("export")
+				openAPIKeys(m, tea.KeyMsg{Type: tea.KeyRight})
+			}
+			openAPIKeys(m, tea.KeyMsg{Type: tea.KeyEsc}, runeKey('o'))
+			if m.openapi == nil {
+				t.Fatal("explorer closed before the source screen")
+			}
+			fitsAt("source")
+		})
+	}
+}
+
+func TestTUIOpenAPIExpandsHomeInSource(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.WriteFile(filepath.Join(home, "spec.yaml"), []byte(tuiOpenAPISpec), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := newOpenAPIModel(t, 120, 40, Config{WorkspaceRoot: t.TempDir()})
+
+	pumpOpenAPI(m, m.executeExCommand("openapi ~/spec.yaml"))
+	if v := m.View(); !strings.Contains(v, "TUI Demo API") {
+		t.Fatalf("~/spec.yaml did not load:\n%s", v)
+	}
+}
+
+func TestTUIOpenAPIExportShowsWholeFormOrNotice(t *testing.T) {
+	for _, tc := range []struct {
+		w, h   int
+		notice bool
+	}{{60, 16, false}, {50, 14, true}, {40, 12, true}} {
+		t.Run(fmt.Sprintf("%dx%d", tc.w, tc.h), func(t *testing.T) {
+			dir, httpPath := openAPIWorkspace(t, map[string]string{"spec.yaml": tuiOpenAPISpec})
+			m := newOpenAPIModel(t, tc.w, tc.h, Config{
+				FilePath:       httpPath,
+				InitialContent: tuiOpenAPIInitial,
+				WorkspaceRoot:  dir,
+			})
+
+			pumpOpenAPI(m, m.executeExCommand("openapi spec.yaml"))
+			openAPIKeys(m, runeKey('j'), runeKey('e'), tea.KeyMsg{Type: tea.KeyRight})
+			v := m.View()
+			if got := strings.Contains(v, "Terminal too small"); got != tc.notice {
+				t.Fatalf("notice shown = %v, want %v:\n%s", got, tc.notice, v)
+			}
+			for _, label := range []string{"Export Target", "spec.http", "baseUrl", "Overwrite", "Open generated"} {
+				if shown := strings.Contains(v, label); shown == tc.notice {
+					t.Fatalf("label %q shown = %v with notice = %v:\n%s", label, shown, tc.notice, v)
+				}
+			}
+		})
+	}
+}
+
+func TestTUIOpenAPIHeaderNeedsURLSource(t *testing.T) {
+	var gotKey string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotKey = r.Header.Get("X-Api-Key")
+		_, _ = w.Write([]byte(tuiOpenAPISpec))
+	}))
+	defer srv.Close()
+	dir, _ := openAPIWorkspace(t, map[string]string{"spec.yaml": tuiOpenAPISpec})
+
+	for _, args := range []string{
+		`spec.yaml -H "X-Api-Key: k"`,
+		`spec.yaml -H "Authorization: Bearer t"`,
+		dir + ` --header "X-Api-Key: k"`,
+		`-H "X-Api-Key: k"`,
+	} {
+		t.Run("reject "+args, func(t *testing.T) {
+			m := newOpenAPIModel(t, 120, 40, Config{WorkspaceRoot: dir})
+			pumpOpenAPI(m, m.executeExCommand("openapi spec.yaml"))
+			cmd := m.executeExCommand("openapi " + args)
+			if m.openapi == nil || !strings.Contains(m.View(), "/ping") {
+				t.Fatalf("rejected command replaced the open explorer:\n%s", m.View())
+			}
+			evt, ok := cmd().(editorEvent)
+			if !ok || evt.status == nil || evt.status.level != statusWarn || !strings.Contains(evt.status.text, "URL") {
+				t.Fatalf("got %#v, want a warning that names the URL rule", evt)
+			}
+		})
+	}
+
+	t.Run("accept URL", func(t *testing.T) {
+		m := newOpenAPIModel(t, 120, 40, Config{WorkspaceRoot: dir})
+		pumpOpenAPI(m, m.executeExCommand(`openapi `+srv.URL+`/spec.yaml -H "X-Api-Key: k"`))
+		if gotKey != "k" || !strings.Contains(m.View(), "TUI Demo API") {
+			t.Fatalf("X-Api-Key=%q, view:\n%s", gotKey, m.View())
+		}
+	})
+}
+
+func TestTUIOpenAPILoadFinishesUnderStatusModal(t *testing.T) {
+	dir, httpPath := openAPIWorkspace(t, map[string]string{"spec.yaml": tuiOpenAPISpec})
+	m := newOpenAPIModel(t, 120, 40, Config{FilePath: httpPath, InitialContent: tuiOpenAPIInitial, WorkspaceRoot: dir})
+
+	cmd := m.executeExCommand("openapi spec.yaml")
+	m.openStatusModal(statusError, "background failure")
+	pumpOpenAPI(m, cmd)
+	m.closeStatusModal()
+	if v := m.View(); !strings.Contains(v, "TUI Demo API") {
+		t.Fatalf("load did not finish under the status modal:\n%s", v)
+	}
+}
+
+func TestTUIOpenAPIInsertMocksChecksWorkspaceMocks(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		existing string
+		inserted bool
+	}{
+		{"new route", tuiOpenAPIInitial, true},
+		{
+			"route already mocked",
+			"### Existing mock\n# @mock method=GET path=/ping name=status-200 default=true\nHTTP/1.1 200 OK\n",
+			false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, httpPath := openAPIWorkspace(t, map[string]string{"spec.yaml": tuiOpenAPISpec})
+			if err := os.WriteFile(httpPath, []byte(tc.existing), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			m := newOpenAPIModel(
+				t,
+				120,
+				40,
+				Config{FilePath: httpPath, InitialContent: tc.existing, WorkspaceRoot: dir},
+			)
+			pumpOpenAPI(m, m.executeExCommand("openapi spec.yaml"))
+			openAPIKeys(m, runeKey('m'), runeKey('j'), runeKey('e'), tea.KeyMsg{Type: tea.KeyEnter})
+
+			if got := m.openapi == nil; got != tc.inserted {
+				t.Fatalf("inserted = %v, want %v:\n%s", got, tc.inserted, m.View())
+			}
+			if tc.inserted && !strings.Contains(m.editor.Value(), "# @mock method=GET path=/ping") {
+				t.Fatalf("mock not inserted:\n%s", m.editor.Value())
+			}
+			if !tc.inserted && !strings.Contains(m.View(), "imported mocks conflict") {
+				t.Fatalf("expected the conflict error:\n%s", m.View())
+			}
+		})
+	}
+}
+
+func pumpOpenAPIStatus(m *Model, cmd tea.Cmd) string {
+	var status string
+	queue := []tea.Cmd{cmd}
+	for len(queue) > 0 {
+		c := queue[0]
+		queue = queue[1:]
+		if c == nil {
+			continue
+		}
+		switch msg := c().(type) {
+		case tea.BatchMsg:
+			queue = append(queue, msg...)
+		case editorEvent:
+			if msg.status != nil {
+				status = msg.status.text
+			}
+		default:
+			if strings.Contains(fmt.Sprintf("%T", msg), "openapi") {
+				queue = append(queue, m.update(msg))
+			}
+		}
+	}
+	return status
+}
+
+func TestTUIOpenAPIStatusCountsWarnings(t *testing.T) {
+	spec := strings.Replace(
+		tuiOpenAPISpec,
+		"      tags: [system]\n",
+		"      tags: [system]\n      security: [{missing: []}]\n",
+		1,
+	)
+	tests := []struct {
+		name string
+		keys []tea.KeyMsg
+		want string
+	}{
+		{"insert", nil, "Inserted 1 requests, 0 mocks from OpenAPI (1 warnings)"},
+		{"file", []tea.KeyMsg{{Type: tea.KeyRight}}, "Generated spec.http (1 requests, 0 mocks) (1 warnings)"},
+		{
+			"split",
+			[]tea.KeyMsg{{Type: tea.KeyRight}, {Type: tea.KeyRight}},
+			"Imported 1 requests, 0 mocks across 1 files (1 warnings)",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir, httpPath := openAPIWorkspace(t, map[string]string{"spec.yaml": spec})
+			m := newOpenAPIModel(
+				t,
+				120,
+				40,
+				Config{FilePath: httpPath, InitialContent: tuiOpenAPIInitial, WorkspaceRoot: dir},
+			)
+			pumpOpenAPI(m, m.executeExCommand("openapi spec.yaml"))
+			openAPIKeys(m, append([]tea.KeyMsg{runeKey('j'), runeKey('e')}, tt.keys...)...)
+			if got := pumpOpenAPIStatus(m, m.update(tea.KeyMsg{Type: tea.KeyEnter})); got != tt.want {
+				t.Fatalf("status = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
