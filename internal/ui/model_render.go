@@ -48,6 +48,9 @@ func (m Model) View() string {
 	if m.showStatusModal {
 		return m.renderWithinAppFrame(m.renderStatusModal())
 	}
+	if m.openapi != nil {
+		return m.renderWithinAppFrame(m.renderOpenAPIModal())
+	}
 	if m.showMockVerification {
 		return m.renderWithinAppFrame(m.renderMockVerificationModal())
 	}

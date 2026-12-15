@@ -101,6 +101,14 @@ var exCommands = exCatalog{
 			kind: exCommandDocs, name: "docs",
 			usage: "docs [topic]", summary: "Open web documentation", hasArgs: true, noBang: true,
 		},
+		{
+			kind:    exCommandOpenAPI,
+			name:    "openapi",
+			usage:   "openapi [path|url]",
+			summary: "Explore and import an OpenAPI/Swagger spec",
+			hasArgs: true,
+			noBang:  true,
+		},
 	},
 	mock: []subCommandDef{
 		{name: "status", summary: "Show server address and counters"},

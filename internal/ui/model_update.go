@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/bubbles/cursor"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/unkn0wn-root/resterm/internal/bindings"
 	"github.com/unkn0wn-root/resterm/internal/files"
@@ -261,12 +262,26 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 	case wsConsoleResultMsg:
 		m.handleConsoleResult(typed)
 		cmds = append(cmds, m.nextStreamMsgCmd())
+	case openapiInsertResultMsg:
+		if cmd := m.handleOpenAPIInsertResult(typed); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
 	}
 
 	if m.showStatusModal {
 		if keyMsg, ok := msg.(tea.KeyMsg); ok {
 			cmd := m.modalKey(keyMsg.String(), m.closeStatusModal, m.statusModalViewport)
 			return batchCommands(append(cmds, cmd)...)
+		}
+		if m.openapi != nil {
+			cmds = append(cmds, m.handleOpenAPIModalMsg(msg))
+		}
+		return batchCommands(cmds...)
+	}
+
+	if m.openapi != nil {
+		if cmd := m.handleOpenAPIModalMsg(msg); cmd != nil {
+			cmds = append(cmds, cmd)
 		}
 		return batchCommands(cmds...)
 	}
@@ -1243,6 +1258,8 @@ func (m *Model) modalKeepsUnderlay(msg tea.Msg) bool {
 		return m.modalCapturesGlobalKeys()
 	case pathReadMsg:
 		return typed.id != promptEditor
+	case cursor.BlinkMsg:
+		return m.openapi != nil
 	default:
 		return false
 	}
@@ -1251,6 +1268,7 @@ func (m *Model) modalKeepsUnderlay(msg tea.Msg) bool {
 func (m *Model) modalCapturesGlobalKeys() bool {
 	switch {
 	case m.showStatusModal,
+		m.openapi != nil,
 		m.record.showList,
 		m.showOpenModal,
 		m.showNewFileModal,
