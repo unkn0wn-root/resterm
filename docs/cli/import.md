@@ -28,7 +28,7 @@ Most curl flags have a direct equivalent:
 
 Other flags, such as `--retry`, `--connect-timeout`, `--max-redirs`, `-v`, `-o`, and `--http2`, are ignored. The generated file starts with a comment that names the Resterm version, then the original command under `Source:`, then a warning for each ignored flag and each cookie file.
 
-Generate a collection from OpenAPI:
+Generate a collection from OpenAPI 3.0/3.1/3.2 or Swagger 2.0:
 
 ```bash
 resterm \
@@ -39,6 +39,34 @@ resterm \
   --openapi-server-index 1
 ```
 
+## Explore and Selectively Import OpenAPI Specs
+
+Use `resterm openapi` from the CLI or `:openapi [path|url]` inside the TUI to open a local spec, scan a directory for OpenAPI/Swagger specs, or load a remote HTTP(S) spec. You can filter endpoints, inspect parameters, schemas and responses, and export only what you select:
+
+```bash
+# Interactively explore a local file, directory, or remote spec URL
+resterm openapi explore ./openapi.yml
+resterm openapi explore ./specs
+resterm openapi explore https://api.example.com/openapi.json --bearer "$API_TOKEN"
+
+# Non-interactive filtered import or split by tag
+resterm openapi import ./openapi.yml --tag devices --required-only --out devices.http
+resterm openapi import ./openapi.yml --split-by-tag --out-dir ./api-requests --force
+resterm openapi import https://api.example.com/openapi.json -H "X-API-Key: $KEY" --method POST --path "/v1/*"
+
+# Inspect endpoints or discover local specs (supports --json)
+resterm openapi list ./specs
+resterm openapi list ./openapi.yml --tag devices --json
+```
+
+Inside the Resterm TUI, run `:openapi [path|url]` to open the same Explorer modal. You can insert selected operations directly into the open `.http` buffer (deduplicating already-declared file/global variables), write a new `.http` file, or split selected operations by tag into a directory.
+
+`--path` matches any part of an operation's path, ignoring case. A pattern with `*`, `?` or `[` must match the whole path instead, and its `*` also matches `/`, so `--path "/v1/*"` selects both `/v1/users` and `/v1/users/{id}`.
+
+`--header`/`-H` and `--bearer` apply only to an http(s) spec URL. Resterm sends them only to that URL's origin, including after redirects and for external `$ref` fetches. `resterm openapi import` does not replace an existing file unless you pass `--force`.
+
+Resterm supports JSON (`application/json` and `*+json`), `application/x-www-form-urlencoded`, `multipart/form-data`, XML (`application/xml`, `text/xml`, `*+xml`), and `text/plain` request bodies, along with Swagger 2.0 and OpenAPI 3.0/3.1/3.2 specifications.
+
 `--from-openapi` also takes an `http(s)` URL and fetches the spec directly:
 
 ```bash
@@ -46,7 +74,7 @@ resterm --from-openapi https://petstore3.swagger.io/api/v3/openapi.json --http-o
 ```
 
 For a URL spec, relative `servers` URLs are resolved against it, and `--openapi-resolve-refs`
-follows external `$ref`s over HTTP. `--insecure` and `--proxy` apply to the fetch.
+follows external `$ref`s over HTTP. `--insecure`, `--proxy` and `--timeout` apply to the fetch.
 
 The base URL comes from the first entry in the spec's `servers` list and is saved as a file variable named `baseUrl`. Pass `--openapi-server-index` to pick another entry, counting from 0, and `--openapi-base-var` to use another variable name. An index past the end of the list falls back to the first server.
 
@@ -56,7 +84,7 @@ Security schemes in the spec become `@auth` on the requests that use them:
 | --- | --- | --- |
 | HTTP basic | `@auth basic` | `auth.username`, `auth.password` |
 | HTTP bearer | `@auth bearer` | `auth.token` |
-| API key | `@auth apikey` in the header or query parameter the spec names. The header defaults to `X-API-Key`. A key sent as a cookie goes into the request's `Cookie` header instead, because `@auth apikey` has no cookie placement. | `auth.apiKey` |
+| API key | `@auth apikey` in the header or query parameter the spec names. The header defaults to `X-API-Key`. A key sent as a cookie goes into the request's `Cookie` header instead, because `@auth apikey` has no cookie placement. | `auth.apiKey`. With several API key schemes, each gets `auth.apiKey.<scheme>`, with characters other than letters, digits and `_` turned into `_`. |
 | OAuth 2.0 | `@auth oauth2` with the client credentials, password, or authorization code flow, picked in that order | `oauth.clientId`, `oauth.clientSecret`, plus `oauth.scope`, `oauth.username`, and `oauth.password` when the flow needs them |
 | OAuth 2.0 implicit flow only | `@auth bearer` | `auth.token` |
 
@@ -73,4 +101,4 @@ Without `--http-out`, Resterm picks the output name:
 - an OpenAPI file such as `openapi.yml` becomes `openapi.http` next to it
 - an OpenAPI URL is named after the last part of its path and written to the current directory, so `https://example.com/v3/spec.json` becomes `spec.http`
 
-An existing output file is replaced without asking. `--from-curl` and `--from-openapi` cannot be used together.
+An existing output file is replaced without asking, but `--from-openapi` stops with an error when the output path is the spec itself or the spec has nothing to generate. `--from-curl` and `--from-openapi` cannot be used together.
