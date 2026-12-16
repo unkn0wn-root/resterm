@@ -302,10 +302,11 @@ func apiKeyVars(schemes map[string]model.SecurityScheme) map[string]string {
 	for _, name := range names {
 		base := globalAuthAPIKeyVar + "." + cmp.Or(sanitizeAuthVarSegment(name), defaultAPIKeySegment)
 		v := base
-		for n := 2; taken[v]; n++ {
+		// resterm matches variable names without case, so Demo and demo must differ by more.
+		for n := 2; taken[strings.ToLower(v)]; n++ {
 			v = fmt.Sprintf("%s_%d", base, n)
 		}
-		taken[v] = true
+		taken[strings.ToLower(v)] = true
 		vars[name] = v
 	}
 	return vars

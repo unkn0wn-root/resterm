@@ -232,6 +232,19 @@ func TestAPIKeyVariables(t *testing.T) {
 			"# @auth apikey header X-Two {{auth.apiKey.a_b_2}}",
 		)
 	})
+	t.Run("names that differ only in case", func(t *testing.T) {
+		schemes := "    demo: {type: apiKey, name: X-Demo, in: header}\n    Demo: {type: apiKey, name: X-Other, in: header}\n" +
+			"    DEMO: {type: apiKey, name: X-Third, in: header}\n"
+		paths := "  /a:\n    get:\n      security: [{demo: []}]\n      responses: {\"200\": {description: ok}}\n" +
+			"  /b:\n    get:\n      security: [{Demo: []}]\n      responses: {\"200\": {description: ok}}\n" +
+			"  /c:\n    get:\n      security: [{DEMO: []}]\n      responses: {\"200\": {description: ok}}\n"
+		g := generate(t, "spec.yaml", fmt.Sprintf(keysSpec, schemes, paths), generator.Options{})
+		g.wantLines(t,
+			"# @auth apikey header X-Third {{auth.apiKey.DEMO}}",
+			"# @auth apikey header X-Other {{auth.apiKey.Demo_2}}",
+			"# @auth apikey header X-Demo {{auth.apiKey.demo_3}}",
+		)
+	})
 	t.Run("an operation subset keeps the names", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "spec.yaml")
 		if err := os.WriteFile(path, []byte(fmt.Sprintf(keysSpec, user+admin, userP+admP)), 0o600); err != nil {
