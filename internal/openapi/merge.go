@@ -9,6 +9,7 @@ import (
 	restparser "github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/restwriter"
+	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
 const mergeSeparatorLine = "###\n"
@@ -38,6 +39,7 @@ func MergeIntoBuffer(path, existing string, doc *restfile.Document, opts MergeOp
 	}
 
 	trimmed, mergeWarnings := deduplicateBufferVars(before, doc)
+	mergeWarnings = append(mergeWarnings, renameClashingRequests(before, trimmed)...)
 	headerWarnings := appendUniqueStrings(nil, opts.Warnings)
 	headerWarnings = appendUniqueStrings(headerWarnings, mergeWarnings)
 	block, err := restwriter.Render(trimmed, restwriter.Options{
@@ -78,16 +80,47 @@ func MergeIntoBuffer(path, existing string, doc *restfile.Document, opts MergeOp
 
 func deduplicateBufferVars(before, doc *restfile.Document) (*restfile.Document, []string) {
 	clone := *doc
-	vars, varWarnings := filterVars(doc.Variables, indexVars(before.Variables), "file variable")
+	fileVars, varWarnings := filterVars(doc.Variables, indexVars(before.Variables), "file variable")
 	globals, globalWarnings := filterVars(doc.Globals, indexVars(before.Globals), "global variable")
-	clone.Variables = vars
+	clone.Variables = fileVars
 	clone.Globals = globals
 	return &clone, append(varWarnings, globalWarnings...)
 }
 
-func indexVars(vars []restfile.Variable) map[string]string {
-	out := make(map[string]string, len(vars))
-	for _, v := range vars {
+// run picks a request by name ignoring case, so an inserted request must not reuse a name the file has.
+func renameClashingRequests(before, block *restfile.Document) []string {
+	taken := make(map[string]bool, len(before.Requests))
+	for _, r := range before.Requests {
+		taken[vars.NameKey(r.Metadata.Name)] = true
+	}
+	var warnings []string
+	block.Requests = slices.Clone(block.Requests)
+	for i, r := range block.Requests {
+		name := r.Metadata.Name
+		if name == "" {
+			continue
+		}
+		v := name
+		for n := 2; taken[vars.NameKey(v)]; n++ {
+			v = fmt.Sprintf("%s_%d", name, n)
+		}
+		taken[vars.NameKey(v)] = true
+		if v != name {
+			renamed := *r
+			renamed.Metadata.Name = v
+			block.Requests[i] = &renamed
+			warnings = append(
+				warnings,
+				fmt.Sprintf("request %q renamed to %q. The file already has a request with that name", name, v),
+			)
+		}
+	}
+	return warnings
+}
+
+func indexVars(vs []restfile.Variable) map[string]string {
+	out := make(map[string]string, len(vs))
+	for _, v := range vs {
 		out[strings.ToLower(strings.TrimSpace(v.Name))] = strings.TrimSpace(v.Value)
 	}
 	return out

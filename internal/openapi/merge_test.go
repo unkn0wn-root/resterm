@@ -1,6 +1,7 @@
 package openapi_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -172,5 +173,71 @@ func TestMergeIntoBufferRejectsChangeToExistingBody(t *testing.T) {
 		if err == nil || err.Error() != want {
 			t.Errorf("existing=%q: err = %v, want %q", existing, err, want)
 		}
+	}
+}
+
+func TestMergeIntoBufferRenamesRequestsTheFileAlreadyNames(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name, existing, want, warning string
+	}{
+		{
+			"same name in other case",
+			"### A\n# @name LISTWIDGETS\nGET https://x.example/a\n",
+			"listWidgets_2",
+			`request "listWidgets" renamed to "listWidgets_2". The file already has a request with that name`,
+		},
+		{"suffix already taken", "# @name listWidgets\nGET https://x.example/a\n###\n# @name listwidgets_2\nGET https://x.example/b\n", "listWidgets_3", ""},
+		{"other name", "### A\n# @name other\nGET https://x.example/a\n", "listWidgets", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			doc := mergeTestDocument(t, generator.ModeRequests)
+			res, err := openapi.MergeIntoBuffer("a.http", tt.existing, doc, openapi.MergeOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			last := res.Document.Requests[len(res.Document.Requests)-1]
+			if last.Metadata.Name != tt.want {
+				t.Fatalf("inserted name = %q, want %q", last.Metadata.Name, tt.want)
+			}
+			if doc.Requests[0].Metadata.Name != "listWidgets" {
+				t.Fatalf("input document renamed to %q", doc.Requests[0].Metadata.Name)
+			}
+			if tt.want == "listWidgets" && len(res.Warnings) != 0 {
+				t.Fatalf("unexpected warnings %q", res.Warnings)
+			}
+			if tt.warning != "" && !slices.Contains(res.Warnings, tt.warning) {
+				t.Fatalf("warnings = %q, want %q", res.Warnings, tt.warning)
+			}
+		})
+	}
+}
+
+func TestMergeIntoBufferKeepsRenamedRequestsApart(t *testing.T) {
+	t.Parallel()
+
+	doc := &restfile.Document{Requests: []*restfile.Request{
+		{Method: "GET", URL: "https://x.example/1", Metadata: restfile.RequestMetadata{Name: "a"}},
+		{Method: "GET", URL: "https://x.example/2", Metadata: restfile.RequestMetadata{Name: "a_2"}},
+		{Method: "GET", URL: "https://x.example/3"},
+		{Method: "GET", URL: "https://x.example/4"},
+	}}
+	res, err := openapi.MergeIntoBuffer(
+		"a.http",
+		"# @name A\nGET https://x.example/a\n###\nGET https://x.example/unnamed\n",
+		doc,
+		openapi.MergeOptions{},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range res.Document.Requests {
+		got = append(got, r.Metadata.Name)
+	}
+	if want := []string{"A", "", "a_2", "a_2_2", "", ""}; !slices.Equal(got, want) {
+		t.Fatalf("names = %q, want %q", got, want)
 	}
 }
