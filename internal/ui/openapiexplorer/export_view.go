@@ -253,7 +253,7 @@ func (m *Model) submitExport() tea.Cmd {
 			m.export.err = "Enter a destination path."
 			return nil
 		}
-		dest = m.resolvePath(dest)
+		dest = m.joinDir(dest)
 	}
 
 	baseVar := cmp.Or(strings.TrimSpace(m.export.baseInput.Value()), generator.DefaultBaseURLVariable)

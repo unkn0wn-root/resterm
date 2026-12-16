@@ -573,3 +573,77 @@ func TestExportRejectsSourcePathOverwrite(t *testing.T) {
 		}
 	})
 }
+
+func TestExportRefusesFolderLikeFilePaths(t *testing.T) {
+	t.Parallel()
+
+	spec := &model.Spec{
+		Title:   "Folder Paths",
+		Servers: []model.Server{{URL: "https://api.example.com"}},
+		Operations: []model.Operation{
+			{ID: "listAlpha", Method: model.MethodGet, Path: "/alpha", Tags: []string{"Alpha"}},
+		},
+	}
+	const sentinel = "keep me\n"
+	sep := string(filepath.Separator)
+	folder, through := "give a file path, not a folder", "not a directory"
+	for _, tt := range []struct {
+		name   string
+		layout openapi.OutputLayout
+		dest   string
+		err    string
+	}{
+		{"existing file with a separator", openapi.LayoutSingleFile, "api.http" + sep, folder},
+		{"new file with a separator", openapi.LayoutSingleFile, "new.http" + sep, folder},
+		{"existing file with a dot", openapi.LayoutSingleFile, "api.http" + sep + ".", folder},
+		{"existing file with dot dot", openapi.LayoutSingleFile, "api.http" + sep + "sub" + sep + "..", folder},
+		{"new folder with a dot", openapi.LayoutSingleFile, "new" + sep + ".", folder},
+		{"new folder with dot dot", openapi.LayoutSingleFile, "new" + sep + "x" + sep + "..", folder},
+		{"path through a file", openapi.LayoutSingleFile, "api.http" + sep + "x" + sep + ".." + sep + ".." + sep + "api.http", through},
+		{"existing file", openapi.LayoutSingleFile, "api.http", ""},
+		{"new file past a missing folder", openapi.LayoutSingleFile, "new" + sep + "x" + sep + ".." + sep + "out.http", ""},
+		{"split folder with a separator", openapi.LayoutSplitByTag, "out" + sep, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if tt.err == through && runtime.GOOS == "windows" {
+				t.Skip("Windows resolves .. before the path reaches the file system")
+			}
+			dir := t.TempDir()
+			existing := filepath.Join(dir, "api.http")
+			if err := os.WriteFile(existing, []byte(sentinel), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			summary, err := openapi.Export(t.Context(), spec, openapi.ExportOptions{
+				Layout:    tt.layout,
+				DestPath:  dir + sep + tt.dest,
+				Overwrite: true,
+			})
+			if tt.err == "" {
+				if err != nil {
+					t.Fatalf("Export: %v", err)
+				}
+				for _, f := range summary.Files {
+					if f != filepath.Clean(f) {
+						t.Fatalf("reported %q, want it clean", f)
+					}
+					if _, err := os.Stat(f); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.err) {
+				t.Fatalf("err = %v, want %q", err, tt.err)
+			}
+			if got, err := os.ReadFile(existing); err != nil || string(got) != sentinel {
+				t.Fatalf("existing file changed: %q, %v", got, err)
+			}
+			for _, name := range []string{"new.http", "new"} {
+				if _, err := os.Stat(filepath.Join(dir, name)); !errors.Is(err, fs.ErrNotExist) {
+					t.Fatalf("export created %s: %v", name, err)
+				}
+			}
+		})
+	}
+}

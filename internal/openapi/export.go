@@ -158,6 +158,15 @@ func writeExport(
 		} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("stat destination %s: %w", dir, err)
 		}
+	} else if p := opts.DestPath; p != "" {
+		// The cleaned path is written, but cleaning drops a trailing /. or /x/.. that names a
+		// folder and a part that runs through a file, so the path is checked as given first.
+		if os.IsPathSeparator(p[len(p)-1]) || filepath.Base(p) == "." || filepath.Base(p) == ".." {
+			return nil, fmt.Errorf("give a file path, not a folder: %s", p)
+		}
+		if _, err := os.Lstat(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("stat destination %s: %w", p, err)
+		}
 	}
 
 	sourcePath := opts.SourcePath

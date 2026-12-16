@@ -215,11 +215,17 @@ func (m *Model) resolvePath(p string) string {
 	if _, isURL := parser.ParseSpecURL(p); isURL {
 		return p
 	}
+	return filepath.Clean(m.joinDir(p))
+}
+
+// joinDir puts a relative path under the explorer's folder without cleaning it, so the export
+// still sees a destination typed as api.http/. as a folder.
+func (m *Model) joinDir(p string) string {
 	p = fsx.ExpandHome(p)
-	if filepath.IsAbs(p) {
-		return filepath.Clean(p)
+	if filepath.IsAbs(p) || m.cfg.Dir == "" {
+		return p
 	}
-	return filepath.Join(m.cfg.Dir, p)
+	return m.cfg.Dir + string(filepath.Separator) + p
 }
 
 func (m *Model) Stop() {

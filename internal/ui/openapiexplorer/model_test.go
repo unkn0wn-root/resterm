@@ -1484,3 +1484,75 @@ func TestExplorerEmptyDirectoryNamesTheCut(t *testing.T) {
 		})
 	}
 }
+
+func TestExplorerExportPassesTheDestinationAsTyped(t *testing.T) {
+	t.Parallel()
+
+	sep := string(filepath.Separator)
+	for _, tc := range []struct {
+		name, dest string
+		split      bool
+		refused    bool
+	}{
+		{"file with a separator", "out.http" + sep, false, true},
+		{"file with a dot", "out.http" + sep + ".", false, true},
+		{"file", "out.http", false, false},
+		{"file past a missing folder", "new" + sep + "x" + sep + ".." + sep + "out.http", false, false},
+		{"split folder with a separator", "out" + sep, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			m := browsing(
+				Config{Theme: theme.DefaultTheme(), InitialSource: "petstore.yaml", Dir: dir},
+				sampleExplorerSpec(),
+			)
+			m.SetSize(120, 40)
+			pressKey(m, "j")
+			pressKey(m, " ")
+			pressKey(m, "e")
+			if tc.split {
+				m.export.field = exportFieldTarget
+				m.export.syncFocus()
+				pressKey(m, "right")
+			}
+			m.export.destInput.SetValue(tc.dest)
+			msgs := runCmd(m, m.submitExport())
+			if refused := strings.HasPrefix(m.export.err, "give a file path, not a folder"); refused != tc.refused {
+				t.Fatalf("err = %q, want refused = %v", m.export.err, tc.refused)
+			}
+			if tc.refused {
+				return
+			}
+			if len(msgs) != 1 {
+				t.Fatalf("export messages = %#v, want one ExportedMsg", msgs)
+			}
+			done, ok := msgs[0].(ExportedMsg)
+			if !ok || len(done.Summary.Files) == 0 {
+				t.Fatalf("got %#v, want an ExportedMsg with files", msgs[0])
+			}
+			for _, f := range done.Summary.Files {
+				if f != filepath.Clean(f) || !strings.HasPrefix(f, dir+sep) {
+					t.Fatalf("reported %q, want a clean path under %q", f, dir)
+				}
+			}
+		})
+	}
+}
+
+func TestExplorerCleansSourcePaths(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	m := New(Config{Theme: theme.DefaultTheme(), Dir: dir})
+	for _, tc := range []struct{ src, want string }{
+		{"./spec.yaml", filepath.Join(dir, "spec.yaml")},
+		{"specs/../spec.yaml", filepath.Join(dir, "spec.yaml")},
+		{dir + "/./spec.yaml", filepath.Join(dir, "spec.yaml")},
+		{"https://example.com/a/../spec.yaml", "https://example.com/a/../spec.yaml"},
+	} {
+		if got := m.resolvePath(tc.src); got != tc.want {
+			t.Errorf("resolvePath(%q) = %q, want %q", tc.src, got, tc.want)
+		}
+	}
+}
