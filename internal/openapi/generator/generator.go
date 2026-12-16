@@ -21,6 +21,7 @@ import (
 type genSession struct {
 	globals  map[string]restfile.Variable
 	creds    map[credKey]string
+	names    uniqueNames
 	warnings []string
 	warned   map[string]bool
 }
@@ -98,7 +99,8 @@ func (s *genSession) registerGlobal(name, value string, secret bool) {
 	}
 }
 
-// Claimed names ignore case, since resterm matches variables that way.
+// Claimed names ignore case, since run picks a request by name and resterm matches
+// variables that way too. So getAB and getAb must differ by more.
 type uniqueNames struct {
 	taken map[string]bool
 }
@@ -173,7 +175,7 @@ func (rb *requestBuilder) build() *restfile.Request {
 
 func (rb *requestBuilder) buildMetadata() restfile.RequestMetadata {
 	meta := restfile.RequestMetadata{
-		Name: rb.op.EffectiveID(),
+		Name: rb.sess.names.claim(rb.op.EffectiveID()),
 	}
 	if desc := composeDescription(rb.op.Summary, rb.op.Description); desc != "" {
 		meta.Description = desc

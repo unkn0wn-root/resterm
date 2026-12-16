@@ -1012,3 +1012,25 @@ paths:
 		"GET {{baseUrl}}/p?a.b={{query_a_b}}&a_b={{query_a_b_2}}&a_b_2={{query_a_b_2_2}}&id={{query_id}}",
 	)
 }
+
+func TestRequestNamesDifferBeyondCase(t *testing.T) {
+	g := generate(t, "spec.yaml", `openapi: 3.0.3
+info: {title: t, version: "1"}
+servers: [{url: https://api.example.com}]
+paths:
+  /a/b: {get: {responses: {"200": {description: ok}}}}
+  /ab: {get: {responses: {"200": {description: ok}}}}
+  /x: {get: {operationId: listItems, responses: {"200": {description: ok}}}}
+  /y: {get: {operationId: ListItems, responses: {"200": {description: ok}}}}
+  /y2: {get: {operationId: LISTITEMS, responses: {"200": {description: ok}}}}
+  /z: {get: {operationId: other, responses: {"200": {description: ok}}}}
+`, generator.Options{})
+	g.wantLines(t,
+		"# @name getAB",
+		"# @name getAb_2",
+		"# @name listItems",
+		"# @name ListItems_2",
+		"# @name LISTITEMS_3",
+		"# @name other",
+	)
+}
