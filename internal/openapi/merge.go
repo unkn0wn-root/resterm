@@ -3,6 +3,7 @@ package openapi
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -39,6 +40,14 @@ func MergeIntoBuffer(path, existing string, doc *restfile.Document, opts MergeOp
 	}
 
 	trimmed, mergeWarnings := deduplicateBufferVars(before, doc)
+	if names, fileVar := overriddenNames(existing, before, trimmed); len(names) > 0 {
+		fix := "declare " + strings.Join(names, ", ") + " in this file"
+		// The only file variable the generator writes is the base URL.
+		if fileVar {
+			fix += " or rename the base variable"
+		}
+		return MergeResult{}, errors.New(fix + ". Inserting could change what existing requests send")
+	}
 	mergeWarnings = append(mergeWarnings, renameClashingRequests(before, trimmed)...)
 	headerWarnings := appendUniqueStrings(nil, opts.Warnings)
 	headerWarnings = appendUniqueStrings(headerWarnings, mergeWarnings)
@@ -80,11 +89,41 @@ func MergeIntoBuffer(path, existing string, doc *restfile.Document, opts MergeOp
 
 func deduplicateBufferVars(before, doc *restfile.Document) (*restfile.Document, []string) {
 	clone := *doc
-	fileVars, varWarnings := filterVars(doc.Variables, indexVars(before.Variables), "file variable")
-	globals, globalWarnings := filterVars(doc.Globals, indexVars(before.Globals), "global variable")
+	// A name the file declares at either scope keeps the file's value.
+	declared := indexVars(slices.Concat(before.Variables, before.Globals))
+	fileVars, varWarnings := filterVars(doc.Variables, declared)
+	globals, globalWarnings := filterVars(doc.Globals, declared)
 	clone.Variables = fileVars
 	clone.Globals = globals
 	return &clone, append(varWarnings, globalWarnings...)
+}
+
+// A file or global declaration outranks the environment, so declaring a name the file reads
+// from there would change what its requests send, and where. block has already dropped the
+// names the file declares, so only the file's constants are left to rule out. Any mention
+// counts as a read, since templates, expressions and scripts reach a value in many ways.
+func overriddenNames(existing string, before, block *restfile.Document) (names []string, fileVar bool) {
+	constant := make(map[string]bool, len(before.Constants))
+	for _, c := range before.Constants {
+		constant[vars.NameKey(c.Name)] = true
+	}
+	read := func(name string) bool {
+		// A dot does not join names, so vars.baseUrl reads baseUrl.
+		mention := regexp.MustCompile(`(?i)(?:^|[^\pL\pN_-])` + regexp.QuoteMeta(name) + `(?:$|[^\pL\pN_-])`)
+		return !constant[vars.NameKey(name)] && mention.MatchString(existing)
+	}
+	for _, v := range block.Variables {
+		if read(v.Name) {
+			names = append(names, v.Name)
+			fileVar = true
+		}
+	}
+	for _, v := range block.Globals {
+		if read(v.Name) {
+			names = append(names, v.Name)
+		}
+	}
+	return names, fileVar
 }
 
 // run picks a request by name ignoring case, so an inserted request must not reuse a name the file has.
@@ -121,28 +160,26 @@ func renameClashingRequests(before, block *restfile.Document) []string {
 func indexVars(vs []restfile.Variable) map[string]string {
 	out := make(map[string]string, len(vs))
 	for _, v := range vs {
-		out[strings.ToLower(strings.TrimSpace(v.Name))] = strings.TrimSpace(v.Value)
+		out[vars.NameKey(v.Name)] = strings.TrimSpace(v.Value)
 	}
 	return out
 }
 
-func filterVars(src []restfile.Variable, existing map[string]string, kind string) ([]restfile.Variable, []string) {
+func filterVars(src []restfile.Variable, existing map[string]string) ([]restfile.Variable, []string) {
 	if len(src) == 0 {
 		return nil, nil
 	}
 	out := make([]restfile.Variable, 0, len(src))
 	var warnings []string
 	for _, v := range src {
-		key := strings.ToLower(strings.TrimSpace(v.Name))
-		prevVal, exists := existing[key]
+		prevVal, exists := existing[vars.NameKey(v.Name)]
 		if !exists {
 			out = append(out, v)
 			continue
 		}
 		if prevVal != strings.TrimSpace(v.Value) {
 			warnings = append(warnings, fmt.Sprintf(
-				"%s %q already defined with a different value. Kept the existing declaration",
-				kind,
+				"variable %q is already declared in this file with a different value. Kept the file's declaration",
 				v.Name,
 			))
 		}

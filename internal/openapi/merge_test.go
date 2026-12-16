@@ -1,10 +1,12 @@
 package openapi_test
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/openapi"
 	"github.com/unkn0wn-root/resterm/internal/openapi/generator"
 	"github.com/unkn0wn-root/resterm/internal/openapi/model"
@@ -239,5 +241,114 @@ func TestMergeIntoBufferKeepsRenamedRequestsApart(t *testing.T) {
 	}
 	if want := []string{"A", "", "a_2", "a_2_2", "", ""}; !slices.Equal(got, want) {
 		t.Fatalf("names = %q, want %q", got, want)
+	}
+}
+
+func TestMergeIntoBufferRefusesToOverrideOutsideValues(t *testing.T) {
+	t.Parallel()
+
+	doc := &restfile.Document{
+		Variables: []restfile.Variable{
+			{Name: "baseUrl", Value: "https://petstore.example", Scope: directive.ScopeFile},
+		},
+		Globals: []restfile.Variable{{Name: "auth.token", Value: "replace-with-token", Scope: directive.ScopeGlobal}},
+		Requests: []*restfile.Request{
+			{Method: "GET", URL: "{{baseUrl}}/pets", Metadata: restfile.RequestMetadata{Name: "listPets"}},
+		},
+	}
+	const (
+		base = "declare baseUrl in this file or rename the base variable"
+		tok  = "declare auth.token in this file"
+	)
+	for _, tt := range []struct {
+		name, existing, fix string
+	}{
+		{"base URL from the environment", "GET {{baseUrl}}/a\nAuthorization: Bearer {{token}}\n", base},
+		{"name in other case", "GET {{ BASEURL }}/a\n", base},
+		{"token from the environment", "GET https://x.example/a\nAuthorization: Bearer {{auth.token}}\n", tok},
+		{"both", "GET {{baseUrl}}/a\nAuthorization: Bearer {{auth.token}}\n", "declare baseUrl, auth.token in this file or rename the base variable"},
+		{"read in an expression", "GET https://x.example/a?key={{= url.encode(vars.get(\"auth.token\")) }}\n", tok},
+		{"read in a script", "# @script pre-request\n> request.setHeader('X', vars.get( 'BaseUrl' ))\nGET https://x.example/a\n", base},
+		{"read as a property", "GET {{= vars.baseUrl }}/a\n", base},
+		{"read with brackets", "GET {{= vars[\"baseUrl\"] }}/a\n", base},
+		{"read with require", "GET {{= vars.require(\"baseUrl\") }}/a\n", base},
+		{"read with a space before the call", "GET {{= vars.get (\"baseUrl\") }}/a\n", base},
+		{"checked with has", "GET https://x.example/a\nX-Has: {{= vars.has('auth.token') }}\n", tok},
+		{"named in a comment", "# baseUrl comes from the environment\nGET https://x.example/a\n", base},
+		{"read from the environment by name", "GET {{environment.baseUrl}}/a\n", base},
+		{
+			"longer name after a dot",
+			"@auth.token.admin = secret\nGET https://x.example/a\nAuthorization: Bearer {{auth.token.admin}}\n",
+			tok,
+		},
+		{"declared in the file", "@baseUrl = https://mine.example\nGET {{baseUrl}}/a\n", ""},
+		{"declared as a constant", "# @const baseUrl https://mine.example\nGET {{baseUrl}}/a\n", ""},
+		{"longer name", "GET {{baseUrlV2}}/a\n", ""},
+		{"name joined by a dash", "GET {{my-baseUrl}}/a\n", ""},
+		{"similar name", "GET {{base_url}}/a\n", ""},
+		{"not used", "GET {{host}}/a\n", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := openapi.MergeIntoBuffer("a.http", tt.existing, doc, openapi.MergeOptions{})
+			if tt.fix == "" {
+				if err != nil {
+					t.Fatalf("err = %v, want nil", err)
+				}
+				return
+			}
+			want := tt.fix + ". Inserting could change what existing requests send"
+			if err == nil || err.Error() != want {
+				t.Fatalf("err = %v, want %q", err, want)
+			}
+		})
+	}
+}
+
+func TestMergeIntoBufferKeepsDeclarationsFromEitherScope(t *testing.T) {
+	t.Parallel()
+
+	doc := &restfile.Document{
+		Variables: []restfile.Variable{
+			{Name: "baseUrl", Value: "https://petstore.example", Scope: directive.ScopeFile},
+		},
+		Globals: []restfile.Variable{{Name: "auth.token", Value: "replace-with-token", Scope: directive.ScopeGlobal}},
+		Requests: []*restfile.Request{
+			{Method: "GET", URL: "{{baseUrl}}/pets", Metadata: restfile.RequestMetadata{Name: "listPets"}},
+		},
+	}
+	for _, tt := range []struct {
+		name, existing, dropped, warning string
+	}{
+		{
+			"token declared at file scope",
+			"@auth.token = mine\nGET https://x.example/a\nAuthorization: Bearer {{auth.token}}\n",
+			"replace-with-token",
+			"auth.token",
+		},
+		{
+			"base URL declared as a global",
+			"@global baseUrl = https://mine.example\nGET {{baseUrl}}/a\n",
+			"petstore.example",
+			"baseUrl",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			res, err := openapi.MergeIntoBuffer("a.http", tt.existing, doc, openapi.MergeOptions{})
+			if err != nil {
+				t.Fatalf("err = %v, want nil", err)
+			}
+			if strings.Contains(res.Text, tt.dropped) {
+				t.Fatalf("merged text declares %q over the file's own value:\n%s", tt.dropped, res.Text)
+			}
+			want := fmt.Sprintf(
+				"variable %q is already declared in this file with a different value. Kept the file's declaration",
+				tt.warning,
+			)
+			if !slices.Contains(res.Warnings, want) {
+				t.Fatalf("warnings = %q, want %q", res.Warnings, want)
+			}
+		})
 	}
 }
