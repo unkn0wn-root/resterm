@@ -506,3 +506,28 @@ func TestRunFromOpenAPIInterruptExitsCanceled(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 }
+
+func TestSubcommandFlagErrorsNameTheCommand(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		run  func() error
+		want string
+	}{
+		{"init", func() error { return runInit([]string{"--bad"}) }, "init: flag provided but not defined: -bad"},
+		{"mock", func() error { return runMock([]string{"--bad"}) }, "mock: flag provided but not defined: -bad"},
+		{"record", func() error {
+			return runRecord(t.Context(), []string{"--bad"}, io.Discard, io.Discard)
+		}, "record: flag provided but not defined: -bad"},
+		{"mock reset", func() error {
+			return runMockReset([]string{"--bad"}, io.Discard, io.Discard)
+		}, "mock reset: flag provided but not defined: -bad"},
+		{"run", func() error { return runRun([]string{"--bad"}) }, "run: flag provided but not defined: -bad"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.run()
+			if cli.ExitCode(err) != cli.ExitUsage || err.Error() != tc.want {
+				t.Fatalf("err = %v (exit %d), want %q with exit %d", err, cli.ExitCode(err), tc.want, cli.ExitUsage)
+			}
+		})
+	}
+}

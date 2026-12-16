@@ -122,7 +122,7 @@ func TestRunRunFlagErrorsHaveCommandPrefix(t *testing.T) {
 
 func TestRunCmdShortAliases(t *testing.T) {
 	cmd := newRunCmd()
-	if err := cmd.parse([]string{
+	if err := cmd.fs.Parse([]string{
 		"-e", "dev",
 		"-E", "env.json",
 		"-w", "/tmp/workspace",
@@ -235,7 +235,7 @@ func TestRunCmdAllowsFlagsAfterSource(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			cmd := newRunCmd()
-			if err := cmd.parse(test.args); err != nil {
+			if err := cmd.fs.Parse(test.args); err != nil {
 				t.Fatalf("parse: %v", err)
 			}
 			if cmd.request != test.wantReq {
@@ -266,7 +266,7 @@ func TestRunDispatchesRunSubcommand(t *testing.T) {
 func TestRunCmdStdinUsesSyntheticPath(t *testing.T) {
 	cmd := newRunCmd()
 	cmd.exec.Workspace = t.TempDir()
-	if err := cmd.parse([]string{"-"}); err != nil {
+	if err := cmd.fs.Parse([]string{"-"}); err != nil {
 		t.Fatal(err)
 	}
 	src, err := cmd.source.Source(cmd.fs, cmd.exec.Workspace)
@@ -305,7 +305,7 @@ func TestRunStdinPath(t *testing.T) {
 		got = opts
 		return stubRunReport(true), nil
 	}
-	if err := cmd.parse([]string{"--workspace", root, "--stdin-path", path, "-"}); err != nil {
+	if err := cmd.fs.Parse([]string{"--workspace", root, "--stdin-path", path, "-"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := cmd.run(); err != nil {
@@ -379,7 +379,7 @@ func TestRunCmdSingleRequestSetsDefaultLine(t *testing.T) {
 		return stubRunReport(true), nil
 	}
 
-	if err := cmd.parse([]string{file}); err != nil {
+	if err := cmd.fs.Parse([]string{file}); err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	err := cmd.run()
@@ -413,7 +413,7 @@ func TestRunCmdPassesUserAgent(t *testing.T) {
 		return stubRunReport(true), nil
 	}
 
-	if err := cmd.parse([]string{file}); err != nil {
+	if err := cmd.fs.Parse([]string{file}); err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	if err := cmd.run(); err != nil {
@@ -447,7 +447,7 @@ func TestRunCmdNonInteractiveListsRequestsAndReturnsUsageExit(t *testing.T) {
 	cmd.stdinTTY = false
 	cmd.stdoutTTY = false
 
-	if err := cmd.parse([]string{file}); err != nil {
+	if err := cmd.fs.Parse([]string{file}); err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	err := cmd.run()
@@ -495,7 +495,7 @@ func TestRunCmdInteractiveSelectsRequestLineBeforeExecution(t *testing.T) {
 		return stubRunReport(true), nil
 	}
 
-	if err := cmd.parse([]string{file}); err != nil {
+	if err := cmd.fs.Parse([]string{file}); err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	err := cmd.run()
@@ -533,7 +533,7 @@ func TestRunCmdMapsRunnerUsageErrorsToExitCodeTwo(t *testing.T) {
 
 	cmd := newRunCmd()
 	cmd.newClient = stubRunClient
-	if err := cmd.parse([]string{"--request", "one", "--tag", "two", file}); err != nil {
+	if err := cmd.fs.Parse([]string{"--request", "one", "--tag", "two", file}); err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	err := cmd.run()
@@ -565,7 +565,7 @@ func TestRunCmdMapsFailedReportToExitCodeOne(t *testing.T) {
 	cmd.runFn = func(_ context.Context, opts runner.Options) (*runner.Report, error) {
 		return stubRunReport(false), nil
 	}
-	if err := cmd.parse([]string{file}); err != nil {
+	if err := cmd.fs.Parse([]string{file}); err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	err := cmd.run()
@@ -597,7 +597,7 @@ func TestRunCmdUsesDetailedFailureExitCodeByDefault(t *testing.T) {
 	cmd.runFn = func(_ context.Context, opts runner.Options) (*runner.Report, error) {
 		return stubRunErrorReport(context.DeadlineExceeded), nil
 	}
-	if err := cmd.parse([]string{file}); err != nil {
+	if err := cmd.fs.Parse([]string{file}); err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	err := cmd.run()
@@ -664,7 +664,7 @@ func TestRunCmdClassifiesMalformedReplyAsProtocol(t *testing.T) {
 			cmd := newRunCmd()
 			cmd.out = &out
 			cmd.newClient = stubRunClient
-			if err := cmd.parse([]string{"--format", "json", file}); err != nil {
+			if err := cmd.fs.Parse([]string{"--format", "json", file}); err != nil {
 				t.Fatalf("parse: %v", err)
 			}
 			err = cmd.run()
@@ -704,7 +704,7 @@ func TestRunCmdSummaryExitCodeModeKeepsLegacyFailureCode(t *testing.T) {
 	cmd.runFn = func(_ context.Context, opts runner.Options) (*runner.Report, error) {
 		return stubRunErrorReport(context.DeadlineExceeded), nil
 	}
-	if err := cmd.parse([]string{"--exit-code-mode", "summary", file}); err != nil {
+	if err := cmd.fs.Parse([]string{"--exit-code-mode", "summary", file}); err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	err := cmd.run()
@@ -733,7 +733,7 @@ func TestRunCmdSummaryExitCodeModeAppliesToRuntimeErrors(t *testing.T) {
 	cmd.runFn = func(_ context.Context, opts runner.Options) (*runner.Report, error) {
 		return nil, context.DeadlineExceeded
 	}
-	if err := cmd.parse([]string{"--exit-code-mode", "summary", file}); err != nil {
+	if err := cmd.fs.Parse([]string{"--exit-code-mode", "summary", file}); err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	err := cmd.run()
@@ -758,7 +758,7 @@ func TestRunCmdRejectsUnsupportedExitCodeMode(t *testing.T) {
 	}
 
 	cmd := newRunCmd()
-	if err := cmd.parse([]string{"--exit-code-mode", "legacy", file}); err != nil {
+	if err := cmd.fs.Parse([]string{"--exit-code-mode", "legacy", file}); err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	err := cmd.run()
@@ -792,7 +792,7 @@ func TestRunCmdFailedOutputEndsWithNewline(t *testing.T) {
 	cmd.runFn = func(_ context.Context, opts runner.Options) (*runner.Report, error) {
 		return stubRunReport(false), nil
 	}
-	if err := cmd.parse([]string{file}); err != nil {
+	if err := cmd.fs.Parse([]string{file}); err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	err := cmd.run()
@@ -817,7 +817,7 @@ func TestRunCmdRejectsUnsupportedFormat(t *testing.T) {
 	}
 
 	cmd := newRunCmd()
-	if err := cmd.parse([]string{"--format", "yaml", file}); err != nil {
+	if err := cmd.fs.Parse([]string{"--format", "yaml", file}); err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	err := cmd.run()
@@ -845,7 +845,7 @@ func TestRunCmdRejectsUnsupportedColor(t *testing.T) {
 	}
 
 	cmd := newRunCmd()
-	if err := cmd.parse([]string{"--color", "blue", file}); err != nil {
+	if err := cmd.fs.Parse([]string{"--color", "blue", file}); err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	err := cmd.run()
@@ -879,7 +879,7 @@ func TestRunCmdAutoUsesHumanViewForSingleRequest(t *testing.T) {
 	cmd.runFn = func(_ context.Context, opts runner.Options) (*runner.Report, error) {
 		return stubRunReport(true), nil
 	}
-	if err := cmd.parse([]string{file}); err != nil {
+	if err := cmd.fs.Parse([]string{file}); err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	if err := cmd.run(); err != nil {
@@ -919,7 +919,7 @@ func TestRunCmdAutoColorsPrettyOutputForTTY(t *testing.T) {
 	cmd.runFn = func(_ context.Context, opts runner.Options) (*runner.Report, error) {
 		return stubRunReport(true), nil
 	}
-	if err := cmd.parse([]string{file}); err != nil {
+	if err := cmd.fs.Parse([]string{file}); err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	if err := cmd.run(); err != nil {
@@ -974,7 +974,7 @@ func TestRunCmdAutoColorsWorkflowOutputForTTY(t *testing.T) {
 			Passed: 1,
 		}, nil
 	}
-	if err := cmd.parse([]string{"--workflow", "sample-order", file}); err != nil {
+	if err := cmd.fs.Parse([]string{"--workflow", "sample-order", file}); err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	if err := cmd.run(); err != nil {
@@ -1015,7 +1015,7 @@ func TestRunCmdAutoKeepsPipedPrettyPlain(t *testing.T) {
 	cmd.runFn = func(_ context.Context, opts runner.Options) (*runner.Report, error) {
 		return stubRunReport(true), nil
 	}
-	if err := cmd.parse([]string{file}); err != nil {
+	if err := cmd.fs.Parse([]string{file}); err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	if err := cmd.run(); err != nil {
@@ -1048,7 +1048,7 @@ func TestRunCmdColorNeverDisablesPrettyColor(t *testing.T) {
 	cmd.runFn = func(_ context.Context, opts runner.Options) (*runner.Report, error) {
 		return stubRunReport(true), nil
 	}
-	if err := cmd.parse([]string{"--color", "never", file}); err != nil {
+	if err := cmd.fs.Parse([]string{"--color", "never", file}); err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	if err := cmd.run(); err != nil {
@@ -1086,7 +1086,7 @@ func TestRunCmdAutoFallsBackToTextForMultiResult(t *testing.T) {
 			Passed: 2,
 		}, nil
 	}
-	if err := cmd.parse([]string{"--all", file}); err != nil {
+	if err := cmd.fs.Parse([]string{"--all", file}); err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	if err := cmd.run(); err != nil {
@@ -1184,7 +1184,7 @@ func TestRunCmdTextReportListsFailedTests(t *testing.T) {
 			cmd.runFn = func(context.Context, runner.Options) (*runner.Report, error) {
 				return tt.rep, nil
 			}
-			if err := cmd.parse(tt.args); err != nil {
+			if err := cmd.fs.Parse(tt.args); err != nil {
 				t.Fatalf("parse: %v", err)
 			}
 			err := cmd.run()
@@ -1229,7 +1229,7 @@ func TestRunCmdPrettyRequiresSingleRequestResult(t *testing.T) {
 			Passed: 1,
 		}, nil
 	}
-	if err := cmd.parse([]string{"--format", "pretty", file}); err != nil {
+	if err := cmd.fs.Parse([]string{"--format", "pretty", file}); err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	err := cmd.run()
@@ -1263,7 +1263,7 @@ func TestRunCmdRawUsesHumanRawView(t *testing.T) {
 	cmd.runFn = func(_ context.Context, opts runner.Options) (*runner.Report, error) {
 		return stubRunReport(true), nil
 	}
-	if err := cmd.parse([]string{"--format", "raw", file}); err != nil {
+	if err := cmd.fs.Parse([]string{"--format", "raw", file}); err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	if err := cmd.run(); err != nil {
@@ -1293,7 +1293,7 @@ func TestRunCmdBodyDefaultsToRawBodyOnly(t *testing.T) {
 	cmd.runFn = func(_ context.Context, opts runner.Options) (*runner.Report, error) {
 		return stubRunReport(true), nil
 	}
-	if err := cmd.parse([]string{"--body", file}); err != nil {
+	if err := cmd.fs.Parse([]string{"--body", file}); err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	if err := cmd.run(); err != nil {
@@ -1328,7 +1328,7 @@ func TestRunCmdBodyKeepsExitCodeWithoutFailureBanner(t *testing.T) {
 	cmd.runFn = func(_ context.Context, opts runner.Options) (*runner.Report, error) {
 		return stubRunReport(false), nil
 	}
-	if err := cmd.parse([]string{"--body", file}); err != nil {
+	if err := cmd.fs.Parse([]string{"--body", file}); err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	err := cmd.run()
@@ -1367,7 +1367,7 @@ func TestRunCmdBodyPrettyUsesColorFlag(t *testing.T) {
 	cmd.runFn = func(_ context.Context, opts runner.Options) (*runner.Report, error) {
 		return stubRunReport(true), nil
 	}
-	if err := cmd.parse(
+	if err := cmd.fs.Parse(
 		[]string{"--body", "--format", "pretty", "--color", "always", file},
 	); err != nil {
 		t.Fatalf("parse: %v", err)
@@ -1397,7 +1397,7 @@ func TestRunCmdBodyRejectsTextFormat(t *testing.T) {
 	}
 
 	cmd := newRunCmd()
-	if err := cmd.parse([]string{"--body", "--format", "text", file}); err != nil {
+	if err := cmd.fs.Parse([]string{"--body", "--format", "text", file}); err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	err := cmd.run()
@@ -1433,7 +1433,7 @@ func TestRunCmdJSONWithoutResponseFlagUnchanged(t *testing.T) {
 		cmd := newRunCmd()
 		cmd.out = &out
 		cmd.newClient = stubRunClient
-		if err := cmd.parse(tt.args); err != nil {
+		if err := cmd.fs.Parse(tt.args); err != nil {
 			t.Fatalf("parse: %v", err)
 		}
 		if err := cmd.run(); err != nil {
@@ -1457,7 +1457,7 @@ func TestRunCmdResponseRejectsNonJSONFormat(t *testing.T) {
 				t.Fatal("a request ran")
 				return nil, nil
 			}
-			if err := cmd.parse([]string{"--response", "--format", format, file}); err != nil {
+			if err := cmd.fs.Parse([]string{"--response", "--format", format, file}); err != nil {
 				t.Fatalf("parse: %v", err)
 			}
 			err := cmd.run()
@@ -1492,7 +1492,7 @@ func TestRunCmdShowsUnresolvedTemplateWarning(t *testing.T) {
 		rep.Results[0].SetUnresolvedTemplateVars([]string{"reporting.token", "trace.id"})
 		return rep, nil
 	}
-	if err := cmd.parse([]string{file}); err != nil {
+	if err := cmd.fs.Parse([]string{file}); err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	if err := cmd.run(); err != nil {
@@ -1626,7 +1626,7 @@ func TestRunCmdBodyKeepsResponseBytes(t *testing.T) {
 		rep.Results[0].Response.Body = []byte(body)
 		return rep, nil
 	}
-	if err := cmd.parse([]string{"--body", file}); err != nil {
+	if err := cmd.fs.Parse([]string{"--body", file}); err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	if err := cmd.run(); err != nil {

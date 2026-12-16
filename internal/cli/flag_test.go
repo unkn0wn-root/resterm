@@ -182,8 +182,85 @@ func TestUnexpectedArgs(t *testing.T) {
 		t.Fatalf("Parse: %v", err)
 	}
 	err := fs.UnexpectedArgs()
-	if err == nil || err.Error() != "history export: unexpected args: extra args" {
-		t.Fatalf("UnexpectedArgs() = %v, want the command name and both args", err)
+	if err == nil || err.Error() != "history export: unexpected args: extra args" || ExitCode(err) != ExitUsage {
+		t.Fatalf("UnexpectedArgs() = %v (exit %d), want a usage error with the command name and both args",
+			err, ExitCode(err))
+	}
+}
+
+func TestParseCommand(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		args    []string
+		help    bool
+		wantErr string
+		pos     []string
+	}{
+		{"flags and args", []string{"spec.yaml", "--out", "a.http"}, false, "", []string{"spec.yaml"}},
+		{"long help", []string{"--help"}, true, "", nil},
+		{"short help", []string{"-h"}, true, "", nil},
+		{"unknown flag", []string{"--bogus"}, false, "openapi import: flag provided but not defined: -bogus", nil},
+		{"missing value", []string{"--out"}, false, "openapi import: flag needs an argument: -out", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fs := NewSubcommandFlagSet("resterm", "openapi import", io.Discard)
+			var out string
+			fs.StringVar(&out, "out", "", "output")
+
+			help, err := fs.ParseCommand(tt.args)
+			if help != tt.help {
+				t.Fatalf("help = %v, want %v", help, tt.help)
+			}
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("err = %v, want nil", err)
+				}
+				if !slices.Equal(fs.Args(), tt.pos) {
+					t.Fatalf("args = %q, want %q", fs.Args(), tt.pos)
+				}
+				return
+			}
+			if err == nil || err.Error() != tt.wantErr || ExitCode(err) != ExitUsage {
+				t.Fatalf("err = %v (exit %d), want %q with exit %d", err, ExitCode(err), tt.wantErr, ExitUsage)
+			}
+		})
+	}
+}
+
+func TestParseFlagsOnly(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		args    []string
+		help    bool
+		wantErr string
+	}{
+		{"no args", nil, false, ""},
+		{"flags only", []string{"--dir", "skills"}, false, ""},
+		{"help", []string{"--help"}, true, ""},
+		{"help with an arg", []string{"extra", "-h"}, true, ""},
+		{"args", []string{"--dir", "skills", "extra", "args"}, false, "skill: unexpected args: extra args"},
+		{"unknown flag", []string{"--bogus"}, false, "skill: flag provided but not defined: -bogus"},
+		{"unknown flag and an arg", []string{"extra", "--bogus"}, false, "skill: flag provided but not defined: -bogus"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fs := NewSubcommandFlagSet("resterm", "skill", io.Discard)
+			var dir string
+			fs.StringVar(&dir, "dir", "", "folder")
+
+			help, err := fs.ParseFlagsOnly(tt.args)
+			if help != tt.help {
+				t.Fatalf("help = %v, want %v", help, tt.help)
+			}
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("err = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || err.Error() != tt.wantErr || ExitCode(err) != ExitUsage {
+				t.Fatalf("err = %v (exit %d), want %q with exit %d", err, ExitCode(err), tt.wantErr, ExitUsage)
+			}
+		})
 	}
 }
 

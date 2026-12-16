@@ -78,7 +78,7 @@ func runCollectionExport(ctx context.Context, args []string) error {
 	fs.BoolVar(&recursive, "recursive", false, "Recursively scan workspace for request files")
 	fs.BoolVar(&force, "force", false, "Replace an existing bundle")
 
-	if done, err := parseSubcommand(fs, args); done || err != nil {
+	if help, err := fs.ParseFlagsOnly(args); help || err != nil {
 		return err
 	}
 
@@ -133,7 +133,7 @@ func runCollectionImport(ctx context.Context, args []string) error {
 	fs.BoolVar(&force, "force", false, "Overwrite existing destination files")
 	fs.BoolVar(&dry, "dry-run", false, "Plan import without writing files")
 
-	if done, err := parseSubcommand(fs, args); done || err != nil {
+	if help, err := fs.ParseFlagsOnly(args); help || err != nil {
 		return err
 	}
 
@@ -189,7 +189,7 @@ func runCollectionPack(ctx context.Context, args []string) error {
 	fs.StringVar(&out, "out", "", "Output archive (.zip) path")
 	fs.BoolVar(&force, "force", false, "Replace an existing file")
 
-	if done, err := parseSubcommand(fs, args); done || err != nil {
+	if help, err := fs.ParseFlagsOnly(args); help || err != nil {
 		return err
 	}
 
@@ -230,7 +230,7 @@ func runCollectionUnpack(ctx context.Context, args []string) error {
 	fs.StringVar(&out, "out", "", "Output bundle directory path")
 	fs.BoolVar(&force, "force", false, "Replace an existing bundle")
 
-	if done, err := parseSubcommand(fs, args); done || err != nil {
+	if help, err := fs.ParseFlagsOnly(args); help || err != nil {
 		return err
 	}
 

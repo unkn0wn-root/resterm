@@ -52,11 +52,8 @@ func parseRecordArgs(args []string, errOut io.Writer) (*recordArgs, error) {
 	fs.StringVarAliases(&path, "", "New .http/.rest output file (required)", "out", "o")
 	fs.StringVarAliases(&mode, string(recorder.Requests), "Output: requests, mocks, or both", "mode")
 
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, cli.ErrHelp) {
-			return nil, nil
-		}
-		return nil, cli.UsageError(err)
+	if help, err := fs.ParseCommand(args); help || err != nil {
+		return nil, err
 	}
 
 	cfg, err := flags.Resolve()

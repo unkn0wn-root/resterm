@@ -146,11 +146,8 @@ func runMockServe(args []string) error {
 		printMockUsage(os.Stdout, fs)
 		return nil
 	}
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, cli.ErrHelp) {
-			return nil
-		}
-		return cli.UsageError(err)
+	if help, err := fs.ParseCommand(args); help || err != nil {
+		return err
 	}
 	switch len(fs.Args()) {
 	case 0:

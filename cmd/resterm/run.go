@@ -45,11 +45,8 @@ func runRun(args []string) error {
 	}
 
 	cmd := newRunCmd()
-	if err := cmd.parse(args); err != nil {
-		if errors.Is(err, cli.ErrHelp) {
-			return nil
-		}
-		return runExit(err, runExitCodeUsage)
+	if help, err := cmd.fs.ParseCommand(args); help || err != nil {
+		return err
 	}
 	return cmd.run()
 }
@@ -177,10 +174,6 @@ func (c *runCmd) bind() {
 	)
 	c.fs.BoolVarAliases(&c.persistAuth, false, "Persist cached auth state between invocations", "persist-auth", "P")
 	c.fs.BoolVarAliases(&c.history, false, "Persist run history to the state directory", "history", "y")
-}
-
-func (c *runCmd) parse(args []string) error {
-	return c.fs.Parse(args)
 }
 
 func (c *runCmd) run() error {

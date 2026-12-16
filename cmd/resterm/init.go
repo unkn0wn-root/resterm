@@ -26,11 +26,8 @@ func handleInitSubcommand(args []string) (bool, error) {
 
 func runInit(args []string) error {
 	c := newInitCmd()
-	if err := c.parse(args); err != nil {
-		if errors.Is(err, cli.ErrHelp) {
-			return nil
-		}
-		return cli.UsageError(err)
+	if help, err := c.fs.ParseCommand(args); help || err != nil {
+		return err
 	}
 	return c.run()
 }
@@ -61,10 +58,6 @@ func (c *initCmd) bind() {
 	c.fs.BoolVar(&c.dry, "dry-run", false, "Print actions without writing files")
 	c.fs.BoolVar(&c.list, "list", false, "List available templates")
 	c.fs.BoolVar(&c.noGi, "no-gitignore", false, "Do not touch .gitignore")
-}
-
-func (c *initCmd) parse(args []string) error {
-	return c.fs.Parse(args)
 }
 
 func (c *initCmd) run() error {

@@ -63,7 +63,7 @@ func runHistoryExport(args []string) error {
 	fs := cli.NewSubcommandFlagSet("resterm", "history export", os.Stderr)
 	var out string
 	fs.StringVar(&out, "out", "", "Output JSON file path")
-	if done, err := parseSubcommand(fs, args); done || err != nil {
+	if help, err := fs.ParseFlagsOnly(args); help || err != nil {
 		return err
 	}
 	if out == "" {
@@ -90,7 +90,7 @@ func runHistoryImport(args []string) error {
 	fs := cli.NewSubcommandFlagSet("resterm", "history import", os.Stderr)
 	var in string
 	fs.StringVar(&in, "in", "", "Input JSON file path")
-	if done, err := parseSubcommand(fs, args); done || err != nil {
+	if help, err := fs.ParseFlagsOnly(args); help || err != nil {
 		return err
 	}
 	if in == "" {
@@ -117,7 +117,7 @@ func runHistoryBackup(args []string) error {
 	fs := cli.NewSubcommandFlagSet("resterm", "history backup", os.Stderr)
 	var out string
 	fs.StringVar(&out, "out", "", "Output SQLite backup file path")
-	if done, err := parseSubcommand(fs, args); done || err != nil {
+	if help, err := fs.ParseFlagsOnly(args); help || err != nil {
 		return err
 	}
 	if out == "" {
@@ -141,7 +141,7 @@ func runHistoryBackup(args []string) error {
 
 func runHistoryStats(args []string) error {
 	fs := cli.NewSubcommandFlagSet("resterm", "history stats", os.Stderr)
-	if done, err := parseSubcommand(fs, args); done || err != nil {
+	if help, err := fs.ParseFlagsOnly(args); help || err != nil {
 		return err
 	}
 
@@ -176,7 +176,7 @@ func runHistoryStats(args []string) error {
 
 func runHistoryCompact(args []string) error {
 	fs := cli.NewSubcommandFlagSet("resterm", "history compact", os.Stderr)
-	if done, err := parseSubcommand(fs, args); done || err != nil {
+	if help, err := fs.ParseFlagsOnly(args); help || err != nil {
 		return err
 	}
 
@@ -215,7 +215,7 @@ func runHistoryCheck(args []string) error {
 	fs := cli.NewSubcommandFlagSet("resterm", "history check", os.Stderr)
 	var full bool
 	fs.BoolVar(&full, "full", false, "Use full integrity check")
-	if done, err := parseSubcommand(fs, args); done || err != nil {
+	if help, err := fs.ParseFlagsOnly(args); help || err != nil {
 		return err
 	}
 
@@ -333,18 +333,4 @@ func byteLabel(n int64) string {
 	default:
 		return strconv.FormatInt(n, 10) + " B"
 	}
-}
-
-// parseSubcommand reports done after printing help, as controlSetup does.
-func parseSubcommand(fs *cli.FlagSet, args []string) (done bool, err error) {
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, cli.ErrHelp) {
-			return true, nil
-		}
-		return false, cli.UsageError(fmt.Errorf("%s: %w", fs.Name(), err))
-	}
-	if err := fs.UnexpectedArgs(); err != nil {
-		return false, cli.UsageError(err)
-	}
-	return false, nil
 }

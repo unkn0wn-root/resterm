@@ -54,11 +54,8 @@ func controlSetup(
 	if extra != nil {
 		extra(fs)
 	}
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, cli.ErrHelp) {
-			return nil, nil, true, nil
-		}
-		return nil, nil, false, cli.UsageError(err)
+	if help, err := fs.ParseCommand(args); help || err != nil {
+		return nil, nil, help, err
 	}
 	client, err = cfg.client()
 	if err != nil {

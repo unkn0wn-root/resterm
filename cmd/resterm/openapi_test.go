@@ -231,6 +231,17 @@ func TestCLIOpenAPIUsageErrors(t *testing.T) {
 			[]string{"explore", "https://example.com/spec.yaml", "--bearer", "tok"},
 			"requires an interactive terminal",
 		},
+		{
+			"import unknown flag",
+			[]string{"import", spec, "--bogus"},
+			"openapi import: flag provided but not defined: -bogus",
+		},
+		{"list unknown flag", []string{"list", spec, "--bogus"}, "openapi list: flag provided but not defined: -bogus"},
+		{
+			"explore unknown flag",
+			[]string{"explore", "--bogus"},
+			"openapi explore: flag provided but not defined: -bogus",
+		},
 		{"bad proxy", []string{"import", missing, "--proxy", "://bad", "--out", out}, "parse proxy url"},
 		{
 			"method with a space",

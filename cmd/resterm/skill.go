@@ -47,7 +47,7 @@ func runSkill(args []string) error {
 		printSkillUsage(os.Stdout, fs)
 		return nil
 	}
-	if done, err := parseSubcommand(fs, args); done || err != nil {
+	if help, err := fs.ParseFlagsOnly(args); help || err != nil {
 		return err
 	}
 
