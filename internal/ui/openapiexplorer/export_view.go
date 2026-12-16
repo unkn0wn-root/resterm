@@ -124,6 +124,7 @@ func (m *Model) openExportDialog() tea.Cmd {
 }
 
 func (m *Model) syncExportDestinationDefault() {
+	m.export.overwrite = false
 	switch m.export.currentTarget() {
 	case targetFile:
 		dst := cmp.Or(
@@ -216,7 +217,12 @@ func (m *Model) handleExportKey(msg tea.KeyMsg) tea.Cmd {
 	var cmd tea.Cmd
 	switch m.export.field {
 	case exportFieldDest:
+		prev := m.export.destInput.Value()
 		m.export.destInput, cmd = m.export.destInput.Update(msg)
+		// Overwrite consent covers the path it was given for.
+		if m.export.destInput.Value() != prev {
+			m.export.overwrite = false
+		}
 	case exportFieldBaseVar:
 		m.export.baseInput, cmd = m.export.baseInput.Update(msg)
 	}

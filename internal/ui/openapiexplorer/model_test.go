@@ -106,6 +106,8 @@ func pressKey(m *Model, s string) tea.Cmd {
 		msg = tea.KeyMsg{Type: tea.KeyCtrlR}
 	case "tab":
 		msg = tea.KeyMsg{Type: tea.KeyTab}
+	case "shift+tab":
+		msg = tea.KeyMsg{Type: tea.KeyShiftTab}
 	case " ":
 		msg = tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}}
 	case "left":
@@ -1380,5 +1382,45 @@ func TestExplorerMethodFilterOrder(t *testing.T) {
 	want := []model.HTTPMethod{model.MethodGet, model.MethodPost, model.MethodQuery, "COPY", "PURGE"}
 	if !slices.Equal(m.browse.availableMethods, want) {
 		t.Fatalf("methods = %q, want %q", m.browse.availableMethods, want)
+	}
+}
+
+func TestExplorerOverwriteNeedsConsentPerDestination(t *testing.T) {
+	t.Parallel()
+
+	focus := func(field exportField) func(m *Model) {
+		return func(m *Model) {
+			m.export.field = field
+			m.export.syncFocus()
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		after func(m *Model)
+		want  bool
+	}{
+		{"reopened after esc", func(m *Model) { pressKey(m, "esc"); pressKey(m, "e") }, false},
+		{"target switched", func(m *Model) { focus(exportFieldTarget)(m); pressKey(m, "right") }, false},
+		{"destination edited", func(m *Model) { focus(exportFieldDest)(m); pressKey(m, "x") }, false},
+		{"focus moved", func(m *Model) { pressKey(m, "tab"); pressKey(m, "shift+tab") }, true},
+		{"base variable edited", func(m *Model) { focus(exportFieldBaseVar)(m); pressKey(m, "x") }, true},
+		{"destination cursor moved", func(m *Model) { focus(exportFieldDest)(m); pressKey(m, "left") }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := browsing(Config{Theme: theme.DefaultTheme(), InitialSource: "petstore.yaml"}, sampleExplorerSpec())
+			m.SetSize(120, 40)
+			pressKey(m, "j")
+			pressKey(m, " ")
+			pressKey(m, "e")
+			focus(exportFieldOverwrite)(m)
+			pressKey(m, " ")
+			if !m.export.overwrite {
+				t.Fatal("space did not turn overwrite on")
+			}
+			tc.after(m)
+			if m.export.overwrite != tc.want {
+				t.Fatalf("overwrite = %v, want %v", m.export.overwrite, tc.want)
+			}
+		})
 	}
 }
