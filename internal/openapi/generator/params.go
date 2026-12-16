@@ -141,18 +141,7 @@ func serializeParamValue(param model.Parameter, kind schemaKind, sample any) str
 		for i, v := range values {
 			values[i] = escapeParam(param.Location, v)
 		}
-		sep := ""
-		switch param.Style {
-		case model.StyleSpaceDelimited:
-			sep = " "
-		case model.StylePipeDelimited:
-			sep = "|"
-		}
-		if sep != "" {
-			if param.Location == model.InQuery || param.Location == model.InPath {
-				// The delimiter goes in the URL too. PathEscape gives %20 for a space, the form OpenAPI shows.
-				sep = url.PathEscape(sep)
-			}
+		if sep := paramDelimiter(param); sep != "" {
 			return strings.Join(values, sep)
 		}
 		if param.Explode {
@@ -171,6 +160,9 @@ func serializeParamValue(param model.Parameter, kind schemaKind, sample any) str
 		if param.Style == model.StyleDeepObject {
 			return joinDeepObject(param.Name, fields)
 		}
+		if sep := paramDelimiter(param); sep != "" {
+			return joinObjectKeyValueList(fields, sep)
+		}
 		if param.Explode {
 			return joinObjectExplode(fields, "&")
 		}
@@ -187,6 +179,21 @@ func serializeParamValue(param model.Parameter, kind schemaKind, sample any) str
 		}
 		return escapeParam(param.Location, v)
 	}
+}
+
+func paramDelimiter(param model.Parameter) string {
+	sep := ""
+	switch param.Style {
+	case model.StyleSpaceDelimited:
+		sep = " "
+	case model.StylePipeDelimited:
+		sep = "|"
+	}
+	if sep != "" && (param.Location == model.InQuery || param.Location == model.InPath) {
+		// The delimiter goes in the URL too. PathEscape gives %20 for a space, the form OpenAPI shows.
+		return url.PathEscape(sep)
+	}
+	return sep
 }
 
 func serializeContentParamValue(param model.Parameter, sample any) string {

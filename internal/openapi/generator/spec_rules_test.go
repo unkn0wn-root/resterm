@@ -1034,3 +1034,23 @@ paths:
 		"# @name other",
 	)
 }
+
+func TestDelimitedObjectParams(t *testing.T) {
+	g := generate(t, "spec.yaml", `openapi: 3.0.3
+info: {title: t, version: "1"}
+servers: [{url: https://api.example.com}]
+paths:
+  /o:
+    get:
+      parameters:
+        - {name: sp, in: query, style: spaceDelimited, explode: false, schema: {type: object, example: {R: "100", G: "200"}}}
+        - {name: pp, in: query, style: pipeDelimited, explode: false, schema: {type: object, example: {R: "100", G: "200"}}}
+        - {name: fm, in: query, explode: false, schema: {type: object, example: {R: "100", G: "200"}}}
+      responses: {"200": {description: ok}}
+`, generator.Options{})
+	g.wantLines(t,
+		"# @var request query_sp G%20200%20R%20100",
+		"# @var request query_pp G%7C200%7CR%7C100",
+		"# @var request query_fm G,200,R,100",
+	)
+}
