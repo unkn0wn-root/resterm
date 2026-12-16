@@ -34,7 +34,7 @@ func runOpenAPIExplore(ctx context.Context, args []string, stdout, stderr io.Wri
 	fs.BoolVar(&includeDeprecated, "include-deprecated", false, "Include deprecated operations by default")
 	remote.bind(fs)
 
-	if done, err := parseOpenAPISubFlags(fs, args, stdout); done || err != nil {
+	if done, err := parseOpenAPISubFlags(fs, args); done || err != nil {
 		return err
 	}
 	if fs.NArg() > 1 {

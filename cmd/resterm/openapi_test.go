@@ -350,12 +350,18 @@ paths:
 		t.Errorf("no /a row ending in \" - Alpha\":\n%s", text)
 	}
 
-	for _, sub := range []string{"import", "list"} {
+	for _, sub := range []string{"import", "list", "explore"} {
 		stdout.Reset()
+		stderr.Reset()
 		if err := runOpenAPI(t.Context(), []string{sub, "--help"}, &stdout, &stderr); err != nil {
 			t.Fatalf("%s --help: %v", sub, err)
 		}
-		if help := stdout.String(); strings.ContainsAny(help, ";—") {
+		help := stderr.String()
+		if n := strings.Count(help, "Usage: resterm openapi "+sub); n != 1 || stdout.Len() != 0 {
+			t.Errorf("%s --help printed usage %d times on stderr and %d bytes on stdout, want once on stderr",
+				sub, n, stdout.Len())
+		}
+		if strings.ContainsAny(help, ";—") {
 			t.Errorf("%s help has ';' or an em dash:\n%s", sub, help)
 		}
 	}

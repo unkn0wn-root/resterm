@@ -248,10 +248,9 @@ func (f *openAPIFilterFlags) build() (openapi.OperationFilter, error) {
 	return flt, nil
 }
 
-func parseOpenAPISubFlags(fs *cli.FlagSet, args []string, stdout io.Writer) (bool, error) {
+func parseOpenAPISubFlags(fs *cli.FlagSet, args []string) (bool, error) {
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, cli.ErrHelp) {
-			cli.PrintFlagSetUsage(stdout, "resterm", fs)
 			return true, nil
 		}
 		return false, cli.UsageError(err)
@@ -305,7 +304,7 @@ func runOpenAPIImport(ctx context.Context, args []string, stdout, stderr io.Writ
 	remote.bind(fs)
 	filterFlags.bind(fs)
 
-	if done, err := parseOpenAPISubFlags(fs, args, stdout); done || err != nil {
+	if done, err := parseOpenAPISubFlags(fs, args); done || err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {
@@ -403,7 +402,7 @@ func runOpenAPIList(ctx context.Context, args []string, stdout, stderr io.Writer
 	remote.bind(fs)
 	filterFlags.bind(fs)
 
-	if done, err := parseOpenAPISubFlags(fs, args, stdout); done || err != nil {
+	if done, err := parseOpenAPISubFlags(fs, args); done || err != nil {
 		return err
 	}
 	if fs.NArg() > 1 {
