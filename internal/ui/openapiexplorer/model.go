@@ -102,12 +102,15 @@ type Config struct {
 type CloseMsg struct{}
 
 type ExportedMsg struct {
+	// From is the explorer that sent the result, so a late one from a closed explorer can be dropped.
+	From      *Model
 	Layout    openapi.OutputLayout
 	Summary   *openapi.WriteSummary
 	OpenAfter bool
 }
 
 type InsertMsg struct {
+	From     *Model
 	Document *restfile.Document
 	Warnings []string
 }

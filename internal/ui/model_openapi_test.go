@@ -571,3 +571,44 @@ func TestTUIOpenAPIStatusCountsWarnings(t *testing.T) {
 		})
 	}
 }
+
+func TestTUIOpenAPIResultFromClosedExplorerIsDropped(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		keys []tea.KeyMsg
+	}{
+		{"insert", nil},
+		{"file", []tea.KeyMsg{{Type: tea.KeyRight}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir, httpPath := openAPIWorkspace(t, map[string]string{
+				"spec.yaml":  tuiOpenAPISpec,
+				"other.yaml": titledSpec("Other", "/other"),
+			})
+			m := newOpenAPIModel(
+				t,
+				120,
+				40,
+				Config{FilePath: httpPath, InitialContent: tuiOpenAPIInitial, WorkspaceRoot: dir},
+			)
+			pumpOpenAPI(m, m.executeExCommand("openapi spec.yaml"))
+			openAPIKeys(m, append([]tea.KeyMsg{runeKey('j'), runeKey('e')}, tt.keys...)...)
+			generated := openAPIMsgs(m.update(tea.KeyMsg{Type: tea.KeyEnter}))
+			if len(generated) != 1 {
+				t.Fatalf("generation produced %#v", generated)
+			}
+			late := openAPIMsgs(m.update(generated[0]))
+			if len(late) != 1 {
+				t.Fatalf("explorer forwarded %#v", late)
+			}
+
+			m.closeOpenAPIModal()
+			pumpOpenAPI(m, m.executeExCommand("openapi other.yaml"))
+			second := m.openapi
+			pumpOpenAPI(m, m.update(late[0]))
+			if m.openapi != second || m.dirty || m.currentFile != httpPath || m.editor.Value() != tuiOpenAPIInitial {
+				t.Fatalf("late %T from the closed explorer acted on the open one", late[0])
+			}
+		})
+	}
+}

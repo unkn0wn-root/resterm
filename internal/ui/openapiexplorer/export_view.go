@@ -289,16 +289,17 @@ func (m *Model) submitExport() tea.Cmd {
 
 	m.export.err = ""
 	m.export.inFlight = true
-	id, spec := m.id, m.browse.spec
+	from, id, spec := m, m.id, m.browse.spec
 	seq, ctx, cancel := m.exportSlot.start()
 	return func() tea.Msg {
 		defer cancel()
 		if target == targetInsert {
 			doc, warnings, err := openapi.Generate(ctx, spec, opts)
-			return exportedMsg{id: id, seq: seq, done: InsertMsg{Document: doc, Warnings: warnings}, err: err}
+			done := InsertMsg{From: from, Document: doc, Warnings: warnings}
+			return exportedMsg{id: id, seq: seq, done: done, err: err}
 		}
 		summary, err := openapi.Export(ctx, spec, opts)
-		done := ExportedMsg{Layout: layout, Summary: summary, OpenAfter: openAfter}
+		done := ExportedMsg{From: from, Layout: layout, Summary: summary, OpenAfter: openAfter}
 		return exportedMsg{id: id, seq: seq, done: done, err: err}
 	}
 }

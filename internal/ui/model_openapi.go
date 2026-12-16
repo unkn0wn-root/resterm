@@ -152,8 +152,14 @@ func (m *Model) handleOpenAPIModalMsg(msg tea.Msg) tea.Cmd {
 		m.closeOpenAPIModal()
 		return nil
 	case openapiexplorer.ExportedMsg:
+		if typed.From != m.openapi {
+			return nil
+		}
 		return m.finishOpenAPIExport(typed)
 	case openapiexplorer.InsertMsg:
+		if typed.From != m.openapi {
+			return nil
+		}
 		return m.insertOpenAPI(typed)
 	case tea.KeyMsg:
 		if typed.String() == "ctrl+q" {
