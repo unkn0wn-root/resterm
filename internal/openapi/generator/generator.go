@@ -15,11 +15,12 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/openapi/model"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/restwriter"
+	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
 type genSession struct {
 	globals  map[string]restfile.Variable
-	apiKeys  map[string]string
+	creds    map[credKey]string
 	warnings []string
 	warned   map[string]bool
 }
@@ -28,7 +29,7 @@ func Generate(ctx context.Context, spec *model.Spec, opts Options) (*Result, err
 	mode := cmp.Or(opts.Mode, ModeRequests)
 	sess := &genSession{
 		globals: make(map[string]restfile.Variable),
-		apiKeys: apiKeyVars(spec.SecuritySchemes),
+		creds:   credentialVars(spec.SecuritySchemes),
 		warned:  make(map[string]bool),
 	}
 
@@ -96,6 +97,23 @@ func (s *genSession) registerGlobal(name, value string, secret bool) {
 		Secret:   secret,
 		Authored: true,
 	}
+}
+
+// Claimed names ignore case, since resterm matches variables that way.
+type uniqueNames struct {
+	taken map[string]bool
+}
+
+func (u *uniqueNames) claim(base string) string {
+	if u.taken == nil {
+		u.taken = make(map[string]bool)
+	}
+	v := base
+	for n := 2; u.taken[vars.NameKey(v)]; n++ {
+		v = fmt.Sprintf("%s_%d", base, n)
+	}
+	u.taken[vars.NameKey(v)] = true
+	return v
 }
 
 func (s *genSession) noteWarning(message string) {

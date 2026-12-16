@@ -10,7 +10,7 @@ const (
 	globalAuthPasswordVar      = "auth.password"
 	globalAuthTokenVar         = "auth.token"
 	globalAuthAPIKeyVar        = "auth.apiKey"
-	defaultAPIKeySegment       = "key"
+	defaultCredentialSegment   = "key"
 
 	placeholderClientID     = "replace-with-client-id"
 	placeholderClientSecret = "replace-with-client-secret"

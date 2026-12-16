@@ -184,22 +184,22 @@ func (rb *requestBuilder) buildPrimaryAuth(ent resolvedSecurityEntry) (*restfile
 	case model.SecurityHTTP:
 		switch ent.scheme.Subtype {
 		case string(restfile.AuthBasic):
-			rb.sess.registerGlobal(globalAuthUsernameVar, placeholderUsername, false)
-			rb.sess.registerGlobal(globalAuthPasswordVar, placeholderPassword, true)
+			user := rb.sess.useCredential(authUsername, ent.req.SchemeName)
+			pass := rb.sess.useCredential(authPassword, ent.req.SchemeName)
 			return &restfile.AuthSpec{Type: restfile.AuthBasic, Params: map[string]string{
-				authParamUsername: varRef(globalAuthUsernameVar),
-				authParamPassword: varRef(globalAuthPasswordVar),
+				authParamUsername: varRef(user),
+				authParamPassword: varRef(pass),
 			}}, ent.req.SchemeName
 		case string(restfile.AuthBearer):
-			rb.sess.registerGlobal(globalAuthTokenVar, placeholderToken, true)
+			token := rb.sess.useCredential(authToken, ent.req.SchemeName)
 			return &restfile.AuthSpec{
 				Type:   restfile.AuthBearer,
-				Params: map[string]string{authParamToken: varRef(globalAuthTokenVar)},
+				Params: map[string]string{authParamToken: varRef(token)},
 			}, ent.req.SchemeName
 		}
 	case model.SecurityAPIKey:
 		name := cmp.Or(ent.scheme.Name, restfile.DefaultAPIKeyName)
-		varName := rb.apiKeyVar(ent.req.SchemeName)
+		varName := rb.sess.useCredential(authAPIKey, ent.req.SchemeName)
 		loc := model.InHeader
 		place := restfile.APIKeyHeader
 		if ent.scheme.In == model.InQuery {
@@ -234,11 +234,11 @@ func (rb *requestBuilder) applyAdditionalSecurity(
 		name := cmp.Or(ent.scheme.Name, restfile.DefaultAPIKeyName)
 		switch ent.scheme.In {
 		case model.InCookie:
-			varName := rb.apiKeyVar(ent.req.SchemeName)
+			varName := rb.sess.useCredential(authAPIKey, ent.req.SchemeName)
 			rb.authAPIKeys = append(rb.authAPIKeys, model.Parameter{Name: name, Location: model.InCookie})
 			rb.authCookieKeys = append(rb.authCookieKeys, authKeyBinding{name: name, varName: varName})
 		case model.InQuery:
-			varName := rb.apiKeyVar(ent.req.SchemeName)
+			varName := rb.sess.useCredential(authAPIKey, ent.req.SchemeName)
 			rb.authAPIKeys = append(rb.authAPIKeys, model.Parameter{Name: name, Location: model.InQuery})
 			rb.authQueryKeys = append(rb.authQueryKeys, authKeyBinding{name: name, varName: varName})
 		default:
@@ -252,7 +252,7 @@ func (rb *requestBuilder) applyAdditionalSecurity(
 				))
 				return
 			}
-			varName := rb.apiKeyVar(ent.req.SchemeName)
+			varName := rb.sess.useCredential(authAPIKey, ent.req.SchemeName)
 			rb.authAPIKeys = append(rb.authAPIKeys, model.Parameter{Name: name, Location: model.InHeader})
 			rb.headers.Set(name, varRef(varName))
 			if strings.EqualFold(name, headerAuthorization) {
@@ -279,37 +279,88 @@ func (rb *requestBuilder) applyAdditionalSecurity(
 	}
 }
 
-func (rb *requestBuilder) apiKeyVar(scheme string) string {
-	name := rb.sess.apiKeys[scheme]
-	rb.sess.registerGlobal(name, placeholderAPIKey, true)
+type credentialSpec struct {
+	base        string
+	placeholder string
+	secret      bool
+}
+
+var (
+	authUsername      = credentialSpec{globalAuthUsernameVar, placeholderUsername, false}
+	authPassword      = credentialSpec{globalAuthPasswordVar, placeholderPassword, true}
+	authToken         = credentialSpec{globalAuthTokenVar, placeholderToken, true}
+	authAPIKey        = credentialSpec{globalAuthAPIKeyVar, placeholderAPIKey, true}
+	oauthClientID     = credentialSpec{globalOAuthClientIDVar, placeholderClientID, false}
+	oauthClientSecret = credentialSpec{globalOAuthClientSecretVar, placeholderClientSecret, true}
+	oauthScope        = credentialSpec{globalOAuthScopeVar, "", false} // its value is the joined scopes
+	oauthUsername     = credentialSpec{globalOAuthUsernameVar, placeholderEmail, false}
+	oauthPassword     = credentialSpec{globalOAuthPasswordVar, placeholderPassword, true}
+)
+
+func (s *genSession) useCredential(c credentialSpec, scheme string) string {
+	return s.useCredentialValue(c, scheme, c.placeholder)
+}
+
+func (s *genSession) useCredentialValue(c credentialSpec, scheme, value string) string {
+	name := cmp.Or(s.creds[credKey{global: c.base, scheme: scheme}], c.base)
+	s.registerGlobal(name, value, c.secret)
 	return name
 }
 
-// With several apiKey schemes each gets its own variable, so keys never mix.
-func apiKeyVars(schemes map[string]model.SecurityScheme) map[string]string {
-	var names []string
+type credKey struct {
+	global string
+	scheme string
+}
+
+// When several schemes would write one global each gets its own, so credentials never mix.
+func credentialVars(schemes map[string]model.SecurityScheme) map[credKey]string {
+	writers := make(map[string][]string)
 	for name, scheme := range schemes {
-		if scheme.Type == model.SecurityAPIKey {
-			names = append(names, name)
+		for _, c := range credentialGlobals(scheme) {
+			writers[c.base] = append(writers[c.base], name)
 		}
 	}
-	if len(names) == 1 {
-		return map[string]string{names[0]: globalAuthAPIKeyVar}
-	}
-	slices.Sort(names)
-	vars := make(map[string]string, len(names))
-	taken := make(map[string]bool, len(names))
-	for _, name := range names {
-		base := globalAuthAPIKeyVar + "." + cmp.Or(sanitizeAuthVarSegment(name), defaultAPIKeySegment)
-		v := base
-		// resterm matches variable names without case, so Demo and demo must differ by more.
-		for n := 2; taken[strings.ToLower(v)]; n++ {
-			v = fmt.Sprintf("%s_%d", base, n)
+	out := make(map[credKey]string)
+	for global, names := range writers {
+		if len(names) == 1 {
+			continue
 		}
-		taken[strings.ToLower(v)] = true
-		vars[name] = v
+		slices.Sort(names)
+		var u uniqueNames
+		for _, name := range names {
+			base := global + "." + cmp.Or(sanitizeAuthVarSegment(name), defaultCredentialSegment)
+			out[credKey{global: global, scheme: name}] = u.claim(base)
+		}
 	}
-	return vars
+	return out
+}
+
+func credentialGlobals(scheme model.SecurityScheme) []credentialSpec {
+	switch scheme.Type {
+	case model.SecurityAPIKey:
+		return []credentialSpec{authAPIKey}
+	case model.SecurityHTTP:
+		switch scheme.Subtype {
+		case string(restfile.AuthBasic):
+			return []credentialSpec{authUsername, authPassword}
+		case string(restfile.AuthBearer):
+			return []credentialSpec{authToken}
+		}
+	case model.SecurityOAuth2:
+		flow := selectOAuthFlow(scheme)
+		if flow == nil {
+			return nil
+		}
+		switch flow.Type {
+		case model.OAuthFlowImplicit:
+			return []credentialSpec{authToken}
+		case model.OAuthFlowPassword:
+			return []credentialSpec{oauthClientID, oauthClientSecret, oauthScope, oauthUsername, oauthPassword}
+		case model.OAuthFlowClientCredentials, model.OAuthFlowAuthorizationCode:
+			return []credentialSpec{oauthClientID, oauthClientSecret, oauthScope}
+		}
+	}
+	return nil
 }
 
 func sanitizeAuthVarSegment(name string) string {
@@ -344,50 +395,43 @@ func (rb *requestBuilder) buildOAuthAuthSpec(
 
 	switch flow.Type {
 	case model.OAuthFlowClientCredentials:
-		params, ok := rb.oauthBaseParams(
-			flow.TokenURL,
-			oauthGrantClientCredentials,
-			"client credentials",
-		)
+		params, ok := rb.oauthBaseParams(flow, requirement.SchemeName)
 		if !ok {
 			return nil
 		}
-		rb.finalizeOAuthParams(params, scopes)
+		rb.finalizeOAuthParams(params, scopes, requirement.SchemeName)
 		return &restfile.AuthSpec{Type: restfile.AuthOAuth2, Params: params}
 	case model.OAuthFlowPassword:
-		params, ok := rb.oauthBaseParams(flow.TokenURL, oauthGrantPassword, "password")
+		params, ok := rb.oauthBaseParams(flow, requirement.SchemeName)
 		if !ok {
 			return nil
 		}
-		params[oauthParamUsername] = varRef(globalOAuthUsernameVar)
-		params[oauthParamPassword] = varRef(globalOAuthPasswordVar)
-		rb.sess.registerGlobal(globalOAuthUsernameVar, placeholderEmail, false)
-		rb.sess.registerGlobal(globalOAuthPasswordVar, placeholderPassword, true)
-		rb.finalizeOAuthParams(params, scopes)
+		user := rb.sess.useCredential(oauthUsername, requirement.SchemeName)
+		pass := rb.sess.useCredential(oauthPassword, requirement.SchemeName)
+		params[oauthParamUsername] = varRef(user)
+		params[oauthParamPassword] = varRef(pass)
+		rb.finalizeOAuthParams(params, scopes, requirement.SchemeName)
 		return &restfile.AuthSpec{Type: restfile.AuthOAuth2, Params: params}
 	case model.OAuthFlowAuthorizationCode:
 		authURL := strings.TrimSpace(flow.AuthorizationURL)
 		if authURL == "" {
 			rb.sess.noteWarning(fmt.Sprintf(
-				"request %s uses oauth2 authorization_code flow without auth_url",
+				"request %s uses oauth2 %s flow without auth_url",
 				rb.op.EffectiveID(),
+				flow.Type,
 			))
 			return nil
 		}
-		params, ok := rb.oauthBaseParams(
-			flow.TokenURL,
-			oauthGrantAuthorizationCode,
-			oauthGrantAuthorizationCode,
-		)
+		params, ok := rb.oauthBaseParams(flow, requirement.SchemeName)
 		if !ok {
 			return nil
 		}
 		params[oauthParamAuthURL] = authURL
 		params[oauthParamCodeMethod] = oauthPKCEMethod
-		rb.finalizeOAuthParams(params, scopes)
+		rb.finalizeOAuthParams(params, scopes, requirement.SchemeName)
 		return &restfile.AuthSpec{Type: restfile.AuthOAuth2, Params: params}
 	case model.OAuthFlowImplicit:
-		rb.sess.registerGlobal(globalAuthTokenVar, placeholderToken, true)
+		token := rb.sess.useCredential(authToken, requirement.SchemeName)
 		rb.sess.noteWarning(fmt.Sprintf(
 			"request %s uses unsupported oauth flow %s; generated bearer token placeholder",
 			rb.op.EffectiveID(),
@@ -395,7 +439,7 @@ func (rb *requestBuilder) buildOAuthAuthSpec(
 		))
 		return &restfile.AuthSpec{
 			Type:   restfile.AuthBearer,
-			Params: map[string]string{authParamToken: varRef(globalAuthTokenVar)},
+			Params: map[string]string{authParamToken: varRef(token)},
 		}
 	default:
 		rb.sess.noteWarning(fmt.Sprintf(
@@ -407,35 +451,41 @@ func (rb *requestBuilder) buildOAuthAuthSpec(
 	}
 }
 
-func (rb *requestBuilder) oauthBaseParams(tok, grant, fl string) (map[string]string, bool) {
-	tok = strings.TrimSpace(tok)
+var oauthGrants = map[model.OAuthFlowType]string{
+	model.OAuthFlowClientCredentials: oauthGrantClientCredentials,
+	model.OAuthFlowPassword:          oauthGrantPassword,
+	model.OAuthFlowAuthorizationCode: oauthGrantAuthorizationCode,
+}
+
+func (rb *requestBuilder) oauthBaseParams(flow *model.OAuthFlow, scheme string) (map[string]string, bool) {
+	tok := strings.TrimSpace(flow.TokenURL)
 	if tok == "" {
 		rb.sess.noteWarning(fmt.Sprintf(
 			"request %s uses oauth2 %s flow without token_url",
 			rb.op.EffectiveID(),
-			fl,
+			flow.Type,
 		))
 		return nil, false
 	}
+	id := rb.sess.useCredential(oauthClientID, scheme)
+	secret := rb.sess.useCredential(oauthClientSecret, scheme)
 	return map[string]string{
 		oauthParamTokenURL:     tok,
-		oauthParamClientID:     varRef(globalOAuthClientIDVar),
-		oauthParamClientSecret: varRef(globalOAuthClientSecretVar),
+		oauthParamClientID:     varRef(id),
+		oauthParamClientSecret: varRef(secret),
 		oauthParamClientAuth:   string(restfile.AuthBasic),
-		oauthParamGrant:        grant,
+		oauthParamGrant:        oauthGrants[flow.Type],
 	}, true
 }
 
-func (rb *requestBuilder) finalizeOAuthParams(ps map[string]string, sc []string) {
-	rb.sess.registerGlobal(globalOAuthClientIDVar, placeholderClientID, false)
-	rb.sess.registerGlobal(globalOAuthClientSecretVar, placeholderClientSecret, true)
+func (rb *requestBuilder) finalizeOAuthParams(ps map[string]string, sc []string, scheme string) {
 	if len(sc) == 0 {
 		return
 	}
 	scope := strings.Join(sc, " ")
 	ps[oauthParamScope] = scope
 	if trimmed := strings.TrimSpace(scope); trimmed != "" {
-		rb.sess.registerGlobal(globalOAuthScopeVar, trimmed, false)
+		rb.sess.useCredentialValue(oauthScope, scheme, trimmed)
 	}
 }
 

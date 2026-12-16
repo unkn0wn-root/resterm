@@ -284,6 +284,7 @@ components:
     authz: {type: apiKey, name: Authorization, in: header}
     trace: {type: apiKey, name: X-Trace, in: header}
     noToken: {type: oauth2, flows: {clientCredentials: {scopes: {}}}}
+    noAuthURL: {type: oauth2, flows: {authorizationCode: {tokenUrl: https://auth.example.com/token, scopes: {}}}}
     digest: {type: http, scheme: digest}
 paths:
   /p:
@@ -303,7 +304,20 @@ paths:
 		{"no emittable set", "[{basic: [], bearer: []}]", restfile.AuthBasic, "", conflict},
 		{"apiKey named Authorization", "[{authz: [], bearer: []}, {billing: []}]", restfile.AuthAPIKey, "", ""},
 		{"set without a conflict", "[{basic: [], trace: []}]", restfile.AuthBasic, "X-Trace", ""},
-		{"oauth2 without a token URL", "[{noToken: [], trace: []}]", "", "X-Trace", "without token_url"},
+		{
+			"oauth2 without a token URL",
+			"[{noToken: [], trace: []}]",
+			"",
+			"X-Trace",
+			"oauth2 clientCredentials flow without token_url",
+		},
+		{
+			"oauth2 without an auth URL",
+			"[{noAuthURL: [], trace: []}]",
+			"",
+			"X-Trace",
+			"oauth2 authorizationCode flow without auth_url",
+		},
 		{
 			"unsupported scheme type",
 			"[{digest: [], trace: []}]",
@@ -849,4 +863,109 @@ paths:
 			"# @var request header_x_list h i",
 		)
 	})
+}
+
+func TestCredentialVariables(t *testing.T) {
+	const (
+		bearerU = "    userToken: {type: http, scheme: bearer}\n"
+		bearerA = "    adminToken: {type: http, scheme: bearer}\n"
+		basicU  = "    userBasic: {type: http, scheme: basic}\n"
+		basicA  = "    adminBasic: {type: http, scheme: basic}\n"
+		implA   = "    implicitAuth: {type: oauth2, flows: {implicit: {authorizationUrl: https://a.example/auth, scopes: {}}}}\n"
+		ccA     = "    ccA: {type: oauth2, flows: {clientCredentials: {tokenUrl: https://a.example/token, scopes: {}}}}\n"
+		ccB     = "    ccB: {type: oauth2, flows: {clientCredentials: {tokenUrl: https://b.example/token, scopes: {}}}}\n"
+		pwd     = "    pwdAuth: {type: oauth2, flows: {password: {tokenUrl: https://p.example/token, scopes: {}}}}\n"
+		pwd2    = "    pwdOther: {type: oauth2, flows: {password: {tokenUrl: https://q.example/token, scopes: {}}}}\n"
+	)
+	path := func(p, scheme string) string {
+		return "  " + p + ":\n    get:\n      security: [{" + scheme + ": []}]\n" +
+			"      responses: {\"200\": {description: ok}}\n"
+	}
+	for _, tt := range []struct {
+		name     string
+		schemes  string
+		paths    string
+		want     []string
+		wantNone []string
+	}{
+		{
+			name:     "one bearer keeps the plain name",
+			schemes:  bearerU,
+			paths:    path("/u", "userToken"),
+			want:     []string{"# @auth bearer {{auth.token}}", "# @global-secret auth.token replace-with-token"},
+			wantNone: []string{"auth.token."},
+		},
+		{
+			name:    "two bearers",
+			schemes: bearerU + bearerA,
+			paths:   path("/u", "userToken") + path("/a", "adminToken"),
+			want: []string{
+				"# @auth bearer {{auth.token.userToken}}",
+				"# @auth bearer {{auth.token.adminToken}}",
+				"# @global-secret auth.token.adminToken replace-with-token",
+				"# @global-secret auth.token.userToken replace-with-token",
+			},
+			wantNone: []string{"{{auth.token}}"},
+		},
+		{
+			name:    "two basics",
+			schemes: basicU + basicA,
+			paths:   path("/u", "userBasic") + path("/a", "adminBasic"),
+			want: []string{
+				"# @auth basic {{auth.username.userBasic}} {{auth.password.userBasic}}",
+				"# @auth basic {{auth.username.adminBasic}} {{auth.password.adminBasic}}",
+			},
+			wantNone: []string{"{{auth.username}}", "{{auth.password}}"},
+		},
+		{
+			name:    "bearer and implicit tokens",
+			schemes: bearerU + implA,
+			paths:   path("/u", "userToken") + path("/i", "implicitAuth"),
+			want: []string{
+				"# @auth bearer {{auth.token.userToken}}",
+				"# @auth bearer {{auth.token.implicitAuth}}",
+			},
+			wantNone: []string{"{{auth.token}}"},
+		},
+		{
+			name:    "two client credentials schemes",
+			schemes: ccA + ccB,
+			paths:   path("/a", "ccA") + path("/b", "ccB"),
+			want: []string{
+				"# @auth oauth2 token_url=https://a.example/token client_id={{oauth.clientId.ccA}} " +
+					"client_secret={{oauth.clientSecret.ccA}} grant=client_credentials client_auth=basic",
+				"# @auth oauth2 token_url=https://b.example/token client_id={{oauth.clientId.ccB}} " +
+					"client_secret={{oauth.clientSecret.ccB}} grant=client_credentials client_auth=basic",
+			},
+			wantNone: []string{"{{oauth.clientId}}", "{{oauth.clientSecret}}"},
+		},
+		{
+			name:    "two password schemes",
+			schemes: pwd + pwd2,
+			paths:   path("/p", "pwdAuth") + path("/q", "pwdOther"),
+			want: []string{
+				"# @global oauth.username.pwdAuth user@example.com",
+				"# @global oauth.username.pwdOther user@example.com",
+				"# @global-secret oauth.password.pwdAuth replace-with-password",
+				"# @global-secret oauth.password.pwdOther replace-with-password",
+			},
+			wantNone: []string{"{{oauth.username}}", "{{oauth.password}}"},
+		},
+		{
+			name:    "basic and oauth password write different globals",
+			schemes: basicU + pwd,
+			paths:   path("/u", "userBasic") + path("/p", "pwdAuth"),
+			want: []string{
+				"# @auth basic {{auth.username}} {{auth.password}}",
+				"# @global oauth.username user@example.com",
+			},
+			wantNone: []string{"auth.username.", "oauth.username."},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			g := generate(t, "spec.yaml", fmt.Sprintf(keysSpec, tt.schemes, tt.paths), generator.Options{})
+			g.wantLines(t, tt.want...)
+			g.wantNoText(t, tt.wantNone...)
+		})
+	}
 }
