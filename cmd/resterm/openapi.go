@@ -436,7 +436,7 @@ func runOpenAPIList(ctx context.Context, args []string, stdout, stderr io.Writer
 				return fmt.Errorf("openapi list: %w", err)
 			}
 			if truncated {
-				_, _ = fmt.Fprintf(stderr, "Note: stopped at %d specs. List a subdirectory to see more.\n", len(specs))
+				_, _ = fmt.Fprintln(stderr, "Note: search stopped early. List a subdirectory to see every spec.")
 			}
 			return renderDiscoveredList(stdout, target, specs, asJSON)
 		}

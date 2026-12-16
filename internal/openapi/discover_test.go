@@ -139,7 +139,7 @@ func TestDiscoverSpecsReportsCut(t *testing.T) {
 	for _, tt := range []struct {
 		count     int
 		truncated bool
-	}{{maxDiscoveredSpecs, false}, {maxDiscoveredSpecs + 1, true}} {
+	}{{discoverMaxSpecs, false}, {discoverMaxSpecs + 1, true}} {
 		root := t.TempDir()
 		for i := range tt.count {
 			p := filepath.Join(root, fmt.Sprintf("spec-%03d.yaml", i))
@@ -156,9 +156,46 @@ func TestDiscoverSpecsReportsCut(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(specs) != maxDiscoveredSpecs || truncated != tt.truncated {
+		if len(specs) != discoverMaxSpecs || truncated != tt.truncated {
 			t.Errorf("%d specs: got %d, truncated=%v, want %d, %v", tt.count, len(specs), truncated,
-				maxDiscoveredSpecs, tt.truncated)
+				discoverMaxSpecs, tt.truncated)
 		}
+	}
+}
+
+func TestDiscoverSpecsReportsScanCut(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name      string
+		others    int
+		last      string
+		found     int
+		truncated bool
+	}{
+		{"spec after the scan limit", discoverMaxScanned, "zz-openapi.yaml", 0, true},
+		{"spec inside the scan limit", discoverMaxScanned - 1, "zz-openapi.yaml", 1, false},
+		{"only a non-candidate after the limit", discoverMaxScanned, "zz-readme.md", 0, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			for i := range tt.others {
+				p := filepath.Join(root, fmt.Sprintf("data-%04d.yaml", i))
+				if err := os.WriteFile(p, []byte("notes: none\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(root, tt.last), []byte("openapi: 3.0.3\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			specs, truncated, err := DiscoverSpecs(t.Context(), root, DiscoverOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(specs) != tt.found || truncated != tt.truncated {
+				t.Fatalf("got %d specs, truncated=%v, want %d, %v", len(specs), truncated, tt.found, tt.truncated)
+			}
+		})
 	}
 }

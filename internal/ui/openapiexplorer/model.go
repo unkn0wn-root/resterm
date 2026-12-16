@@ -312,7 +312,11 @@ func (m *Model) applyLoad(res openapi.SourceLoadResult, err error) {
 			m.source.resetForError(err.Error())
 		case len(res.Discovered) == 0:
 			m.mode = modeSource
-			m.source.resetForError(fmt.Sprintf("No OpenAPI/Swagger specs found in %s", res.Source))
+			msg := fmt.Sprintf("No OpenAPI/Swagger specs found in %s.", res.Source)
+			if res.Truncated {
+				msg += " " + searchCutNote
+			}
+			m.source.resetForError(msg)
 		default:
 			m.discover.reset(res.Source, res.Discovered, res.Truncated)
 			m.mode = modeDiscover

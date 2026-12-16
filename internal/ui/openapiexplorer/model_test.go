@@ -1292,7 +1292,7 @@ func TestExplorerDiscoverNotesSpecCap(t *testing.T) {
 		if m.mode != modeDiscover || len(m.discover.items) != 200 {
 			t.Fatalf("%d specs: mode=%v items=%d, want discover with 200", tt.count, m.mode, len(m.discover.items))
 		}
-		if got := strings.Contains(m.View(), "Stopped at 200 specs"); got != tt.note {
+		if got := strings.Contains(m.View(), "Search stopped early"); got != tt.note {
 			t.Errorf("%d specs: note = %v, want %v:\n%s", tt.count, got, tt.note, m.View())
 		}
 	}
@@ -1422,5 +1422,26 @@ func TestExplorerOverwriteNeedsConsentPerDestination(t *testing.T) {
 				t.Fatalf("overwrite = %v, want %v", m.export.overwrite, tc.want)
 			}
 		})
+	}
+}
+
+func TestExplorerEmptyDirectoryNamesTheCut(t *testing.T) {
+	t.Parallel()
+
+	for _, truncated := range []bool{false, true} {
+		m := New(Config{Theme: theme.DefaultTheme()})
+		res := openapi.SourceLoadResult{Kind: openapi.SourceKindDirectory, Source: "/w", Truncated: truncated}
+		deliverLoad(m, res, nil)
+		if m.mode != modeSource || !strings.Contains(m.source.err, "No OpenAPI/Swagger specs found in /w") {
+			t.Fatalf(
+				"truncated=%v: mode=%v err=%q, want the source form with the empty message",
+				truncated,
+				m.mode,
+				m.source.err,
+			)
+		}
+		if got := strings.Contains(m.source.err, "Search stopped early"); got != truncated {
+			t.Errorf("truncated=%v: err %q names the cut = %v", truncated, m.source.err, got)
+		}
 	}
 }

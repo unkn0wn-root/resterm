@@ -19,7 +19,7 @@ import (
 
 const (
 	discoverMaxDepth           = 5
-	maxDiscoveredSpecs         = 200
+	discoverMaxSpecs           = 200
 	discoverMaxScanned         = 2000
 	yamlScanInitBufBytes       = 16 << 10
 	yamlScanMaxLineBytes       = 1 << 20
@@ -108,9 +108,6 @@ func DiscoverSpecs(
 			return nil
 		}
 
-		if scanned >= discoverMaxScanned {
-			return fs.SkipAll
-		}
 		if !isCandidateSpecExt(p) {
 			return nil
 		}
@@ -119,12 +116,16 @@ func DiscoverSpecs(
 			return nil
 		}
 
+		if scanned == discoverMaxScanned {
+			truncated = true
+			return fs.SkipAll
+		}
 		scanned++
 		ver, title, ok := sniffSpecFile(p)
 		if !ok {
 			return nil
 		}
-		if len(specs) == maxDiscoveredSpecs {
+		if len(specs) == discoverMaxSpecs {
 			truncated = true
 			return fs.SkipAll
 		}

@@ -440,7 +440,7 @@ func TestCLIOpenAPIListNotesSpecCap(t *testing.T) {
 		if err := json.Unmarshal(stdout.Bytes(), &specs); err != nil || len(specs) != tt.listed {
 			t.Fatalf("specs = %d, %v, want %d", len(specs), err, tt.listed)
 		}
-		if got := strings.Contains(stderr.String(), "Note: stopped at 200 specs"); got != tt.note {
+		if got := strings.Contains(stderr.String(), "Note: search stopped early"); got != tt.note {
 			t.Errorf("%d specs: note = %v, want %v (stderr=%q)", tt.count, got, tt.note, stderr.String())
 		}
 	}

@@ -105,6 +105,8 @@ func (m *Model) discoverBody() string {
 	return strings.Join(lines, "\n")
 }
 
+const searchCutNote = "Search stopped early. Open a subdirectory to see every spec."
+
 func (m *Model) renderDiscoverView() string {
 	rowW := min(m.cardInnerWidth(), maxDiscoverRowWidth)
 	var status string
@@ -112,8 +114,7 @@ func (m *Model) renderDiscoverView() string {
 	case m.discover.err != "":
 		status = m.st.errText.Render(ansi.Truncate("Error: "+m.discover.err, rowW, truncEllipsis))
 	case m.discover.truncated:
-		note := fmt.Sprintf("Stopped at %d specs. Open a subdirectory to see more.", len(m.discover.items))
-		status = m.st.muted.Render(ansi.Truncate(note, rowW, truncEllipsis))
+		status = m.st.muted.Render(ansi.Truncate(searchCutNote, rowW, truncEllipsis))
 	}
 
 	hints := "j/k Move · Enter Open Spec · o Custom Path/URL · Esc Close"
