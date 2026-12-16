@@ -255,7 +255,8 @@ func buildQueryString(params []paramBinding, authKeys []authKeyBinding) string {
 		name := cmp.Or(strings.TrimSpace(key.name), defaultParamName)
 		segments = append(segments, querySegment{
 			sortKey: name,
-			text:    fmt.Sprintf("%s=%s", name, varRef(key.varName)),
+			// Only @auth encodes a key, so one written into the URL encodes itself.
+			text: fmt.Sprintf("%s=%s", name, encodedVarRef(key.varName)),
 		})
 	}
 	slices.SortStableFunc(segments, func(a, b querySegment) int {

@@ -596,7 +596,7 @@ func TestBuilderGenerateSecurityANDSetsAndConflicts(t *testing.T) {
 			req.Metadata.Auth.Params[authParamName] != "X-API-Key" {
 			t.Fatalf("expected primary header apiKey @auth, got %+v", req.Metadata.Auth)
 		}
-		if !strings.Contains(req.URL, "api_key={{auth.apiKey.apiKeyQuery}}") {
+		if !strings.Contains(req.URL, `api_key={{= url.encode(vars.get("auth.apiKey.apiKeyQuery")) }}`) {
 			t.Fatalf("expected secondary query apiKey in URL, got %q", req.URL)
 		}
 		if v, ok := findVariable(res.Document.Globals, "auth.apiKey.apiKeyQuery"); !ok || !v.Secret {

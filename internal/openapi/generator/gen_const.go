@@ -1,5 +1,7 @@
 package generator
 
+import "fmt"
+
 const (
 	globalOAuthClientIDVar     = "oauth.clientId"
 	globalOAuthClientSecretVar = "oauth.clientSecret"
@@ -83,4 +85,8 @@ const (
 
 func varRef(name string) string {
 	return "{{" + name + "}}"
+}
+
+func encodedVarRef(name string) string {
+	return fmt.Sprintf("{{= url.encode(vars.get(%q)) }}", name)
 }

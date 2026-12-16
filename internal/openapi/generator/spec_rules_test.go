@@ -969,3 +969,23 @@ func TestCredentialVariables(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryAPIKeyOutsideAuthIsEncoded(t *testing.T) {
+	const schemes = "    k1: {type: apiKey, in: query, name: key1}\n    k2: {type: apiKey, in: query, name: key2}\n" +
+		"    hk: {type: apiKey, in: header, name: X-Key}\n    tok: {type: http, scheme: bearer}\n"
+	path := func(p, set string) string {
+		return "  " + p + ":\n    get:\n      security: [" + set + "]\n      responses: {\"200\": {description: ok}}\n"
+	}
+	g := generate(t, "spec.yaml", fmt.Sprintf(keysSpec, schemes,
+		path("/two", "{k1: [], k2: []}")+path("/bearer", "{tok: [], k2: []}")+path("/header", "{hk: [], k1: []}"),
+	), generator.Options{})
+	g.wantLines(t,
+		"# @auth apikey query key1 {{auth.apiKey.k1}}",
+		`GET {{baseUrl}}/two?key2={{= url.encode(vars.get("auth.apiKey.k2")) }}`,
+		"# @auth bearer {{auth.token}}",
+		`GET {{baseUrl}}/bearer?key2={{= url.encode(vars.get("auth.apiKey.k2")) }}`,
+		"# @auth apikey header X-Key {{auth.apiKey.hk}}",
+		`GET {{baseUrl}}/header?key1={{= url.encode(vars.get("auth.apiKey.k1")) }}`,
+	)
+	g.wantNoText(t, "key2={{auth.apiKey.k2}}", "key1={{auth.apiKey.k1}}")
+}
