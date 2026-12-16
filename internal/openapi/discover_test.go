@@ -1,9 +1,13 @@
 package openapi
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -14,28 +18,21 @@ func TestDiscoverSpecs(t *testing.T) {
 
 	root := t.TempDir()
 
-	write := func(rel, content string) {
-		t.Helper()
-		full := filepath.Join(root, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			t.Fatalf("mkdir %s: %v", rel, err)
-		}
-		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
-			t.Fatalf("write %s: %v", rel, err)
-		}
-	}
-
-	write("api.yaml", "openapi: 3.1.0\ninfo:\n  title: Orders API\n  version: 1.0.0\npaths: {}\n")
-	write("nested/swagger.yml", "swagger: '2.0'\ninfo:\n  title: Legacy API\npaths: {}\n")
+	writeFile(t, root, "api.yaml", "openapi: 3.1.0\ninfo:\n  title: Orders API\n  version: 1.0.0\npaths: {}\n")
+	writeFile(t, root, "nested/swagger.yml", "swagger: '2.0'\ninfo:\n  title: Legacy API\npaths: {}\n")
 	largePad := strings.Repeat("x", 70*1024)
-	write(
+	writeFile(
+		t,
+		root,
 		"nested/late.json",
 		`{"components":{"schemas":{"Big":{"description":"`+largePad+`"}}},"info":{"title":"Late Key API"},"openapi":"3.0.3","paths":{}}`,
 	)
-	write("config.yaml", "host: localhost\nport: 8080\n")
-	write("package.json", `{"name":"demo","version":"1.0.0"}`)
-	write("node_modules/pkg/openapi.yaml", "openapi: 3.0.0\ninfo:\n  title: Ignored\n")
-	write(".git/openapi.yaml", "openapi: 3.0.0\ninfo:\n  title: Ignored\n")
+	writeFile(t, root, "config.yaml", "host: localhost\nport: 8080\n")
+	writeFile(t, root, "package.json", `{"name":"demo","version":"1.0.0"}`)
+	writeFile(t, root, "node_modules/pkg/openapi.yaml", "openapi: 3.0.0\ninfo:\n  title: Ignored\n")
+	writeFile(t, root, ".git/openapi.yaml", "openapi: 3.0.0\ninfo:\n  title: Ignored\n")
+	writeFile(t, root, ".cache/openapi.yaml", "openapi: 3.0.0\ninfo:\n  title: Ignored\n")
+	writeFile(t, root, "vendor/openapi.yaml", "openapi: 3.0.0\ninfo:\n  title: Ignored\n")
 
 	got, _, err := DiscoverSpecs(t.Context(), root, DiscoverOptions{})
 	if err != nil {
@@ -168,27 +165,32 @@ func TestDiscoverSpecsReportsScanCut(t *testing.T) {
 
 	for _, tt := range []struct {
 		name      string
+		dir       string
 		others    int
 		last      string
 		found     int
 		truncated bool
 	}{
-		{"spec after the scan limit", discoverMaxScanned, "zz-openapi.yaml", 0, true},
-		{"spec inside the scan limit", discoverMaxScanned - 1, "zz-openapi.yaml", 1, false},
-		{"only a non-candidate after the limit", discoverMaxScanned, "zz-readme.md", 0, false},
+		{"spec after the scan limit", "", discoverMaxScanned, "zz-openapi.yaml", 0, true},
+		{"spec inside the scan limit", "", discoverMaxScanned - 1, "zz-openapi.yaml", 1, false},
+		{"only a non-candidate after the limit", "", discoverMaxScanned, "zz-readme.md", 0, false},
+		{"nearer spec after a deeper folder fills the limit", "a/b", discoverMaxScanned, "z/openapi.yaml", 1, true},
+		{"deeper spec after a nearer folder fills the limit", "a", discoverMaxScanned, "z/y/openapi.yaml", 0, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
+			dir := filepath.Join(root, filepath.FromSlash(tt.dir))
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
 			for i := range tt.others {
-				p := filepath.Join(root, fmt.Sprintf("data-%04d.yaml", i))
+				p := filepath.Join(dir, fmt.Sprintf("data-%04d.yaml", i))
 				if err := os.WriteFile(p, []byte("notes: none\n"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if err := os.WriteFile(filepath.Join(root, tt.last), []byte("openapi: 3.0.3\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			writeFile(t, root, tt.last, "openapi: 3.0.3\n")
 			specs, truncated, err := DiscoverSpecs(t.Context(), root, DiscoverOptions{})
 			if err != nil {
 				t.Fatal(err)
@@ -197,5 +199,89 @@ func TestDiscoverSpecsReportsScanCut(t *testing.T) {
 				t.Fatalf("got %d specs, truncated=%v, want %d, %v", len(specs), truncated, tt.found, tt.truncated)
 			}
 		})
+	}
+}
+
+func TestDiscoverSpecsDepthLimit(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	at := strings.Repeat("d/", discoverMaxDepth) + "at.yaml"
+	writeFile(t, root, at, "openapi: 3.0.3\n")
+	writeFile(t, root, strings.Repeat("d/", discoverMaxDepth+1)+"past.yaml", "openapi: 3.0.3\n")
+
+	specs, _, err := DiscoverSpecs(t.Context(), root, DiscoverOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(specs) != 1 || specs[0].RelPath != at {
+		t.Fatalf("found %#v, want only %s", specs, at)
+	}
+}
+
+func TestDiscoverSpecsUnreadableFolders(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("unreadable folders do not stop root or Windows")
+	}
+	t.Parallel()
+
+	root := t.TempDir()
+	writeFile(t, root, "api.yaml", "openapi: 3.0.3\n")
+	writeFile(t, root, "locked/hidden.yaml", "openapi: 3.0.3\n")
+	locked := filepath.Join(root, "locked")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+
+	specs, _, err := DiscoverSpecs(t.Context(), root, DiscoverOptions{})
+	if err != nil || len(specs) != 1 || specs[0].RelPath != "api.yaml" {
+		t.Fatalf("got %#v, %v, want only api.yaml", specs, err)
+	}
+
+	if err := os.Chmod(root, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(root, 0o755) })
+	if _, _, err := DiscoverSpecs(t.Context(), root, DiscoverOptions{}); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("unreadable root: got %v, want a permission error", err)
+	}
+}
+
+func TestDiscoverSpecsStopsWhenCanceled(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeFile(t, root, "a.yaml", "openapi: 3.0.3\n")
+	writeFile(t, root, "b.yaml", "openapi: 3.0.3\n")
+
+	ctx := &cancelAfter{Context: t.Context(), checks: 1}
+	specs, _, err := DiscoverSpecs(ctx, root, DiscoverOptions{})
+	if !errors.Is(err, context.Canceled) || specs != nil {
+		t.Fatalf("got %#v, %v, want context.Canceled", specs, err)
+	}
+}
+
+type cancelAfter struct {
+	context.Context
+	checks int
+}
+
+func (c *cancelAfter) Err() error {
+	if c.checks == 0 {
+		return context.Canceled
+	}
+	c.checks--
+	return nil
+}
+
+func writeFile(t *testing.T, root, rel, content string) {
+	t.Helper()
+	p := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }

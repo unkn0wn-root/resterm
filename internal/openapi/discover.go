@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -48,14 +47,6 @@ type DiscoveredSpec struct {
 	Title       string `json:"title,omitempty"`
 }
 
-var skipDiscoverDirs = map[string]struct{}{
-	".git":         {},
-	"node_modules": {},
-	"vendor":       {},
-	".idea":        {},
-	".vscode":      {},
-}
-
 func DiscoverSpecs(
 	ctx context.Context,
 	root string,
@@ -77,81 +68,105 @@ func DiscoverSpecs(
 		return nil, false, fmt.Errorf("resolve discovery root: %w", err)
 	}
 
-	scanned := 0
-	err = filepath.WalkDir(walkRoot, func(p string, d fs.DirEntry, walkErr error) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if walkErr != nil {
-			if p == walkRoot {
-				return walkErr
-			}
-			return nil
-		}
-
-		rel, err := filepath.Rel(walkRoot, p)
-		if err != nil {
-			return nil
-		}
-
-		if d.IsDir() {
-			if rel == "." {
-				return nil
-			}
-			name := d.Name()
-			if _, skip := skipDiscoverDirs[name]; skip || strings.HasPrefix(name, ".") {
-				return filepath.SkipDir
-			}
-			if opts.NoRecursive || pathDepth(rel) > discoverMaxDepth {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-
-		if !isCandidateSpecExt(p) {
-			return nil
-		}
-		fi, err := d.Info()
-		if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 || fi.Size() > parser.MaxSpecBytes {
-			return nil
-		}
-
-		if scanned == discoverMaxScanned {
-			truncated = true
-			return fs.SkipAll
-		}
-		scanned++
-		ver, title, ok := sniffSpecFile(p)
-		if !ok {
-			return nil
-		}
-		if len(specs) == discoverMaxSpecs {
-			truncated = true
-			return fs.SkipAll
-		}
-		specs = append(specs, DiscoveredSpec{
-			Path:        filepath.Join(cleanRoot, rel),
-			RelPath:     filepath.ToSlash(rel),
-			SpecVersion: ver,
-			Title:       title,
-		})
-		return nil
-	})
-	if err != nil && !errors.Is(err, fs.SkipAll) {
+	s := specScanner{root: cleanRoot, walkRoot: walkRoot, maxDepth: discoverMaxDepth}
+	if opts.NoRecursive {
+		s.maxDepth = 0
+	}
+	if err := s.scan(ctx); err != nil {
 		return nil, false, err
 	}
-
-	slices.SortFunc(specs, func(a, b DiscoveredSpec) int {
+	slices.SortFunc(s.specs, func(a, b DiscoveredSpec) int {
 		return cmp.Compare(a.RelPath, b.RelPath)
 	})
-	return specs, truncated, nil
+	return s.specs, s.truncated, nil
 }
 
-func pathDepth(rel string) int {
-	if rel == "" || rel == "." {
-		return 0
+type specScanner struct {
+	root      string
+	walkRoot  string
+	maxDepth  int
+	scanned   int
+	specs     []DiscoveredSpec
+	truncated bool
+}
+
+// Level by level, so a deep folder cannot use up the scan budget before nearer ones are read.
+func (s *specScanner) scan(ctx context.Context) error {
+	dirs := []string{"."}
+	for depth := 0; len(dirs) > 0; depth++ {
+		var next []string
+		for _, dir := range dirs {
+			sub, err := s.scanDir(ctx, dir, depth)
+			if err != nil || s.truncated {
+				return err
+			}
+			next = append(next, sub...)
+		}
+		dirs = next
 	}
-	return strings.Count(filepath.ToSlash(rel), "/") + 1
+	return nil
+}
+
+func (s *specScanner) scanDir(ctx context.Context, dir string, depth int) ([]string, error) {
+	entries, err := os.ReadDir(filepath.Join(s.walkRoot, dir))
+	if err != nil {
+		if dir == "." {
+			return nil, err
+		}
+		// A folder below the root that cannot be read is skipped.
+		return nil, nil
+	}
+	var sub []string
+	for _, d := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		rel := filepath.Join(dir, d.Name())
+		if d.IsDir() {
+			if depth < s.maxDepth && !skipDiscoverDir(d.Name()) {
+				sub = append(sub, rel)
+			}
+			continue
+		}
+		s.scanFile(d, rel)
+		if s.truncated {
+			return nil, nil
+		}
+	}
+	return sub, nil
+}
+
+func (s *specScanner) scanFile(d fs.DirEntry, rel string) {
+	if !isCandidateSpecExt(d.Name()) {
+		return
+	}
+	fi, err := d.Info()
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 || fi.Size() > parser.MaxSpecBytes {
+		return
+	}
+	if s.scanned == discoverMaxScanned {
+		s.truncated = true
+		return
+	}
+	s.scanned++
+	ver, title, ok := sniffSpecFile(filepath.Join(s.walkRoot, rel))
+	if !ok {
+		return
+	}
+	if len(s.specs) == discoverMaxSpecs {
+		s.truncated = true
+		return
+	}
+	s.specs = append(s.specs, DiscoveredSpec{
+		Path:        filepath.Join(s.root, rel),
+		RelPath:     filepath.ToSlash(rel),
+		SpecVersion: ver,
+		Title:       title,
+	})
+}
+
+func skipDiscoverDir(name string) bool {
+	return strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor"
 }
 
 func isCandidateSpecExt(p string) bool {
