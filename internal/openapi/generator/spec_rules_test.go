@@ -357,7 +357,7 @@ paths:
 		"# @var request query_plain a,b",
 		"# @var request query_csv a,b",
 		"# @var request query_multi multi=a&multi=b",
-		"# @var request query_pipes a|b",
+		"# @var request query_pipes a%7Cb",
 		"# @var request query_one x",
 		"GET {{baseUrl}}/p/{{path_ids}}?csv={{query_csv}}&{{query_multi}}&one={{query_one}}"+
 			"&pipes={{query_pipes}}&plain={{query_plain}}",
@@ -804,4 +804,49 @@ paths:
       responses: {"200": {description: ok}}
 `, generator.Options{})
 	g.wantLines(t, "# @var request query_tags tags=sample", "GET /items?{{query_tags}}")
+}
+
+func TestDelimitedArrayParams(t *testing.T) {
+	const oas3 = `openapi: 3.0.3
+info: {title: t, version: "1"}
+servers: [{url: https://api.example.com}]
+paths:
+  /s:
+    get:
+      parameters:
+        - {name: ids, in: query, style: spaceDelimited, explode: false, schema: {type: array, items: {type: string}, example: [a, b]}}
+        - {name: tags, in: query, style: pipeDelimited, explode: false, schema: {type: array, items: {type: string}, example: [x, y]}}
+        - {name: csv, in: query, explode: false, schema: {type: array, items: {type: string}, example: [c, d]}}
+      responses: {"200": {description: ok}}
+`
+	const swagger2 = `swagger: "2.0"
+info: {title: t, version: "1"}
+host: api.example.com
+paths:
+  /s/{seg}:
+    get:
+      parameters:
+        - {name: seg, in: path, required: true, type: array, items: {type: string}, collectionFormat: ssv, default: [p, q]}
+        - {name: ids, in: query, type: array, items: {type: string}, collectionFormat: ssv, default: [a, b]}
+        - {name: tags, in: query, type: array, items: {type: string}, collectionFormat: pipes, default: [x, y]}
+        - {name: X-List, in: header, type: array, items: {type: string}, collectionFormat: ssv, default: [h, i]}
+      responses: {"200": {description: ok}}
+`
+	t.Run("openapi 3", func(t *testing.T) {
+		g := generate(t, "spec.yaml", oas3, generator.Options{})
+		g.wantLines(t,
+			"# @var request query_ids a%20b",
+			"# @var request query_tags x%7Cy",
+			"# @var request query_csv c,d",
+		)
+	})
+	t.Run("swagger 2.0", func(t *testing.T) {
+		g := generate(t, "spec.yaml", swagger2, generator.Options{})
+		g.wantLines(t,
+			"# @var request path_seg p%20q",
+			"# @var request query_ids a%20b",
+			"# @var request query_tags x%7Cy",
+			"# @var request header_x_list h i",
+		)
+	})
 }
