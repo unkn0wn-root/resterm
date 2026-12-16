@@ -105,8 +105,6 @@ func (m *Model) discoverBody() string {
 	return strings.Join(lines, "\n")
 }
 
-const searchCutNote = "Search stopped early. Open a subdirectory to see every spec."
-
 func (m *Model) renderDiscoverView() string {
 	rowW := min(m.cardInnerWidth(), maxDiscoverRowWidth)
 	var status string

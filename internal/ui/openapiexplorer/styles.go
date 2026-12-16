@@ -18,6 +18,8 @@ const (
 	cursorPrefix    = "> "
 	cursorBlank     = "  "
 	tooSmallNotice  = "Terminal too small. Enlarge the window."
+	searchCutNote   = "Search stopped early. Open a subdirectory to see every spec."
+	emptyCutNote    = "No specs found before the search stopped. Open a subdirectory."
 )
 
 func checkGlyph(checked bool) string {

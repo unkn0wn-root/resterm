@@ -314,7 +314,7 @@ func (m *Model) applyLoad(res openapi.SourceLoadResult, err error) {
 			m.mode = modeSource
 			msg := fmt.Sprintf("No OpenAPI/Swagger specs found in %s.", res.Source)
 			if res.Truncated {
-				msg += " " + searchCutNote
+				msg = emptyCutNote
 			}
 			m.source.resetForError(msg)
 		default:

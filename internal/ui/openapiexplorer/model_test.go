@@ -1453,20 +1453,34 @@ func TestExplorerOverwriteNeedsConsentPerDestination(t *testing.T) {
 func TestExplorerEmptyDirectoryNamesTheCut(t *testing.T) {
 	t.Parallel()
 
-	for _, truncated := range []bool{false, true} {
-		m := New(Config{Theme: theme.DefaultTheme()})
-		res := openapi.SourceLoadResult{Kind: openapi.SourceKindDirectory, Source: "/w", Truncated: truncated}
-		deliverLoad(m, res, nil)
-		if m.mode != modeSource || !strings.Contains(m.source.err, "No OpenAPI/Swagger specs found in /w") {
-			t.Fatalf(
-				"truncated=%v: mode=%v err=%q, want the source form with the empty message",
-				truncated,
-				m.mode,
-				m.source.err,
-			)
-		}
-		if got := strings.Contains(m.source.err, "Search stopped early"); got != truncated {
-			t.Errorf("truncated=%v: err %q names the cut = %v", truncated, m.source.err, got)
-		}
+	const root = "/Users/someone/work/company/platform/services/api-gateway"
+	for _, tt := range []struct {
+		name      string
+		embedded  bool
+		w, h      int
+		truncated bool
+		want      string
+	}{
+		{"standalone 80x24", false, 80, 24, true, "No specs found before the search stopped. Open a subdirectory."},
+		{"standalone 120x40", false, 120, 40, true, "No specs found before the search stopped. Open a subdirectory."},
+		{"embedded 120x40", true, 120, 40, true, "No specs found before the search stopped. Open a subdirectory."},
+		{"not cut", false, 120, 40, false, "No OpenAPI/Swagger specs found in /Users/someone"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := New(Config{Theme: theme.DefaultTheme(), Embedded: tt.embedded})
+			m.SetSize(tt.w, tt.h)
+			deliverLoad(m, openapi.SourceLoadResult{
+				Kind:      openapi.SourceKindDirectory,
+				Source:    root,
+				Truncated: tt.truncated,
+			}, nil)
+			view := ansi.Strip(m.View())
+			if m.mode != modeSource || !strings.Contains(view, tt.want) {
+				t.Fatalf("mode=%v, want %q on screen:\n%s", m.mode, tt.want, view)
+			}
+			if !tt.truncated && strings.Contains(view, "search stopped") {
+				t.Fatalf("a full search names a cut:\n%s", view)
+			}
+		})
 	}
 }
