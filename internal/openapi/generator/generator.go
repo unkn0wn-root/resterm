@@ -60,14 +60,13 @@ func Generate(ctx context.Context, spec *model.Spec, opts Options) (*Result, err
 		}
 		if includeRequests {
 			rb := requestBuilder{
-				sess:         sess,
-				op:           op,
-				spec:         spec,
-				baseVarName:  baseVar,
-				globalBase:   baseURL,
-				paramScope:   opts.ParamScope,
-				headers:      make(http.Header),
-				usedVarNames: make(map[string]int),
+				sess:        sess,
+				op:          op,
+				spec:        spec,
+				baseVarName: baseVar,
+				globalBase:  baseURL,
+				paramScope:  opts.ParamScope,
+				headers:     make(http.Header),
 			}
 			doc.Requests = append(doc.Requests, rb.build())
 		}
@@ -132,7 +131,7 @@ type requestBuilder struct {
 	globalBase     string
 	paramScope     ParamScope
 	headers        http.Header
-	usedVarNames   map[string]int
+	varNames       uniqueNames
 	variables      []restfile.Variable
 	queryParams    []paramBinding
 	headerParams   []paramBinding

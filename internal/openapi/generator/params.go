@@ -39,7 +39,7 @@ func (rb *requestBuilder) processParameters() {
 		if rb.paramScope == ParamScopeRequired && param.Location != model.InPath && !param.Required {
 			continue
 		}
-		varName := rb.uniqueVariableName(param.Location, param.Name)
+		varName := rb.varNames.claim(sanitizeVariableName(param.Location, param.Name))
 		binding := rb.buildParamBinding(param, varName)
 		switch param.Location {
 		case model.InPath:
@@ -216,16 +216,6 @@ func escapeParam(loc model.ParameterLocation, v string) string {
 	default:
 		return v
 	}
-}
-
-func (rb *requestBuilder) uniqueVariableName(location model.ParameterLocation, name string) string {
-	base := sanitizeVariableName(location, name)
-	count := rb.usedVarNames[base]
-	rb.usedVarNames[base] = count + 1
-	if count == 0 {
-		return base
-	}
-	return fmt.Sprintf("%s_%d", base, count+1)
 }
 
 func parameterSchema(param model.Parameter) *model.Schema {

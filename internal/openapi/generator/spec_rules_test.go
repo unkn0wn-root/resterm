@@ -989,3 +989,26 @@ func TestQueryAPIKeyOutsideAuthIsEncoded(t *testing.T) {
 	)
 	g.wantNoText(t, "key2={{auth.apiKey.k2}}", "key1={{auth.apiKey.k1}}")
 }
+
+func TestRequestVariableNamesStayDistinct(t *testing.T) {
+	g := generate(t, "spec.yaml", `openapi: 3.0.3
+info: {title: t, version: "1"}
+servers: [{url: https://api.example.com}]
+paths:
+  /p:
+    get:
+      parameters:
+        - {name: a_b, in: query, schema: {type: string, example: one}}
+        - {name: a.b, in: query, schema: {type: string, example: two}}
+        - {name: a_b_2, in: query, schema: {type: string, example: three}}
+        - {name: id, in: query, schema: {type: string, example: plain}}
+      responses: {"200": {description: ok}}
+`, generator.Options{})
+	g.wantLines(t,
+		"# @var request query_a_b two",
+		"# @var request query_a_b_2 one",
+		"# @var request query_a_b_2_2 three",
+		"# @var request query_id plain",
+		"GET {{baseUrl}}/p?a.b={{query_a_b}}&a_b={{query_a_b_2}}&a_b_2={{query_a_b_2_2}}&id={{query_id}}",
+	)
+}
