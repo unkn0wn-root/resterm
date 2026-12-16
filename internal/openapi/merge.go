@@ -3,6 +3,7 @@ package openapi
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	restparser "github.com/unkn0wn-root/resterm/internal/parser"
@@ -126,7 +127,10 @@ func preservedPrefix(before, after *restfile.Document) bool {
 	}
 	for i, want := range before.Mocks {
 		got := after.Mocks[i]
-		if got.Method != want.Method || got.Path != want.Path || got.Name != want.Name {
+		if got.Method != want.Method || got.Path != want.Path || got.Name != want.Name ||
+			!slices.EqualFunc(got.Responses, want.Responses, func(a, b restfile.MockResponse) bool {
+				return a.Body.Text == b.Body.Text
+			}) {
 			return false
 		}
 	}

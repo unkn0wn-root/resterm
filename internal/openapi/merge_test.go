@@ -163,10 +163,14 @@ func TestMergeIntoBufferRejectsChangeToExistingBody(t *testing.T) {
 	t.Parallel()
 
 	doc := mergeTestDocument(t, generator.ModeRequests)
-	existing := "### A\nPOST https://x.example/a\n\nline one\r"
-	_, err := openapi.MergeIntoBuffer("a.http", existing, doc, openapi.MergeOptions{})
 	want := "appending imported OpenAPI items would alter existing content. End the file with ### and retry"
-	if err == nil || err.Error() != want {
-		t.Fatalf("err = %v, want %q", err, want)
+	for _, existing := range []string{
+		"### A\nPOST https://x.example/a\n\nline one\r",
+		"### M\n# @mock method=GET path=/m\nHTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"a\": 1}\n\n",
+	} {
+		_, err := openapi.MergeIntoBuffer("a.http", existing, doc, openapi.MergeOptions{})
+		if err == nil || err.Error() != want {
+			t.Errorf("existing=%q: err = %v, want %q", existing, err, want)
+		}
 	}
 }
