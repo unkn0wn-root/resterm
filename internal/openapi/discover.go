@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	discoverMaxDepth           = 5
+	discoverMaxDepth           = 8
 	discoverMaxSpecs           = 200
 	discoverMaxScanned         = 2000
 	yamlScanInitBufBytes       = 16 << 10

@@ -61,7 +61,7 @@ resterm openapi list ./openapi.yml --tag devices --json
 
 Inside the Resterm TUI, run `:openapi [path|url]` to open the same Explorer modal. You can insert selected operations directly into the open `.http` buffer (deduplicating already-declared file/global variables), write a new `.http` file, or split selected operations by tag into a directory.
 
-Given a folder, `resterm openapi list` and the Explorer look for specs up to five folders deep. They skip hidden folders, `node_modules`, `vendor`, and folders Resterm cannot read, and `--no-recursive` keeps `openapi list` to the top folder. A search looks in nearer folders first, stops after 2,000 YAML and JSON files or 200 specs, and says so. List a subfolder to see the rest.
+Given a folder, `resterm openapi list` and the Explorer look for specs up to eight folders deep. They skip hidden folders, `node_modules`, `vendor`, and folders Resterm cannot read, and `--no-recursive` keeps `openapi list` to the top folder. A search looks in nearer folders first, stops after 2,000 YAML and JSON files or 200 specs, and says so. List a subfolder to see the rest.
 
 `--path` matches any part of an operation's path, ignoring case. A pattern with `*`, `?` or `[` must match the whole path instead, and its `*` also matches `/`, so `--path "/v1/*"` selects both `/v1/users` and `/v1/users/{id}`.
 
