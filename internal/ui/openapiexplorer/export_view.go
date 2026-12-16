@@ -34,15 +34,15 @@ const (
 )
 
 type exportScreen struct {
-	targets   []exportTarget
-	targetIdx int
-	field     exportField
-	destInput textinput.Model
-	baseInput textinput.Model
-	overwrite bool
-	openAfter bool
-	inFlight  bool
-	err       string
+	targets      []exportTarget
+	targetIdx    int
+	field        exportField
+	destInput    textinput.Model
+	baseInput    textinput.Model
+	overwriteFor string
+	openAfter    bool
+	inFlight     bool
+	err          string
 }
 
 func newExportScreen(baseVar string, openAfter, insert bool) exportScreen {
@@ -92,6 +92,27 @@ func (e *exportScreen) updateInputs(msg tea.Msg) tea.Cmd {
 	return tea.Batch(c1, c2)
 }
 
+func (e *exportScreen) destValue() string {
+	return strings.TrimSpace(e.destInput.Value())
+}
+
+// Consent covers the path it was given for, so any change to the path drops it.
+func (e *exportScreen) overwrite() bool {
+	return e.overwriteFor != "" && e.overwriteFor == e.destValue()
+}
+
+func (e *exportScreen) toggleOverwrite() {
+	if e.overwrite() {
+		e.overwriteFor = ""
+		return
+	}
+	e.overwriteFor = e.destValue()
+}
+
+func (e *exportScreen) clearOverwrite() {
+	e.overwriteFor = ""
+}
+
 func (e *exportScreen) currentTarget() exportTarget {
 	return e.targets[e.targetIdx]
 }
@@ -124,7 +145,7 @@ func (m *Model) openExportDialog() tea.Cmd {
 }
 
 func (m *Model) syncExportDestinationDefault() {
-	m.export.overwrite = false
+	m.export.clearOverwrite()
 	switch m.export.currentTarget() {
 	case targetFile:
 		dst := cmp.Or(
@@ -200,7 +221,7 @@ func (m *Model) handleExportKey(msg tea.KeyMsg) tea.Cmd {
 			}
 			return nil
 		case exportFieldOverwrite:
-			m.export.overwrite = !m.export.overwrite
+			m.export.toggleOverwrite()
 			m.export.err = ""
 			return nil
 		case exportFieldOpenAfter:
@@ -217,12 +238,7 @@ func (m *Model) handleExportKey(msg tea.KeyMsg) tea.Cmd {
 	var cmd tea.Cmd
 	switch m.export.field {
 	case exportFieldDest:
-		prev := m.export.destInput.Value()
 		m.export.destInput, cmd = m.export.destInput.Update(msg)
-		// Overwrite consent covers the path it was given for.
-		if m.export.destInput.Value() != prev {
-			m.export.overwrite = false
-		}
 	case exportFieldBaseVar:
 		m.export.baseInput, cmd = m.export.baseInput.Update(msg)
 	}
@@ -231,7 +247,7 @@ func (m *Model) handleExportKey(msg tea.KeyMsg) tea.Cmd {
 
 func (m *Model) submitExport() tea.Cmd {
 	target := m.export.currentTarget()
-	dest := strings.TrimSpace(m.export.destInput.Value())
+	dest := m.export.destValue()
 	if target != targetInsert {
 		if dest == "" {
 			m.export.err = "Enter a destination path."
@@ -256,7 +272,7 @@ func (m *Model) submitExport() tea.Cmd {
 		Layout:        layout,
 		DestPath:      dest,
 		SourcePath:    m.browse.source,
-		Overwrite:     m.export.overwrite,
+		Overwrite:     m.export.overwrite(),
 		HeaderComment: m.cfg.HeaderComment,
 		SpecWarnings:  m.browse.warnings,
 		Filter: openapi.OperationFilter{
@@ -356,7 +372,7 @@ func (m *Model) exportBody() string {
 	if target != targetInsert {
 		appendSep()
 		lines = append(lines, m.renderToggleLine(
-			checkGlyph(m.export.overwrite)+" Overwrite existing file(s)",
+			checkGlyph(m.export.overwrite())+" Overwrite existing file(s)",
 			m.export.field == exportFieldOverwrite,
 		))
 

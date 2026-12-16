@@ -1323,8 +1323,8 @@ func TestExplorerTooSmallNoticeIgnoresKeys(t *testing.T) {
 		key           string
 		changed       func(m *Model) bool
 	}{
-		{"export overwrite", 50, 13, 12, exportAt(exportFieldOverwrite, ""), " ", func(m *Model) bool { return m.export.overwrite }},
-		{"export overwrite with error", 50, 13, 12, exportAt(exportFieldOverwrite, "exists"), " ", func(m *Model) bool { return m.export.overwrite }},
+		{"export overwrite", 50, 13, 12, exportAt(exportFieldOverwrite, ""), " ", func(m *Model) bool { return m.export.overwrite() }},
+		{"export overwrite with error", 50, 13, 12, exportAt(exportFieldOverwrite, "exists"), " ", func(m *Model) bool { return m.export.overwrite() }},
 		{"export enter", 50, 13, 12, exportAt(exportFieldDest, ""), "enter", func(m *Model) bool { return m.export.inFlight }},
 		{"export typing", 50, 13, 12, exportAt(exportFieldBaseVar, ""), "x", func(m *Model) bool { return m.export.baseInput.Value() != "baseUrl" }},
 		{"source toggle", 40, 10, 9, func(m *Model) { pressKey(m, "o"); m.source.field = sourceFieldResolveRefs }, " ", func(m *Model) bool { return m.source.resolveRefs }},
@@ -1401,10 +1401,35 @@ func TestExplorerOverwriteNeedsConsentPerDestination(t *testing.T) {
 	}{
 		{"reopened after esc", func(m *Model) { pressKey(m, "esc"); pressKey(m, "e") }, false},
 		{"target switched", func(m *Model) { focus(exportFieldTarget)(m); pressKey(m, "right") }, false},
+		{"target switched to the same path", func(m *Model) {
+			m.cfg.DefaultSplitDir = m.export.destInput.Value()
+			focus(exportFieldTarget)(m)
+			pressKey(m, "right")
+		}, false},
 		{"destination edited", func(m *Model) { focus(exportFieldDest)(m); pressKey(m, "x") }, false},
 		{"focus moved", func(m *Model) { pressKey(m, "tab"); pressKey(m, "shift+tab") }, true},
 		{"base variable edited", func(m *Model) { focus(exportFieldBaseVar)(m); pressKey(m, "x") }, true},
 		{"destination cursor moved", func(m *Model) { focus(exportFieldDest)(m); pressKey(m, "left") }, true},
+		{"destination changed without a key", func(m *Model) { m.export.destInput.SetValue("other.http") }, false},
+		{"destination changed and changed back", func(m *Model) {
+			prev := m.export.destInput.Value()
+			m.export.destInput.SetValue("other.http")
+			m.export.destInput.SetValue(prev)
+		}, true},
+		{"space typed after the destination", func(m *Model) { focus(exportFieldDest)(m); pressKey(m, " ") }, true},
+		{"other path with spaces around it", func(m *Model) { m.export.destInput.SetValue(" other.http ") }, false},
+		{"consent given again after a trailing space", func(m *Model) {
+			focus(exportFieldDest)(m)
+			pressKey(m, " ")
+			focus(exportFieldOverwrite)(m)
+			pressKey(m, " ")
+			pressKey(m, " ")
+		}, true},
+		{"space on a blank destination", func(m *Model) {
+			m.export.destInput.SetValue("  ")
+			focus(exportFieldOverwrite)(m)
+			pressKey(m, " ")
+		}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := browsing(Config{Theme: theme.DefaultTheme(), InitialSource: "petstore.yaml"}, sampleExplorerSpec())
@@ -1414,12 +1439,12 @@ func TestExplorerOverwriteNeedsConsentPerDestination(t *testing.T) {
 			pressKey(m, "e")
 			focus(exportFieldOverwrite)(m)
 			pressKey(m, " ")
-			if !m.export.overwrite {
+			if !m.export.overwrite() {
 				t.Fatal("space did not turn overwrite on")
 			}
 			tc.after(m)
-			if m.export.overwrite != tc.want {
-				t.Fatalf("overwrite = %v, want %v", m.export.overwrite, tc.want)
+			if m.export.overwrite() != tc.want {
+				t.Fatalf("overwrite = %v, want %v", m.export.overwrite(), tc.want)
 			}
 		})
 	}
