@@ -62,7 +62,7 @@ Some directives can span multiple comment lines. Resterm keeps reading while the
 | `@name` | `# @name identifier` | Friendly name used in the navigator, history, and captures. |
 | `@const` | `# @const name value` | A constant resolved when the file is loaded. It cannot change and is available to every request in the document. |
 | `@description` / `@desc` | `# @description ...` | Multi-line description. Lines are joined with newlines. |
-| `@tag` / `@tags` | `# @tag smoke billing` | Tags for grouping and filters (comma- or space-separated). |
+| `@tag` / `@tags` | `# @tag smoke billing` | Tags for grouping and filters, separated by spaces. |
 | `@trace` | `# @trace dns<=40ms total<=200ms tolerance=25ms` | Enable per-phase tracing and optional latency budgets. `@trace off` turns it off. See [Timeline & tracing](ui-tour.md#timeline--tracing). |
 | `@no-log` / `@nolog` | `# @no-log` | Prevents the response body snippet from being stored in history. |
 | `@log-sensitive-headers` / `@log-secret-headers` | `# @log-sensitive-headers [true\|false]` | Allow allowlisted sensitive headers (Authorization, Proxy-Authorization, and API-token headers such as `X-API-Key`, `X-Access-Token`, and `X-Auth-Key`) to appear in history. Omit it or set it to `false` to keep them masked, which is the default. |
