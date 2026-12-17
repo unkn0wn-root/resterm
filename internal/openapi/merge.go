@@ -205,19 +205,25 @@ func filterVars(src []restfile.Variable, existing map[string]string) ([]restfile
 func preservedPrefix(before, after *restfile.Document) bool {
 	for i, want := range before.Requests {
 		got := after.Requests[i]
-		if got.Method != want.Method || got.URL != want.URL || got.Metadata.Name != want.Metadata.Name ||
-			got.Body.Text != want.Body.Text {
+		if got.Method != want.Method || got.URL != want.URL || got.Metadata.Name != want.Metadata.Name {
+			return false
+		}
+		if got.Body.Text != want.Body.Text {
 			return false
 		}
 	}
 	for i, want := range before.Mocks {
 		got := after.Mocks[i]
-		if got.Method != want.Method || got.Path != want.Path || got.Name != want.Name ||
-			!slices.EqualFunc(got.Responses, want.Responses, func(a, b restfile.MockResponse) bool {
-				return a.Body.Text == b.Body.Text
-			}) {
+		if got.Method != want.Method || got.Path != want.Path || got.Name != want.Name {
+			return false
+		}
+		if !slices.EqualFunc(got.Responses, want.Responses, sameResponseBody) {
 			return false
 		}
 	}
 	return true
+}
+
+func sameResponseBody(got, want restfile.MockResponse) bool {
+	return got.Body.Text == want.Body.Text
 }
