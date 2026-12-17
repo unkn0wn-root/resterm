@@ -2391,3 +2391,57 @@ func assertMockLatencyParses(t *testing.T, line, want string) {
 		t.Fatalf("parsed latency = %q", got)
 	}
 }
+
+func longRequestFile(lines int) string {
+	var b strings.Builder
+	for i := 1; i < lines; i++ {
+		fmt.Fprintf(&b, "# item %d is listed at https://example.com/items/%d\n", i, i)
+	}
+	fmt.Fprintf(&b, "GET https://example.com/items/%d", lines)
+	return b.String()
+}
+
+func BenchmarkEditorLargeFile(b *testing.B) {
+	for _, lines := range []int{10_000} {
+		src := longRequestFile(lines)
+		open := func() requestEditor {
+			editor := newTestEditor(src)
+			th := theme.DefaultTheme()
+			editor.setStyler(selectEditorRuneStyler("bench.http", th.EditorMetadata), th)
+			editor.SetHeight(40)
+			editor.moveCursorTo(lines/2, 0)
+			return editor
+		}
+		b.Run(fmt.Sprintf("lines=%d/view", lines), func(b *testing.B) {
+			editor := open()
+			b.ReportAllocs()
+			for b.Loop() {
+				_ = editor.View()
+			}
+		})
+		b.Run(fmt.Sprintf("lines=%d/move", lines), func(b *testing.B) {
+			editor := open()
+			b.ReportAllocs()
+			for b.Loop() {
+				editor, _ = editor.Update(tea.KeyMsg{Type: tea.KeyDown})
+				editor, _ = editor.Update(tea.KeyMsg{Type: tea.KeyUp})
+			}
+		})
+		b.Run(fmt.Sprintf("lines=%d/type", lines), func(b *testing.B) {
+			editor := open()
+			editor.SetMotionsEnabled(false)
+			b.ReportAllocs()
+			for b.Loop() {
+				editor, _ = editor.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+				editor, _ = editor.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+			}
+		})
+		b.Run(fmt.Sprintf("lines=%d/snapshot", lines), func(b *testing.B) {
+			editor := open()
+			b.ReportAllocs()
+			for b.Loop() {
+				_ = editor.captureSnapshot()
+			}
+		})
+	}
+}
