@@ -23,6 +23,7 @@ const (
 	exCommandRecord
 	exCommandDocs
 	exCommandDiagnostics
+	exCommandOpenAPI
 )
 
 type exCommand struct {
@@ -139,6 +140,8 @@ func (m *Model) executeExCommand(input string) tea.Cmd {
 		return m.openDocsQuery(cmd.args)
 	case exCommandDiagnostics:
 		return m.executeDiagnosticsCommand(cmd.args)
+	case exCommandOpenAPI:
+		return m.executeOpenAPICommand(cmd.args)
 	default:
 		return statusCmd(statusWarn, "Unknown command: "+cmd.name+" (try :help)")
 	}

@@ -37,6 +37,14 @@ func (s commandSource) spec(kind pathArgKind) (prompt.PathSpec, bool) {
 		return workspacePathSpec(s.workspace, s.envFile), true
 	case pathArgRequests:
 		return requestPathSpec(s.mockRoot), true
+	case pathArgOpenAPI:
+		return prompt.PathSpec{
+			Root:        s.workspace,
+			Files:       files.AnyPathFilter(),
+			FileSummary: "OpenAPI spec",
+			AcceptDirs:  true,
+			ExpandHome:  true,
+		}, true
 	default:
 		return prompt.PathSpec{}, false
 	}

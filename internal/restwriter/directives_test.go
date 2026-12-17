@@ -110,7 +110,7 @@ func TestCommentLinesRestoresContinuationMarkers(t *testing.T) {
 }
 
 func TestWriteOneSkipsAbsentDeclarations(t *testing.T) {
-	var b strings.Builder
+	var b output
 	w := directiveWriter{b: &b}
 	writeOne(w, (*restfile.ConditionSpec)(nil), conditionArg)
 	writeOne(w, (*restfile.ForEachSpec)(nil), forEachArg)

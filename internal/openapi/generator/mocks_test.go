@@ -2,12 +2,14 @@ package generator
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/unkn0wn-root/resterm/internal/mock"
-	"github.com/unkn0wn-root/resterm/internal/openapi"
 	"github.com/unkn0wn-root/resterm/internal/openapi/model"
+	oasparser "github.com/unkn0wn-root/resterm/internal/openapi/parser"
 	"github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/restwriter"
@@ -49,14 +51,15 @@ func TestGenerateOpenAPIMocks(t *testing.T) {
 		},
 	}}}
 
-	doc, err := NewBuilder().Generate(
+	res, err := Generate(
 		context.Background(),
 		spec,
-		openapi.GeneratorOptions{Mode: openapi.GenerationMocks},
+		Options{Mode: ModeMocks},
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
+	doc := res.Document
 	if len(doc.Requests) != 0 || len(doc.Mocks) != 3 {
 		t.Fatalf("requests=%d mocks=%d", len(doc.Requests), len(doc.Mocks))
 	}
@@ -86,14 +89,15 @@ func TestGenerateOpenAPIBoth(t *testing.T) {
 			StatusCode: "200",
 		}},
 	}}}
-	doc, err := NewBuilder().Generate(
+	res, err := Generate(
 		context.Background(),
 		spec,
-		openapi.GeneratorOptions{Mode: openapi.GenerationBoth},
+		Options{Mode: ModeBoth},
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
+	doc := res.Document
 	if len(doc.Requests) != 1 || len(doc.Mocks) != 1 {
 		t.Fatalf("requests=%d mocks=%d", len(doc.Requests), len(doc.Mocks))
 	}
@@ -114,14 +118,15 @@ func TestGenerateOpenAPIMockPreservesLiteralTemplates(t *testing.T) {
 			}},
 		}},
 	}}}
-	doc, err := NewBuilder().Generate(
+	res, err := Generate(
 		context.Background(),
 		spec,
-		openapi.GeneratorOptions{Mode: openapi.GenerationMocks},
+		Options{Mode: ModeMocks},
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
+	doc := res.Document
 	if len(doc.Mocks) != 1 || !doc.Mocks[0].DisableInterpolation {
 		t.Fatalf("generated mocks = %+v", doc.Mocks)
 	}
@@ -131,5 +136,41 @@ func TestGenerateOpenAPIMockPreservesLiteralTemplates(t *testing.T) {
 	}
 	if !strings.Contains(rendered, "interpolate=false") || !strings.Contains(rendered, "{{literal}}") {
 		t.Fatalf("rendered mock:\n%s", rendered)
+	}
+}
+
+func TestGenerateMockHeadersSwagger2Default(t *testing.T) {
+	t.Parallel()
+
+	specYAML := `swagger: "2.0"
+info: {title: Mock Headers, version: "1.0.0"}
+paths:
+  /ping:
+    get:
+      operationId: ping
+      responses:
+        "200":
+          description: ok
+          headers:
+            X-Rate-Limit:
+              type: integer
+              default: 100
+`
+	p := filepath.Join(t.TempDir(), "v2_mock.yaml")
+	if err := os.WriteFile(p, []byte(specYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := oasparser.Loader{}.Parse(t.Context(), p, oasparser.Options{})
+	if err != nil {
+		t.Fatalf("ParseSpec: %v", err)
+	}
+	res, err := Generate(t.Context(), parsed.Spec, Options{
+		Mode: ModeMocks,
+	})
+	if err != nil {
+		t.Fatalf("GenerateDocument: %v", err)
+	}
+	if len(res.Document.Mocks) != 1 || res.Document.Mocks[0].Responses[0].Headers.Get("X-Rate-Limit") != "100" {
+		t.Fatalf("unexpected mock X-Rate-Limit header: %#v", res.Document.Mocks[0].Responses[0].Headers)
 	}
 }

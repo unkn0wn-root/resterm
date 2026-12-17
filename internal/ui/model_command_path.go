@@ -12,6 +12,7 @@ const (
 	pathArgNone pathArgKind = iota
 	pathArgWorkspace
 	pathArgRequests
+	pathArgOpenAPI
 )
 
 type pathArg struct {
@@ -35,6 +36,8 @@ func (c exCatalog) pathArg(input string, cursor int) (pathArg, bool) {
 		return at.editPath()
 	case exCommandMock:
 		return at.mockSourcePath()
+	case exCommandOpenAPI:
+		return at.openAPIPath()
 	default:
 		return pathArg{}, false
 	}
@@ -92,6 +95,17 @@ func (a argCursor) editPath() (pathArg, bool) {
 		return pathArg{}, false
 	}
 	return pathArg{kind: pathArgWorkspace, value: a.value(), edit: a.edit()}, true
+}
+
+func (a argCursor) openAPIPath() (pathArg, bool) {
+	if a.index != 1 {
+		return pathArg{}, false
+	}
+	v := a.value()
+	if strings.HasPrefix(v, "-") {
+		return pathArg{}, false
+	}
+	return pathArg{kind: pathArgOpenAPI, value: v, edit: a.edit()}, true
 }
 
 func (a argCursor) mockSourcePath() (pathArg, bool) {

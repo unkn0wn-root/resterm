@@ -2576,3 +2576,26 @@ func BenchmarkEditorLargeFile(b *testing.B) {
 		})
 	}
 }
+
+func TestRequestEditorReplaceValueClearsSelection(t *testing.T) {
+	editor := newTestEditor("alpha\nbeta")
+	editorPtr := &editor
+	editorPtr.MoveTo(0, 0)
+	editorPtr.startSelection(editor.caretPosition(), selectionVisual)
+	editorPtr.selection.Update(cursorPosition{Line: 0, Column: 5, Offset: 5})
+	editorPtr.applySelectionHighlight()
+
+	editorPtr.replaceValue("alpha\nbeta\ngamma")
+	if editor.SelectionActive() || editor.hasSelection() {
+		t.Fatal("selection survived the new text")
+	}
+	editorPtr.MoveTo(2, 5)
+	editor, _ = editor.DeleteCharAtCursor()
+	if got := editor.Value(); got != "alpha\nbeta\ngamma" {
+		t.Fatalf("x at the end changed the text to %q", got)
+	}
+	editor, _ = editor.UndoLastChange()
+	if got := editor.Value(); got != "alpha\nbeta" || !editor.SelectionActive() {
+		t.Fatalf("undo restored %q with selection %v, want the old text and selection", got, editor.SelectionActive())
+	}
+}

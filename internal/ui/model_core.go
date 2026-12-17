@@ -36,6 +36,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/stream"
 	"github.com/unkn0wn-root/resterm/internal/theme"
 	"github.com/unkn0wn-root/resterm/internal/ui/navigator"
+	"github.com/unkn0wn-root/resterm/internal/ui/openapiexplorer"
 	"github.com/unkn0wn-root/resterm/internal/ui/textarea"
 	"github.com/unkn0wn-root/resterm/internal/update"
 	"github.com/unkn0wn-root/resterm/internal/vars"
@@ -285,6 +286,7 @@ type Model struct {
 	showMockVerification     bool
 	mockVerificationText     string
 	mockVerificationViewport *viewport.Model
+	openapi                  *openapiexplorer.Model
 
 	showSearchPrompt      bool
 	searchInput           textinput.Model

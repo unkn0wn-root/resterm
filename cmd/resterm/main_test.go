@@ -1,33 +1,26 @@
 package main
 
 import (
+	"bytes"
+	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/unkn0wn-root/resterm/internal/cli"
 	"github.com/unkn0wn-root/resterm/internal/diag"
+	"github.com/unkn0wn-root/resterm/internal/openapi"
 	restparser "github.com/unkn0wn-root/resterm/internal/parser"
+	runfail "github.com/unkn0wn-root/resterm/internal/runx/fail"
 )
-
-func TestDefaultOpenAPIOutputPath(t *testing.T) {
-	cases := map[string]string{
-		"openapi.yaml":                     "openapi.http",
-		"specs/api.json":                   "specs/api.http",
-		"https://host/v1/openapi.json":     "openapi.http",
-		"https://host/v1/openapi.json?x=1": "openapi.http",
-		"http://host/api":                  "api.http",
-		"https://host/":                    "openapi.http",
-		"https://host":                     "openapi.http",
-	}
-	for in, want := range cases {
-		if got := defaultOpenAPIOutputPath(in); got != want {
-			t.Errorf("defaultOpenAPIOutputPath(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
 
 func TestRunVersionFlag(t *testing.T) {
 	out, errOut, err := captureRunIO(t, func() error {
@@ -158,6 +151,136 @@ paths:
 	}
 }
 
+func TestRunOpenAPIMockModeEmptyDoesNotClobberExisting(t *testing.T) {
+	t.Setenv("RESTERM_CONFIG_DIR", t.TempDir())
+	dir := t.TempDir()
+	spec := filepath.Join(dir, "openapi.yaml")
+	out := filepath.Join(dir, "existing.http")
+	const original = "### Keep me\nGET https://example.com/keep\n"
+	if err := os.WriteFile(out, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(spec, []byte(`openapi: 3.1.0
+info: {title: Demo, version: "1"}
+paths:
+  /health:
+    get:
+      responses:
+        default:
+          description: fallback only
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := run([]string{
+		"--from-openapi", spec,
+		"--http-out", out,
+		"--openapi-mode", "mocks",
+	})
+	if !errors.Is(err, openapi.ErrNoOperationsMatched) {
+		t.Fatalf("expected ErrNoOperationsMatched, got %v", err)
+	}
+	got, readErr := os.ReadFile(out)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if string(got) != original {
+		t.Fatalf("existing collection was overwritten:\n%s", got)
+	}
+}
+
+func TestRunFromOpenAPIRejectsInputOutputCollision(t *testing.T) {
+	t.Setenv("RESTERM_CONFIG_DIR", t.TempDir())
+	dir := t.TempDir()
+
+	const specBody = `openapi: 3.1.0
+info: {title: Demo, version: "1"}
+paths:
+  /health:
+    get:
+      responses:
+        "200":
+          description: OK
+`
+	specPath := filepath.Join(dir, "spec.yaml")
+	if err := os.WriteFile(specPath, []byte(specBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	assertSpecIntact := func(t *testing.T, path string) {
+		t.Helper()
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read spec %s: %v", path, err)
+		}
+		if string(got) != specBody {
+			t.Fatalf("input spec %s was modified:\n%s", path, got)
+		}
+	}
+
+	t.Run("same path via --http-out", func(t *testing.T) {
+		err := run([]string{"--from-openapi", specPath, "--http-out", specPath})
+		if err == nil || !strings.Contains(err.Error(), "matches input spec") {
+			t.Fatalf("expected input/output collision error, got %v", err)
+		}
+		if code := cli.ExitCode(err); code != cli.ExitUsage {
+			t.Fatalf("exit code = %d, want %d", code, cli.ExitUsage)
+		}
+		assertSpecIntact(t, specPath)
+	})
+
+	t.Run("relative path resolving to same file", func(t *testing.T) {
+		relOut := filepath.Join(dir, ".", "spec.yaml")
+		err := run([]string{"--from-openapi", specPath, "--http-out", relOut})
+		if err == nil || !strings.Contains(err.Error(), "matches input spec") {
+			t.Fatalf("expected input/output collision error, got %v", err)
+		}
+		if code := cli.ExitCode(err); code != cli.ExitUsage {
+			t.Fatalf("exit code = %d, want %d", code, cli.ExitUsage)
+		}
+		assertSpecIntact(t, specPath)
+	})
+
+	t.Run("default output collides with .http input spec", func(t *testing.T) {
+		httpSpec := filepath.Join(dir, "spec.http")
+		if err := os.WriteFile(httpSpec, []byte(specBody), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := run([]string{"--from-openapi", httpSpec})
+		if err == nil || !strings.Contains(err.Error(), "matches input spec") {
+			t.Fatalf("expected input/output collision error, got %v", err)
+		}
+		if code := cli.ExitCode(err); code != cli.ExitUsage {
+			t.Fatalf("exit code = %d, want %d", code, cli.ExitUsage)
+		}
+		assertSpecIntact(t, httpSpec)
+	})
+
+	t.Run("symlink destination pointing to input spec", func(t *testing.T) {
+		linkPath := filepath.Join(dir, "alias.yaml")
+		if err := os.Symlink(specPath, linkPath); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+
+		err := run([]string{"--from-openapi", specPath, "--http-out", linkPath})
+		if err == nil || !strings.Contains(err.Error(), "matches input spec") {
+			t.Fatalf("expected symlink destination collision error, got %v", err)
+		}
+		if code := cli.ExitCode(err); code != cli.ExitUsage {
+			t.Fatalf("exit code = %d, want %d", code, cli.ExitUsage)
+		}
+		assertSpecIntact(t, specPath)
+
+		err = run([]string{"--from-openapi", linkPath, "--http-out", specPath})
+		if err == nil || !strings.Contains(err.Error(), "matches input spec") {
+			t.Fatalf("expected symlink source collision error, got %v", err)
+		}
+		if code := cli.ExitCode(err); code != cli.ExitUsage {
+			t.Fatalf("exit code = %d, want %d", code, cli.ExitUsage)
+		}
+		assertSpecIntact(t, specPath)
+	})
+}
+
 func TestRunRejectsInvalidOpenAPIMode(t *testing.T) {
 	t.Setenv("RESTERM_CONFIG_DIR", t.TempDir())
 	err := run([]string{"--from-openapi", "missing.yaml", "--openapi-mode", "dynamic"})
@@ -284,4 +407,127 @@ func captureRunIO(t *testing.T, fn func() error) (string, string, error) {
 	_ = outR.Close()
 	_ = errR.Close()
 	return string(outData), string(errData), runErr
+}
+
+func TestRunFromOpenAPIBadBaseVarIsUsageError(t *testing.T) {
+	t.Setenv("RESTERM_CONFIG_DIR", t.TempDir())
+	dir := t.TempDir()
+	err := run([]string{
+		"--from-openapi", filepath.Join(dir, "missing.yaml"),
+		"--http-out", filepath.Join(dir, "out.http"),
+		"--openapi-base-var", "bad var",
+	})
+	if code := cli.ExitCode(err); code != cli.ExitUsage {
+		t.Fatalf("exit code = %d, want %d (err=%v)", code, cli.ExitUsage, err)
+	}
+	if err == nil || !strings.Contains(err.Error(), `invalid base URL variable name "bad var"`) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRunFromOpenAPIPrintsWarnings(t *testing.T) {
+	t.Setenv("RESTERM_CONFIG_DIR", t.TempDir())
+	dir := t.TempDir()
+	spec := filepath.Join(dir, "spec.yaml")
+	out := filepath.Join(dir, "out.http")
+	if err := os.WriteFile(spec, []byte(`openapi: 3.0.3
+info: {title: Warn, version: "1"}
+paths:
+  /demo:
+    get:
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              examples:
+                remote:
+                  externalValue: https://example.com/demo.json
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, err := captureRunIO(t, func() error {
+		return run([]string{"--from-openapi", spec, "--http-out", out})
+	})
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if want := "Generated " + out + " from " + spec + "\n"; stdout != want {
+		t.Fatalf("stdout = %q, want %q", stdout, want)
+	}
+	want := `Warning: OpenAPI compatibility: media type example "remote" uses externalValue; example ignored`
+	if !strings.Contains(stderr, want) {
+		t.Fatalf("stderr = %q, want it to contain %q", stderr, want)
+	}
+}
+
+func TestRunFromOpenAPIInterruptExitsCanceled(t *testing.T) {
+	if src := os.Getenv("RESTERM_TEST_INTERRUPT_SRC"); src != "" {
+		err := run([]string{"--from-openapi", src, "--http-out", filepath.Join(t.TempDir(), "out.http")})
+		if code := cli.ExitCode(err); code != runfail.ExitCanceled {
+			t.Fatalf("exit code = %d, want %d (err=%v)", code, runfail.ExitCanceled, err)
+		}
+		return
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("os.Interrupt cannot be sent on Windows")
+	}
+
+	seen := make(chan struct{})
+	var once sync.Once
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		once.Do(func() { close(seen) })
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.count=1")
+	cmd.Env = append(os.Environ(),
+		"RESTERM_TEST_INTERRUPT_SRC="+srv.URL+"/openapi.yaml",
+		"RESTERM_CONFIG_DIR="+t.TempDir(),
+	)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-seen:
+	case <-time.After(10 * time.Second):
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		t.Fatalf("spec request never arrived\n%s", out.String())
+	}
+	if err := cmd.Process.Signal(os.Interrupt); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+}
+
+func TestSubcommandFlagErrorsNameTheCommand(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		run  func() error
+		want string
+	}{
+		{"init", func() error { return runInit([]string{"--bad"}) }, "init: flag provided but not defined: -bad"},
+		{"mock", func() error { return runMock([]string{"--bad"}) }, "mock: flag provided but not defined: -bad"},
+		{"record", func() error {
+			return runRecord(t.Context(), []string{"--bad"}, io.Discard, io.Discard)
+		}, "record: flag provided but not defined: -bad"},
+		{"mock reset", func() error {
+			return runMockReset([]string{"--bad"}, io.Discard, io.Discard)
+		}, "mock reset: flag provided but not defined: -bad"},
+		{"run", func() error { return runRun([]string{"--bad"}) }, "run: flag provided but not defined: -bad"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.run()
+			if cli.ExitCode(err) != cli.ExitUsage || err.Error() != tc.want {
+				t.Fatalf("err = %v (exit %d), want %q with exit %d", err, cli.ExitCode(err), tc.want, cli.ExitUsage)
+			}
+		})
+	}
 }

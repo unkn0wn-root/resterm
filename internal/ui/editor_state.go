@@ -181,6 +181,14 @@ func (e *requestEditor) SetValue(value string) {
 	e.storeValue(value)
 }
 
+// replaceValue swaps in a whole new text as one change undo can take back. A
+// selection would still cover offsets into the old text, so it goes.
+func (e *requestEditor) replaceValue(value string) {
+	e.pushUndoSnapshot()
+	e.SetValue(value)
+	e.clearSelection()
+}
+
 func (e *requestEditor) storeValue(value string) {
 	e.Model.SetValue(value)
 	e.noteContentChanged()

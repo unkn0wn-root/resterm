@@ -25,7 +25,8 @@ Use this guide for command-line behavior. For request syntax, directives, workfl
 | `resterm history ...` | Export, import, inspect, compact, and verify persisted history. |
 | `resterm skill [flags]` | Print the skill for coding agents, or install it for an agent or in a skills directory. |
 | `resterm --from-curl ...` | Convert curl commands into `.http` files. |
-| `resterm --from-openapi ...` | Generate `.http` collections from OpenAPI documents. |
+| `resterm --from-openapi ...` | Generate `.http` collections from OpenAPI/Swagger documents. |
+| `resterm openapi explore\|import\|list ...` | Interactively explore local or remote OpenAPI/Swagger specs, inspect endpoints, or import filtered/split `.http` collections. |
 | `resterm --check-update`, `resterm --update`, `resterm --version` | Inspect or update the installed binary. |
 
 ## Argument Order

@@ -1,10 +1,13 @@
 package fsx
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -172,5 +175,61 @@ func TestWriteInPlaceReadOnly(t *testing.T) {
 	got, err := os.ReadFile(p)
 	if err != nil || string(got) != "GET /a\n" {
 		t.Fatalf("content = %q, %v, want it unchanged", got, err)
+	}
+}
+
+func TestWriteAtomicExclusive(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "out.http")
+
+	if err := WriteAtomicExclusive(p, []byte("first"), 0o644); err != nil {
+		t.Fatalf("initial write: %v", err)
+	}
+	if err := WriteAtomicExclusive(p, []byte("second"), 0o644); !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("second write = %v, want fs.ErrExist", err)
+	}
+	got, err := os.ReadFile(p)
+	if err != nil || string(got) != "first" {
+		t.Fatalf("content = %q, %v, want first", got, err)
+	}
+
+	dangling := filepath.Join(dir, "dangling.http")
+	if err := os.Symlink(filepath.Join(dir, "missing.http"), dangling); err == nil {
+		if err := WriteAtomicExclusive(dangling, []byte("x"), 0o644); !errors.Is(err, fs.ErrExist) {
+			t.Fatalf("dangling symlink write = %v, want fs.ErrExist", err)
+		}
+	}
+}
+
+func TestWriteAtomicExclusiveConcurrent(t *testing.T) {
+	const writers = 6
+	dir := t.TempDir()
+	dst := filepath.Join(dir, "race.http")
+
+	start := make(chan struct{})
+	errs := make([]error, writers)
+	var wg sync.WaitGroup
+	for i := range writers {
+		wg.Go(func() {
+			<-start
+			errs[i] = WriteAtomicExclusive(dst, []byte("writer"), 0o644)
+		})
+	}
+	close(start)
+	wg.Wait()
+
+	var okCount, existCount int
+	for i, err := range errs {
+		switch {
+		case err == nil:
+			okCount++
+		case errors.Is(err, fs.ErrExist):
+			existCount++
+		default:
+			t.Errorf("writer %d unexpected error: %v", i, err)
+		}
+	}
+	if okCount != 1 || existCount != writers-1 {
+		t.Fatalf("ok=%d exist=%d, want 1 and %d", okCount, existCount, writers-1)
 	}
 }

@@ -99,6 +99,11 @@ func TestRenderRoundTripsWorkflowsAfterEveryBlock(t *testing.T) {
 			if got, want := len(back.Requests), len(tt.doc.Requests); got != want {
 				t.Fatalf("requests = %d, want %d\n%s", got, want, out)
 			}
+			for i, req := range back.Requests {
+				if req.Body.Text != tt.doc.Requests[i].Body.Text {
+					t.Fatalf("request %d body = %q, want %q\n%s", i, req.Body.Text, tt.doc.Requests[i].Body.Text, out)
+				}
+			}
 			for i, wf := range back.Workflows {
 				if wf.Name != tt.doc.Workflows[i].Name {
 					t.Fatalf("workflow %d name = %q, want %q", i, wf.Name, tt.doc.Workflows[i].Name)

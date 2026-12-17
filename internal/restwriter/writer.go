@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
+	"io/fs"
 	"maps"
 	"net/http"
 	"os"
@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/unkn0wn-root/resterm/internal/directive"
+	"github.com/unkn0wn-root/resterm/internal/fsx"
 	"github.com/unkn0wn-root/resterm/internal/parser/bodyref"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
@@ -42,43 +43,33 @@ func WriteDocument(ctx context.Context, doc *restfile.Document, dst string, opts
 	return writeFile(dst, content, opts.OverwriteExisting)
 }
 
+const (
+	writerDirPerm  = 0o755
+	writerFilePerm = 0o600
+)
+
 func writeFile(dst, content string, overwrite bool) error {
 	dir := filepath.Dir(dst)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, writerDirPerm); err != nil {
 		return fmt.Errorf("writer: create directory: %w", err)
 	}
-
-	if !overwrite {
-		if _, err := os.Stat(dst); err == nil {
-			return fmt.Errorf("writer: destination %s already exists", dst)
+	if overwrite {
+		if err := fsx.WriteAtomic(dst, []byte(content), writerFilePerm); err != nil {
+			return fmt.Errorf("writer: write file %s: %w", dst, err)
 		}
+		return nil
 	}
-
-	tmp, err := os.CreateTemp(dir, "resterm-*.http")
-	if err != nil {
-		return fmt.Errorf("writer: create temp file: %w", err)
-	}
-	tmpName := tmp.Name()
-	defer func() {
-		_ = os.Remove(tmpName)
-	}()
-
-	if _, err := io.WriteString(tmp, content); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("writer: write temp file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("writer: close temp file: %w", err)
-	}
-
-	if err := os.Rename(tmpName, dst); err != nil {
-		return fmt.Errorf("writer: rename temp file: %w", err)
+	if err := fsx.WriteAtomicExclusive(dst, []byte(content), writerFilePerm); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return fmt.Errorf("writer: destination %s already exists: %w", dst, fs.ErrExist)
+		}
+		return fmt.Errorf("writer: write file %s: %w", dst, err)
 	}
 	return nil
 }
 
 func Render(doc *restfile.Document, opts Options) (string, error) {
-	var b strings.Builder
+	var b output
 	w := directiveWriter{b: &b}
 
 	renderHeader(w.b, opts.HeaderComment)
@@ -97,16 +88,21 @@ func Render(doc *restfile.Document, opts Options) (string, error) {
 		b.WriteString("\n")
 	}
 
+	var prevInlineBody string
 	idx := 0
 	for _, req := range doc.Requests {
 		if req == nil {
 			continue
 		}
 		if idx > 0 {
-			b.WriteString("\n")
+			writeBlockSeparator(&b, prevInlineBody)
 		}
 		if err := renderRequest(w, req); err != nil {
 			return "", err
+		}
+		prevInlineBody = req.Body.Text
+		if req.Body.FilePath != "" || strings.TrimSpace(prevInlineBody) == "" {
+			prevInlineBody = ""
 		}
 		idx++
 	}
@@ -115,17 +111,21 @@ func Render(doc *restfile.Document, opts Options) (string, error) {
 			continue
 		}
 		if idx > 0 {
-			b.WriteString("\n")
+			writeBlockSeparator(&b, prevInlineBody)
 		}
 		if err := renderMock(w, mock); err != nil {
 			return "", err
 		}
+		prevInlineBody = ""
 		idx++
 	}
-	// A mock block runs to the next separator, so a workflow written straight
-	// after one would be read back as part of the mock body.
+	// A request or mock block runs to the next separator, so a workflow after one needs its own.
 	if idx > 0 && len(doc.Workflows) > 0 {
-		b.WriteString("\n###\n")
+		writeBlockSeparator(&b, prevInlineBody)
+		b.WriteString("###\n")
+	} else if strings.HasSuffix(prevInlineBody, "\n") {
+		// The parser drops one line ending at the end of the file too.
+		b.WriteString("\n")
 	}
 	for _, wf := range doc.Workflows {
 		if idx > 0 {
@@ -136,18 +136,35 @@ func Render(doc *restfile.Document, opts Options) (string, error) {
 		idx++
 	}
 
+	if b.err != nil {
+		return "", b.err
+	}
 	return b.String(), nil
 }
 
-func renderHeader(b *strings.Builder, text string) {
+// The parser drops one line ending before "###", so only a body that ends in "\n" needs a blank line after it.
+func writeBlockSeparator(b *output, prevInlineBody string) {
+	if prevInlineBody == "" || strings.HasSuffix(prevInlineBody, "\n") {
+		b.WriteString("\n")
+	}
+}
+
+// Header text can carry spec text, so a line that reads as a directive gets a
+// second # to stay a comment.
+func renderHeader(b *output, text string) {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return
 	}
-	for line := range strings.SplitSeq(text, "\n") {
-		b.WriteString("# ")
-		b.WriteString(strings.TrimSpace(line))
-		b.WriteString("\n")
+	for line := range strings.FieldsFuncSeq(text, isLineBreak) {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if _, ok := directive.Parse(line); ok {
+			b.WriteString("#")
+		}
+		b.WriteString("# " + line + "\n")
 	}
 	b.WriteString("\n")
 }
@@ -156,17 +173,26 @@ func renderHeader(b *strings.Builder, text string) {
 // share @var and name their scope in the first word.
 func renderScopeVariables(w directiveWriter, vars []restfile.Variable) {
 	for _, v := range vars {
-		val := strings.TrimSpace(v.Value)
+		arg := nameValue(v.Name, strings.TrimSpace(v.Value))
 		if v.Scope == directive.ScopeGlobal {
 			name := directive.Global
 			if v.Secret {
 				name = directive.GlobalSecret
 			}
-			w.line(name, v.Name+" "+val)
+			w.line(name, arg)
 			continue
 		}
-		w.line(directive.Var, scopeToken(v.Scope, v.Secret)+" "+v.Name+" "+val)
+		w.line(directive.Var, scopeToken(v.Scope, v.Secret)+" "+arg)
 	}
+}
+
+// The parser reads a leading = or : as the separator after the name, so a value
+// that starts with one is written after an explicit =.
+func nameValue(name, val string) string {
+	if strings.HasPrefix(val, "=") || strings.HasPrefix(val, ":") {
+		return name + " = " + val
+	}
+	return name + " " + val
 }
 
 func renderRequest(w directiveWriter, req *restfile.Request) error {
@@ -195,11 +221,12 @@ func renderRequest(w directiveWriter, req *restfile.Request) error {
 	writeEach(w, req.Metadata.Asserts, assertArg)
 	renderBodyOptions(w, req)
 
-	w.b.WriteString(reqLine(req))
+	writeReqLine(w.b, req)
 	renderHeaders(w.b, req.Headers)
 	w.b.WriteString("\n")
 	if req.Body.FilePath != "" {
-		fmt.Fprintf(w.b, "< %s\n", strings.TrimSpace(req.Body.FilePath))
+		w.b.oneLine("body file", req.Body.FilePath)
+		w.b.WriteString("< " + strings.TrimSpace(req.Body.FilePath) + "\n")
 	} else if strings.TrimSpace(req.Body.Text) != "" {
 		w.b.WriteString(req.Body.Text)
 		if !strings.HasSuffix(req.Body.Text, "\n") {
@@ -234,7 +261,7 @@ func bodyTextNeedsInlineDirective(req *restfile.Request) bool {
 }
 
 func renderDescription(w directiveWriter, desc string) {
-	for line := range strings.SplitSeq(strings.TrimSpace(desc), "\n") {
+	for line := range strings.FieldsFuncSeq(desc, isLineBreak) {
 		if t := strings.TrimSpace(line); t != "" {
 			w.line(directive.Description, t)
 		}
@@ -441,28 +468,32 @@ func renderRequestVariables(w directiveWriter, vars []restfile.Variable) {
 		if v.Scope != directive.ScopeRequest {
 			continue
 		}
-		arg := scopeToken(v.Scope, v.Secret) + " " + v.Name
+		arg := v.Name
 		if val := strings.TrimSpace(v.Value); val != "" {
-			arg += " " + val
+			arg = nameValue(v.Name, val)
 		}
-		w.line(directive.Var, arg)
+		w.line(directive.Var, scopeToken(v.Scope, v.Secret)+" "+arg)
 	}
 }
 
-func reqLine(req *restfile.Request) string {
+func writeReqLine(b *output, req *restfile.Request) {
 	m := strings.ToUpper(strings.TrimSpace(req.Method))
 	if m == "" {
 		m = "GET"
 	}
-	return fmt.Sprintf("%s %s\n", m, strings.TrimSpace(req.URL))
+	line := m + " " + strings.TrimSpace(req.URL)
+	b.oneLine("request line", line)
+	b.WriteString(line)
+	b.WriteString("\n")
 }
 
-func renderHeaders(b *strings.Builder, hdr http.Header) {
+func renderHeaders(b *output, hdr http.Header) {
 	if len(hdr) == 0 {
 		return
 	}
 	for _, name := range slices.Sorted(maps.Keys(hdr)) {
 		for _, val := range hdr[name] {
+			b.oneLine("header", name+": "+val)
 			b.WriteString(name)
 			b.WriteString(":")
 			if val != "" {

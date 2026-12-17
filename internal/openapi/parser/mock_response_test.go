@@ -6,8 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/unkn0wn-root/resterm/internal/openapi"
 )
 
 func TestParseAllResponseExamplesAndHeaders(t *testing.T) {
@@ -44,12 +42,12 @@ paths:
 	if err := os.WriteFile(path, []byte(spec), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	loader := NewLoader()
-	parsed, err := loader.Parse(context.Background(), path, openapi.ParseOptions{})
+	loader := Loader{}
+	res, err := loader.Parse(context.Background(), path, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	response := parsed.Operations[0].Responses[0]
+	response := res.Spec.Operations[0].Responses[0]
 	if len(response.Headers) != 1 || fmt.Sprint(response.Headers[0].Example.Value) != "10" {
 		t.Fatalf("headers = %+v", response.Headers)
 	}

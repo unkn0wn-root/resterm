@@ -21,7 +21,9 @@ func RenderWorkflow(wf restfile.Workflow, fallback string) string {
 		name = "workflow"
 	}
 
-	var b strings.Builder
+	// A workflow comes from a parsed file, not from spec text, so the line break
+	// check that guards Render is not needed here.
+	var b output
 	w := workflowWriter{directiveWriter: directiveWriter{b: &b}, fail: wf.DefaultOnFailure}
 	w.head(directive.Workflow, name)
 	w.writeWorkflowOptions(wf)

@@ -65,7 +65,12 @@ func (ln line) isBlockCommentStart() bool {
 }
 
 func (ln line) isComment() bool {
-	_, _, ok := stripComment(ln.text)
+	return IsComment(ln.text)
+}
+
+// IsComment reports whether a line that starts with text is read as a comment.
+func IsComment(text string) bool {
+	_, _, ok := stripComment(text)
 	return ok
 }
 

@@ -1,10 +1,11 @@
 package generator
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -21,14 +22,17 @@ type mockCandidate struct {
 	mediaRank int
 }
 
-// mockWarnf goes through noteWarning so repeated warnings collapse into one entry.
-func (b *Builder) mockWarnf(op model.Operation, format string, args ...any) {
-	b.noteWarning(fmt.Sprintf("OpenAPI %s %s "+format, append([]any{op.Method, op.Path}, args...)...))
+func (s *genSession) mockWarnf(op model.Operation, format string, args ...any) {
+	s.noteWarning(fmt.Sprintf("OpenAPI %s %s "+format, append([]any{op.Method, op.Path}, args...)...))
 }
 
-func (b *Builder) buildMocks(op model.Operation) []*restfile.Mock {
+func (s *genSession) buildMocks(op model.Operation) []*restfile.Mock {
 	if err := restfile.ValidateMockPath(op.Path); err != nil {
-		b.mockWarnf(op, "cannot be represented as a mock route and was skipped: %v", err)
+		s.mockWarnf(op, "cannot be represented as a mock route and was skipped: %v", err)
+		return nil
+	}
+	if len(op.Responses) == 0 {
+		s.mockWarnf(op, "defines no responses and was skipped for mocks")
 		return nil
 	}
 
@@ -37,10 +41,10 @@ func (b *Builder) buildMocks(op model.Operation) []*restfile.Mock {
 	for _, resp := range sortedMockResponses(op.Responses) {
 		status, ok := concreteStatus(resp.StatusCode)
 		if !ok {
-			b.mockWarnf(op, "response %q is not a concrete 200-599 status and was skipped for mocks", resp.StatusCode)
+			s.mockWarnf(op, "response %q is not a concrete 200-599 status and was skipped for mocks", resp.StatusCode)
 			continue
 		}
-		candidates = append(candidates, b.mockCandidatesForResponse(op, resp, status, used)...)
+		candidates = append(candidates, s.mockCandidatesForResponse(op, resp, status, used)...)
 	}
 
 	if len(candidates) == 0 {
@@ -62,79 +66,83 @@ func (b *Builder) buildMocks(op model.Operation) []*restfile.Mock {
 }
 
 func sortedMockResponses(responses []model.Response) []model.Response {
-	responses = append([]model.Response(nil), responses...)
-	sort.SliceStable(responses, func(i, j int) bool {
-		l, lok := concreteStatus(responses[i].StatusCode)
-		r, rok := concreteStatus(responses[j].StatusCode)
+	out := slices.Clone(responses)
+	slices.SortStableFunc(out, func(a, b model.Response) int {
+		l, lok := concreteStatus(a.StatusCode)
+		r, rok := concreteStatus(b.StatusCode)
 		if lok != rok {
-			return lok
+			if lok {
+				return -1
+			}
+			return 1
 		}
 		if lok && l != r {
-			return l < r
+			return cmp.Compare(l, r)
 		}
-		return responses[i].StatusCode < responses[j].StatusCode
+		return cmp.Compare(a.StatusCode, b.StatusCode)
 	})
-	return responses
+	return out
 }
 
 func sortedMockMediaTypes(mts []model.MediaType) []model.MediaType {
-	mts = append([]model.MediaType(nil), mts...)
-	sort.SliceStable(mts, func(i, j int) bool {
-		lr := mockMediaRank(mts[i].ContentType)
-		rr := mockMediaRank(mts[j].ContentType)
-		if lr != rr {
-			return lr < rr
+	out := slices.Clone(mts)
+	slices.SortStableFunc(out, func(a, b model.MediaType) int {
+		if c := cmp.Compare(
+			mockMediaRank[classifyMedia(a.ContentType)],
+			mockMediaRank[classifyMedia(b.ContentType)],
+		); c != 0 {
+			return c
 		}
-		return mts[i].ContentType < mts[j].ContentType
+		return cmp.Compare(a.ContentType, b.ContentType)
 	})
-	return mts
+	return out
 }
 
-func (b *Builder) mockCandidatesForResponse(
+func (s *genSession) mockCandidatesForResponse(
 	op model.Operation,
 	resp model.Response,
 	status int,
 	used restfile.Names,
 ) []mockCandidate {
-	hdrs := b.mockResponseHeaders(op, resp)
+	hdrs := s.mockResponseHeaders(op, resp)
 	mts := sortedMockMediaTypes(resp.MediaTypes)
 	if len(mts) == 0 {
-		spec := b.mockForResponse(op, model.MediaType{}, model.Example{}, hdrs, status, false)
-		spec.Name = restfile.UniqueMockName("status-"+strconv.Itoa(status), used)
-		return []mockCandidate{{mock: spec, status: status, mediaRank: 99}}
+		spec := s.mockForResponse(op, model.MediaType{}, model.Example{}, hdrs, status, false)
+		spec.Name = restfile.UniqueMockName(mockStatusPrefix+"-"+strconv.Itoa(status), used)
+		return []mockCandidate{{mock: spec, status: status, mediaRank: mockMediaRankNone}}
 	}
 
 	multi := len(mts) > 1
 	var out []mockCandidate
 	for _, mt := range mts {
-		examples := b.mockExamples(mt)
+		examples := s.mockExamples(mt)
 		if len(examples) == 0 {
 			examples = []model.Example{{}}
 		}
 		for _, ex := range examples {
-			spec := b.mockForResponse(op, mt, ex, hdrs, status, multi)
+			spec := s.mockForResponse(op, mt, ex, hdrs, status, multi)
 			spec.Name = restfile.UniqueMockName(mockScenarioName(status, mt.ContentType, ex, multi), used)
 			out = append(out, mockCandidate{
 				mock:      spec,
 				status:    status,
-				mediaRank: mockMediaRank(mt.ContentType),
+				mediaRank: mockMediaRank[classifyMedia(mt.ContentType)],
 			})
 		}
 	}
 	return out
 }
 
-func (b *Builder) mockExamples(media model.MediaType) []model.Example {
+func (s *genSession) mockExamples(media model.MediaType) []model.Example {
 	if len(media.Examples) > 0 {
 		return media.Examples
 	}
-	if value, ok := b.samples.sample(media.Schema, sampleResponse); ok {
-		return []model.Example{{Value: value, Source: model.ExampleFromSchema, HasValue: true}}
+	if value, ok := sample(media.Schema, sampleResponse); ok {
+		return []model.Example{{Value: value, HasValue: true}}
 	}
 	return nil
 }
 
-func (b *Builder) mockForResponse(
+func (s *genSession) mockForResponse(
 	op model.Operation,
 	media model.MediaType,
 	example model.Example,
@@ -142,10 +150,10 @@ func (b *Builder) mockForResponse(
 	status int,
 	multi bool,
 ) *restfile.Mock {
-	body, ct := b.mockBodyFor(op, media, example, status)
+	body, ct := s.mockBodyFor(op, media, example, status)
 	headers := hdrs.Clone()
 	if ct != "" {
-		headers.Set("Content-Type", ct)
+		headers.Set(headerContentType, ct)
 	}
 	response := restfile.MockResponse{
 		Status:  status,
@@ -162,7 +170,7 @@ func (b *Builder) mockForResponse(
 }
 
 // mockBodyFor warns on an unsafe content type even when the body is later omitted.
-func (b *Builder) mockBodyFor(
+func (s *genSession) mockBodyFor(
 	op model.Operation,
 	media model.MediaType,
 	example model.Example,
@@ -170,7 +178,7 @@ func (b *Builder) mockBodyFor(
 ) (string, string) {
 	ct, ok := safeContentType(media.ContentType)
 	if !ok {
-		b.mockWarnf(
+		s.mockWarnf(
 			op,
 			"response %d has an invalid content type %q; Content-Type was omitted",
 			status,
@@ -182,7 +190,7 @@ func (b *Builder) mockBodyFor(
 		var err error
 		body, err = mockExampleBody(ct, example)
 		if err != nil {
-			b.mockWarnf(op, "response %d %s example %q was omitted: %v", status, ct, example.Name, err)
+			s.mockWarnf(op, "response %d %s example %q was omitted: %v", status, ct, example.Name, err)
 		}
 	}
 	if body == "" {
@@ -191,29 +199,29 @@ func (b *Builder) mockBodyFor(
 	return body, ct
 }
 
-func (b *Builder) mockResponseHeaders(op model.Operation, resp model.Response) http.Header {
+func (s *genSession) mockResponseHeaders(op model.Operation, resp model.Response) http.Header {
 	headers := make(http.Header)
 	for _, h := range resp.Headers {
 		name := strings.TrimSpace(h.Name)
-		if !httpguts.ValidHeaderFieldName(name) {
-			b.mockWarnf(op, "response header %q has an invalid name and was skipped", name)
+		if !headerLineName(name) {
+			s.mockWarnf(op, "response header %q has an invalid name and was skipped", name)
 			continue
 		}
 		if restfile.IsManagedMockResponseHeader(name) {
-			b.mockWarnf(op, "response header %q is managed by the mock server and was skipped", name)
+			s.mockWarnf(op, "response header %q is managed by the mock server and was skipped", name)
 			continue
 		}
 		value := h.Example.Value
 		ok := h.Example.HasValue
 		if !ok {
-			value, ok = b.samples.sample(h.Schema, sampleResponse)
+			value, ok = sample(h.Schema, sampleResponse)
 		}
 		if !ok {
 			continue
 		}
 		v := mockHeaderValue(value)
 		if !httpguts.ValidHeaderFieldValue(v) {
-			b.mockWarnf(op, "response header %q example has an invalid value and was skipped", name)
+			s.mockWarnf(op, "response header %q example has an invalid value and was skipped", name)
 			continue
 		}
 		headers.Set(name, v)
@@ -223,7 +231,7 @@ func (b *Builder) mockResponseHeaders(op model.Operation, resp model.Response) h
 
 func concreteStatus(raw string) (int, bool) {
 	raw = strings.TrimSpace(raw)
-	if len(raw) != 3 {
+	if len(raw) != statusCodeLen {
 		return 0, false
 	}
 	status, err := strconv.Atoi(raw)
@@ -238,7 +246,7 @@ func mockExampleBody(contentType string, example model.Example) (string, error) 
 	if !ok {
 		return "", fmt.Errorf("serialized example has type %T, want string", example.Value)
 	}
-	return checkedMockBody(body)
+	return restwriter.CheckMockBody(body)
 }
 
 func mockBody(contentType string, value any) (string, error) {
@@ -246,22 +254,16 @@ func mockBody(contentType string, value any) (string, error) {
 	if isBinaryMedia(mt) {
 		return "", fmt.Errorf("binary media type %s requires an external body file", mt)
 	}
-	if isJSONMedia(mt) {
+	if k := classifyMedia(mt); k == mediaJSON || k == mediaVendorJSON {
 		return jsonMockBody(value)
 	}
 	switch v := value.(type) {
 	case string:
-		return checkedMockBody(v)
-	case []byte:
-		return checkedMockBody(string(v))
+		return restwriter.CheckMockBody(v)
 	case nil:
 		return "", nil
-	case bool,
-		int, int8, int16, int32, int64,
-		uint, uint8, uint16, uint32, uint64,
-		float32, float64,
-		json.Number:
-		return checkedMockBody(fmt.Sprint(v))
+	case bool, int, int64, uint64, float64:
+		return restwriter.CheckMockBody(stringifySample(v, false))
 	default:
 		if mt != "" {
 			return "", fmt.Errorf("cannot encode %T as %s", value, mt)
@@ -271,44 +273,34 @@ func mockBody(contentType string, value any) (string, error) {
 }
 
 func jsonMockBody(value any) (string, error) {
-	data, err := json.MarshalIndent(value, "", "  ")
+	data, err := json.MarshalIndent(value, "", prettyIndent)
 	if err != nil {
 		return "", err
 	}
-	return checkedMockBody(string(data))
-}
-
-func checkedMockBody(body string) (string, error) {
-	return restwriter.CheckMockBody(body)
-}
-
-func checkedBodyText(body string) (string, error) {
-	return restwriter.CheckInlineBody(body)
+	return restwriter.CheckMockBody(string(data))
 }
 
 func mockHeaderValue(value any) string {
 	switch v := value.(type) {
 	case string:
 		return v
-	case []string:
-		return strings.Join(v, ",")
 	case []any:
 		parts := make([]string, len(v))
 		for i := range v {
-			parts[i] = fmt.Sprint(v[i])
+			parts[i] = stringifySample(v[i], false)
 		}
 		return strings.Join(parts, ",")
-	case map[string]string, map[string]any:
+	case map[string]any:
 		return joinObjectKeyValueList(ensureStringMap(value), ",")
 	case nil:
 		return ""
 	default:
-		return fmt.Sprint(v)
+		return stringifySample(v, false)
 	}
 }
 
 func mockScenarioName(status int, contentType string, example model.Example, multi bool) string {
-	parts := []string{"status", strconv.Itoa(status)}
+	parts := []string{mockStatusPrefix, strconv.Itoa(status)}
 	if multi {
 		parts = append(parts, restfile.MockNameSlug(contentType))
 	}
@@ -319,13 +311,11 @@ func mockScenarioName(status int, contentType string, example model.Example, mul
 }
 
 func mockTitle(op model.Operation, status int, example model.Example, contentType string, multi bool) string {
-	base := singleLine(op.Summary)
-	if base == "" {
-		base = singleLine(op.ID)
-	}
-	if base == "" {
-		base = fmt.Sprintf("%s %s", op.Method, op.Path)
-	}
+	base := cmp.Or(
+		singleLine(op.Summary),
+		singleLine(op.ID),
+		fmt.Sprintf("%s %s", op.Method, op.Path),
+	)
 	parts := []string{base, strconv.Itoa(status)}
 	if text := http.StatusText(status); text != "" {
 		parts = append(parts, text)
@@ -344,33 +334,16 @@ func singleLine(text string) string {
 	return strings.Join(strings.Fields(text), " ")
 }
 
-func mockMediaRank(contentType string) int {
-	media := baseMediaType(contentType)
-	switch {
-	case media == "application/json":
-		return 0
-	case strings.HasSuffix(media, "+json"):
-		return 1
-	case strings.HasPrefix(media, "text/"):
-		return 2
-	default:
-		return 3
-	}
-}
-
 func betterDefault(l, r mockCandidate) bool {
-	ls := l.status >= 200 && l.status < 300
-	rs := r.status >= 200 && r.status < 300
+	ls := l.status >= http.StatusOK && l.status < http.StatusMultipleChoices
+	rs := r.status >= http.StatusOK && r.status < http.StatusMultipleChoices
 	if ls != rs {
 		return ls
 	}
 	if l.status != r.status {
 		return l.status < r.status
 	}
-	if l.mediaRank != r.mediaRank {
-		return l.mediaRank < r.mediaRank
-	}
-	return false
+	return l.mediaRank < r.mediaRank
 }
 
 func isBinaryMedia(media string) bool {
@@ -381,7 +354,7 @@ func isBinaryMedia(media string) bool {
 	}
 	switch media {
 	case "application/gzip",
-		"application/octet-stream",
+		mediaTypeOctetStream,
 		"application/pdf",
 		"application/vnd.rar",
 		"application/x-7z-compressed",

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -78,6 +79,25 @@ func (f *FlagSet) Parse(args []string) error {
 	return f.FlagSet.Parse(flags)
 }
 
+// ParseCommand reports help for -h and --help. Other parse errors come back as usage errors that name the command.
+func (f *FlagSet) ParseCommand(args []string) (help bool, err error) {
+	if err := f.Parse(args); err != nil {
+		if errors.Is(err, ErrHelp) {
+			return true, nil
+		}
+		return false, UsageError(fmt.Errorf("%s: %w", f.Name(), err))
+	}
+	return false, nil
+}
+
+// ParseFlagsOnly is ParseCommand for commands that take no positional arguments.
+func (f *FlagSet) ParseFlagsOnly(args []string) (help bool, err error) {
+	if help, err := f.ParseCommand(args); help || err != nil {
+		return help, err
+	}
+	return false, f.UnexpectedArgs()
+}
+
 // Args returns the positional arguments in their original order.
 func (f *FlagSet) Args() []string {
 	return f.args
@@ -94,12 +114,12 @@ func (f *FlagSet) NArg() int {
 	return len(f.args)
 }
 
-// UnexpectedArgs returns an error if the command received positional arguments.
+// UnexpectedArgs returns a usage error if the command received positional arguments.
 func (f *FlagSet) UnexpectedArgs() error {
 	if len(f.args) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%s: unexpected args: %s", f.Name(), strings.Join(f.args, " "))
+	return UsageError(fmt.Errorf("%s: unexpected args: %s", f.Name(), strings.Join(f.args, " ")))
 }
 
 // WasSet reports whether the flag, or one of its aliases, appeared in the
