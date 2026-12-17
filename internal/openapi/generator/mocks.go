@@ -203,7 +203,7 @@ func (s *genSession) mockResponseHeaders(op model.Operation, resp model.Response
 	headers := make(http.Header)
 	for _, h := range resp.Headers {
 		name := strings.TrimSpace(h.Name)
-		if !httpguts.ValidHeaderFieldName(name) {
+		if !headerLineName(name) {
 			s.mockWarnf(op, "response header %q has an invalid name and was skipped", name)
 			continue
 		}

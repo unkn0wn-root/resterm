@@ -9,9 +9,12 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/unkn0wn-root/resterm/internal/directive"
+	"github.com/unkn0wn-root/resterm/internal/http/header"
 	"github.com/unkn0wn-root/resterm/internal/openapi/model"
+	"github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
@@ -37,6 +40,16 @@ func (rb *requestBuilder) processParameters() {
 			continue
 		}
 		if rb.paramScope == ParamScopeRequired && param.Location != model.InPath && !param.Required {
+			continue
+		}
+		// A header or cookie name that is not a token would end the line or the pair it is in.
+		if param.Location == model.InHeader && !headerLineName(param.Name) ||
+			param.Location == model.InCookie && !header.Valid(param.Name) {
+			rb.sess.noteWarning(fmt.Sprintf(
+				"parameter %q is not a valid %s name. Parameter ignored",
+				param.Name,
+				param.Location,
+			))
 			continue
 		}
 		varName := rb.varNames.claim(sanitizeVariableName(param.Location, param.Name))
@@ -230,6 +243,41 @@ func escapeParam(loc model.ParameterLocation, v string) string {
 	}
 }
 
+// Spec text keeps its bytes in a URL, except those that would end the request
+// line, split it, or read as a template.
+const (
+	pathSpecial  = "#?{}"
+	querySpecial = "#&+={}"
+)
+
+// writeEscaped writes the first rune of s, percent-encoded if it is a control, a
+// space or in special, and returns its length in bytes.
+func writeEscaped(b *strings.Builder, s, special string) int {
+	r, n := utf8.DecodeRuneInString(s)
+	if !unicode.IsControl(r) && !unicode.IsSpace(r) && !strings.ContainsRune(special, r) {
+		b.WriteString(s[:n])
+		return n
+	}
+	for i := range n {
+		fmt.Fprintf(b, "%%%02X", s[i])
+	}
+	return n
+}
+
+// headerLineName reports whether name can start a header line: a token the
+// request parser does not read as a comment, such as #x or --x.
+func headerLineName(name string) bool {
+	return header.Valid(name) && !parser.IsComment(name)
+}
+
+func escapeQueryName(name string) string {
+	var b strings.Builder
+	for s := name; s != ""; {
+		s = s[writeEscaped(&b, s, querySpecial):]
+	}
+	return b.String()
+}
+
 func parameterSchema(param model.Parameter) *model.Schema {
 	if param.Schema == nil {
 		return nil
@@ -258,7 +306,7 @@ func buildQueryString(params []paramBinding, authKeys []authKeyBinding) string {
 		segments = append(segments, querySegment{
 			sortKey: name,
 			// Only @auth encodes a key, so one written into the URL encodes itself.
-			text: fmt.Sprintf("%s=%s", name, encodedVarRef(key.varName)),
+			text: fmt.Sprintf("%s=%s", escapeQueryName(name), encodedVarRef(key.varName)),
 		})
 	}
 	slices.SortStableFunc(segments, func(a, b querySegment) int {
@@ -273,7 +321,7 @@ func buildQueryString(params []paramBinding, authKeys []authKeyBinding) string {
 
 // An exploded array or object variable already holds name=value pairs.
 func serializeQueryBinding(binding paramBinding) string {
-	name := cmp.Or(strings.TrimSpace(binding.Param.Name), defaultParamName)
+	name := escapeQueryName(cmp.Or(strings.TrimSpace(binding.Param.Name), defaultParamName))
 	if binding.Param.ContentType != "" {
 		return fmt.Sprintf("%s=%s", name, varRef(binding.VarName))
 	}
@@ -326,7 +374,7 @@ func ensureStringMap(value any) map[string]string {
 }
 
 func joinNameValuePairs(name string, values []string, sep string) string {
-	name = cmp.Or(strings.TrimSpace(name), defaultValueName)
+	name = escapeQueryName(cmp.Or(strings.TrimSpace(name), defaultValueName))
 	parts := make([]string, 0, len(values))
 	for _, value := range values {
 		parts = append(parts, fmt.Sprintf("%s=%s", name, strings.TrimSpace(value)))
@@ -359,7 +407,7 @@ func joinObjectKeyValueList(fields map[string]string, sep string) string {
 }
 
 func joinDeepObject(name string, fields map[string]string) string {
-	name = cmp.Or(strings.TrimSpace(name), string(model.TypeObject))
+	name = escapeQueryName(cmp.Or(strings.TrimSpace(name), string(model.TypeObject)))
 	keys := slices.Sorted(maps.Keys(fields))
 	parts := make([]string, 0, len(keys))
 	for _, key := range keys {
@@ -375,7 +423,7 @@ func sanitizeVariableName(location model.ParameterLocation, name string) string 
 	b.WriteRune('_')
 
 	for _, r := range name {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+		if directive.IsIdentRune(r) {
 			b.WriteRune(unicode.ToLower(r))
 		} else {
 			b.WriteRune('_')

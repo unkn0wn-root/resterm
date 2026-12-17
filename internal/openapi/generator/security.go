@@ -5,8 +5,9 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode"
 
+	"github.com/unkn0wn-root/resterm/internal/directive"
+	"github.com/unkn0wn-root/resterm/internal/http/header"
 	"github.com/unkn0wn-root/resterm/internal/openapi/model"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
@@ -84,6 +85,10 @@ func classifyScheme(scheme model.SecurityScheme) (prio int, usable, authorizatio
 			return authPrioHTTP, true, true
 		}
 	case model.SecurityAPIKey:
+		// The key is sent under this name as a header, query or cookie name.
+		if !header.Valid(cmp.Or(scheme.Name, restfile.DefaultAPIKeyName)) {
+			return authPrioNone, false, false
+		}
 		switch scheme.In {
 		case model.InCookie:
 			return authPrioNone, true, false
@@ -129,11 +134,19 @@ func (rb *requestBuilder) applySecuritySet(req *restfile.Request, set model.Secu
 		prio, usable, _ := classifyScheme(scheme)
 		// An oauth2 scheme without a usable flow stays, so its warning names what is missing.
 		if !usable && prio == authPrioNone {
-			rb.sess.noteWarning(fmt.Sprintf(
-				"request %s references unsupported security scheme type %s",
-				rb.op.EffectiveID(),
-				scheme.Type,
-			))
+			if scheme.Type == model.SecurityAPIKey {
+				rb.sess.noteWarning(fmt.Sprintf(
+					"security scheme %q key name %q is not a valid name. Scheme ignored",
+					item.SchemeName,
+					scheme.Name,
+				))
+			} else {
+				rb.sess.noteWarning(fmt.Sprintf(
+					"request %s references unsupported security scheme type %s",
+					rb.op.EffectiveID(),
+					scheme.Type,
+				))
+			}
 			continue
 		}
 		entries = append(entries, resolvedSecurityEntry{
@@ -366,7 +379,7 @@ func credentialGlobals(scheme model.SecurityScheme) []credentialSpec {
 func sanitizeAuthVarSegment(name string) string {
 	var b strings.Builder
 	for _, r := range strings.TrimSpace(name) {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' {
+		if directive.IsIdentRune(r) {
 			b.WriteRune(r)
 		} else {
 			b.WriteRune('_')

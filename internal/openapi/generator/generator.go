@@ -179,23 +179,42 @@ func (rb *requestBuilder) build() *restfile.Request {
 
 func (rb *requestBuilder) buildMetadata() restfile.RequestMetadata {
 	meta := restfile.RequestMetadata{
-		Name: rb.sess.names.claim(rb.op.EffectiveID()),
+		Name: rb.sess.names.claim(singleLine(rb.op.EffectiveID())),
 	}
 	if desc := composeDescription(rb.op.Summary, rb.op.Description); desc != "" {
 		meta.Description = desc
 	}
-	if len(rb.op.Tags) > 0 {
-		meta.Tags = slices.Clone(rb.op.Tags)
+	for _, tag := range rb.op.Tags {
+		meta.Tags = append(meta.Tags, singleLine(tag))
 	}
 	return meta
 }
 
-func (rb *requestBuilder) composeURL() string {
-	path := rb.op.Path
+// composePath swaps each {name} of a path parameter for its variable in one
+// pass, so a variable can never be read as part of a later placeholder.
+func (rb *requestBuilder) composePath() string {
+	refs := make(map[string]string, len(rb.pathParams))
 	for _, binding := range rb.pathParams {
-		placeholder := fmt.Sprintf("{%s}", binding.Param.Name)
-		path = strings.ReplaceAll(path, placeholder, varRef(binding.VarName))
+		refs[binding.Param.Name] = varRef(binding.VarName)
 	}
+	var b strings.Builder
+	for path := rb.op.Path; path != ""; {
+		if path[0] == '{' {
+			if name, rest, ok := strings.Cut(path[1:], "}"); ok {
+				if ref, found := refs[name]; found {
+					b.WriteString(ref)
+					path = rest
+					continue
+				}
+			}
+		}
+		path = path[writeEscaped(&b, path, pathSpecial):]
+	}
+	return b.String()
+}
+
+func (rb *requestBuilder) composeURL() string {
+	path := rb.composePath()
 
 	if query := buildQueryString(rb.queryParams, rb.authQueryKeys); query != "" {
 		path = fmt.Sprintf("%s?%s", path, query)

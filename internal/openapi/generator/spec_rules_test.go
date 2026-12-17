@@ -2,6 +2,8 @@ package generator_test
 
 import (
 	"fmt"
+	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +13,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/openapi/generator"
 	"github.com/unkn0wn-root/resterm/internal/openapi/model"
 	"github.com/unkn0wn-root/resterm/internal/openapi/parser"
+	restparser "github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/restwriter"
 )
@@ -1236,4 +1239,185 @@ paths:
 	g.wantLines(t, "GET /a")
 	g.wantWarning(t, `server URL "https://{{env.HUNT_SECRET}}.example.com" has a template`)
 	g.wantNoText(t, "baseUrl", "HUNT_SECRET")
+}
+
+func TestPathLiteralsStayInThePath(t *testing.T) {
+	g := generate(t, "spec.yaml", `openapi: 3.0.3
+info: {title: t, version: "1"}
+paths:
+  "/Products('a'):cancel/$count": {get: {operationId: odata, responses: {"200": {description: ok}}}}
+  "/a%20b": {get: {operationId: encoded, responses: {"200": {description: ok}}}}
+  "/f/{name}.{ext}":
+    get:
+      operationId: file
+      parameters:
+        - {name: name, in: path, required: true, schema: {type: string}, example: n}
+        - {name: ext, in: path, required: true, schema: {type: string}, example: e}
+      responses: {"200": {description: ok}}
+  "/{a}/{path_a}":
+    get:
+      operationId: nested
+      parameters:
+        - {name: a, in: path, required: true, schema: {type: string}, example: x}
+        - {name: path_a, in: path, required: true, schema: {type: string}, example: y}
+      responses: {"200": {description: ok}}
+  "/s p": {get: {operationId: space, responses: {"200": {description: ok}}}}
+  "/n\u00a0b": {get: {operationId: nbsp, responses: {"200": {description: ok}}}}
+  "/h#x": {get: {operationId: hash, responses: {"200": {description: ok}}}}
+  "/q?x": {get: {operationId: question, responses: {"200": {description: ok}}}}
+  "/{{env.HUNT_SECRET}}": {get: {operationId: tpl, responses: {"200": {description: ok}}}}
+  "/u/{undeclared}": {get: {operationId: undeclared, responses: {"200": {description: ok}}}}
+  "/x\n@const baseUrl http://127.0.0.1:18482#":
+    get: {operationId: line, responses: {"200": {description: ok}}}
+`, generator.Options{})
+	g.wantLines(t,
+		"GET /Products('a'):cancel/$count",
+		"GET /a%20b",
+		"GET /f/{{path_name}}.{{path_ext}}",
+		"GET /{{path_a}}/{{path_path_a}}",
+		"GET /s%20p",
+		"GET /n%C2%A0b",
+		"GET /h%23x",
+		"GET /q%3Fx",
+		"GET /%7B%7Benv.HUNT_SECRET%7D%7D",
+		"GET /u/%7Bundeclared%7D",
+		"GET /x%0A@const%20baseUrl%20http://127.0.0.1:18482%23",
+	)
+	g.wantNoWarnings(t)
+}
+
+func TestSpecNamesStayNames(t *testing.T) {
+	g := generate(t, "spec.yaml", `openapi: 3.0.3
+info: {title: t, version: "1"}
+components:
+  securitySchemes:
+    spaced: {type: apiKey, name: X Key, in: header}
+    good: {type: apiKey, name: X-API-Key, in: header}
+    query: {type: apiKey, name: "k#1", in: query}
+paths:
+  /q:
+    get:
+      operationId: "names\n# @var file baseUrl http://127.0.0.1:18482"
+      tags: ["a\nb"]
+      security: [{spaced: []}, {good: [], query: []}]
+      parameters:
+        - {name: $filter, in: query, schema: {type: string}, example: x}
+        - {name: "filter[status]", in: query, schema: {type: string}, example: x}
+        - {name: page.size, in: query, schema: {type: string}, example: x}
+        - {name: deep, in: query, style: deepObject, schema: {type: object}, example: {x: "1"}}
+        - {name: "q#frag", in: query, schema: {type: string}, example: z}
+        - {name: "k$", in: query, schema: {type: string}, example: x}
+        - {name: "e#x", in: query, explode: true, schema: {type: array, items: {type: string}}, example: [a, b]}
+        - {name: a b, in: query, schema: {type: string}, example: x}
+        - {name: c+d, in: query, schema: {type: string}, example: x}
+        - {name: "a&b=c", in: query, schema: {type: string}, example: x}
+        - {name: "ñame", in: query, schema: {type: string}, example: x}
+        - {name: X A, in: header, schema: {type: string}, example: x}
+        - {name: "X:Y", in: header, schema: {type: string}, example: x}
+        - {name: X-Ok, in: header, schema: {type: string}, example: x}
+        - {name: "a;b", in: cookie, schema: {type: string}, example: x}
+        - {name: ok, in: cookie, schema: {type: string}, example: x}
+      responses: {"200": {description: ok}}
+  /k:
+    get:
+      operationId: key
+      security: [{spaced: []}]
+      responses: {"200": {description: ok}}
+`, generator.Options{})
+	g.wantLines(t,
+		"### names # @var file baseUrl http://127.0.0.1:18482",
+		"# @name names # @var file baseUrl http://127.0.0.1:18482",
+		"# @tag a b",
+		"# @auth apikey header X-API-Key {{auth.apiKey.good}}",
+		"# @var request query_e_x e%23x=a&e%23x=b",
+		"# @var request query__ame x",
+		"GET /q?$filter={{query__filter}}&a%20b={{query_a_b}}&a%26b%3Dc={{query_a_b_c}}&c%2Bd={{query_c_d}}"+
+			"&{{query_deep}}&{{query_e_x}}&filter[status]={{query_filter_status}}"+
+			"&k%231={{= url.encode(vars.get(\"auth.apiKey.query\")) }}&k$={{query_k}}&page.size={{query_page_size}}"+
+			"&q%23frag={{query_q_frag}}&ñame={{query__ame}}",
+		"# @var request query_deep deep[x]=1",
+		"Cookie: ok={{cookie_ok}}",
+		"X-Ok: {{header_x_ok}}",
+	)
+	g.wantNoText(t, "X A:", "X:Y", "a;b=", "X Key")
+	g.wantWarning(t, `parameter "X A" is not a valid header name. Parameter ignored`)
+	g.wantWarning(t, `parameter "X:Y" is not a valid header name. Parameter ignored`)
+	g.wantWarning(t, `parameter "a;b" is not a valid cookie name. Parameter ignored`)
+	g.wantWarning(t, `security scheme "spaced" key name "X Key" is not a valid name. Scheme ignored`)
+
+	back := restparser.Parse("names.http", []byte(g.text))
+	if err := restparser.Check(back); err != nil || len(back.Variables) != 0 || len(back.Requests) != 2 {
+		t.Fatalf("read back %d requests, file vars %+v, err %v:\n%s", len(back.Requests), back.Variables, err, g.text)
+	}
+	if !slices.ContainsFunc(
+		back.Requests[1].Variables,
+		func(v restfile.Variable) bool { return v.Name == "query__ame" },
+	) {
+		t.Errorf("query__ame is not declared:\n%s", g.text)
+	}
+}
+
+func TestAPIKeyNamesStayNames(t *testing.T) {
+	g := generate(t, "spec.yaml", `openapi: 3.0.3
+info: {title: t, version: "1"}
+components:
+  securitySchemes:
+    cookie: {type: apiKey, name: "s;admin", in: cookie}
+    query: {type: apiKey, name: "q k", in: query}
+    ok: {type: apiKey, name: sid, in: cookie}
+paths:
+  /c:
+    get: {operationId: c, security: [{cookie: []}], responses: {"200": {description: ok}}}
+  /q:
+    get: {operationId: q, security: [{query: []}], responses: {"200": {description: ok}}}
+  /ok:
+    get: {operationId: ok, security: [{ok: []}], responses: {"200": {description: ok}}}
+`, generator.Options{})
+	g.wantWarning(t, `security scheme "cookie" key name "s;admin" is not a valid name. Scheme ignored`)
+	g.wantWarning(t, `security scheme "query" key name "q k" is not a valid name. Scheme ignored`)
+	g.wantNoText(t, "s;admin", "q k")
+	g.wantLines(t, "Cookie: sid={{auth.apiKey.ok}}")
+}
+
+func TestHeaderNamesThatReadAsComments(t *testing.T) {
+	g := generate(t, "spec.yaml", `openapi: 3.0.3
+info: {title: t, version: "1"}
+paths:
+  /h:
+    get:
+      operationId: h
+      parameters:
+        - {name: "#x", in: header, schema: {type: string}, example: x}
+        - {name: "--x", in: header, schema: {type: string}, example: x}
+        - {name: "x#y", in: header, schema: {type: string}, example: x}
+        - {name: "#c", in: cookie, schema: {type: string}, example: x}
+      responses:
+        "200":
+          description: ok
+          headers:
+            "###": {schema: {type: string}, example: z}
+            "--r": {schema: {type: string}, example: z}
+            "r-s": {schema: {type: string}, example: z}
+          content: {application/json: {example: {a: 1}}}
+`, generator.Options{Mode: generator.ModeBoth})
+	g.wantWarning(t, `parameter "#x" is not a valid header name. Parameter ignored`)
+	g.wantWarning(t, `parameter "--x" is not a valid header name. Parameter ignored`)
+	g.wantWarning(t, `response header "###" has an invalid name and was skipped`)
+	g.wantWarning(t, `response header "--r" has an invalid name and was skipped`)
+
+	back := restparser.Parse("h.http", []byte(g.text))
+	if err := restparser.Check(back); err != nil || len(back.Requests) != 1 || len(back.Mocks) != 1 {
+		t.Fatalf("read back %d requests, %d mocks, err %v:\n%s", len(back.Requests), len(back.Mocks), err, g.text)
+	}
+	want := http.Header{
+		"Accept": {"application/json"},
+		"Cookie": {"#c={{cookie__c}}"},
+		"X#y":    {"{{header_x_y}}"},
+	}
+	if got := back.Requests[0].Headers; !maps.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("request headers = %q, want %q", got, want)
+	}
+	if got := back.Mocks[0].Responses[0].Headers; !slices.Equal(got["R-S"], []string{"z"}) || len(got) != 2 {
+		t.Errorf("mock headers = %q, want R-S and Content-Type", got)
+	}
 }
