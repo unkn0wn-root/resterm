@@ -418,3 +418,21 @@ func TestMergeIntoBufferKeepsConstantsOverRequestVariables(t *testing.T) {
 		})
 	}
 }
+
+func TestMergeIntoBufferRefusesBlocksThatDoNotReadBack(t *testing.T) {
+	t.Parallel()
+
+	doc := &restfile.Document{Requests: []*restfile.Request{
+		{
+			Method:   "QUERY",
+			URL:      "https://api.example.com/events",
+			Metadata: restfile.RequestMetadata{Name: "queryEvents"},
+		},
+	}}
+	existing := "### a\nGET https://x.example/a\n"
+	res, err := openapi.MergeIntoBuffer("a.http", existing, doc, openapi.MergeOptions{})
+	want := `request "queryEvents" does not read back as written. Nothing was inserted`
+	if err == nil || !strings.HasSuffix(err.Error(), want) {
+		t.Fatalf("err = %v, text %q, want %q", err, res.Text, want)
+	}
+}

@@ -52,11 +52,11 @@ func MergeIntoBuffer(path, existing string, doc *restfile.Document, opts MergeOp
 	mergeWarnings = append(mergeWarnings, renameClashingRequests(before, trimmed)...)
 	headerWarnings := appendUniqueStrings(nil, opts.Warnings)
 	headerWarnings = appendUniqueStrings(headerWarnings, mergeWarnings)
-	block, err := restwriter.Render(trimmed, restwriter.Options{
+	block, err := renderChecked(trimmed, restwriter.Options{
 		HeaderComment: appendWarnings(opts.HeaderComment, headerWarnings),
 	})
 	if err != nil {
-		return MergeResult{}, fmt.Errorf("render import block: %w", err)
+		return MergeResult{}, fmt.Errorf("render import block: %w. Nothing was inserted", err)
 	}
 
 	text := block

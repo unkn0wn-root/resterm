@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/openapi/generator"
 	"github.com/unkn0wn-root/resterm/internal/openapi/model"
 	"github.com/unkn0wn-root/resterm/internal/openapi/parser"
+	restparser "github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/restwriter"
 )
@@ -94,11 +96,11 @@ func renderExport(ctx context.Context, spec *model.Spec, opts ExportOptions) ([]
 		if err != nil {
 			return nil, nil, err
 		}
-		content, err := restwriter.Render(doc, restwriter.Options{
+		content, err := renderChecked(doc, restwriter.Options{
 			HeaderComment: appendWarnings(opts.HeaderComment, warnings),
 		})
 		if err != nil {
-			return nil, nil, fmt.Errorf("render document: %w", err)
+			return nil, nil, fmt.Errorf("render document: %w. Nothing was written", err)
 		}
 		return []exportFile{{
 			path:    filepath.Clean(opts.DestPath),
@@ -133,9 +135,9 @@ func renderExport(ctx context.Context, spec *model.Spec, opts ExportOptions) ([]
 		}
 
 		header := appendWarnings(opts.HeaderComment, appendUniqueStrings(slices.Clone(baseWarnings), res.Warnings))
-		content, err := restwriter.Render(res.Document, restwriter.Options{HeaderComment: header})
+		content, err := renderChecked(res.Document, restwriter.Options{HeaderComment: header})
 		if err != nil {
-			return nil, nil, fmt.Errorf("render %s: %w", ts.Filename, err)
+			return nil, nil, fmt.Errorf("render %s: %w. Nothing was written", ts.Filename, err)
 		}
 		files = append(files, exportFile{
 			path:    filepath.Join(dir, ts.Filename),
@@ -148,6 +150,76 @@ func renderExport(ctx context.Context, spec *model.Spec, opts ExportOptions) ([]
 		return nil, nil, errNothingGenerated(warnings[len(baseWarnings):])
 	}
 	return files, warnings, nil
+}
+
+var errReadBack = errors.New("the file does not read back as written")
+
+// renderChecked refuses a file that would send something other than doc, the
+// document it was rendered from.
+func renderChecked(doc *restfile.Document, opts restwriter.Options) (string, error) {
+	text, err := restwriter.Render(doc, opts)
+	if err != nil {
+		return "", err
+	}
+	if err := checkReadBack(doc, text, opts); err != nil {
+		return "", err
+	}
+	return text, nil
+}
+
+// checkReadBack parses text and compares it with doc. A generated file holds
+// only variables, requests and mocks, so any other declaration is spec text
+// that turned into syntax. Requests are compared on what they send and mocks
+// only by count, so the parsed file must also render back to the same text.
+func checkReadBack(doc *restfile.Document, text string, opts restwriter.Options) error {
+	got := restparser.Parse("", []byte(text))
+	if err := restparser.Check(got); err != nil {
+		return fmt.Errorf("%w: %w", errReadBack, err)
+	}
+	switch {
+	case !slices.EqualFunc(got.Variables, doc.Variables, sameVariable),
+		!slices.EqualFunc(got.Globals, doc.Globals, sameVariable),
+		len(got.Constants)+len(got.Uses)+len(got.Patches)+len(got.Auth)+len(got.SSH)+len(got.K8s)+
+			len(got.Workflows)+len(got.Settings) != 0,
+		len(got.Requests) > len(doc.Requests),
+		len(got.Mocks) != len(doc.Mocks):
+		return errReadBack
+	}
+	for i, want := range doc.Requests {
+		if i >= len(got.Requests) || !sameRequest(got.Requests[i], want) {
+			return fmt.Errorf("request %q does not read back as written", want.Metadata.Name)
+		}
+	}
+	if again, err := restwriter.Render(got, opts); err != nil || again != text {
+		return errReadBack
+	}
+	return nil
+}
+
+// The writer trims a value, so the trimmed value is the one it means to write.
+func sameVariable(got, want restfile.Variable) bool {
+	return got.Name == want.Name && got.Value == strings.TrimSpace(want.Value) &&
+		got.Scope == want.Scope && got.Secret == want.Secret
+}
+
+func sameRequest(got, want *restfile.Request) bool {
+	m := got.Metadata
+	return got.Method == want.Method && got.URL == want.URL && m.Name == want.Metadata.Name &&
+		maps.EqualFunc(got.Headers, want.Headers, slices.Equal) &&
+		got.Body.Text == want.Body.Text && got.Body.FilePath == want.Body.FilePath &&
+		got.Body.Options.ExpandTemplates == want.Body.Options.ExpandTemplates &&
+		slices.EqualFunc(got.Variables, want.Variables, sameVariable) &&
+		sameAuth(m.Auth, want.Metadata.Auth) && maps.Equal(got.Settings, want.Settings) &&
+		m.AllowSensitiveHeaders == want.Metadata.AllowSensitiveHeaders &&
+		len(m.Scripts)+len(m.Uses)+len(m.Captures)+len(m.Applies)+len(m.Asserts)+len(got.RunVars) == 0 &&
+		m.When == nil && m.ForEach == nil && got.SSH == nil && got.K8s == nil
+}
+
+func sameAuth(got, want *restfile.AuthSpec) bool {
+	if got == nil || want == nil {
+		return got == want
+	}
+	return got.Type == want.Type && maps.Equal(got.Params, want.Params)
 }
 
 func writeExport(
