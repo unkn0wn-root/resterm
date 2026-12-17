@@ -25,7 +25,7 @@ func TestDiagnosticPopupKeysAndDocumentation(t *testing.T) {
 	if m.showHelp || m.editor.Line() != 1 {
 		t.Fatal("closing documentation consumed the next editor movement")
 	}
-	m.editor.moveCursorTo(0, 0)
+	m.editor.MoveTo(0, 0)
 	m.openDiagnosticPopup()
 	updateDiagnosticsModel(t, &m, tea.KeyMsg{Type: tea.KeyEsc})
 	if m.diagnostics.popup.open {
@@ -90,7 +90,7 @@ func TestDiagnosticPopupFitsViewportAndScrolls(t *testing.T) {
 			m := newDiagnosticModel(t, strings.Repeat("line\n", 8))
 			m.editor.SetWidth(width)
 			m.editor.SetHeight(9)
-			m.editor.moveCursorTo(row, 3)
+			m.editor.MoveTo(row, 3)
 			rep := diag.Report{Source: []byte(m.editor.Value()), Items: []diag.Diagnostic{{
 				Severity: diag.SeverityWarning, Message: strings.Repeat("long diagnostic 漢字 explanation ", 40),
 				Span: diag.Span{Start: diag.Pos{Line: row + 1, Col: 1}, End: diag.Pos{Line: row + 1, Col: 5}},
@@ -135,7 +135,7 @@ func TestDiagnosticPopupGroupsMultipleFindingsAndUsesContinuationDocs(t *testing
 		t,
 		"# @mock method=GET path=/x\n# @match query={\n# \"x\":\"y\"} typo=a typo=b\nHTTP/1.1 200 OK",
 	)
-	m.editor.moveCursorTo(2, 0)
+	m.editor.MoveTo(2, 0)
 	m.openDiagnosticPopup()
 	if !m.diagnostics.popup.open || len(m.diagnostics.popup.items) != 2 || !m.diagnostics.popup.hasTopic ||
 		m.diagnostics.popup.topic.ID != "mocks" {
@@ -149,7 +149,7 @@ func TestDiagnosticPopupGroupsMultipleFindingsAndUsesContinuationDocs(t *testing
 
 func TestContextHelpDoesNotInterpretScriptBodyAsDirective(t *testing.T) {
 	m := newDiagnosticModel(t, "GET http://x\n> {%\n// @auth bearer token\n> %}")
-	m.editor.moveCursorTo(2, 5)
+	m.editor.MoveTo(2, 5)
 	if topic, ok := m.contextHelpTopic(); ok {
 		t.Fatalf("literal resolved to %+v", topic)
 	}

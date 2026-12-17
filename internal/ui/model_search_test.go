@@ -260,7 +260,7 @@ func TestEditorSearchAppliesWhileTyping(t *testing.T) {
 	model.editorInsertMode = false
 	model.editor.SetValue("one\ntwo\nthree two")
 	editorPtr := &model.editor
-	editorPtr.moveCursorTo(0, 0)
+	editorPtr.MoveTo(0, 0)
 
 	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
 	model = updated.(Model)
@@ -581,7 +581,7 @@ func TestLiveSearchRegexToggleReappliesCurrentInput(t *testing.T) {
 	model.editorInsertMode = false
 	model.editor.SetValue("GET\nSET\nPUT")
 	editorPtr := &model.editor
-	editorPtr.moveCursorTo(0, 0)
+	editorPtr.MoveTo(0, 0)
 
 	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
 	model = updated.(Model)

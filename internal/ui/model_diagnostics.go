@@ -287,7 +287,7 @@ func (m *Model) performDiagnosticAction(action diagnosticAction) tea.Cmd {
 		}
 		focusCmd := m.setFocus(focusEditor)
 		m.editor.ClearSelection()
-		m.editor.moveCursorTo(at.Line, at.Col)
+		m.editor.MoveTo(at.Line, at.Col)
 		m.openDiagnosticPopup()
 		return focusCmd
 	}

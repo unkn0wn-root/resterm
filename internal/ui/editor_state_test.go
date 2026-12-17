@@ -98,7 +98,7 @@ func TestRequestEditorSetValueNoopsWhenUnchanged(t *testing.T) {
 	content := "alpha\nbeta\ngamma"
 	editor := newTestEditor(content)
 	editorPtr := &editor
-	editorPtr.moveCursorTo(1, 2)
+	editorPtr.MoveTo(1, 2)
 
 	beforeCursor := editor.caretPosition()
 	beforeRevision := editor.Revision()
@@ -127,7 +127,7 @@ func TestRequestEditorKeepsSourceAwareRuneStylerInSync(t *testing.T) {
 	}
 
 	editor.SetMotionsEnabled(false)
-	editor.moveCursorTo(0, len([]rune(editor.Value())))
+	editor.MoveTo(0, len([]rune(editor.Value())))
 	editor, _ = editor.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'!'}})
 	if styler.source != "beta!" {
 		t.Fatalf("source after typing = %q, want beta!", styler.source)
@@ -182,7 +182,7 @@ func TestRequestEditorRefreshesStylerOnEdits(t *testing.T) {
 func TestRequestEditorMoveAllocsDoNotGrowWithLines(t *testing.T) {
 	allocs := func(lines int) float64 {
 		editor := newTestEditor(longRequestFile(lines))
-		editor.moveCursorTo(lines/2, 0)
+		editor.MoveTo(lines/2, 0)
 		return testing.AllocsPerRun(10, func() {
 			editor, _ = editor.Update(tea.KeyMsg{Type: tea.KeyDown})
 			editor, _ = editor.Update(tea.KeyMsg{Type: tea.KeyUp})
@@ -211,7 +211,7 @@ func TestRequestEditorMotionGG(t *testing.T) {
 	content := "  first\nsecond\nthird"
 	editor := newTestEditor(content)
 	editorPtr := &editor
-	editorPtr.moveCursorTo(2, 1)
+	editorPtr.MoveTo(2, 1)
 	initial := editor.caretPosition()
 	if initial.Line != 2 {
 		t.Fatalf("expected starting line 2, got %d", initial.Line)
@@ -249,7 +249,7 @@ func TestRequestEditorMotionG(t *testing.T) {
 	content := "one\n  two\n   three"
 	editor := newTestEditor(content)
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 0)
+	editorPtr.MoveTo(0, 0)
 	editor = applyMotion(t, editor, "G")
 	pos := editor.caretPosition()
 	if pos.Line != 2 || pos.Column != 3 {
@@ -265,7 +265,7 @@ func TestRequestEditorMotionCaret(t *testing.T) {
 	content := "   alpha\n\tbravo\n    "
 	editor := newTestEditor(content)
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 5)
+	editorPtr.MoveTo(0, 5)
 	editor = applyMotion(t, editor, "^")
 	pos := editor.caretPosition()
 	if pos.Line != 0 || pos.Column != 3 {
@@ -276,7 +276,7 @@ func TestRequestEditorMotionCaret(t *testing.T) {
 		)
 	}
 
-	editorPtr.moveCursorTo(1, 0)
+	editorPtr.MoveTo(1, 0)
 	editor = applyMotion(t, editor, "^")
 	pos = editor.caretPosition()
 	if pos.Line != 1 || pos.Column != 4 {
@@ -287,7 +287,7 @@ func TestRequestEditorMotionCaret(t *testing.T) {
 		)
 	}
 
-	editorPtr.moveCursorTo(2, 0)
+	editorPtr.MoveTo(2, 0)
 	editor = applyMotion(t, editor, "^")
 	pos = editor.caretPosition()
 	if pos.Line != 2 || pos.Column != 0 {
@@ -402,7 +402,7 @@ func TestRequestEditorInsertEntryPositions(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			editor := newTestEditor(tt.content)
 			editorPtr := &editor
-			editorPtr.moveCursorTo(tt.line, tt.col)
+			editorPtr.MoveTo(tt.line, tt.col)
 
 			editor, cmd := editor.ApplyInsertAction(tt.action)
 			if cmd != nil {
@@ -503,7 +503,7 @@ func TestRequestEditorInsertChangeActions(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			editor := newTestEditor(tt.content)
 			editorPtr := &editor
-			editorPtr.moveCursorTo(tt.line, tt.col)
+			editorPtr.MoveTo(tt.line, tt.col)
 
 			editor, cmd := editor.ApplyInsertAction(tt.action)
 			if cmd != nil {
@@ -576,7 +576,7 @@ func TestRequestEditorInsertChangeActionsAreUndoable(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			editor := newTestEditor(tt.content)
 			editorPtr := &editor
-			editorPtr.moveCursorTo(tt.line, tt.col)
+			editorPtr.MoveTo(tt.line, tt.col)
 
 			editor, cmd := editor.ApplyInsertAction(tt.action)
 			if cmd != nil {
@@ -609,7 +609,7 @@ func TestRequestEditorMotionE(t *testing.T) {
 	content := "word another\nlast"
 	editor := newTestEditor(content)
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 0)
+	editorPtr.MoveTo(0, 0)
 	editor = applyMotion(t, editor, "e")
 	pos := editor.caretPosition()
 	if pos.Line != 0 || pos.Column != 3 {
@@ -636,7 +636,7 @@ func TestRequestEditorMotionWordEnds(t *testing.T) {
 	content := "GET,PUT URL"
 	editor := newTestEditor(content)
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 0)
+	editorPtr.MoveTo(0, 0)
 
 	editor = applyMotion(t, editor, "e")
 	pos := editor.caretPosition()
@@ -656,7 +656,7 @@ func TestRequestEditorMotionWordEnds(t *testing.T) {
 		t.Fatalf("expected end of PUT at column 6; got (%d,%d)", pos.Line, pos.Column)
 	}
 
-	editorPtr.moveCursorTo(0, 0)
+	editorPtr.MoveTo(0, 0)
 	editor = applyMotion(t, editor, "E")
 	pos = editor.caretPosition()
 	if pos.Line != 0 || pos.Column != 6 {
@@ -668,7 +668,7 @@ func TestRequestEditorMotionWordStarts(t *testing.T) {
 	content := "GET, PUT URL"
 	editor := newTestEditor(content)
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 0)
+	editorPtr.MoveTo(0, 0)
 
 	editor = applyMotion(t, editor, "w")
 	pos := editor.caretPosition()
@@ -688,7 +688,7 @@ func TestRequestEditorMotionWordStarts(t *testing.T) {
 		t.Fatalf("expected comma start at column 3; got (%d,%d)", pos.Line, pos.Column)
 	}
 
-	editorPtr.moveCursorTo(0, 0)
+	editorPtr.MoveTo(0, 0)
 	editor = applyMotion(t, editor, "W")
 	pos = editor.caretPosition()
 	if pos.Line != 0 || pos.Column != 5 {
@@ -711,7 +711,7 @@ func TestRequestEditorMotionPaging(t *testing.T) {
 	editorPtr := &editor
 	editorPtr.SetHeight(4)
 	editor, _ = editor.Update(nil)
-	editorPtr.moveCursorTo(0, 0)
+	editorPtr.MoveTo(0, 0)
 
 	editor = applyMotion(t, editor, "ctrl+f")
 	if line := editor.Line(); line != 3 {
@@ -754,7 +754,7 @@ func TestRequestEditorMotionsDisabled(t *testing.T) {
 func TestRequestEditorDeleteSelectionRemovesText(t *testing.T) {
 	editor := newTestEditor("alpha")
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 0)
+	editorPtr.MoveTo(0, 0)
 	start := editor.caretPosition()
 	editorPtr.startSelection(start, selectionManual)
 	editorPtr.selection.Update(cursorPosition{Line: 0, Column: 5, Offset: 5})
@@ -794,7 +794,7 @@ func TestRequestEditorDeleteSelectionRequiresSelection(t *testing.T) {
 func TestRequestEditorVisualYankIncludesCaretRune(t *testing.T) {
 	editor := newTestEditor("Align")
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 0)
+	editorPtr.MoveTo(0, 0)
 
 	editor, _ = editor.ToggleVisual()
 	editor, cmd := editor.YankSelection()
@@ -811,7 +811,7 @@ func TestRequestEditorVisualYankIncludesCaretRune(t *testing.T) {
 func TestRequestEditorVisualYankIncludesLastRune(t *testing.T) {
 	editor := newTestEditor("abc")
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 0)
+	editorPtr.MoveTo(0, 0)
 
 	editor, _ = editor.ToggleVisual()
 	editor, _ = editor.Update(tea.KeyMsg{Type: tea.KeyRight})
@@ -831,7 +831,7 @@ func TestRequestEditorVisualYankIncludesLastRune(t *testing.T) {
 func TestRequestEditorUndoRestoresDeletion(t *testing.T) {
 	editor := newTestEditor("alpha")
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 0)
+	editorPtr.MoveTo(0, 0)
 	start := editor.caretPosition()
 	editorPtr.startSelection(start, selectionManual)
 	editorPtr.selection.Update(cursorPosition{Line: 0, Column: 5, Offset: 5})
@@ -885,7 +885,7 @@ func TestDeleteSelectionPreservesViewStart(t *testing.T) {
 		t.Fatalf("expected view start 40, got %d", got)
 	}
 
-	editorPtr.moveCursorTo(60, 0)
+	editorPtr.MoveTo(60, 0)
 	start := editor.caretPosition()
 	editorPtr.startSelection(start, selectionManual)
 	offset := editor.offsetForPosition(61, 0)
@@ -909,7 +909,7 @@ func TestUndoRestoresViewStart(t *testing.T) {
 	editorPtr.SetHeight(8)
 	editorPtr.SetViewStart(30)
 
-	editorPtr.moveCursorTo(45, 0)
+	editorPtr.MoveTo(45, 0)
 	start := editor.caretPosition()
 	editorPtr.startSelection(start, selectionManual)
 	editorPtr.selection.Update(
@@ -930,7 +930,7 @@ func TestUndoRestoresViewStart(t *testing.T) {
 func TestRedoRestoresUndoneChange(t *testing.T) {
 	editor := newTestEditor("abc")
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 1)
+	editorPtr.MoveTo(0, 1)
 
 	editor, _ = editor.DeleteCharAtCursor()
 	if got := editor.Value(); got != "ac" {
@@ -953,7 +953,7 @@ func TestRedoRestoresUndoneChange(t *testing.T) {
 func TestDeleteCurrentLineRemovesLine(t *testing.T) {
 	editor := newTestEditor("alpha\nbeta\ncharlie")
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 0)
+	editorPtr.MoveTo(0, 0)
 
 	before := editor.Value()
 	editor, cmd := editor.DeleteCurrentLine()
@@ -967,7 +967,7 @@ func TestDeleteCurrentLineRemovesLine(t *testing.T) {
 func TestDeleteToLineEndRemovesTail(t *testing.T) {
 	editor := newTestEditor("alpha beta\nsecond")
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 6)
+	editorPtr.MoveTo(0, 6)
 
 	editor, cmd := editor.DeleteToLineEnd()
 	evt := editorEventFromCmd(t, cmd)
@@ -980,7 +980,7 @@ func TestDeleteToLineEndRemovesTail(t *testing.T) {
 func TestDeleteCharAtCursorRemovesRune(t *testing.T) {
 	editor := newTestEditor("xyz")
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 1)
+	editorPtr.MoveTo(0, 1)
 
 	editor, cmd := editor.DeleteCharAtCursor()
 	evt := editorEventFromCmd(t, cmd)
@@ -993,7 +993,7 @@ func TestDeleteCharAtCursorRemovesRune(t *testing.T) {
 func TestDeleteCharAtCursorRemovesSelection(t *testing.T) {
 	editor := newTestEditor("alpha beta")
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 0)
+	editorPtr.MoveTo(0, 0)
 	start := editor.caretPosition()
 	editorPtr.startSelection(start, selectionManual)
 	editorPtr.selection.Update(cursorPosition{Line: 0, Column: 5, Offset: 5})
@@ -1019,7 +1019,7 @@ func TestDeleteCharAtCursorRemovesSelection(t *testing.T) {
 func TestChangeCurrentLineClearsContent(t *testing.T) {
 	editor := newTestEditor("alpha\nbeta")
 	editorPtr := &editor
-	editorPtr.moveCursorTo(1, 0)
+	editorPtr.MoveTo(1, 0)
 
 	editor, cmd := editor.ChangeCurrentLine()
 	evt := editorEventFromCmd(t, cmd)
@@ -1035,7 +1035,7 @@ func TestPasteClipboardInsertsAfterCursor(t *testing.T) {
 	}
 	editor := newTestEditor("abc")
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 1)
+	editorPtr.MoveTo(0, 1)
 
 	editor, cmd := editor.PasteClipboard(true)
 	evt := editorEventFromCmd(t, cmd)
@@ -1056,7 +1056,7 @@ func TestPasteClipboardInsertsBeforeCursorMovesCaretToEnd(t *testing.T) {
 	}
 	editor := newTestEditor("abc")
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 1)
+	editorPtr.MoveTo(0, 1)
 
 	editor, cmd := editor.PasteClipboard(false)
 	evt := editorEventFromCmd(t, cmd)
@@ -1079,7 +1079,7 @@ func TestPasteClipboardLinewisePreservesFollowingLine(t *testing.T) {
 	editor := newTestEditor("first\nsecond\nthird")
 	editor.registerText = "alpha\n"
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 0)
+	editorPtr.MoveTo(0, 0)
 
 	editor, cmd := editor.PasteClipboard(true)
 	evt := editorEventFromCmd(t, cmd)
@@ -1108,7 +1108,7 @@ func TestPasteClipboardLinewiseBeforeInsertsAboveLine(t *testing.T) {
 	editor := newTestEditor("first\nsecond\nthird")
 	editor.registerText = "alpha\n"
 	editorPtr := &editor
-	editorPtr.moveCursorTo(1, 3)
+	editorPtr.MoveTo(1, 3)
 
 	editor, cmd := editor.PasteClipboard(false)
 	evt := editorEventFromCmd(t, cmd)
@@ -1131,7 +1131,7 @@ func TestPasteClipboardLinewiseRepeatedKeepsOrder(t *testing.T) {
 	// Prime the register with a linewise yank (simulating `dd`).
 	editor.registerText = "first\n"
 
-	editorPtr.moveCursorTo(0, 0)
+	editorPtr.MoveTo(0, 0)
 	editor, _ = editor.PasteClipboard(true)
 	if got := editor.Value(); got != "second\nfirst\nthird" {
 		t.Fatalf("unexpected value after first paste: %q", got)
@@ -1166,7 +1166,7 @@ func TestPasteClipboardLinewiseCRLF(t *testing.T) {
 	editor := newTestEditor("first\nsecond")
 	editor.registerText = "alpha\r\n"
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 0)
+	editorPtr.MoveTo(0, 0)
 
 	editor, _ = editor.PasteClipboard(true)
 	if got := editor.Value(); got != "first\nalpha\nsecond" {
@@ -1181,7 +1181,7 @@ func TestPasteClipboardCROnly(t *testing.T) {
 	editor := newTestEditor("first\nsecond")
 	editor.registerText = "alpha\r"
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 0)
+	editorPtr.MoveTo(0, 0)
 
 	editor, _ = editor.PasteClipboard(true)
 	if got := editor.Value(); got != "first\nalpha\nsecond" {
@@ -1192,7 +1192,7 @@ func TestPasteClipboardCROnly(t *testing.T) {
 func TestHandleMotionFindForward(t *testing.T) {
 	editor := newTestEditor("alphabet")
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 0)
+	editorPtr.MoveTo(0, 0)
 
 	updated, _, handled := editor.HandleMotion("f")
 	if !handled {
@@ -1218,7 +1218,7 @@ func TestHandleMotionFindForward(t *testing.T) {
 func TestHandleMotionFindBackwardTill(t *testing.T) {
 	editor := newTestEditor("alphabet")
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 6)
+	editorPtr.MoveTo(0, 6)
 
 	updated, _, handled := editor.HandleMotion("T")
 	if !handled {
@@ -1245,7 +1245,7 @@ func TestRequestEditorApplySearchLiteral(t *testing.T) {
 	content := "one\ntwo\nthree two"
 	editor := newTestEditor(content)
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 0)
+	editorPtr.MoveTo(0, 0)
 
 	editor, cmd := editor.ApplySearch("two", false)
 	status := statusFromCmd(t, cmd)
@@ -1275,7 +1275,7 @@ func TestRequestEditorApplySearchHighlightsAllMatches(t *testing.T) {
 	content := "GET api\nGET url\nGET"
 	editor := newTestEditor(content)
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 0)
+	editorPtr.MoveTo(0, 0)
 
 	editor, cmd := editor.ApplySearch("GET", false)
 	if status := statusFromCmd(t, cmd); status == nil {
@@ -1333,7 +1333,7 @@ func TestRequestEditorNextSearchMatchWrap(t *testing.T) {
 	content := "GET api\nGET url\nGET"
 	editor := newTestEditor(content)
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 0)
+	editorPtr.MoveTo(0, 0)
 
 	editor, cmd := editor.ApplySearch("GET", false)
 	if status := statusFromCmd(t, cmd); status == nil {
@@ -1390,7 +1390,7 @@ func TestRequestEditorRegexSearchMatches(t *testing.T) {
 	content := "GET\nSET\nPUT"
 	editor := newTestEditor(content)
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 0)
+	editorPtr.MoveTo(0, 0)
 
 	editor, cmd := editor.ApplySearch(".ET", true)
 	status := statusFromCmd(t, cmd)
@@ -1436,7 +1436,7 @@ func TestRequestEditorPrevSearchMatchWrap(t *testing.T) {
 	content := "GET api\nGET url\nGET"
 	editor := newTestEditor(content)
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 0)
+	editorPtr.MoveTo(0, 0)
 
 	editor, cmd := editor.ApplySearch("GET", false)
 	if status := statusFromCmd(t, cmd); status == nil {
@@ -1495,7 +1495,7 @@ func TestRequestEditorPrevSearchMatchWrap(t *testing.T) {
 func TestRequestEditorCompletionsSuggestAndAccept(t *testing.T) {
 	editor := newTestEditor("# ")
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 2)
+	editorPtr.MoveTo(0, 2)
 	editorPtr.SetCompletionEnabled(true)
 
 	editor, _ = editor.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'@'}})
@@ -1541,7 +1541,7 @@ func TestRequestEditorCompletionsAddMissingDirectiveComment(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			editor := newTestEditor(tt.initial)
 			editorPtr := &editor
-			editorPtr.moveCursorTo(0, utf8.RuneCountInString(tt.initial))
+			editorPtr.MoveTo(0, utf8.RuneCountInString(tt.initial))
 			editorPtr.SetCompletionEnabled(true)
 
 			editor = typeRunes(editor, tt.typed)
@@ -1692,7 +1692,7 @@ func TestRequestEditorCompletionsRefilterAfterBackspace(t *testing.T) {
 func TestRequestEditorCompletionsSecondLineAnchor(t *testing.T) {
 	editor := newTestEditor("GET https://example.com\n# ")
 	editorPtr := &editor
-	editorPtr.moveCursorTo(1, 2)
+	editorPtr.MoveTo(1, 2)
 	editorPtr.SetCompletionEnabled(true)
 
 	keys := []tea.KeyMsg{
@@ -1728,7 +1728,7 @@ func TestRequestEditorCompletionsSecondLineAnchor(t *testing.T) {
 func TestRequestEditorCompletionsSuggestWsSubcommands(t *testing.T) {
 	editor := newTestEditor("# ")
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 2)
+	editorPtr.MoveTo(0, 2)
 	editorPtr.SetCompletionEnabled(true)
 
 	keys := []tea.KeyMsg{
@@ -1787,7 +1787,7 @@ func TestRequestEditorCompletionsSuggestWsSubcommands(t *testing.T) {
 func TestRequestEditorCompletionsSuggestAuthSubcommands(t *testing.T) {
 	editor := newTestEditor("# ")
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 2)
+	editorPtr.MoveTo(0, 2)
 	editorPtr.SetCompletionEnabled(true)
 
 	keys := []tea.KeyMsg{
@@ -1846,7 +1846,7 @@ func TestRequestEditorCompletionsSuggestAuthSubcommands(t *testing.T) {
 func TestRequestEditorCompletionsOfferNameForAuthDefinitions(t *testing.T) {
 	editor := newTestEditor("# ")
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 2)
+	editorPtr.MoveTo(0, 2)
 	editorPtr.SetCompletionEnabled(true)
 
 	for _, r := range "@auth file c" {
@@ -1875,7 +1875,7 @@ func TestRequestEditorCompletionsOfferNameForAuthDefinitions(t *testing.T) {
 func TestRequestEditorCompletionsTracePlaceholder(t *testing.T) {
 	editor := newTestEditor("# ")
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 2)
+	editorPtr.MoveTo(0, 2)
 	editorPtr.SetCompletionEnabled(true)
 
 	keys := []tea.KeyMsg{
@@ -1934,7 +1934,7 @@ func TestRequestEditorCompletionsTracePlaceholder(t *testing.T) {
 func TestRequestEditorCompletionsProfileMultipleParams(t *testing.T) {
 	editor := newTestEditor("# ")
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 2)
+	editorPtr.MoveTo(0, 2)
 	editorPtr.SetCompletionEnabled(true)
 
 	keys := []tea.KeyMsg{
@@ -1976,7 +1976,7 @@ func TestRequestEditorCompletionsProfileMultipleParams(t *testing.T) {
 		t.Fatal("expected metadata hints to close after first profile acceptance")
 	}
 
-	editorPtr.moveCursorTo(0, utf8.RuneCountInString(editor.Value()))
+	editorPtr.MoveTo(0, utf8.RuneCountInString(editor.Value()))
 	editorPtr.clearSelection()
 
 	editor, cmd = editor.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'w'}})
@@ -1995,7 +1995,7 @@ func TestRequestEditorCompletionsProfileMultipleParams(t *testing.T) {
 func TestRequestEditorCompletionsPreviewToggle(t *testing.T) {
 	editor := newTestEditor("# ")
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 2)
+	editorPtr.MoveTo(0, 2)
 	editorPtr.SetCompletionEnabled(true)
 
 	keys := []tea.KeyMsg{
@@ -2050,7 +2050,7 @@ func TestRequestEditorCompletionsPreviewToggle(t *testing.T) {
 func TestRequestEditorRightFinishesCompletionPlaceholder(t *testing.T) {
 	editor := newTestEditor("# ")
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 2)
+	editorPtr.MoveTo(0, 2)
 	editorPtr.SetCompletionEnabled(true)
 
 	editor = typeRunes(editor, "@mock latency=")
@@ -2168,7 +2168,7 @@ func TestRequestEditorCompletionsURLScheme(t *testing.T) {
 func TestRequestEditorCompletionsHeaderNameInHeaderSection(t *testing.T) {
 	editor := newTestEditor("GET https://example.com\n")
 	editorPtr := &editor
-	editorPtr.moveCursorTo(1, 0)
+	editorPtr.MoveTo(1, 0)
 	editorPtr.SetCompletionEnabled(true)
 
 	editor = typeRunes(editor, "Cont")
@@ -2195,7 +2195,7 @@ func TestRequestEditorCompletionsHeaderNameInHeaderSection(t *testing.T) {
 func TestRequestEditorCompletionsHeaderValue(t *testing.T) {
 	editor := newTestEditor("GET https://example.com\nContent-Type: ")
 	editorPtr := &editor
-	editorPtr.moveCursorTo(1, len([]rune("Content-Type: ")))
+	editorPtr.MoveTo(1, len([]rune("Content-Type: ")))
 	editorPtr.SetCompletionEnabled(true)
 
 	editor = typeRunes(editor, "app")
@@ -2219,7 +2219,7 @@ func TestRequestEditorCompletionsHeaderValue(t *testing.T) {
 func TestRequestEditorCompletionsVariableFromScope(t *testing.T) {
 	editor := newTestEditor("GET https://")
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, len([]rune("GET https://")))
+	editorPtr.MoveTo(0, len([]rune("GET https://")))
 	editorPtr.SetCompletionEnabled(true)
 	editorPtr.SetCompletionScope(intellisense.Scope{
 		Variables: []intellisense.VarRef{{Name: "host", Origin: "file"}},
@@ -2247,7 +2247,7 @@ func TestRequestEditorCompletionsVariableFromScope(t *testing.T) {
 func TestRequestEditorCompletionsVariableIncludesBuiltins(t *testing.T) {
 	editor := newTestEditor("GET https://")
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, len([]rune("GET https://")))
+	editorPtr.MoveTo(0, len([]rune("GET https://")))
 	editorPtr.SetCompletionEnabled(true)
 
 	editor = typeRunes(editor, "{{$ti")
@@ -2266,7 +2266,7 @@ func TestRequestEditorCompletionsVariableIncludesBuiltins(t *testing.T) {
 func TestRequestEditorCompletionsQuietInBody(t *testing.T) {
 	editor := newTestEditor("POST https://example.com\nContent-Type: application/json\n\n")
 	editorPtr := &editor
-	editorPtr.moveCursorTo(3, 0)
+	editorPtr.MoveTo(3, 0)
 	editorPtr.SetCompletionEnabled(true)
 
 	editor = typeRunes(editor, "na")
@@ -2279,7 +2279,7 @@ func TestRequestEditorExitSearchMode(t *testing.T) {
 	content := "GET\nPUT\nGET"
 	editor := newTestEditor(content)
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 0)
+	editorPtr.MoveTo(0, 0)
 
 	editor, cmd := editor.ApplySearch("GET", false)
 	status := statusFromCmd(t, cmd)
@@ -2336,7 +2336,7 @@ func TestRequestEditorExitSearchMode(t *testing.T) {
 func TestRequestEditorCompletionsInsertLatencyCall(t *testing.T) {
 	editor := newTestEditor("# ")
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 2)
+	editorPtr.MoveTo(0, 2)
 	editorPtr.SetCompletionEnabled(true)
 
 	editor = typeRunes(editor, "@mock lat")
@@ -2418,7 +2418,7 @@ func acceptLatencyRandom(t *testing.T) requestEditor {
 	t.Helper()
 	editor := newTestEditor("# ")
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, 2)
+	editorPtr.MoveTo(0, 2)
 	editorPtr.SetCompletionEnabled(true)
 
 	editor = typeRunes(editor, "@mock lat")
@@ -2463,7 +2463,7 @@ func BenchmarkEditorLargeFile(b *testing.B) {
 			th := theme.DefaultTheme()
 			editor.setStyler(selectEditorRuneStyler("bench.http", th.EditorMetadata), th)
 			editor.SetHeight(40)
-			editor.moveCursorTo(lines/2, 0)
+			editor.MoveTo(lines/2, 0)
 			return editor
 		}
 		b.Run(fmt.Sprintf("lines=%d/view", lines), func(b *testing.B) {

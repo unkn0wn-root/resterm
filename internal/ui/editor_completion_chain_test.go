@@ -48,7 +48,7 @@ func deliverEditorPathRead(t *testing.T, editor *requestEditor, cmd tea.Cmd) {
 
 func TestRequestEditorChainsTypedDirectiveStages(t *testing.T) {
 	editor := newTestEditor("# @auth ")
-	editor.moveCursorTo(0, len([]rune(editor.Value())))
+	editor.MoveTo(0, len([]rune(editor.Value())))
 	editor.SetCompletionEnabled(true)
 	editor.openCompletions()
 
@@ -93,7 +93,7 @@ func TestRequestEditorBrowsesAndChainsUsePaths(t *testing.T) {
 	}
 
 	editor := newTestEditor("# @use ")
-	editor.moveCursorTo(0, len([]rune(editor.Value())))
+	editor.MoveTo(0, len([]rune(editor.Value())))
 	editor.SetCompletionRoot(root)
 	editor.SetCompletionEnabled(true)
 	deliverEditorPathRead(t, &editor, editor.openCompletions())
@@ -126,7 +126,7 @@ func TestRequestEditorKeepsBrowsingAcrossSpacesInPaths(t *testing.T) {
 	}
 
 	editor := newTestEditor(`# @use "module`)
-	editor.moveCursorTo(0, len([]rune(editor.Value())))
+	editor.MoveTo(0, len([]rune(editor.Value())))
 	editor.SetCompletionRoot(root)
 	editor.SetCompletionEnabled(true)
 	deliverEditorPathRead(t, &editor, editor.openCompletions())
@@ -157,7 +157,7 @@ func TestRequestEditorCompletesProtoFiles(t *testing.T) {
 	}
 
 	editor := newTestEditor("# @grpc-proto ")
-	editor.moveCursorTo(0, len([]rune(editor.Value())))
+	editor.MoveTo(0, len([]rune(editor.Value())))
 	editor.SetCompletionRoot(root)
 	editor.SetCompletionEnabled(true)
 	deliverEditorPathRead(t, &editor, editor.openCompletions())
@@ -171,7 +171,7 @@ func TestContextualCtrlNInEditorInsertMode(t *testing.T) {
 	m := New(Config{WorkspaceRoot: t.TempDir()})
 	m.focus = focusEditor
 	m.editor.SetValue("# @auth ")
-	m.editor.moveCursorTo(0, len([]rune(m.editor.Value())))
+	m.editor.MoveTo(0, len([]rune(m.editor.Value())))
 	_ = m.setInsertMode(true, false)
 
 	m.handleKey(tea.KeyMsg{Type: tea.KeyCtrlN})
@@ -188,7 +188,7 @@ func TestContextualCtrlNInEditorInsertMode(t *testing.T) {
 	}
 
 	m.editor.SetValue("GET https://example.test")
-	m.editor.moveCursorTo(0, len([]rune(m.editor.Value())))
+	m.editor.MoveTo(0, len([]rune(m.editor.Value())))
 	m.editor.completion.deactivate()
 	m.handleKey(tea.KeyMsg{Type: tea.KeyCtrlN})
 	if m.editor.completion.active || m.showNewFileModal {
@@ -206,7 +206,7 @@ func TestRequestEditorRejectsStalePathReads(t *testing.T) {
 	for _, change := range []string{"document", "caret", "root", "dismiss", "disable", "reopen"} {
 		t.Run(change, func(t *testing.T) {
 			editor := newTestEditor("# @use ")
-			editor.moveCursorTo(0, len([]rune(editor.Value())))
+			editor.MoveTo(0, len([]rune(editor.Value())))
 			editor.SetCompletionRoot(t.TempDir())
 			editor.SetCompletionEnabled(true)
 			// Control delivery order so the test does not depend on read timing.
@@ -220,7 +220,7 @@ func TestRequestEditorRejectsStalePathReads(t *testing.T) {
 			case "document":
 				editor.SetValue("# @auth ")
 			case "caret":
-				editor.moveCursorTo(0, 0)
+				editor.MoveTo(0, 0)
 			case "root":
 				editor.SetCompletionRoot(t.TempDir())
 			case "dismiss":
@@ -253,7 +253,7 @@ func TestRequestEditorRejectsStalePathReads(t *testing.T) {
 
 func TestRequestEditorPendingPathReadUsesLatestQuery(t *testing.T) {
 	editor := newTestEditor("# @use ")
-	editor.moveCursorTo(0, len([]rune(editor.Value())))
+	editor.MoveTo(0, len([]rune(editor.Value())))
 	editor.SetCompletionRoot(t.TempDir())
 	editor.SetCompletionEnabled(true)
 	cmd := editor.openCompletions()
@@ -287,7 +287,7 @@ func TestRequestEditorCompletesOneProfileListSegment(t *testing.T) {
 			at := strings.IndexByte(input, '|')
 			line := strings.Replace(input, "|", "", 1)
 			editor := newTestEditor(line)
-			editor.moveCursorTo(0, len([]rune(input[:at])))
+			editor.MoveTo(0, len([]rune(input[:at])))
 			editor.SetCompletionScope(intellisense.Scope{Profiles: intellisense.ProfileSet{
 				Patch: []string{"øne", "one", "two", "three"},
 			}})
@@ -317,7 +317,7 @@ func TestRequestEditorChainsPastExistingSeparator(t *testing.T) {
 		t.Run(tc.input, func(t *testing.T) {
 			before, after, _ := strings.Cut(tc.input, "|")
 			editor := newTestEditor(before + after)
-			editor.moveCursorTo(0, len([]rune(before)))
+			editor.MoveTo(0, len([]rune(before)))
 			editor.SetCompletionEnabled(true)
 			editor.openCompletions()
 			selectEditorCompletion(t, &editor, "password")

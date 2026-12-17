@@ -73,7 +73,7 @@ func TestRequestEditorCompletionPreservesExistingText(t *testing.T) {
 			editor := newTestEditor(before + after)
 			line := strings.Count(before, "\n")
 			col := len([]rune(before[strings.LastIndexByte(before, '\n')+1:]))
-			editor.moveCursorTo(line, col)
+			editor.MoveTo(line, col)
 			editor.SetCompletionScope(intellisense.Scope{Variables: []intellisense.VarRef{{Name: "host"}}})
 			editor.SetCompletionEnabled(true)
 			editor, _ = editor.NextCompletion()
@@ -94,7 +94,7 @@ func TestRequestEditorRefreshesPathsAfterReopen(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			root := t.TempDir()
 			editor := newTestEditor("# @use ")
-			editor.moveCursorTo(0, len([]rune(editor.Value())))
+			editor.MoveTo(0, len([]rune(editor.Value())))
 			editor.SetCompletionRoot(root)
 			editor.SetCompletionEnabled(true)
 			deliverEditorPathRead(t, &editor, editor.openCompletions())
@@ -108,7 +108,7 @@ func TestRequestEditorRefreshesPathsAfterReopen(t *testing.T) {
 				editor, _ = editor.Update(tea.KeyMsg{Type: tea.KeyEsc})
 			case "document":
 				editor.SetValue("# @use n")
-				editor.moveCursorTo(0, len([]rune(editor.Value())))
+				editor.MoveTo(0, len([]rune(editor.Value())))
 			}
 			if err := os.WriteFile(filepath.Join(root, "new.rts"), nil, 0o600); err != nil {
 				t.Fatal(err)
@@ -137,7 +137,7 @@ func TestRequestEditorCompletesPathListAtCaret(t *testing.T) {
 		t.Run(input, func(t *testing.T) {
 			before, after, _ := strings.Cut(input, "|")
 			editor := newTestEditor(before + after)
-			editor.moveCursorTo(0, len([]rune(before)))
+			editor.MoveTo(0, len([]rune(before)))
 			editor.SetCompletionRoot(root)
 			editor.SetCompletionEnabled(true)
 			deliverEditorPathRead(t, &editor, editor.openCompletions())
@@ -169,7 +169,7 @@ func TestRequestEditorBrowsesDirectoryInsidePathList(t *testing.T) {
 	const input = `# @settings http-root-cas="one.pem; ce|, three.pem"`
 	before, after, _ := strings.Cut(input, "|")
 	editor := newTestEditor(before + after)
-	editor.moveCursorTo(0, len([]rune(before)))
+	editor.MoveTo(0, len([]rune(before)))
 	editor.SetCompletionRoot(root)
 	editor.SetCompletionEnabled(true)
 	deliverEditorPathRead(t, &editor, editor.openCompletions())
@@ -189,7 +189,7 @@ func TestRequestEditorBrowsesDirectoryInsidePathList(t *testing.T) {
 
 func TestRequestEditorCompletionFollowsEditsInsideToken(t *testing.T) {
 	editor := newTestEditor("GET https://{{host}}")
-	editor.moveCursorTo(0, len([]rune("GET https://{{host")))
+	editor.MoveTo(0, len([]rune("GET https://{{host")))
 	editor.SetCompletionScope(intellisense.Scope{Variables: []intellisense.VarRef{{Name: "host"}}})
 	editor.SetCompletionEnabled(true)
 	editor, _ = editor.NextCompletion()
@@ -214,7 +214,7 @@ func newScriptTestEditor(content string) requestEditor {
 	th := theme.DefaultTheme()
 	// The styler identifies script lines for completion.
 	editor.setStyler(newMetadataRuneStyler(th.EditorMetadata), th)
-	editor.moveCursorTo(strings.Count(content, "\n"), len([]rune(content[strings.LastIndexByte(content, '\n')+1:])))
+	editor.MoveTo(strings.Count(content, "\n"), len([]rune(content[strings.LastIndexByte(content, '\n')+1:])))
 	editor.SetCompletionEnabled(true)
 	return editor
 }
@@ -239,7 +239,7 @@ func TestRequestEditorCompletesVarsMembers(t *testing.T) {
 			before, after, _ := strings.Cut(tc.input, "|")
 			editor := newScriptTestEditor(before + after)
 			line := strings.Count(before, "\n")
-			editor.moveCursorTo(line, len([]rune(before[strings.LastIndexByte(before, '\n')+1:])))
+			editor.MoveTo(line, len([]rune(before[strings.LastIndexByte(before, '\n')+1:])))
 			editor, _ = editor.NextCompletion()
 			selectEditorCompletion(t, &editor, tc.label)
 			editor.applyCompletion()

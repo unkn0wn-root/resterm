@@ -1562,25 +1562,8 @@ func (m *Model) moveCursorToLine(target int) {
 		m.revealLineRangeInEditor(restfile.LineRange{Start: target, End: target})
 		return
 	}
-	wasFocused := m.editor.Focused()
-	if !wasFocused {
-		_ = m.editor.Focus()
-	}
-	defer func() {
-		if !wasFocused {
-			m.editor.Blur()
-		}
-	}()
-	for current < target {
-		m.editor, _ = m.editor.Update(tea.KeyMsg{Type: tea.KeyDown})
-		current++
-	}
-	for current > target {
-		m.editor, _ = m.editor.Update(tea.KeyMsg{Type: tea.KeyUp})
-		current--
-	}
-	m.editor, _ = m.editor.Update(tea.KeyMsg{Type: tea.KeyHome})
-	m.revealLineRangeInEditor(restfile.LineRange{Start: target, End: target})
+	m.editor.ClearSelection()
+	m.editor.JumpTo(target - 1)
 	m.syncNavigatorWithEditorCursor()
 }
 

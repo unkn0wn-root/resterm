@@ -281,11 +281,11 @@ func (m *Model) replaceEditorContent(value string, opt editorContentOptions) {
 	m.editor.SetValue(value)
 	m.editor.ResetUndo()
 	if opt.PreserveView {
-		m.editor.moveCursorTo(pos.Line, pos.Column)
+		m.editor.MoveTo(pos.Line, pos.Column)
 		m.editor.SetViewStart(viewStart)
 	} else {
 		m.editor.SetViewStart(0)
-		m.editor.moveCursorTo(0, 0)
+		m.editor.MoveTo(0, 0)
 	}
 	m.editor.ClearSelection()
 }

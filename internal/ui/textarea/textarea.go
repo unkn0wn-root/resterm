@@ -6,6 +6,7 @@
 package textarea
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strconv"
@@ -769,6 +770,25 @@ func (m *Model) SetCursor(col int) {
 	// offset so that the horizontal position when navigating is adjusted.
 	m.lastCharOffset = 0
 	m.repositionHorizontal()
+}
+
+// MoveTo moves the cursor to the given line and column without scrolling vertically.
+func (m *Model) MoveTo(line, col int) {
+	m.row = clamp(line, 0, len(m.value)-1)
+	m.SetCursor(col)
+}
+
+// JumpTo moves the cursor to the start of line and scrolls the way moving
+// there one line at a time would.
+func (m *Model) JumpTo(line int) {
+	line = clamp(line, 0, len(m.value)-1)
+	if line != m.row {
+		// The first step brings the view back to the cursor, the rest follow it.
+		m.row += cmp.Compare(line, m.row)
+		m.repositionView()
+	}
+	m.MoveTo(line, 0)
+	m.repositionView()
 }
 
 // CursorStart moves the cursor to the start of the input field.

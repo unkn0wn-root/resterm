@@ -1971,7 +1971,7 @@ func (m *Model) handleOperatorKey(msg tea.KeyMsg) tea.Cmd {
 	if err != nil {
 		anchor := m.operator.anchor
 		editorPtr := &m.editor
-		editorPtr.moveCursorTo(anchor.Line, anchor.Column)
+		editorPtr.MoveTo(anchor.Line, anchor.Column)
 		editorPtr.applySelectionHighlight()
 		m.clearOperatorState()
 		status := statusMsg{text: err.Error(), level: statusWarn}

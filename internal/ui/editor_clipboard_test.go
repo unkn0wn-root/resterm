@@ -33,7 +33,7 @@ func TestNewSendsYankToTerminal(t *testing.T) {
 	yank := func(cfg Config) *statusMsg {
 		model := New(cfg)
 		model.editor.SetValue("abc")
-		model.editor.moveCursorTo(0, 0)
+		model.editor.MoveTo(0, 0)
 		_ = model.setFocus(focusEditor)
 		_ = model.setInsertMode(false, false)
 		sendKeys(t, &model, "v", "l", "l")
@@ -111,7 +111,7 @@ func TestYankSelectionClipboardStatus(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			editor := newTestEditor("abc")
 			editor.clip = tt.clip
-			editor.moveCursorTo(0, 0)
+			editor.MoveTo(0, 0)
 			editor, _ = editor.ToggleVisual()
 			editor, _ = editor.Update(tea.KeyMsg{Type: tea.KeyRight})
 			editor, _ = editor.Update(tea.KeyMsg{Type: tea.KeyRight})
@@ -135,7 +135,7 @@ func TestDeleteCurrentLineSentViaOSC52(t *testing.T) {
 	clip := &recordingClipboard{sent: true}
 	editor := newTestEditor("alpha\nbeta")
 	editor.clip = clip
-	editor.moveCursorTo(0, 0)
+	editor.MoveTo(0, 0)
 
 	editor, cmd := editor.DeleteCurrentLine()
 	evt := editorEventFromCmd(t, cmd)
@@ -154,7 +154,7 @@ func TestDeleteSelectionSentViaOSC52(t *testing.T) {
 	clip := &recordingClipboard{sent: true}
 	editor := newTestEditor("alpha")
 	editor.clip = clip
-	editor.moveCursorTo(0, 0)
+	editor.MoveTo(0, 0)
 	editor.startSelection(editor.caretPosition(), selectionManual)
 	editor.selection.Update(cursorPosition{Line: 0, Column: 5, Offset: 5})
 	editor.applySelectionHighlight()
@@ -193,7 +193,7 @@ func TestPasteClipboardStatus(t *testing.T) {
 			editor := newTestEditor("abc")
 			editor.clip = tt.clip
 			editor.registerText = "ZZ"
-			editor.moveCursorTo(0, 0)
+			editor.MoveTo(0, 0)
 
 			editor, cmd := editor.PasteClipboard(true)
 			evt := editorEventFromCmd(t, cmd)

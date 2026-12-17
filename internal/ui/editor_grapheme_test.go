@@ -30,7 +30,7 @@ func caretStops(t *testing.T, content string, move func(*requestEditor)) []int {
 	for start := range len(runes) + 1 {
 		editor := newTestEditor(content)
 		line, col := editor.positionForOffset(start)
-		editor.moveCursorTo(line, col)
+		editor.MoveTo(line, col)
 		move(&editor)
 		stops = append(stops, editor.caretPosition().Offset)
 	}
@@ -162,7 +162,7 @@ func TestSingleCharacterOperationsTakeWholeCharacter(t *testing.T) {
 func editorAfter(t *testing.T, content string, fn func(requestEditor) requestEditor) string {
 	t.Helper()
 	editor := newTestEditor(content)
-	editor.moveCursorTo(0, 1)
+	editor.MoveTo(0, 1)
 	return fn(editor).Value()
 }
 
@@ -172,9 +172,9 @@ func TestFindCharLandsOnCharacterBoundaries(t *testing.T) {
 	for _, command := range []string{"f-", "t-", "F-", "T-"} {
 		editor := newTestEditor(content)
 		if command[0] == 'f' || command[0] == 't' {
-			editor.moveCursorTo(0, 0)
+			editor.MoveTo(0, 0)
 		} else {
-			editor.moveCursorTo(0, len(runes))
+			editor.MoveTo(0, len(runes))
 		}
 		editor, _ = editor.executeFindMotion(string(command[0]), rune(command[1]))
 		col := editor.caretPosition().Column
@@ -198,7 +198,7 @@ func TestInclusiveMotionTakesWholeFinalCharacter(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			editor := newTestEditor(tc.content)
-			editor.moveCursorTo(0, 0)
+			editor.MoveTo(0, 0)
 			anchor := editor.caretPosition()
 			editor.moveToWordEnd(false)
 			editor, _ = editor.DeleteMotion(anchor, deleteMotionSpec{
@@ -286,7 +286,7 @@ func editCommands() []editCommand {
 
 func runEdit(content string, col int, run func(requestEditor) requestEditor) string {
 	editor := newTestEditor(content)
-	editor.moveCursorTo(0, col)
+	editor.MoveTo(0, col)
 	return run(editor).Value()
 }
 
@@ -445,7 +445,7 @@ func TestEditorPositionsIgnoreEscapedRunes(t *testing.T) {
 	}
 
 	editorPtr := &editor
-	editorPtr.moveCursorTo(0, hyphen+1)
+	editorPtr.MoveTo(0, hyphen+1)
 	if got := editor.caretPosition().Column; got != hyphen+1 {
 		t.Errorf("caret column %d, want %d", got, hyphen+1)
 	}

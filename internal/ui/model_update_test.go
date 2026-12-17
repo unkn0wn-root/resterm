@@ -22,7 +22,7 @@ func newTestModelWithDoc(content string) *Model {
 	model.editor.SetValue(content)
 	model.doc = parser.Parse(model.currentFile, []byte(content))
 	editorPtr := &model.editor
-	editorPtr.moveCursorTo(0, 0)
+	editorPtr.MoveTo(0, 0)
 	return &model
 }
 
@@ -120,7 +120,7 @@ func TestTabInViewModeCyclesFocus(t *testing.T) {
 func TestTabInInsertModeAcceptsActiveEditorCompletion(t *testing.T) {
 	model := New(Config{})
 	model.editor.SetValue("# ")
-	model.editor.moveCursorTo(0, 2)
+	model.editor.MoveTo(0, 2)
 	_ = model.setFocus(focusEditor)
 	_ = model.setInsertMode(true, false)
 
@@ -145,7 +145,7 @@ func TestTabInInsertModeAcceptsActiveEditorCompletion(t *testing.T) {
 func TestTabInInsertModeFinishesEditorCompletionPlaceholder(t *testing.T) {
 	model := New(Config{})
 	model.editor.SetValue("# ")
-	model.editor.moveCursorTo(0, 2)
+	model.editor.MoveTo(0, 2)
 	_ = model.setFocus(focusEditor)
 	_ = model.setInsertMode(true, false)
 
@@ -187,7 +187,7 @@ func TestTabInInsertModeFinishesEditorCompletionPlaceholder(t *testing.T) {
 func TestTabInInsertModeIndentsWithoutEditorCompletion(t *testing.T) {
 	model := New(Config{})
 	model.editor.SetValue("# ")
-	model.editor.moveCursorTo(0, 2)
+	model.editor.MoveTo(0, 2)
 	_ = model.setFocus(focusEditor)
 	_ = model.setInsertMode(true, false)
 
@@ -724,7 +724,7 @@ func TestHandleKeyDDeletesSelection(t *testing.T) {
 	model.editor.SetValue("alpha")
 
 	editorPtr := &model.editor
-	editorPtr.moveCursorTo(0, 0)
+	editorPtr.MoveTo(0, 0)
 	start := model.editor.caretPosition()
 	editorPtr.startSelection(start, selectionManual)
 	editorPtr.selection.Update(cursorPosition{Line: 0, Column: 5, Offset: 5})
@@ -819,7 +819,7 @@ func TestDeleteOperatorDb(t *testing.T) {
 	_ = model.setInsertMode(false, false)
 
 	editorPtr := &model.editor
-	editorPtr.moveCursorTo(0, len("alpha "))
+	editorPtr.MoveTo(0, len("alpha "))
 
 	sendKeys(t, model, "d", "b")
 
@@ -861,7 +861,7 @@ func TestDeleteOperatorDB(t *testing.T) {
 	_ = model.setInsertMode(false, false)
 
 	editorPtr := &model.editor
-	editorPtr.moveCursorTo(0, len("GET, "))
+	editorPtr.MoveTo(0, len("GET, "))
 
 	sendKeys(t, model, "d", "B")
 
@@ -912,7 +912,7 @@ func TestDeleteOperatorDollar(t *testing.T) {
 	_ = model.setInsertMode(false, false)
 
 	editorPtr := &model.editor
-	editorPtr.moveCursorTo(0, len("alpha "))
+	editorPtr.MoveTo(0, len("alpha "))
 
 	sendKeys(t, model, "d", "$")
 
@@ -954,7 +954,7 @@ func TestDeleteOperatorDgg(t *testing.T) {
 	_ = model.setInsertMode(false, false)
 
 	editorPtr := &model.editor
-	editorPtr.moveCursorTo(2, 0)
+	editorPtr.MoveTo(2, 0)
 
 	sendKeys(t, model, "d", "g", "g")
 
@@ -1028,7 +1028,7 @@ func TestHandleKeyUUdoesUndo(t *testing.T) {
 	model.editor.SetValue("alpha")
 
 	editorPtr := &model.editor
-	editorPtr.moveCursorTo(0, 0)
+	editorPtr.MoveTo(0, 0)
 	start := model.editor.caretPosition()
 	editorPtr.startSelection(start, selectionManual)
 	editorPtr.selection.Update(cursorPosition{Line: 0, Column: 5, Offset: 5})
@@ -1061,7 +1061,7 @@ func TestHandleKeyCtrlRRedeos(t *testing.T) {
 	_ = model.setFocus(focusEditor)
 	_ = model.setInsertMode(false, false)
 	editorPtr := &model.editor
-	editorPtr.moveCursorTo(0, 1)
+	editorPtr.MoveTo(0, 1)
 
 	if cmd := model.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}}); cmd != nil {
 		_ = cmd()
@@ -1225,7 +1225,7 @@ func TestHandleKeyDDeletesToLineEnd(t *testing.T) {
 	_ = model.setFocus(focusEditor)
 	_ = model.setInsertMode(false, false)
 	editorPtr := &model.editor
-	editorPtr.moveCursorTo(0, 6)
+	editorPtr.MoveTo(0, 6)
 
 	cmd := model.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'D'}})
 	if cmd == nil {
@@ -1243,7 +1243,7 @@ func TestHandleKeyXDeletesCharacter(t *testing.T) {
 	_ = model.setFocus(focusEditor)
 	_ = model.setInsertMode(false, false)
 	editorPtr := &model.editor
-	editorPtr.moveCursorTo(0, 1)
+	editorPtr.MoveTo(0, 1)
 
 	cmd := model.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
 	if cmd == nil {
@@ -1373,7 +1373,7 @@ func TestHandleKeyInsertEntriesEnterInsertMode(t *testing.T) {
 			_ = model.setFocus(focusEditor)
 			_ = model.setInsertMode(false, false)
 			editorPtr := &model.editor
-			editorPtr.moveCursorTo(tt.line, tt.col)
+			editorPtr.MoveTo(tt.line, tt.col)
 
 			if cmd := model.handleKey(keyMsgFor(tt.key)); cmd != nil {
 				_ = cmd()
@@ -1408,7 +1408,7 @@ func TestHandleKeyPasteAfter(t *testing.T) {
 	_ = model.setFocus(focusEditor)
 	_ = model.setInsertMode(false, false)
 	editorPtr := &model.editor
-	editorPtr.moveCursorTo(0, 1)
+	editorPtr.MoveTo(0, 1)
 
 	cmd := model.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'p'}})
 	if cmd == nil {
@@ -1429,7 +1429,7 @@ func TestHandleKeyPasteBefore(t *testing.T) {
 	_ = model.setFocus(focusEditor)
 	_ = model.setInsertMode(false, false)
 	editorPtr := &model.editor
-	editorPtr.moveCursorTo(0, 1)
+	editorPtr.MoveTo(0, 1)
 
 	cmd := model.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'P'}})
 	if cmd == nil {
@@ -1447,7 +1447,7 @@ func TestHandleKeyFindMotionMovesCursor(t *testing.T) {
 	_ = model.setFocus(focusEditor)
 	_ = model.setInsertMode(false, false)
 	editorPtr := &model.editor
-	editorPtr.moveCursorTo(0, 0)
+	editorPtr.MoveTo(0, 0)
 
 	if cmd := model.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'f'}}); cmd != nil {
 		if msg := cmd(); msg != nil {

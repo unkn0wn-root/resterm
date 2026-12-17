@@ -2210,6 +2210,34 @@ func TestRevisionTracksValue(t *testing.T) {
 	}
 }
 
+func TestMoveToClampsWithoutScrolling(t *testing.T) {
+	tests := []struct {
+		name      string
+		line, col int
+		wantLine  int
+		wantCol   int
+	}{
+		{"inside", 4, 6, 4, 6},
+		{"line below zero", -1, 6, 0, 6},
+		{"line past end", 99, 6, 9, 6},
+		{"column below zero", 4, -1, 4, 0},
+		{"column past line end", 4, 99, 4, 40},
+	}
+	for _, tt := range tests {
+		m := newTextArea()
+		m.SetHeight(3)
+		m.SetValue(numberedLines(10))
+		start := m.ViewStart()
+		m.MoveTo(tt.line, tt.col)
+		if m.Line() != tt.wantLine || m.col != tt.wantCol || m.ViewStart() != start {
+			t.Errorf(
+				"%s: MoveTo(%d, %d) = line %d column %d view %d, want line %d column %d view %d",
+				tt.name, tt.line, tt.col, m.Line(), m.col, m.ViewStart(), tt.wantLine, tt.wantCol, start,
+			)
+		}
+	}
+}
+
 func newTextArea() Model {
 	textarea := New()
 
@@ -2291,5 +2319,48 @@ func TestRevisionIgnoresRefusedInput(t *testing.T) {
 		if changed := m.Revision() != rev; changed != tt.changes || changed != (m.Value() != value) {
 			t.Errorf("%s: revision %d to %d, value %q to %q", tt.name, rev, m.Revision(), value, m.Value())
 		}
+	}
+}
+
+func TestJumpToScrollsLikeLineSteps(t *testing.T) {
+	tests := []struct {
+		name              string
+		row, view, target int
+	}{
+		{"down on screen", 10, 0, 300},
+		{"down from off screen", 10, 200, 300},
+		{"up on screen", 300, 280, 20},
+		{"up from off screen", 300, 0, 20},
+		{"one line down", 40, 0, 41},
+		{"same line", 120, 100, 120},
+		{"last line", 5, 0, 499},
+		{"past the end", 5, 0, 900},
+		{"before the start", 250, 230, -3},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			open := func() Model {
+				m := newTextArea()
+				m.SetHeight(42)
+				m.SetValue(numberedLines(500))
+				m.MoveTo(tt.row, 7)
+				m.SetViewStart(tt.view)
+				return m
+			}
+			got, want := open(), open()
+			got.JumpTo(tt.target)
+			target := clamp(tt.target, 0, 499)
+			for want.row < target {
+				want, _ = want.Update(tea.KeyMsg{Type: tea.KeyDown})
+			}
+			for want.row > target {
+				want, _ = want.Update(tea.KeyMsg{Type: tea.KeyUp})
+			}
+			want, _ = want.Update(tea.KeyMsg{Type: tea.KeyHome})
+			if got.row != want.row || got.col != want.col || got.ViewStart() != want.ViewStart() {
+				t.Fatalf("JumpTo(%d) = line %d column %d view %d, want line %d column %d view %d",
+					tt.target, got.row, got.col, got.ViewStart(), want.row, want.col, want.ViewStart())
+			}
+		})
 	}
 }
