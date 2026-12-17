@@ -69,7 +69,7 @@ func writeFile(dst, content string, overwrite bool) error {
 }
 
 func Render(doc *restfile.Document, opts Options) (string, error) {
-	var b strings.Builder
+	var b output
 	w := directiveWriter{b: &b}
 
 	renderHeader(w.b, opts.HeaderComment)
@@ -133,17 +133,20 @@ func Render(doc *restfile.Document, opts Options) (string, error) {
 		idx++
 	}
 
+	if b.err != nil {
+		return "", b.err
+	}
 	return b.String(), nil
 }
 
 // The parser drops one line ending before "###", so only a body that ends in "\n" needs a blank line after it.
-func writeBlockSeparator(b *strings.Builder, prevInlineBody string) {
+func writeBlockSeparator(b *output, prevInlineBody string) {
 	if prevInlineBody == "" || strings.HasSuffix(prevInlineBody, "\n") {
 		b.WriteString("\n")
 	}
 }
 
-func renderHeader(b *strings.Builder, text string) {
+func renderHeader(b *output, text string) {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return
@@ -199,11 +202,12 @@ func renderRequest(w directiveWriter, req *restfile.Request) error {
 	writeEach(w, req.Metadata.Asserts, assertArg)
 	renderBodyOptions(w, req)
 
-	w.b.WriteString(reqLine(req))
+	writeReqLine(w.b, req)
 	renderHeaders(w.b, req.Headers)
 	w.b.WriteString("\n")
 	if req.Body.FilePath != "" {
-		fmt.Fprintf(w.b, "< %s\n", strings.TrimSpace(req.Body.FilePath))
+		w.b.oneLine("body file", req.Body.FilePath)
+		w.b.WriteString("< " + strings.TrimSpace(req.Body.FilePath) + "\n")
 	} else if strings.TrimSpace(req.Body.Text) != "" {
 		w.b.WriteString(req.Body.Text)
 		if !strings.HasSuffix(req.Body.Text, "\n") {
@@ -238,7 +242,7 @@ func bodyTextNeedsInlineDirective(req *restfile.Request) bool {
 }
 
 func renderDescription(w directiveWriter, desc string) {
-	for line := range strings.SplitSeq(strings.TrimSpace(desc), "\n") {
+	for line := range strings.FieldsFuncSeq(desc, isLineBreak) {
 		if t := strings.TrimSpace(line); t != "" {
 			w.line(directive.Description, t)
 		}
@@ -453,20 +457,24 @@ func renderRequestVariables(w directiveWriter, vars []restfile.Variable) {
 	}
 }
 
-func reqLine(req *restfile.Request) string {
+func writeReqLine(b *output, req *restfile.Request) {
 	m := strings.ToUpper(strings.TrimSpace(req.Method))
 	if m == "" {
 		m = "GET"
 	}
-	return fmt.Sprintf("%s %s\n", m, strings.TrimSpace(req.URL))
+	line := m + " " + strings.TrimSpace(req.URL)
+	b.oneLine("request line", line)
+	b.WriteString(line)
+	b.WriteString("\n")
 }
 
-func renderHeaders(b *strings.Builder, hdr http.Header) {
+func renderHeaders(b *output, hdr http.Header) {
 	if len(hdr) == 0 {
 		return
 	}
 	for _, name := range slices.Sorted(maps.Keys(hdr)) {
 		for _, val := range hdr[name] {
+			b.oneLine("header", name+": "+val)
 			b.WriteString(name)
 			b.WriteString(":")
 			if val != "" {

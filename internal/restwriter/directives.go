@@ -9,15 +9,38 @@ import (
 )
 
 // directiveWriter emits the "# @name arg key=value" lines directives share.
-type directiveWriter struct{ b *strings.Builder }
+type directiveWriter struct{ b *output }
+
+// output holds the rendered text and the first field that would not stay on
+// its line. Like a bufio.Writer error, err sticks, so callers check it once.
+type output struct {
+	strings.Builder
+	err error
+}
+
+// oneLine records a field with a line break, which would end the field early
+// and turn the rest into a line of its own.
+func (o *output) oneLine(field, s string) {
+	if o.err == nil && strings.ContainsFunc(s, isLineBreak) {
+		o.err = fmt.Errorf("writer: %s %q has a line break", field, s)
+	}
+}
+
+// The parser breaks lines at \n, and the editor also at a lone \r.
+func isLineBreak(r rune) bool {
+	return r == '\r' || r == '\n'
+}
 
 // title writes the separator that opens a request or mock block.
 func (w directiveWriter) title(text string) {
-	fmt.Fprintf(w.b, "### %s\n", text)
+	w.b.WriteString("### " + text + "\n")
 }
 
 // head opens a directive line and leaves it open for options.
 func (w directiveWriter) head(name directive.Name, arg string) {
+	if name.Continuation() == directive.ContinueNone {
+		w.b.oneLine(name.Tag(), arg)
+	}
 	w.b.WriteString(name.Comment())
 	if arg != "" {
 		w.b.WriteString(" ")
@@ -26,6 +49,7 @@ func (w directiveWriter) head(name directive.Name, arg string) {
 }
 
 func (w directiveWriter) option(key, value string) {
+	w.b.oneLine(key, value)
 	w.b.WriteString(" ")
 	w.b.WriteString(key)
 	w.b.WriteString("=")

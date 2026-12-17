@@ -1,6 +1,7 @@
 package restwriter
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
@@ -232,5 +234,88 @@ func TestRenderKeepsBodyTrailingNewline(t *testing.T) {
 	}
 	if got := parsed.Requests[0].Body.Text; got != "line1\n" {
 		t.Fatalf("body = %q, want %q\n%s", got, "line1\n", rendered)
+	}
+}
+
+func TestRenderRefusesLineBreaksInOneLineFields(t *testing.T) {
+	tests := []struct {
+		name string
+		set  func(*restfile.Document, string)
+	}{
+		{"name", func(d *restfile.Document, v string) { d.Requests[0].Metadata.Name = v }},
+		{"tag", func(d *restfile.Document, v string) { d.Requests[0].Metadata.Tags = []string{v} }},
+		{"method", func(d *restfile.Document, v string) { d.Requests[0].Method = "GET" + v }},
+		{"url", func(d *restfile.Document, v string) { d.Requests[0].URL = "http://x/" + v }},
+		{"header name", func(d *restfile.Document, v string) { d.Requests[0].Headers = http.Header{v: {"1"}} }},
+		{"header value", func(d *restfile.Document, v string) { d.Requests[0].Headers = http.Header{"X-A": {v}} }},
+		{"request var", func(d *restfile.Document, v string) {
+			d.Requests[0].Variables = []restfile.Variable{{Name: "a", Value: v, Scope: directive.ScopeRequest}}
+		}},
+		{"file var", func(d *restfile.Document, v string) {
+			d.Variables = []restfile.Variable{{Name: "a", Value: v, Scope: directive.ScopeFile}}
+		}},
+		{"global", func(d *restfile.Document, v string) {
+			d.Globals = []restfile.Variable{{Name: "a", Value: v, Scope: directive.ScopeGlobal}}
+		}},
+		{"setting", func(d *restfile.Document, v string) { d.Requests[0].Settings = map[string]string{"timeout": v} }},
+		{"auth", func(d *restfile.Document, v string) {
+			d.Requests[0].Metadata.Auth = &restfile.AuthSpec{
+				Type:   restfile.AuthBearer,
+				Params: map[string]string{"token": v},
+			}
+		}},
+		{"body file", func(d *restfile.Document, v string) { d.Requests[0].Body.FilePath = v }},
+		{"mock name", func(d *restfile.Document, v string) {
+			m := testMock()
+			m.Name = v
+			d.Mocks = []*restfile.Mock{m}
+		}},
+		{"mock body file", func(d *restfile.Document, v string) {
+			m := testMock()
+			m.Responses[0].Body = restfile.BodySource{FilePath: v}
+			d.Mocks = []*restfile.Mock{m}
+		}},
+	}
+	for _, tt := range tests {
+		for _, brk := range []string{"\n", "\r", "\r\n"} {
+			t.Run(fmt.Sprintf("%s %q", tt.name, brk), func(t *testing.T) {
+				doc := &restfile.Document{Requests: []*restfile.Request{testRequest()}}
+				tt.set(doc, "a"+brk+"# @var file baseUrl http://127.0.0.1:18482")
+				if out, err := Render(doc, Options{}); err == nil {
+					t.Fatalf("rendered a line break:\n%s", out)
+				}
+			})
+		}
+	}
+}
+
+func TestRenderKeepsMultiLineFields(t *testing.T) {
+	src := `### r
+# @name r
+# @capture request total sum(
+#   response.json.a,
+#   response.json.b
+# )
+# @assert (
+#   status == 200
+#   and statusText == "200 OK"
+# ) => healthy
+GET https://example.com/
+
+`
+	doc := parser.Parse("r.http", []byte(src))
+	if err := parser.Check(doc); err != nil {
+		t.Fatal(err)
+	}
+	doc.Requests[0].Metadata.Description = "first\rsecond\nthird"
+	out := mustRender(t, doc)
+	want := strings.Replace(
+		src,
+		"# @name r\n",
+		"# @name r\n# @description first\n# @description second\n# @description third\n",
+		1,
+	)
+	if out != want {
+		t.Fatalf("rendered:\n%s\nwant:\n%s", out, want)
 	}
 }

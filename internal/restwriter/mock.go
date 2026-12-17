@@ -176,7 +176,8 @@ func (w mockWriter) writeResponse(resp restfile.MockResponse) error {
 	w.b.WriteString("\n")
 	switch {
 	case file != "":
-		fmt.Fprintf(w.b, "< %s\n", file)
+		w.b.oneLine("body file", file)
+		w.b.WriteString("< " + file + "\n")
 	case body != "":
 		// A body can be large, so it is written straight through.
 		w.b.WriteString(body)
@@ -186,9 +187,9 @@ func (w mockWriter) writeResponse(resp restfile.MockResponse) error {
 }
 
 func (w mockWriter) writeStatusLine(status int) {
-	fmt.Fprintf(w.b, "HTTP/1.1 %d", status)
+	w.b.WriteString("HTTP/1.1 " + strconv.Itoa(status))
 	if text := http.StatusText(status); text != "" {
-		fmt.Fprintf(w.b, " %s", text)
+		w.b.WriteString(" " + text)
 	}
 	w.b.WriteString("\n")
 }
