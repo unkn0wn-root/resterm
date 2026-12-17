@@ -135,12 +135,17 @@ func (rb *requestBuilder) encodeMultipartBody(
 			})
 			continue
 		}
-		raw := stringifySample(fields[k], false)
-		safeBody := rb.guardMultipartText(safeName, raw)
-		parts = append(parts, multipartPart{
-			name: safeName,
-			body: safeBody,
-		})
+		// A form sends an array as one part per item, so an empty one sends none.
+		items, ok := fields[k].([]any)
+		if !ok {
+			items = []any{fields[k]}
+		}
+		for _, item := range items {
+			parts = append(parts, multipartPart{
+				name: safeName,
+				body: rb.guardMultipartText(safeName, stringifySample(item, false)),
+			})
+		}
 	}
 	if len(parts) == 0 {
 		parts = append(parts, multipartPart{name: defaultFieldName, body: defaultSampleValue})
@@ -168,10 +173,10 @@ func (rb *requestBuilder) encodeMultipartBody(
 			b.WriteString("\n")
 		}
 		b.WriteString("\n")
+		// The line break before the next delimiter belongs to the delimiter, so
+		// a value that ends in one keeps it only with another after it.
 		b.WriteString(p.body)
-		if !strings.HasSuffix(p.body, "\n") {
-			b.WriteString("\n")
-		}
+		b.WriteString("\n")
 	}
 	b.WriteString("--")
 	b.WriteString(boundary)

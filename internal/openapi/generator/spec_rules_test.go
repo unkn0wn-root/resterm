@@ -2,7 +2,10 @@ package generator_test
 
 import (
 	"fmt"
+	"io"
 	"maps"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -1620,4 +1623,45 @@ paths:
 		t.Errorf("no mock with body 1234567.5 in:\n%s", g.text)
 	}
 	g.wantNoText(t, "e+06", "<nil>")
+}
+
+func TestMultipartPartsKeepTheirValues(t *testing.T) {
+	g := generate(t, "spec.yaml", `openapi: 3.0.3
+info: {title: t, version: "1"}
+paths:
+  /mp:
+    post:
+      operationId: mp
+      requestBody:
+        content:
+          multipart/form-data:
+            example: {note: "line one\nline two\n", tags: [x, y], none: [], plain: v}
+      responses: {"200": {description: ok}}
+`, generator.Options{})
+	req := g.request(t, "mp")
+	_, params, err := mime.ParseMediaType(req.Headers.Get("Content-Type"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire := strings.ReplaceAll(req.Body.Text, "\n", "\r\n")
+	r := multipart.NewReader(strings.NewReader(wire), params["boundary"])
+	got := make(map[string][]string)
+	for {
+		p, err := r.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("read part: %v\n%s", err, req.Body.Text)
+		}
+		data, err := io.ReadAll(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got[p.FormName()] = append(got[p.FormName()], string(data))
+	}
+	want := map[string][]string{"note": {"line one\r\nline two\r\n"}, "plain": {"v"}, "tags": {"x", "y"}}
+	if !maps.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("parts = %q, want %q\n%s", got, want, req.Body.Text)
+	}
 }
