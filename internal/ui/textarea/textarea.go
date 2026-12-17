@@ -344,6 +344,9 @@ type Model struct {
 	// Underlying text value.
 	value [][]rune
 
+	// rev changes whenever value does.
+	rev uint64
+
 	// focus indicates whether user input focus should be on this input
 	// component. When false, ignore keyboard input and hide the cursor.
 	focus bool
@@ -550,6 +553,9 @@ func (m *Model) insertRunesFromUserInput(runes []rune) {
 
 	// Finally add the tail at the end of the last line inserted.
 	m.value[m.row] = append(m.value[m.row], tail...)
+	if len(runes) > 0 {
+		m.rev++
+	}
 
 	m.SetCursor(m.col)
 }
@@ -587,6 +593,11 @@ func (m Model) Value() string {
 	}
 
 	return strings.TrimSuffix(v.String(), "\n")
+}
+
+// Revision returns a number that changes whenever the value changes.
+func (m Model) Revision() uint64 {
+	return m.rev
 }
 
 // Length returns the number of characters currently in the text input.
@@ -793,6 +804,9 @@ func (m *Model) Blur() {
 
 // Reset sets the input to its default state with no input.
 func (m *Model) Reset() {
+	if len(m.value) > 1 || len(m.value[0]) > 0 {
+		m.rev++
+	}
 	m.value = make([][]rune, minHeight, maxLines)
 	m.col = 0
 	m.row = 0
@@ -822,7 +836,10 @@ func (m *Model) editColumn() int {
 // deleteBeforeCursor deletes all text before the cursor. Returns whether or
 // not the cursor blink should be reset.
 func (m *Model) deleteBeforeCursor() {
-	m.value[m.row] = m.value[m.row][m.editColumn():]
+	if col := m.editColumn(); col > 0 {
+		m.value[m.row] = m.value[m.row][col:]
+		m.rev++
+	}
 	m.SetCursor(0)
 }
 
@@ -831,6 +848,7 @@ func (m *Model) deleteBeforeCursor() {
 // the cursor so as not to reveal word breaks in the masked input.
 func (m *Model) deleteAfterCursor() {
 	m.value[m.row] = m.value[m.row][:m.editColumn()]
+	m.rev++
 	m.SetCursor(len(m.value[m.row]))
 }
 
@@ -853,7 +871,10 @@ func (m *Model) transposeLeft() {
 	_, right := GraphemeRange(line, m.col)
 	swapped := make([]rune, 0, right-left)
 	swapped = append(append(swapped, line[m.col:right]...), line[left:m.col]...)
-	copy(line[left:right], swapped)
+	if !slices.Equal(line[left:right], swapped) {
+		copy(line[left:right], swapped)
+		m.rev++
+	}
 	m.SetCursor(right)
 }
 
@@ -896,6 +917,9 @@ func (m *Model) deleteWordLeft() {
 	} else {
 		m.value[m.row] = append(m.value[m.row][:m.col], m.value[m.row][oldCol:]...)
 	}
+	if m.col < oldCol {
+		m.rev++
+	}
 }
 
 // deleteWordRight deletes the word right to the cursor.
@@ -924,6 +948,7 @@ func (m *Model) deleteWordRight() {
 	} else {
 		m.value[m.row] = append(m.value[m.row][:oldCol], m.value[m.row][m.col:]...)
 	}
+	m.rev++
 
 	m.SetCursor(oldCol)
 }
@@ -1006,26 +1031,38 @@ func (m *Model) doWordRight(fn func(charIdx int, pos int)) {
 	}
 }
 
+// mapWordRight replaces each rune of the word to the right with f's result.
+func (m *Model) mapWordRight(f func(charIdx int, r rune) rune) {
+	m.doWordRight(func(charIdx int, i int) {
+		line := m.value[m.row]
+		if r := f(charIdx, line[i]); r != line[i] {
+			line[i] = r
+			m.rev++
+		}
+	})
+}
+
 // uppercaseRight changes the word to the right to uppercase.
 func (m *Model) uppercaseRight() {
-	m.doWordRight(func(_ int, i int) {
-		m.value[m.row][i] = unicode.ToUpper(m.value[m.row][i])
+	m.mapWordRight(func(_ int, r rune) rune {
+		return unicode.ToUpper(r)
 	})
 }
 
 // lowercaseRight changes the word to the right to lowercase.
 func (m *Model) lowercaseRight() {
-	m.doWordRight(func(_ int, i int) {
-		m.value[m.row][i] = unicode.ToLower(m.value[m.row][i])
+	m.mapWordRight(func(_ int, r rune) rune {
+		return unicode.ToLower(r)
 	})
 }
 
 // capitalizeRight changes the word to the right to title case.
 func (m *Model) capitalizeRight() {
-	m.doWordRight(func(charIdx int, i int) {
+	m.mapWordRight(func(charIdx int, r rune) rune {
 		if charIdx == 0 {
-			m.value[m.row][i] = unicode.ToTitle(m.value[m.row][i])
+			return unicode.ToTitle(r)
 		}
+		return r
 	})
 }
 
@@ -1460,10 +1497,12 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			}
 			start, _ := GraphemeRange(m.value[m.row], m.col-1)
 			m.value[m.row] = append(m.value[m.row][:start], m.value[m.row][m.col:]...)
+			m.rev++
 			m.SetCursor(start)
 		case key.Matches(msg, m.KeyMap.DeleteCharacterForward):
 			if start, end := GraphemeRange(m.value[m.row], m.col); start < len(m.value[m.row]) {
 				m.value[m.row] = append(m.value[m.row][:start], m.value[m.row][end:]...)
+				m.rev++
 				m.SetCursor(start)
 			}
 			if m.col >= len(m.value[m.row]) {
@@ -2102,6 +2141,7 @@ func (m *Model) mergeLineBelow(row int) {
 	if len(m.value) > 0 {
 		m.value = m.value[:len(m.value)-1]
 	}
+	m.rev++
 }
 
 // mergeLineAbove merges the current line the cursor is on with the line above.
@@ -2125,6 +2165,7 @@ func (m *Model) mergeLineAbove(row int) {
 	if len(m.value) > 0 {
 		m.value = m.value[:len(m.value)-1]
 	}
+	m.rev++
 }
 
 func (m *Model) splitLine(row, col int) {
@@ -2139,6 +2180,7 @@ func (m *Model) splitLine(row, col int) {
 
 	m.value[row] = head
 	m.value[row+1] = tail
+	m.rev++
 
 	m.col = 0
 	m.row++

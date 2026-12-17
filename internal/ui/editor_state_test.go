@@ -12,14 +12,17 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/intellisense"
 	"github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/theme"
+	"github.com/unkn0wn-root/resterm/internal/ui/textarea"
 )
 
 type sourceRecordingRuneStyler struct {
 	source string
+	calls  int
 }
 
 func (s *sourceRecordingRuneStyler) SetSource(source string) {
 	s.source = source
+	s.calls++
 }
 
 func (s *sourceRecordingRuneStyler) sourceLine(int) parser.SourceLine {
@@ -136,7 +139,58 @@ func TestRequestEditorKeepsSourceAwareRuneStylerInSync(t *testing.T) {
 		t.Fatal("expected the textarea to rewrite the input")
 	}
 	if styler.source != editor.Value() {
-		t.Fatalf("styler source = %q, editor holds %q", styler.source, editor.Value())
+		t.Fatalf("styler source = %q, editor value %q", styler.source, editor.Value())
+	}
+}
+
+func TestRequestEditorRefreshesStylerOnEdits(t *testing.T) {
+	typed := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}}
+	tests := []struct {
+		name     string
+		msg      tea.Msg
+		selected bool
+		calls    int
+	}{
+		{"typed key", typed, false, 1},
+		{"typed over selection", typed, true, 2},
+		{"cursor move", tea.KeyMsg{Type: tea.KeyLeft}, false, 0},
+		{"blink", textarea.Blink(), false, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			editor := newTestEditor("alpha")
+			editor.SetMotionsEnabled(false)
+			editor.clip = &recordingClipboard{}
+			styler := &sourceRecordingRuneStyler{}
+			editor.setStyler(styler, theme.DefaultTheme())
+			if tt.selected {
+				editor.SetManualSelection(editor.positionAt(0), editor.positionAt(2))
+			}
+			styler.calls = 0
+
+			editor, _ = editor.Update(tt.msg)
+			if styler.calls != tt.calls {
+				t.Errorf("SetSource calls = %d, want %d", styler.calls, tt.calls)
+			}
+			if styler.source != editor.Value() {
+				t.Errorf("styler source = %q, editor value %q", styler.source, editor.Value())
+			}
+		})
+	}
+}
+
+func TestRequestEditorMoveAllocsDoNotGrowWithLines(t *testing.T) {
+	allocs := func(lines int) float64 {
+		editor := newTestEditor(longRequestFile(lines))
+		editor.moveCursorTo(lines/2, 0)
+		return testing.AllocsPerRun(10, func() {
+			editor, _ = editor.Update(tea.KeyMsg{Type: tea.KeyDown})
+			editor, _ = editor.Update(tea.KeyMsg{Type: tea.KeyUp})
+		})
+	}
+	small, large := allocs(1_000), allocs(10_000)
+	if large > small*1.1 {
+		t.Fatalf("move allocs = %.0f at 10,000 lines, want at most 1.1x the %.0f at 1,000", large, small)
 	}
 }
 

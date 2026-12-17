@@ -2141,6 +2141,75 @@ func TestViewAllocsDoNotGrowWithLines(t *testing.T) {
 	}
 }
 
+func TestRevisionTracksValue(t *testing.T) {
+	alt := func(r rune) tea.KeyMsg {
+		return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}, Alt: true}
+	}
+	msgs := []tea.Msg{
+		tea.KeyMsg{Type: tea.KeyRight},
+		tea.KeyMsg{Type: tea.KeyLeft},
+		tea.KeyMsg{Type: tea.KeyRight, Alt: true},
+		tea.KeyMsg{Type: tea.KeyDown},
+		tea.KeyMsg{Type: tea.KeyUp},
+		tea.KeyMsg{Type: tea.KeyBackspace, Alt: true},
+		tea.KeyMsg{Type: tea.KeyDelete, Alt: true},
+		tea.KeyMsg{Type: tea.KeyCtrlK},
+		tea.KeyMsg{Type: tea.KeyCtrlU},
+		tea.KeyMsg{Type: tea.KeyEnter},
+		tea.KeyMsg{Type: tea.KeyBackspace},
+		tea.KeyMsg{Type: tea.KeyDelete},
+		tea.KeyMsg{Type: tea.KeyHome},
+		tea.KeyMsg{Type: tea.KeyEnd},
+		tea.KeyMsg{Type: tea.KeyCtrlV},
+		alt('<'),
+		alt('>'),
+		alt('c'),
+		alt('l'),
+		alt('u'),
+		tea.KeyMsg{Type: tea.KeyCtrlT},
+		keyPress('x'),
+		tea.KeyMsg{Type: tea.KeyRunes},
+		pasteMsg(""),
+		pasteMsg("a\nb"),
+	}
+	positions := []struct {
+		name     string
+		value    string
+		row, col int
+	}{
+		{"empty buffer", "", 0, 0},
+		{"start", "foo bar\nbaz", 0, 0},
+		{"end", "foo bar\nbaz", 1, 3},
+		{"mid-word", "foo bar\nbaz", 0, 5},
+		{"line end before empty line", "foo\n\nbar", 0, 3},
+		{"line start", "foo bar\nbaz", 1, 0},
+		{"uppercase word", "FOO bar", 0, 0},
+		{"equal pair", "aa", 0, 1},
+		{"combining mark", "e\u0301x", 0, 1},
+	}
+	for _, p := range positions {
+		check := func(op any, do func(*Model)) {
+			m := newTextArea()
+			m.SetValue(p.value)
+			m.row, m.col = p.row, p.col
+			rev, value := m.Revision(), m.Value()
+			do(&m)
+			if (m.Revision() != rev) != (m.Value() != value) {
+				t.Errorf("%T %q at %s: revision %d to %d, value %q to %q",
+					op, op, p.name, rev, m.Revision(), value, m.Value())
+			}
+		}
+		check("Reset", (*Model).Reset)
+		for _, msg := range msgs {
+			check(msg, func(m *Model) { *m, _ = m.Update(msg) })
+		}
+		if p.value != "" {
+			wordBackward := tea.KeyMsg{Type: tea.KeyLeft, Alt: true}
+			check(wordBackward, func(m *Model) { *m, _ = m.Update(wordBackward) })
+		}
+	}
+}
+
 func newTextArea() Model {
 	textarea := New()
 
@@ -2188,4 +2257,39 @@ func rawViewLine(t *testing.T, m Model, index int) string {
 		t.Fatalf("view line %d out of range in %q", index, strings.Join(lines, "\n"))
 	}
 	return lines[index]
+}
+
+func TestRevisionIgnoresRefusedInput(t *testing.T) {
+	enter := tea.KeyMsg{Type: tea.KeyEnter}
+	tests := []struct {
+		name    string
+		setup   func(*Model)
+		do      func(*Model)
+		changes bool
+	}{
+		{"char limit reached", func(m *Model) { m.CharLimit = 3 }, func(m *Model) { m.InsertString("x") }, false},
+		{"under the char limit", func(m *Model) { m.CharLimit = 4 }, func(m *Model) { m.InsertString("x") }, true},
+		{"height limit reached", func(m *Model) { m.MaxHeight = 1 }, func(m *Model) { *m, _ = m.Update(enter) }, false},
+		{
+			"under the height limit",
+			func(m *Model) { m.MaxHeight = 2 },
+			func(m *Model) { *m, _ = m.Update(enter) },
+			true,
+		},
+		{"control rune only", nil, func(m *Model) { m.InsertString("\x00") }, false},
+		{"unfocused", func(m *Model) { m.Blur() }, func(m *Model) { *m, _ = m.Update(keyPress('x')) }, false},
+		{"insert rune", nil, func(m *Model) { m.InsertRune('x') }, true},
+	}
+	for _, tt := range tests {
+		m := newTextArea()
+		m.SetValue("abc")
+		if tt.setup != nil {
+			tt.setup(&m)
+		}
+		rev, value := m.Revision(), m.Value()
+		tt.do(&m)
+		if changed := m.Revision() != rev; changed != tt.changes || changed != (m.Value() != value) {
+			t.Errorf("%s: revision %d to %d, value %q to %q", tt.name, rev, m.Revision(), value, m.Value())
+		}
+	}
 }

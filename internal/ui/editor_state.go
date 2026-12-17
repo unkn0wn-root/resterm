@@ -98,7 +98,6 @@ func statusCmdQuiet(level statusLevel, text string) tea.Cmd {
 type requestEditor struct {
 	textarea.Model
 	styler            *editorDiagnosticStyler
-	revision          uint64
 	selection         selectionState
 	mode              selectionMode
 	pendingMotion     string
@@ -146,14 +145,9 @@ func newRequestEditor() requestEditor {
 	}
 }
 
-func (e requestEditor) Revision() uint64 {
-	return e.revision
-}
-
-func (e *requestEditor) noteContentChanged(value string) {
-	e.revision++
+func (e *requestEditor) noteContentChanged() {
 	if e.styler != nil {
-		e.styler.SetSource(value)
+		e.styler.SetSource(e.Value())
 	}
 }
 
@@ -185,8 +179,7 @@ func (e *requestEditor) SetValue(value string) {
 
 func (e *requestEditor) storeValue(value string) {
 	e.Model.SetValue(value)
-	// Classify the normalized text stored by the textarea.
-	e.noteContentChanged(e.Value())
+	e.noteContentChanged()
 }
 
 func (e *requestEditor) SetMotionsEnabled(enabled bool) {
@@ -473,17 +466,22 @@ func (e requestEditor) selectionSummaryRange() (
 	return start, end
 }
 
+// updateModel passes msg to the textarea and refreshes the styler when the text changes.
+func (e *requestEditor) updateModel(msg tea.Msg) tea.Cmd {
+	rev := e.Revision()
+	var cmd tea.Cmd
+	e.Model, cmd = e.Model.Update(msg)
+	if e.Revision() != rev {
+		e.noteContentChanged()
+	}
+	return cmd
+}
+
 func (e requestEditor) Update(msg tea.Msg) (requestEditor, tea.Cmd) {
-	beforeValue := e.Value()
-	beforeRevision := e.revision
 	keyMsg, isKey := msg.(tea.KeyMsg)
 	if !isKey {
-		var innerCmd tea.Cmd
-		e.Model, innerCmd = e.Model.Update(msg)
-		if value := e.Value(); value != beforeValue && e.revision == beforeRevision {
-			e.noteContentChanged(value)
-		}
-		return e, innerCmd
+		cmd := e.updateModel(msg)
+		return e, cmd
 	}
 
 	before := e.caretPosition()
@@ -687,12 +685,7 @@ func (e requestEditor) Update(msg tea.Msg) (requestEditor, tea.Cmd) {
 		if autoChange {
 			e.pushUndoSnapshotAuto()
 		}
-		var innerCmd tea.Cmd
-		e.Model, innerCmd = e.Model.Update(transformed)
-		if value := e.Value(); value != beforeValue && e.revision == beforeRevision {
-			e.noteContentChanged(value)
-		}
-		if innerCmd != nil {
+		if innerCmd := e.updateModel(transformed); innerCmd != nil {
 			cmds = append(cmds, innerCmd)
 		}
 	}
