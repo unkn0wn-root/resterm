@@ -199,8 +199,9 @@ func (rb *requestBuilder) buildMetadata() restfile.RequestMetadata {
 	if desc := composeDescription(rb.op.Summary, rb.op.Description); desc != "" {
 		meta.Description = desc
 	}
+	// A request file splits tags at spaces, so the words of a tag are joined with hyphens.
 	for _, tag := range rb.op.Tags {
-		meta.Tags = append(meta.Tags, singleLine(tag))
+		meta.Tags = append(meta.Tags, strings.Join(strings.Fields(tag), "-"))
 	}
 	return meta
 }

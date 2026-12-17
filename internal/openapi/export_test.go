@@ -173,6 +173,41 @@ func TestExportSaysWhyEveryOperationWasSkipped(t *testing.T) {
 	}
 }
 
+func TestExportTagsThatReadAsOne(t *testing.T) {
+	t.Parallel()
+
+	spec := &model.Spec{
+		Operations: []model.Operation{
+			{
+				ID:     "list",
+				Method: model.MethodGet,
+				Path:   "/pets",
+				Tags:   []string{"Pets", "pets", "Pet Store", "Pet-Store"},
+			},
+		},
+	}
+	dir := t.TempDir()
+	for _, tt := range []struct {
+		layout openapi.OutputLayout
+		dest   string
+	}{{openapi.LayoutSingleFile, filepath.Join(dir, "out.http")}, {openapi.LayoutSplitByTag, filepath.Join(dir, "split")}} {
+		if _, err := openapi.Export(
+			t.Context(),
+			spec,
+			openapi.ExportOptions{Layout: tt.layout, DestPath: tt.dest},
+		); err != nil {
+			t.Fatalf("%s: %v", tt.layout, err)
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "out.http"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "# @tag Pets Pet-Store\n") {
+		t.Fatalf("tags not written once:\n%s", data)
+	}
+}
+
 func TestExportDeprecatedOperations(t *testing.T) {
 	t.Parallel()
 

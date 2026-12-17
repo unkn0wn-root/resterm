@@ -1333,7 +1333,7 @@ paths:
 	g.wantLines(t,
 		"### names # @var file baseUrl http://127.0.0.1:18482",
 		"# @name names # @var file baseUrl http://127.0.0.1:18482",
-		"# @tag a b",
+		"# @tag a-b",
 		"# @auth apikey header X-API-Key {{auth.apiKey.good}}",
 		"# @var request query_e_x e%23x=a&e%23x=b",
 		"# @var request query__ame x",
@@ -1717,4 +1717,24 @@ paths:
 	if !maps.EqualFunc(got, want, slices.Equal) {
 		t.Errorf("parts = %q, want %q\n%s", got, want, req.Body.Text)
 	}
+}
+
+func TestTagsStayOneTag(t *testing.T) {
+	g := generate(t, "spec.yaml", `openapi: 3.0.3
+info: {title: t, version: "1"}
+paths:
+  /t:
+    get:
+      operationId: t
+      tags: ["Pet Store", "  Admin   Area ", "x"]
+      responses: {"200": {description: ok}}
+`, generator.Options{})
+	want := []string{"Pet-Store", "Admin-Area", "x"}
+	if got := g.request(t, "t").Metadata.Tags; !slices.Equal(got, want) {
+		t.Errorf("tags = %q, want %q", got, want)
+	}
+	if got := restparser.Parse("t.http", []byte(g.text)).Requests[0].Metadata.Tags; !slices.Equal(got, want) {
+		t.Errorf("tags read back = %q, want %q", got, want)
+	}
+	g.wantLines(t, "# @tag Pet-Store Admin-Area x")
 }

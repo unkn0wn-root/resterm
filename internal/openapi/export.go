@@ -176,13 +176,19 @@ func checkReadBack(doc *restfile.Document, text string, opts restwriter.Options)
 	if err := restparser.Check(got); err != nil {
 		return fmt.Errorf("%w: %w", errReadBack, err)
 	}
-	switch {
-	case !slices.EqualFunc(got.Variables, doc.Variables, sameVariable),
-		!slices.EqualFunc(got.Globals, doc.Globals, sameVariable),
-		len(got.Constants)+len(got.Uses)+len(got.Patches)+len(got.Auth)+len(got.SSH)+len(got.K8s)+
-			len(got.Workflows)+len(got.Settings) != 0,
-		len(got.Requests) > len(doc.Requests),
-		len(got.Mocks) != len(doc.Mocks):
+	if !slices.EqualFunc(got.Variables, doc.Variables, sameVariable) {
+		return errReadBack
+	}
+	if !slices.EqualFunc(got.Globals, doc.Globals, sameVariable) {
+		return errReadBack
+	}
+	if len(got.Constants) > 0 || len(got.Uses) > 0 || len(got.Patches) > 0 || len(got.Auth) > 0 {
+		return errReadBack
+	}
+	if len(got.SSH) > 0 || len(got.K8s) > 0 || len(got.Workflows) > 0 || len(got.Settings) > 0 {
+		return errReadBack
+	}
+	if len(got.Requests) > len(doc.Requests) || len(got.Mocks) != len(doc.Mocks) {
 		return errReadBack
 	}
 	for i, want := range doc.Requests {
@@ -198,21 +204,40 @@ func checkReadBack(doc *restfile.Document, text string, opts restwriter.Options)
 
 // The writer trims a value, so the trimmed value is the one it means to write.
 func sameVariable(got, want restfile.Variable) bool {
-	return got.Name == want.Name && got.Value == strings.TrimSpace(want.Value) &&
-		got.Scope == want.Scope && got.Secret == want.Secret
+	return got.Name == want.Name &&
+		got.Value == strings.TrimSpace(want.Value) &&
+		got.Scope == want.Scope &&
+		got.Secret == want.Secret
 }
 
 func sameRequest(got, want *restfile.Request) bool {
-	m := got.Metadata
-	return got.Method == want.Method && got.URL == want.URL && m.Name == want.Metadata.Name &&
-		maps.EqualFunc(got.Headers, want.Headers, slices.Equal) &&
-		got.Body.Text == want.Body.Text && got.Body.FilePath == want.Body.FilePath &&
-		got.Body.Options.ExpandTemplates == want.Body.Options.ExpandTemplates &&
-		slices.EqualFunc(got.Variables, want.Variables, sameVariable) &&
-		sameAuth(m.Auth, want.Metadata.Auth) && maps.Equal(got.Settings, want.Settings) &&
-		m.AllowSensitiveHeaders == want.Metadata.AllowSensitiveHeaders &&
-		len(m.Scripts)+len(m.Uses)+len(m.Captures)+len(m.Applies)+len(m.Asserts)+len(got.RunVars) == 0 &&
-		m.When == nil && m.ForEach == nil && got.SSH == nil && got.K8s == nil
+	m, w := got.Metadata, want.Metadata
+	if got.Method != want.Method || got.URL != want.URL || m.Name != w.Name {
+		return false
+	}
+	if !maps.EqualFunc(got.Headers, want.Headers, slices.Equal) {
+		return false
+	}
+	if got.Body.Text != want.Body.Text || got.Body.FilePath != want.Body.FilePath {
+		return false
+	}
+	if got.Body.Options.ExpandTemplates != want.Body.Options.ExpandTemplates {
+		return false
+	}
+	if !slices.EqualFunc(got.Variables, want.Variables, sameVariable) {
+		return false
+	}
+	if !sameAuth(m.Auth, w.Auth) || m.AllowSensitiveHeaders != w.AllowSensitiveHeaders {
+		return false
+	}
+	if !maps.Equal(got.Settings, want.Settings) {
+		return false
+	}
+	// The generator writes none of these, so any of them is spec text read as syntax.
+	if len(m.Scripts) > 0 || len(m.Uses) > 0 || len(m.Captures) > 0 || len(m.Applies) > 0 || len(m.Asserts) > 0 {
+		return false
+	}
+	return len(got.RunVars) == 0 && m.When == nil && m.ForEach == nil && got.SSH == nil && got.K8s == nil
 }
 
 func sameAuth(got, want *restfile.AuthSpec) bool {
