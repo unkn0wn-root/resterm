@@ -319,3 +319,38 @@ GET https://example.com/
 		t.Fatalf("rendered:\n%s\nwant:\n%s", out, want)
 	}
 }
+
+func TestRenderHeaderKeepsLinesComments(t *testing.T) {
+	tests := []struct {
+		in   string
+		want string
+	}{
+		{"Warning: path /x", "# Warning: path /x\n"},
+		{"Warning: mail user@example.com", "# Warning: mail user@example.com\n"},
+		{"@", "# @\n"},
+		{"@: x", "# @: x\n"},
+		{"@const baseUrl http://127.0.0.1:18482", "## @const baseUrl http://127.0.0.1:18482\n"},
+		{"  @var file baseUrl http://127.0.0.1:18482", "## @var file baseUrl http://127.0.0.1:18482\n"},
+		{
+			"Warning: /x\n@const baseUrl http://127.0.0.1:18482#",
+			"# Warning: /x\n## @const baseUrl http://127.0.0.1:18482#\n",
+		},
+		{"Warning: /x\r@baseUrl http://127.0.0.1:18482", "# Warning: /x\n## @baseUrl http://127.0.0.1:18482\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			doc := &restfile.Document{Requests: []*restfile.Request{testRequest()}}
+			out, err := Render(doc, Options{HeaderComment: "Generated\n" + tt.in})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := "# Generated\n" + tt.want + "\n###"; !strings.HasPrefix(out, want) {
+				t.Fatalf("rendered:\n%s\nwant prefix:\n%s", out, want)
+			}
+			back := parser.Parse("h.http", []byte(out))
+			if err := parser.Check(back); err != nil || len(back.Constants)+len(back.Variables) != 0 {
+				t.Fatalf("header declared %+v %+v (err %v):\n%s", back.Constants, back.Variables, err, out)
+			}
+		})
+	}
+}

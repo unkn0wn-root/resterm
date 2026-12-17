@@ -146,15 +146,22 @@ func writeBlockSeparator(b *output, prevInlineBody string) {
 	}
 }
 
+// Header text can carry spec text, so a line that reads as a directive gets a
+// second # to stay a comment.
 func renderHeader(b *output, text string) {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return
 	}
-	for line := range strings.SplitSeq(text, "\n") {
-		b.WriteString("# ")
-		b.WriteString(strings.TrimSpace(line))
-		b.WriteString("\n")
+	for line := range strings.FieldsFuncSeq(text, isLineBreak) {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if _, ok := directive.Parse(line); ok {
+			b.WriteString("#")
+		}
+		b.WriteString("# " + line + "\n")
 	}
 	b.WriteString("\n")
 }
