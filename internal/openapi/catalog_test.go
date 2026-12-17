@@ -63,3 +63,29 @@ func TestBuildCatalogAndSplitByTag(t *testing.T) {
 		t.Fatalf("expected 3-way collision disambiguation, got %#v", seenNames)
 	}
 }
+
+func TestUntaggedTagIsOneGroup(t *testing.T) {
+	for _, tag := range []string{"Untagged", "untagged", "UNTAGGED"} {
+		t.Run(tag, func(t *testing.T) {
+			spec := &model.Spec{
+				Operations: []model.Operation{
+					{ID: "a", Method: model.MethodGet, Path: "/a", Tags: []string{tag}},
+					{ID: "b", Method: model.MethodGet, Path: "/b"},
+					{ID: "c", Method: model.MethodGet, Path: "/c", Tags: []string{"pets"}},
+					{ID: "d", Method: model.MethodGet, Path: "/d", Tags: []string{" "}},
+				},
+			}
+			cat := BuildCatalog(spec, OperationFilter{})
+			if len(cat.Groups) != 2 || len(cat.GroupOperations(tag)) != 3 {
+				t.Fatalf("groups = %+v, want pets and one %s group of 3", cat.Groups, tag)
+			}
+			if ops := cat.GroupOperations(untaggedGroupName); tag != untaggedGroupName && ops != nil {
+				t.Fatalf("a second %s group holds %d operations", untaggedGroupName, len(ops))
+			}
+			files := splitByTag(spec)
+			if len(files) != 2 || files[1].Filename != "untagged.http" || len(files[1].Operations) != 3 {
+				t.Fatalf("split = %+v, want pets.http and untagged.http with 3 operations", files)
+			}
+		})
+	}
+}

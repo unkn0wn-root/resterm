@@ -134,7 +134,15 @@ func groupByTag(
 			untagged = append(untagged, op)
 		}
 	}
-	return orderedTagNames(groups, tagOrder), groups, untagged
+	names = orderedTagNames(groups, tagOrder)
+	// Groups are found by name, so a real tag named Untagged takes the
+	// untagged operations rather than sit beside a second group of that name.
+	i := slices.IndexFunc(names, func(name string) bool { return strings.EqualFold(name, untaggedGroupName) })
+	if i >= 0 {
+		groups[names[i]] = append(groups[names[i]], untagged...)
+		untagged = nil
+	}
+	return names, groups, untagged
 }
 
 func declaredTagOrder(spec *model.Spec) ([]string, map[string]string) {
