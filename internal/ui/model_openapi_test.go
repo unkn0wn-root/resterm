@@ -612,3 +612,91 @@ func TestTUIOpenAPIResultFromClosedExplorerIsDropped(t *testing.T) {
 		})
 	}
 }
+
+func TestTUIOpenAPIKeepsLongResultsWhole(t *testing.T) {
+	lines := func(s string) int { return strings.Count(s, "\n") + 1 }
+
+	t.Run("insert", func(t *testing.T) {
+		dir, httpPath := openAPIWorkspace(t, map[string]string{"spec.yaml": tuiOpenAPISpec})
+		insert := func(initial string) *Model {
+			m := newOpenAPIModel(t, 120, 40, Config{FilePath: httpPath, InitialContent: initial, WorkspaceRoot: dir})
+			pumpOpenAPI(m, m.executeExCommand("openapi spec.yaml"))
+			openAPIKeys(m, runeKey('j'), runeKey('e'), tea.KeyMsg{Type: tea.KeyEnter})
+			return m
+		}
+		added := lines(insert(tuiOpenAPIInitial).editor.Value()) - lines(tuiOpenAPIInitial)
+		for _, total := range []int{10_000, 10_001, 25_000} {
+			filler := total - added - lines(tuiOpenAPIInitial)
+			m := insert(strings.Repeat("# filler\n", filler) + tuiOpenAPIInitial)
+			got := m.editor.Value()
+			if m.openapi != nil || lines(got) != total || strings.Count(got, "# filler\n") != filler ||
+				len(m.doc.Requests) != 2 {
+				t.Fatalf("insert into %d lines: modal open %v, %d lines, %d requests",
+					total, m.openapi != nil, lines(got), len(m.doc.Requests))
+			}
+		}
+	})
+
+	t.Run("open after export", func(t *testing.T) {
+		for _, n := range []int{10_001, 25_000} {
+			dir, httpPath := openAPIWorkspace(t, map[string]string{"spec.yaml": tuiOpenAPISpec})
+			m := newOpenAPIModel(
+				t,
+				120,
+				40,
+				Config{FilePath: httpPath, InitialContent: tuiOpenAPIInitial, WorkspaceRoot: dir},
+			)
+			out := filepath.Join(dir, "spec.http")
+			content := strings.Repeat("# line\n", n-1)
+			if err := os.WriteFile(out, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			status := pumpOpenAPIStatus(m, m.finishOpenAPIExport(openapiexplorer.ExportedMsg{
+				Summary:   &openapi.WriteSummary{Files: []string{out}, RequestCount: 1},
+				OpenAfter: true,
+			}))
+			if status != "Generated spec.http (1 requests, 0 mocks)" || m.currentFile != out ||
+				m.editor.Value() != content {
+				t.Fatalf("%d lines: status %q, current %s, editor has %d lines",
+					n, status, m.currentFile, lines(m.editor.Value()))
+			}
+		}
+	})
+
+	t.Run("export over the open file", func(t *testing.T) {
+		spec := "openapi: 3.0.3\ninfo: {title: Demo, version: '1.0'}\nservers: [{url: https://example.com}]\n" +
+			"paths:\n  /large:\n    post:\n      operationId: large\n      requestBody:\n        content:\n" +
+			"          text/plain:\n            example: |\n" + strings.Repeat("              content\n", 10_001) +
+			"              end-marker\n      responses: {'200': {description: ok}}\n"
+		dir, httpPath := openAPIWorkspace(t, map[string]string{"work.yaml": spec})
+		m := newOpenAPIModel(
+			t,
+			120,
+			40,
+			Config{FilePath: httpPath, InitialContent: tuiOpenAPIInitial, WorkspaceRoot: dir},
+		)
+		pumpOpenAPI(m, m.executeExCommand("openapi work.yaml"))
+		tab := tea.KeyMsg{Type: tea.KeyTab}
+		openAPIKeys(m, runeKey('j'), runeKey('e'), tea.KeyMsg{Type: tea.KeyRight}, tab, tab, tab,
+			tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}}, tea.KeyMsg{Type: tea.KeyEnter})
+		if m.openapi != nil {
+			t.Fatalf("export refused:\n%s", m.View())
+		}
+		disk, err := os.ReadFile(httpPath)
+		if err != nil || !strings.Contains(string(disk), "end-marker") {
+			t.Fatalf("export missing from disk: %d bytes, %v", len(disk), err)
+		}
+		if m.editor.Value() != string(disk) || m.dirty {
+			t.Fatalf(
+				"editor has %d lines of %d on disk, dirty %v",
+				lines(m.editor.Value()),
+				lines(string(disk)),
+				m.dirty,
+			)
+		}
+		m.saveFile()
+		if saved, err := os.ReadFile(httpPath); err != nil || string(saved) != string(disk) {
+			t.Fatalf("save changed the file: %d bytes, want %d, %v", len(saved), len(disk), err)
+		}
+	})
+}
