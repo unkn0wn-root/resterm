@@ -271,7 +271,12 @@ func renderDescription(w directiveWriter, desc string) {
 func renderTags(w directiveWriter, tags []string) {
 	out := make([]string, 0, len(tags))
 	for _, tag := range tags {
-		if t := strings.TrimSpace(tag); t != "" {
+		t := strings.TrimSpace(tag)
+		if t == "" {
+			continue
+		}
+		// The parser keeps one of tags that differ only in case.
+		if !slices.ContainsFunc(out, func(o string) bool { return strings.EqualFold(o, t) }) {
 			out = append(out, t)
 		}
 	}

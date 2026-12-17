@@ -437,3 +437,33 @@ func TestRenderKeepsLastBodyLineEndings(t *testing.T) {
 		})
 	}
 }
+
+func TestRenderTagsReadBack(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		tags []string
+		line string
+	}{
+		{"tags that differ only in case", []string{"Pets", "pets", " PETS "}, "# @tag Pets\n"},
+		{"different tags", []string{"pets", " store ", "", "Pet-Store"}, "# @tag pets store Pet-Store\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := &restfile.Document{Requests: []*restfile.Request{{
+				Method:   "GET",
+				URL:      "https://api.example.com/pets",
+				Metadata: restfile.RequestMetadata{Name: "list", Tags: tt.tags},
+			}}}
+			text, err := Render(doc, Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(text, tt.line) {
+				t.Fatalf("missing %q in:\n%s", tt.line, text)
+			}
+			again, err := Render(parser.Parse("t.http", []byte(text)), Options{})
+			if err != nil || again != text {
+				t.Fatalf("read back as:\n%s\nwant:\n%s", again, text)
+			}
+		})
+	}
+}
