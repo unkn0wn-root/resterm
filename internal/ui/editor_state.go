@@ -396,10 +396,11 @@ func (e *requestEditor) applySearchHighlights() {
 		return
 	}
 
+	total := e.RuneCount()
 	ranges := make([]textarea.HighlightRange, 0, len(e.search.matches))
 	for i, match := range e.search.matches {
-		start := e.clampOffset(match.start)
-		end := e.clampOffset(match.end)
+		start := clamp(match.start, 0, total)
+		end := clamp(match.end, 0, total)
 		if end <= start {
 			continue
 		}

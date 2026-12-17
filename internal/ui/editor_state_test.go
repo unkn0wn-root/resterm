@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -1305,6 +1306,27 @@ func TestRequestEditorApplySearchHighlightsAllMatches(t *testing.T) {
 	}
 	if ranges[0].Active || !ranges[1].Active || ranges[2].Active {
 		t.Fatalf("expected second match to become active, got %+v", ranges)
+	}
+}
+
+func TestRequestEditorSearchHighlightsStayInText(t *testing.T) {
+	last := []textarea.HighlightRange{{Start: 4, End: 7, Active: true}}
+	tests := []struct {
+		name  string
+		match searchMatch
+		want  []textarea.HighlightRange
+	}{
+		{"ends at the end", searchMatch{start: 4, end: 7}, last},
+		{"ends past the end", searchMatch{start: 4, end: 12}, last},
+		{"starts past the end", searchMatch{start: 9, end: 12}, nil},
+	}
+	for _, tt := range tests {
+		editor := newTestEditor("GET GET")
+		editor.search = editorSearch{query: "GET", matches: []searchMatch{tt.match}, active: true}
+		editor.applySearchHighlights()
+		if got := editor.HighlightRanges(); !slices.Equal(got, tt.want) {
+			t.Errorf("%s: highlights = %+v, want %+v", tt.name, got, tt.want)
+		}
 	}
 }
 
