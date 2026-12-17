@@ -981,6 +981,10 @@ func (m *Model) wordLeft() {
 		if m.col < len(m.value[m.row]) && !unicode.IsSpace(m.value[m.row][m.col]) {
 			break
 		}
+		if m.row == 0 && m.col == 0 {
+			// Start of text.
+			break
+		}
 	}
 
 	for m.col > 0 {

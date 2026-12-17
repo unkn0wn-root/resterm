@@ -1,9 +1,11 @@
 package textarea
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 
 	"github.com/MakeNowJust/heredoc"
@@ -2161,6 +2163,8 @@ func TestRevisionTracksValue(t *testing.T) {
 		tea.KeyMsg{Type: tea.KeyHome},
 		tea.KeyMsg{Type: tea.KeyEnd},
 		tea.KeyMsg{Type: tea.KeyCtrlV},
+		tea.KeyMsg{Type: tea.KeyLeft, Alt: true},
+		alt('b'),
 		alt('<'),
 		alt('>'),
 		alt('c'),
@@ -2203,9 +2207,47 @@ func TestRevisionTracksValue(t *testing.T) {
 		for _, msg := range msgs {
 			check(msg, func(m *Model) { *m, _ = m.Update(msg) })
 		}
-		if p.value != "" {
-			wordBackward := tea.KeyMsg{Type: tea.KeyLeft, Alt: true}
-			check(wordBackward, func(m *Model) { *m, _ = m.Update(wordBackward) })
+	}
+}
+
+func TestWordLeftStopsAtStartOfText(t *testing.T) {
+	tests := []struct {
+		value            string
+		row, col         int
+		wantRow, wantCol int
+	}{
+		{"", 0, 0, 0, 0},
+		{"   ", 0, 3, 0, 0},
+		{"  ab", 0, 2, 0, 0},
+		{"\n  ", 1, 2, 0, 0},
+		{"ab  ", 0, 4, 0, 0},
+		{"ab\n  cd", 1, 2, 0, 0},
+		{"ab cd", 0, 5, 0, 3},
+		{"ab cd", 0, 3, 0, 0},
+	}
+	for _, tt := range tests {
+		for _, msg := range []tea.KeyMsg{
+			{Type: tea.KeyLeft, Alt: true},
+			{Type: tea.KeyRunes, Runes: []rune{'b'}, Alt: true},
+		} {
+			t.Run(fmt.Sprintf("%s in %q at %d:%d", msg, tt.value, tt.row, tt.col), func(t *testing.T) {
+				m := newTextArea()
+				m.SetValue(tt.value)
+				m.row, m.col = tt.row, tt.col
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					m, _ = m.Update(msg)
+				}()
+				select {
+				case <-done:
+				case <-time.After(time.Second):
+					t.Fatal("did not return")
+				}
+				if m.row != tt.wantRow || m.col != tt.wantCol {
+					t.Errorf("moved to %d:%d, want %d:%d", m.row, m.col, tt.wantRow, tt.wantCol)
+				}
+			})
 		}
 	}
 }
