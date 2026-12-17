@@ -3,6 +3,7 @@ package openapi_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -139,6 +140,36 @@ func TestExportNoOperationsMatchedLeavesDestination(t *testing.T) {
 	}
 	if got, err := os.ReadFile(existing); err != nil || string(got) != "existing" {
 		t.Fatalf("existing destination = %q, %v, want it unchanged", got, err)
+	}
+}
+
+func TestExportSaysWhyEveryOperationWasSkipped(t *testing.T) {
+	t.Parallel()
+
+	spec := &model.Spec{
+		Operations: []model.Operation{
+			{ID: "query", Method: model.MethodQuery, Path: "/events"},
+			{ID: "search", Method: "SEARCH", Path: "/events", Tags: []string{"find"}},
+		},
+	}
+	dir := t.TempDir()
+	for _, tt := range []struct {
+		layout openapi.OutputLayout
+		dest   string
+	}{{openapi.LayoutSingleFile, filepath.Join(dir, "out.http")}, {openapi.LayoutSplitByTag, dir}} {
+		_, err := openapi.Export(t.Context(), spec, openapi.ExportOptions{Layout: tt.layout, DestPath: tt.dest})
+		if !errors.Is(err, openapi.ErrNoOperationsMatched) {
+			t.Fatalf("%s: err = %v, want ErrNoOperationsMatched", tt.layout, err)
+		}
+		for _, m := range []string{"QUERY", "SEARCH"} {
+			want := fmt.Sprintf("operation %q %q uses a method request files cannot send. Skipped", m, "/events")
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: err = %q, want it to say %q", tt.layout, err, want)
+			}
+		}
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("export wrote %v (%v), want nothing", entries, err)
 	}
 }
 

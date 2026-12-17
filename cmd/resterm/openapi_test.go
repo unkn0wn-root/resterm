@@ -489,7 +489,7 @@ paths:
 		var stdout, stderr bytes.Buffer
 		if err := runOpenAPI(
 			t.Context(),
-			[]string{"import", spec, "--method", method, "--out", out},
+			[]string{"import", spec, "--method", method, "--mode", "both", "--out", out},
 			&stdout,
 			&stderr,
 		); err != nil {
@@ -499,7 +499,12 @@ paths:
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(got), "PURGE {{baseUrl}}/cache") || strings.Contains(string(got), "GET ") {
+		if !strings.Contains(string(got), "# @mock method=PURGE path=/cache") ||
+			!strings.Contains(
+				string(got),
+				`operation "PURGE" "/cache" uses a method request files cannot send. Skipped`,
+			) ||
+			strings.Contains(string(got), "GET ") {
 			t.Fatalf("--method %s wrote:\n%s", method, got)
 		}
 	}

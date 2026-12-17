@@ -13,6 +13,7 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/openapi/model"
+	httpbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/http"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/restwriter"
 	"github.com/unkn0wn-root/resterm/internal/vars"
@@ -64,16 +65,27 @@ func Generate(ctx context.Context, spec *model.Spec, opts Options) (*Result, err
 			continue
 		}
 		if includeRequests {
-			rb := requestBuilder{
-				sess:        sess,
-				op:          op,
-				spec:        spec,
-				baseVarName: baseVar,
-				globalBase:  baseURL,
-				paramScope:  opts.ParamScope,
-				headers:     make(http.Header),
+			// The request parser drops a line whose method it does not know, so
+			// only a method it reads back as written becomes a request.
+			ml, ok, _ := httpbuilder.ParseMethodLine(string(op.Method) + " /")
+			if !ok || ml.Method != string(op.Method) {
+				sess.noteWarning(fmt.Sprintf(
+					"operation %q %q uses a method request files cannot send. Skipped",
+					op.Method,
+					op.Path,
+				))
+			} else {
+				rb := requestBuilder{
+					sess:        sess,
+					op:          op,
+					spec:        spec,
+					baseVarName: baseVar,
+					globalBase:  baseURL,
+					paramScope:  opts.ParamScope,
+					headers:     make(http.Header),
+				}
+				doc.Requests = append(doc.Requests, rb.build())
 			}
-			doc.Requests = append(doc.Requests, rb.build())
 		}
 		if includeMocks {
 			doc.Mocks = append(doc.Mocks, sess.buildMocks(op)...)

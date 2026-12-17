@@ -67,7 +67,7 @@ Given a folder, `resterm openapi list` and the Explorer look for specs up to eig
 
 `--header`/`-H` and `--bearer` apply only to an http(s) spec URL. Resterm sends them only to that URL's origin, including after redirects and for external `$ref` fetches. `resterm openapi import` does not replace an existing file unless you pass `--force`.
 
-Resterm supports JSON (`application/json` and `*+json`), `application/x-www-form-urlencoded`, `multipart/form-data`, XML (`application/xml`, `text/xml`, `*+xml`), and `text/plain` request bodies, along with Swagger 2.0 and OpenAPI 3.0/3.1/3.2 specifications. An example that would be read as a template (`{{`), an `env:` reference or request file syntax is left out of the request, and Resterm reports it. In a multipart form only that field changes: it gets the value `sample`.
+Resterm supports JSON (`application/json` and `*+json`), `application/x-www-form-urlencoded`, `multipart/form-data`, XML (`application/xml`, `text/xml`, `*+xml`), and `text/plain` request bodies, along with Swagger 2.0 and OpenAPI 3.0/3.1/3.2 specifications. An example that would be read as a template (`{{`), an `env:` reference or request file syntax is left out of the request, and Resterm reports it. In a multipart form only that field changes: it gets the value `sample`. Requests skip operations whose method a request file cannot send, such as `QUERY`, but mocks keep them.
 
 `--from-openapi` also takes an `http(s)` URL and fetches the spec directly:
 

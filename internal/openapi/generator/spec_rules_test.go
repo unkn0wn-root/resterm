@@ -1421,3 +1421,68 @@ paths:
 		t.Errorf("mock headers = %q, want R-S and Content-Type", got)
 	}
 }
+
+func TestMethodsRequestFilesCannotSend(t *testing.T) {
+	const spec = `openapi: 3.2.0
+info: {title: t, version: "1"}
+paths:
+  /e:
+    get: {responses: {"200": {description: ok}}}
+    put: {responses: {"200": {description: ok}}}
+    post: {responses: {"200": {description: ok}}}
+    delete: {responses: {"200": {description: ok}}}
+    options: {responses: {"200": {description: ok}}}
+    head: {responses: {"200": {description: ok}}}
+    patch: {responses: {"200": {description: ok}}}
+    trace: {responses: {"200": {description: ok}}}
+    query: {responses: {"200": {description: ok}}}
+    additionalOperations:
+      CONNECT: {responses: {"200": {description: ok}}}
+      SEARCH: {responses: {"200": {description: ok}}}
+      WS: {responses: {"200": {description: ok}}}
+`
+	kept := []string{"CONNECT", "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"}
+	for _, mode := range []generator.Mode{generator.ModeRequests, generator.ModeMocks, generator.ModeBoth} {
+		t.Run(string(mode), func(t *testing.T) {
+			g := generate(t, "spec.yaml", spec, generator.Options{Mode: mode})
+			var methods []string
+			for _, r := range g.doc.Requests {
+				methods = append(methods, r.Method)
+			}
+			slices.Sort(methods)
+			want := kept
+			if mode == generator.ModeMocks {
+				want = nil
+			}
+			if !slices.Equal(methods, want) {
+				t.Errorf("request methods = %q, want %q", methods, want)
+			}
+			if mode != generator.ModeRequests && len(g.doc.Mocks) != 12 {
+				t.Errorf("mocks = %d, want 12", len(g.doc.Mocks))
+			}
+			if back := restparser.Parse("m.http", []byte(g.text)); len(back.Requests) != len(g.doc.Requests) {
+				t.Errorf("read back %d requests, want %d:\n%s", len(back.Requests), len(g.doc.Requests), g.text)
+			}
+			for _, m := range []string{"QUERY", "SEARCH", "WS"} {
+				msg := fmt.Sprintf("operation %q %q uses a method request files cannot send. Skipped", m, "/e")
+				if got := slices.Contains(g.warnings, msg); got != (mode != generator.ModeMocks) {
+					t.Errorf("warning %q = %v in %q", msg, got, g.warnings)
+				}
+			}
+		})
+	}
+}
+
+func TestSkippedMethodWarningQuotesSpecText(t *testing.T) {
+	g := generate(t, "spec.yaml", `openapi: 3.2.0
+info: {title: t, version: "1"}
+paths:
+  "/a\e]0;x\a":
+    additionalOperations:
+      "X\eY": {responses: {"200": {description: ok}}}
+`, generator.Options{})
+	want := `operation "X\x1bY" "/a\x1b]0;x\a" uses a method request files cannot send. Skipped`
+	if !slices.Equal(g.warnings, []string{want}) {
+		t.Errorf("warnings = %q, want %q", g.warnings, want)
+	}
+}

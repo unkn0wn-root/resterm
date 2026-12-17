@@ -66,9 +66,17 @@ func Generate(ctx context.Context, spec *model.Spec, opts ExportOptions) (*restf
 		return nil, nil, err
 	}
 	if len(res.Document.Requests) == 0 && len(res.Document.Mocks) == 0 {
-		return nil, nil, ErrNoOperationsMatched
+		return nil, nil, errNothingGenerated(res.Warnings)
 	}
 	return res.Document, appendUniqueStrings(appendUniqueStrings(nil, opts.SpecWarnings), res.Warnings), nil
+}
+
+// Operations can match and still all be skipped, and the warnings say why.
+func errNothingGenerated(warnings []string) error {
+	if len(warnings) == 0 {
+		return ErrNoOperationsMatched
+	}
+	return fmt.Errorf("%w. %s", ErrNoOperationsMatched, strings.Join(warnings, ". "))
 }
 
 // Export checks every destination before it writes any file. A failure partway returns the files written so far.
@@ -137,7 +145,7 @@ func renderExport(ctx context.Context, spec *model.Spec, opts ExportOptions) ([]
 		})
 	}
 	if len(files) == 0 {
-		return nil, nil, ErrNoOperationsMatched
+		return nil, nil, errNothingGenerated(warnings[len(baseWarnings):])
 	}
 	return files, warnings, nil
 }
