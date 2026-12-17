@@ -21,13 +21,14 @@ import (
 )
 
 const (
-	openAPIModalMargin    = 4
-	openAPIModalMinWidth  = 48
-	openAPIModalMaxWidth  = 140
-	openAPIModalMinHeight = 16
-	openAPIModalMaxHeight = 42
-	openAPIModalInnerPadX = 4
-	openAPIModalInnerPadY = 2
+	openAPIModalMargin      = 4
+	openAPIModalMinWidth    = 48
+	openAPIModalMaxWidth    = 140
+	openAPIModalMinHeight   = 16
+	openAPIModalMaxHeight   = 42
+	openAPIModalBorderWidth = 2
+	openAPIModalInnerPadX   = 4
+	openAPIModalInnerPadY   = 2
 )
 
 type openapiInsertResultMsg struct {
@@ -270,11 +271,9 @@ func openAPIStatusText(text string, warnings []string) string {
 
 func (m Model) renderOpenAPIModal() string {
 	w, h := m.openAPIModalDims()
-	box := m.theme.BrowserBorder.
-		Width(max(w-2, 1)).
-		MaxWidth(w).
-		MaxHeight(h).
-		Padding(0, 1).
-		Render(m.openapi.View())
-	return m.renderCenteredModal(box)
+	st := m.theme.BrowserBorder.MaxWidth(w).MaxHeight(h)
+	if !m.openapi.CompactModal() {
+		st = st.Width(max(w-openAPIModalBorderWidth, 1)).Padding(0, 1)
+	}
+	return m.renderCenteredModal(st.Render(m.openapi.View()))
 }

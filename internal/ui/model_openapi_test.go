@@ -746,3 +746,68 @@ func TestWholeTextInsertsClearTheSelection(t *testing.T) {
 		})
 	}
 }
+
+func TestTUIOpenAPIDiscoverModalIsCompactCenteredDialog(t *testing.T) {
+	dir, httpPath := openAPIWorkspace(t, map[string]string{"openapi-spec.yml": tuiOpenAPISpec})
+	m := newOpenAPIModel(t, 140, 42, Config{
+		FilePath:       httpPath,
+		InitialContent: tuiOpenAPIInitial,
+		WorkspaceRoot:  dir,
+	})
+
+	cmd := m.executeExCommand("openapi")
+	if m.openapi == nil || !m.openapi.CompactModal() {
+		t.Fatal("expected :openapi loading screen to use compact modal mode")
+	}
+	pumpOpenAPI(m, cmd)
+	if m.openapi == nil || !m.openapi.CompactModal() {
+		t.Fatal("expected :openapi discovery to use compact modal mode")
+	}
+
+	view := m.View()
+	if !strings.Contains(view, "Discovered OpenAPI Specs") || !strings.Contains(view, "openapi-spec.yml") {
+		t.Fatalf("discover modal content missing:\n%s", view)
+	}
+	if !strings.Contains(view, "OAS 3.0.3") || !strings.Contains(view, "TUI Demo API") {
+		t.Fatalf("discover modal spec details missing:\n%s", view)
+	}
+
+	// Verify the inner discover card is compact, not spanning the full 136x38 explorer frame.
+	card := m.openapi.View()
+	if gotW := lipgloss.Width(card); gotW > 80 {
+		t.Fatalf("discover card width = %d, want <= 80:\n%s", gotW, card)
+	}
+	if gotH := lipgloss.Height(card); gotH > 14 {
+		t.Fatalf("discover card height = %d, want <= 14:\n%s", gotH, card)
+	}
+
+	// Pressing 'o' opens the custom source prompt in the same compact modal style,
+	// and Esc returns smoothly back to the discovered specs picker.
+	openAPIKeys(m, runeKey('o'))
+	if !m.openapi.CompactModal() {
+		t.Fatal("expected CompactModal() true on source screen")
+	}
+	srcCard := m.openapi.View()
+	if gotW := lipgloss.Width(srcCard); gotW > 80 {
+		t.Fatalf("source card width = %d, want <= 80:\n%s", gotW, srcCard)
+	}
+	if gotH := lipgloss.Height(srcCard); gotH > 22 {
+		t.Fatalf("source card height = %d, want <= 22:\n%s", gotH, srcCard)
+	}
+	if !strings.Contains(m.View(), "Open OpenAPI Spec") {
+		t.Fatalf("source modal content missing:\n%s", m.View())
+	}
+	openAPIKeys(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if !strings.Contains(m.View(), "Discovered OpenAPI Specs") {
+		t.Fatalf("Esc from custom source did not return to discovered specs:\n%s", m.View())
+	}
+
+	// Selecting the spec expands into the full browse explorer.
+	openAPIKeys(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.openapi.CompactModal() {
+		t.Fatal("expected CompactModal() false once browsing a spec")
+	}
+	if !strings.Contains(m.View(), "TUI Demo API") {
+		t.Fatalf("browse view missing loaded spec:\n%s", m.View())
+	}
+}

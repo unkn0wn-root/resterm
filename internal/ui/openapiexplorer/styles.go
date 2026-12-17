@@ -17,6 +17,7 @@ const (
 	checkBoxPartial = "[-]"
 	cursorPrefix    = "> "
 	cursorBlank     = "  "
+	modalCursor     = "▸ "
 	tooSmallNotice  = "Terminal too small. Enlarge the window."
 	searchCutNote   = "Search stopped early. Open a subdirectory to see every spec."
 	emptyCutNote    = "No specs found before the search stopped. Open a subdirectory."
@@ -43,7 +44,15 @@ type styles struct {
 	tagHeaderSel   lipgloss.Style
 	row            lipgloss.Style
 	rowSel         lipgloss.Style
+	itemTitle      lipgloss.Style
+	itemTitleSel   lipgloss.Style
+	itemSub        lipgloss.Style
+	itemSubSel     lipgloss.Style
+	selectedBg     lipgloss.Style
+	versionBadge   lipgloss.Style
+	divider        lipgloss.Style
 	checkOn        lipgloss.Style
+	checkOnSel     lipgloss.Style
 	checkOff       lipgloss.Style
 	muted          lipgloss.Style
 	label          lipgloss.Style
@@ -51,11 +60,23 @@ type styles struct {
 	sectionTitle   lipgloss.Style
 	errText        lipgloss.Style
 	hint           lipgloss.Style
+	hintKey        lipgloss.Style
+	hintText       lipgloss.Style
 	pillActive     lipgloss.Style
 	pillInactive   lipgloss.Style
 }
 
 func newStyles(t theme.Theme) styles {
+	selBg := lipgloss.NewStyle()
+	itemSubSel := t.NavigatorSubtitleSelected
+	checkOn := t.Success.Bold(true)
+	checkOnSel := checkOn
+	if bg := t.NavigatorTitleSelected.GetBackground(); theme.ColorDefined(bg) {
+		selBg = lipgloss.NewStyle().Background(bg)
+		itemSubSel = itemSubSel.Background(bg)
+		checkOnSel = checkOnSel.Background(bg)
+	}
+
 	return styles{
 		th:             t,
 		title:          t.HeaderTitle.Bold(true),
@@ -70,7 +91,15 @@ func newStyles(t theme.Theme) styles {
 		tagHeaderSel:   t.NavigatorTitleSelected.Bold(true),
 		row:            t.ListItemTitle,
 		rowSel:         t.ListItemSelectedTitle,
-		checkOn:        t.Success.Bold(true),
+		itemTitle:      t.NavigatorTitle,
+		itemTitleSel:   t.NavigatorTitleSelected,
+		itemSub:        t.ExplainMuted,
+		itemSubSel:     itemSubSel,
+		selectedBg:     selBg,
+		versionBadge:   t.ExplainLabel.Bold(false),
+		divider:        t.PaneDivider,
+		checkOn:        checkOn,
+		checkOnSel:     checkOnSel,
 		checkOff:       t.ExplainMuted,
 		muted:          t.ExplainMuted,
 		label:          t.ExplainLabel.Bold(true),
@@ -78,8 +107,23 @@ func newStyles(t theme.Theme) styles {
 		sectionTitle:   t.ExplainSectionTitle.Bold(true),
 		errText:        t.Error.Bold(true),
 		hint:           t.HeaderHelp,
+		hintKey:        t.CommandBarHint,
+		hintText:       t.ExplainMuted,
 		pillActive:     t.TabActive,
 		pillInactive:   t.TabInactive,
+	}
+}
+
+func (s styles) checkStyle(checked, focused bool) lipgloss.Style {
+	switch {
+	case checked && focused:
+		return s.checkOnSel
+	case checked:
+		return s.checkOn
+	case focused:
+		return s.itemSubSel
+	default:
+		return s.checkOff
 	}
 }
 

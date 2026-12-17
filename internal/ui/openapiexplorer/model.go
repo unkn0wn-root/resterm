@@ -13,6 +13,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/rivo/uniseg"
 
 	"github.com/unkn0wn-root/resterm/internal/fsx"
 	"github.com/unkn0wn-root/resterm/internal/openapi"
@@ -45,7 +46,6 @@ const (
 	destInputCharLimit    = 512
 	baseVarInputCharLimit = 128
 
-	maxSourceInputWidth     = 84
 	maxDestInputWidth       = 76
 	maxBaseVarInputWidth    = 40
 	fieldChromeCompact      = 6
@@ -64,14 +64,11 @@ const (
 	minCatalogSplitWidth   = 34
 	minInspectorSplitWidth = 36
 
-	maxDiscoverRowWidth = 92
-
 	compactCardHeightThreshold = 26
 	cardTitleRows              = 1
 	cardHintRows               = 1
 	cardSepRows                = 1
 	statusLineRows             = 1
-	discoverHeaderRows         = 1
 	cardHorizontalMargin       = 4
 	cardMinWidth               = 44
 	cardMaxWidth               = 96
@@ -80,7 +77,36 @@ const (
 	cardCompactPadX            = 1
 	cardInnerExtraPad          = 6
 	cardCompactInnerPad        = 4
+
+	modalCardMaxWidth    = 80
+	modalMinSpaciousW    = 46
+	modalSpaciousPadX    = 2
+	modalSpaciousPadY    = 1
+	modalCompactPadX     = 1
+	modalRowInsetX       = 1
+	modalCursorWidth     = 2
+	inputCursorWidth     = 1
+	modalRuleMinDashes   = 4
+	modalSplitMinGap     = 2
+	modalSplitMinLeft    = 6
+	modalMaxErrLines     = 3
+	modalPathWrapMinRem  = 12
+	loadingSpaciousMinH  = 9
+	modalHintSepSpacious = "   "
+	modalHintSepCompact  = "  "
 )
+
+type modalFrame struct {
+	boxW     int
+	contentW int
+	padX     int
+	padY     int
+}
+
+type hintPair struct {
+	key   string
+	label string
+}
 
 type Config struct {
 	Theme              theme.Theme
@@ -175,15 +201,17 @@ type Model struct {
 func New(cfg Config) *Model {
 	baseVar := cmp.Or(cfg.InitialOptions.BaseURLVariable, generator.DefaultBaseURLVariable)
 
+	st := newStyles(cfg.Theme)
 	m := &Model{
-		cfg:    cfg,
-		id:     lastID.Add(1),
-		st:     newStyles(cfg.Theme),
-		width:  defaultWidth,
-		height: defaultHeight,
-		source: newSourceScreen(cfg.InitialSource, cfg.InitialResolveRefs),
-		browse: newBrowseScreen(cfg.InitialOptions, cfg.IncludeDeprecated, baseVar),
-		export: newExportScreen(baseVar, cfg.OpenAfter && !cfg.Dirty, cfg.InsertFile != ""),
+		cfg:      cfg,
+		id:       lastID.Add(1),
+		st:       st,
+		width:    defaultWidth,
+		height:   defaultHeight,
+		source:   newSourceScreen(cfg.InitialSource, cfg.InitialResolveRefs, st),
+		discover: newDiscoverScreen(st),
+		browse:   newBrowseScreen(cfg.InitialOptions, cfg.IncludeDeprecated, baseVar),
+		export:   newExportScreen(baseVar, cfg.OpenAfter && !cfg.Dirty, cfg.InsertFile != ""),
 	}
 	m.source.input.Focus()
 	m.syncLayout()
@@ -252,8 +280,8 @@ func (m *Model) syncLayout() {
 		fieldExtra = fieldChromeRegular
 	}
 	inW := max(m.cardInnerWidth()-fieldExtra, 1)
-	m.source.syncWidth(inW)
 	m.export.syncWidth(inW)
+	m.source.syncWidth(m.sourceLayout().inputW)
 
 	leftW, rightW, bodyH := m.browsePaneDims()
 	m.browse.searchInput.Width = max(leftW-searchInputPadding, 1)
@@ -265,7 +293,9 @@ func (m *Model) syncLayout() {
 		m.refreshInspector(true)
 	}
 	if m.mode == modeDiscover {
-		m.discover.clamp(m.discoverVisibleRows())
+		lay := m.discoverLayout()
+		m.discover.syncWidth(lay.contentW)
+		m.discover.clamp(lay.visItems)
 	}
 }
 
@@ -354,6 +384,12 @@ func (m *Model) updateInputs(msg tea.Msg) tea.Cmd {
 	switch m.mode {
 	case modeSource:
 		return m.source.updateInputs(msg)
+	case modeDiscover:
+		if m.discover.filterActive {
+			var cmd tea.Cmd
+			m.discover.filterInput, cmd = m.discover.filterInput.Update(msg)
+			return cmd
+		}
 	case modeBrowse:
 		if m.browse.searchActive {
 			var cmd tea.Cmd
@@ -417,6 +453,7 @@ func (m *Model) cancelLoading() {
 func (m *Model) applySpec(src string, spec *model.Spec, warnings []string) {
 	m.statusErr = ""
 	m.discover.err = ""
+	m.source.returnToDiscover = false
 	// A typed header is one-shot, so the next source starts with an empty field.
 	m.source.clearHeader()
 	m.browse.applySpec(src, spec, warnings)
@@ -425,10 +462,15 @@ func (m *Model) applySpec(src string, spec *model.Spec, warnings []string) {
 	m.refreshInspector(true)
 }
 
+// CompactModal reports whether the active screen renders as a content-sized modal
+// rather than filling the full explorer modal dimensions.
+func (m *Model) CompactModal() bool {
+	return m.loading || m.mode == modeDiscover || m.mode == modeSource
+}
+
 func (m *Model) View() string {
 	if m.loading {
-		msg := ansi.Truncate(m.loadingMsg, m.cardInnerWidth(), truncEllipsis)
-		return m.renderCenteredCard("OpenAPI Explorer", m.st.subtitle.Render(msg), "", "Esc Cancel · Ctrl+C Close")
+		return m.renderLoadingView()
 	}
 	switch m.mode {
 	case modeSource:
@@ -445,9 +487,9 @@ func (m *Model) View() string {
 func (m *Model) tooSmall() bool {
 	switch m.mode {
 	case modeSource:
-		return !m.cardFits(m.sourceBody())
+		return !m.sourceFits()
 	case modeDiscover:
-		return !m.cardFits(m.discoverBody())
+		return !m.discoverFits()
 	case modeExport:
 		return !m.cardFits(m.exportBody())
 	default:
@@ -572,6 +614,297 @@ func (m *Model) renderCenteredCard(title, body, status, hints string) string {
 
 	box = clampDimensions(box, m.width, m.height)
 	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, box)
+}
+
+func (m *Model) modalAvailDims() (boxW, availH int) {
+	borderW, borderH := 0, 0
+	if !m.cfg.Embedded {
+		borderW = paneBorderWidth
+		borderH = paneBorderHeight
+	}
+	availW := max(m.width-borderW, 1)
+	availH = max(m.height-borderH, 1)
+	boxW = min(availW, modalCardMaxWidth)
+	if !m.cfg.Embedded && m.width > cardMinWidth {
+		boxW = min(max(m.width-cardHorizontalMargin, cardMinWidth)-borderW, modalCardMaxWidth)
+	}
+	return boxW, availH
+}
+
+func (m *Model) frameModalCard(content string, f modalFrame) string {
+	if m.cfg.Embedded {
+		card := lipgloss.NewStyle().
+			Width(f.boxW).
+			MaxWidth(f.boxW).
+			Padding(f.padY, f.padX).
+			Render(content)
+		return clampDimensions(card, m.width, m.height)
+	}
+
+	box := m.st.paneFocus.
+		Width(f.boxW).
+		MaxWidth(f.boxW+paneBorderWidth).
+		Padding(f.padY, f.padX).
+		Render(content)
+	box = clampDimensions(box, m.width, m.height)
+	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, box)
+}
+
+func (m *Model) renderModalTooSmall(title string, canBack bool, f modalFrame) string {
+	escLabel := "Close"
+	if canBack {
+		escLabel = "Back"
+	}
+	content := lipgloss.JoinVertical(
+		lipgloss.Left,
+		m.st.title.Render(ansi.Truncate(title, f.contentW, truncEllipsis)),
+		m.st.muted.Render(ansi.Truncate(tooSmallNotice, f.contentW, truncEllipsis)),
+		ansi.Truncate(m.formatHintPairs([]hintPair{{key: "Esc", label: escLabel}}, ""), f.contentW, truncEllipsis),
+	)
+	return m.frameModalCard(content, f)
+}
+
+func (m *Model) renderModalRule(w int, tag string) string {
+	if w <= 0 {
+		return ""
+	}
+	if tag != "" {
+		suffix := " " + tag
+		sw := ansi.StringWidth(suffix)
+		if w > sw+modalRuleMinDashes {
+			return m.st.divider.Render(strings.Repeat("─", w-sw)) + m.st.muted.Render(suffix)
+		}
+	}
+	return m.st.divider.Render(strings.Repeat("─", w))
+}
+
+func (m *Model) renderLoadingView() string {
+	boxW, availH := m.modalAvailDims()
+	spacious := boxW >= modalMinSpaciousW && availH >= loadingSpaciousMinH
+	f := modalFrame{boxW: boxW, padX: modalCompactPadX, padY: 0}
+	if spacious {
+		f.padX, f.padY = modalSpaciousPadX, modalSpaciousPadY
+	}
+	f.contentW = max(boxW-2*f.padX, 1)
+
+	msg := m.st.subtitle.Render(ansi.Truncate(m.loadingMsg, f.contentW, truncEllipsis))
+	hints := m.renderHintVariants([][]hintPair{
+		{{key: "Esc", label: "Cancel"}, {key: "Ctrl+C", label: "Close"}},
+		{{key: "Esc", label: "Cancel"}},
+	}, f.contentW, spacious)
+
+	var content string
+	if spacious {
+		content = strings.Join([]string{
+			m.renderSplitLine("OpenAPI Explorer", "OpenAPI", "Loading", m.st.title, m.st.muted, f.contentW),
+			m.renderModalRule(f.contentW, ""),
+			"",
+			msg,
+			"",
+			m.renderModalRule(f.contentW, ""),
+			hints,
+		}, "\n")
+	} else {
+		title := m.st.title.Render(ansi.Truncate("OpenAPI Explorer", f.contentW, truncEllipsis))
+		content = strings.Join([]string{title, msg, hints}, "\n")
+	}
+	return m.frameModalCard(content, f)
+}
+
+func (m *Model) renderSplitLine(left, shortLeft, right string, leftSt, rightSt lipgloss.Style, w int) string {
+	rightW := ansi.StringWidth(right)
+	if right == "" || rightW+modalSplitMinGap+modalSplitMinLeft > w {
+		return leftSt.Render(truncateLine(left, w))
+	}
+	availLeft := w - rightW - modalSplitMinGap
+	if ansi.StringWidth(left) > availLeft && shortLeft != "" {
+		left = shortLeft
+	}
+	leftFit := truncateLine(left, availLeft)
+	gap := max(w-ansi.StringWidth(leftFit)-rightW, 1)
+	return leftSt.Render(leftFit) + strings.Repeat(" ", gap) + rightSt.Render(right)
+}
+
+func (m *Model) renderHintVariants(variants [][]hintPair, contentW int, spacious bool) string {
+	if len(variants) == 0 {
+		return ""
+	}
+	sep := modalHintSepCompact
+	if spacious {
+		sep = modalHintSepSpacious
+	}
+	for _, pairs := range variants {
+		if plainHintWidth(pairs, sep) <= contentW {
+			return m.formatHintPairs(pairs, sep)
+		}
+	}
+	return ansi.Truncate(m.formatHintPairs(variants[len(variants)-1], " "), contentW, truncEllipsis)
+}
+
+func plainHintWidth(pairs []hintPair, sep string) int {
+	total := 0
+	sepW := ansi.StringWidth(sep)
+	for i, p := range pairs {
+		if i > 0 {
+			total += sepW
+		}
+		total += ansi.StringWidth(p.key) + 1 + ansi.StringWidth(p.label)
+	}
+	return total
+}
+
+func (m *Model) formatHintPairs(pairs []hintPair, sep string) string {
+	parts := make([]string, 0, len(pairs))
+	for _, p := range pairs {
+		parts = append(parts, m.st.hintKey.Render(p.key)+" "+m.st.hintText.Render(p.label))
+	}
+	return strings.Join(parts, sep)
+}
+
+func modalWrappedBudget(text string, contentW, room int) (lines []string, padAfter bool) {
+	if text == "" || room <= 0 {
+		return nil, false
+	}
+	lines = wrapModalText(text, contentW, min(room, modalMaxErrLines))
+	return lines, len(lines)+1 <= room
+}
+
+// wrapModalText wraps plain text to width across at most maxLines lines,
+// breaking long path/URL tokens on slash boundaries before hard-wrapping.
+func wrapModalText(text string, width, maxLines int) []string {
+	text = strings.TrimSpace(text)
+	if text == "" || width <= 0 || maxLines <= 0 {
+		return nil
+	}
+	if maxLines == 1 || ansi.StringWidth(text) <= width {
+		return []string{truncateLine(text, width)}
+	}
+
+	words := strings.Fields(text)
+	lines := make([]string, 0, min(maxLines, len(words)))
+	cur := ""
+	curW := 0
+
+	for i := 0; i < len(words); i++ {
+		if len(lines) == maxLines-1 {
+			rest := strings.Join(words[i:], " ")
+			if cur != "" {
+				rest = cur + " " + rest
+			}
+			return append(lines, truncateLine(rest, width))
+		}
+
+		tok := words[i]
+		tokW := ansi.StringWidth(tok)
+
+		if cur == "" {
+			if tokW <= width {
+				cur, curW = tok, tokW
+				continue
+			}
+			head, rest := splitLongToken(tok, width)
+			lines = append(lines, head)
+			if rest != "" {
+				words[i] = rest
+				i--
+			}
+			continue
+		}
+
+		if curW+1+tokW <= width {
+			cur += " " + tok
+			curW += 1 + tokW
+			continue
+		}
+
+		// Split long path/URL tokens across lines at a slash so the first line stays balanced.
+		rem := width - curW - 1
+		if rem >= modalPathWrapMinRem && strings.ContainsAny(tok, `/\`) {
+			if head, rest := splitPathToken(tok, rem); head != "" {
+				lines = append(lines, cur+" "+head)
+				cur, curW = "", 0
+				if rest != "" {
+					words[i] = rest
+					i--
+				}
+				continue
+			}
+		}
+
+		lines = append(lines, cur)
+		cur, curW = "", 0
+		i--
+	}
+
+	if cur != "" {
+		lines = append(lines, cur)
+	}
+	return lines
+}
+
+func truncateLine(s string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	if ansi.StringWidth(s) <= width {
+		return s
+	}
+	if width <= ansi.StringWidth(truncEllipsis) {
+		return ansi.Truncate(s, width, "")
+	}
+	return ansi.Truncate(s, width, truncEllipsis)
+}
+
+func splitPathToken(tok string, maxW int) (head, rest string) {
+	if maxW <= 0 {
+		return "", tok
+	}
+	if ansi.StringWidth(tok) <= maxW {
+		return tok, ""
+	}
+	best := 0
+	w, off, state := 0, 0, -1
+	for rem := tok; len(rem) > 0; {
+		var gr string
+		gr, rem, _, state = uniseg.FirstGraphemeClusterInString(rem, state)
+		gw := ansi.StringWidth(gr)
+		if w+gw > maxW {
+			break
+		}
+		w += gw
+		off += len(gr)
+		if gr == "/" || gr == `\` {
+			best = off
+		}
+	}
+	if best == 0 {
+		return "", tok
+	}
+	return tok[:best], tok[best:]
+}
+
+func splitLongToken(tok string, maxW int) (head, rest string) {
+	if maxW <= 0 {
+		return "", tok
+	}
+	if head, rest = splitPathToken(tok, maxW); head != "" {
+		return head, rest
+	}
+	w, off, state := 0, 0, -1
+	for rem := tok; len(rem) > 0; {
+		var gr string
+		gr, rem, _, state = uniseg.FirstGraphemeClusterInString(rem, state)
+		gw := ansi.StringWidth(gr)
+		if w+gw > maxW && off > 0 {
+			break
+		}
+		w += gw
+		off += len(gr)
+		if w >= maxW {
+			break
+		}
+	}
+	return tok[:off], tok[off:]
 }
 
 func clampLines(s string, maxLines int) string {
