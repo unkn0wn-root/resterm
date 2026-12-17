@@ -3,6 +3,7 @@ package openapi
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -40,7 +41,7 @@ func MergeIntoBuffer(path, existing string, doc *restfile.Document, opts MergeOp
 	}
 
 	trimmed, mergeWarnings := deduplicateBufferVars(before, doc)
-	if names, fileVar := overriddenNames(existing, before, trimmed); len(names) > 0 {
+	if names, fileVar := overriddenNames(existing, trimmed); len(names) > 0 {
 		fix := "declare " + strings.Join(names, ", ") + " in this file"
 		// The only file variable the generator writes is the base URL.
 		if fileVar {
@@ -89,28 +90,42 @@ func MergeIntoBuffer(path, existing string, doc *restfile.Document, opts MergeOp
 
 func deduplicateBufferVars(before, doc *restfile.Document) (*restfile.Document, []string) {
 	clone := *doc
-	// A name the file declares at either scope keeps the file's value.
+	// A name the file declares keeps the file's value. A constant outranks every
+	// scope, request variables included, so it is the value the requests see.
+	constants := make(map[string]string, len(before.Constants))
+	for _, c := range before.Constants {
+		constants[vars.NameKey(c.Name)] = strings.TrimSpace(c.Value)
+	}
 	declared := indexVars(slices.Concat(before.Variables, before.Globals))
-	fileVars, varWarnings := filterVars(doc.Variables, declared)
+	maps.Copy(declared, constants)
+	fileVars, warnings := filterVars(doc.Variables, declared)
 	globals, globalWarnings := filterVars(doc.Globals, declared)
+	warnings = append(warnings, globalWarnings...)
 	clone.Variables = fileVars
 	clone.Globals = globals
-	return &clone, append(varWarnings, globalWarnings...)
+	clone.Requests = slices.Clone(doc.Requests)
+	for i, r := range clone.Requests {
+		kept, reqWarnings := filterVars(r.Variables, constants)
+		if len(kept) == len(r.Variables) {
+			continue
+		}
+		req := *r
+		req.Variables = kept
+		clone.Requests[i] = &req
+		warnings = appendUniqueStrings(warnings, reqWarnings)
+	}
+	return &clone, warnings
 }
 
 // A file or global declaration outranks the environment, so declaring a name the file reads
 // from there would change what its requests send, and where. block has already dropped the
-// names the file declares, so only the file's constants are left to rule out. Any mention
-// counts as a read, since templates, expressions and scripts reach a value in many ways.
-func overriddenNames(existing string, before, block *restfile.Document) (names []string, fileVar bool) {
-	constant := make(map[string]bool, len(before.Constants))
-	for _, c := range before.Constants {
-		constant[vars.NameKey(c.Name)] = true
-	}
+// names the file declares, constants included. Any mention counts as a read, since
+// templates, expressions and scripts reach a value in many ways.
+func overriddenNames(existing string, block *restfile.Document) (names []string, fileVar bool) {
 	read := func(name string) bool {
 		// A dot does not join names, so vars.baseUrl reads baseUrl.
 		mention := regexp.MustCompile(`(?i)(?:^|[^\pL\pN_-])` + regexp.QuoteMeta(name) + `(?:$|[^\pL\pN_-])`)
-		return !constant[vars.NameKey(name)] && mention.MatchString(existing)
+		return mention.MatchString(existing)
 	}
 	for _, v := range block.Variables {
 		if read(v.Name) {

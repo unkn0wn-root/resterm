@@ -332,6 +332,18 @@ func TestMergeIntoBufferKeepsDeclarationsFromEitherScope(t *testing.T) {
 			"petstore.example",
 			"baseUrl",
 		},
+		{
+			"base URL declared as a constant",
+			"# @const baseUrl https://mine.example\nGET {{baseUrl}}/a\n",
+			"petstore.example",
+			"baseUrl",
+		},
+		{
+			"same base URL declared as a constant",
+			"# @const BASEURL https://petstore.example\nGET {{baseUrl}}/a\n",
+			"@var file baseUrl",
+			"",
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -342,12 +354,66 @@ func TestMergeIntoBufferKeepsDeclarationsFromEitherScope(t *testing.T) {
 			if strings.Contains(res.Text, tt.dropped) {
 				t.Fatalf("merged text declares %q over the file's own value:\n%s", tt.dropped, res.Text)
 			}
+			if tt.warning == "" {
+				if len(res.Warnings) != 0 {
+					t.Fatalf("warnings = %q, want none", res.Warnings)
+				}
+				return
+			}
 			want := fmt.Sprintf(
 				"variable %q is already declared in this file with a different value. Kept the file's declaration",
 				tt.warning,
 			)
 			if !slices.Contains(res.Warnings, want) {
 				t.Fatalf("warnings = %q, want %q", res.Warnings, want)
+			}
+		})
+	}
+}
+
+func TestMergeIntoBufferKeepsConstantsOverRequestVariables(t *testing.T) {
+	t.Parallel()
+
+	req := func(name string) *restfile.Request {
+		return &restfile.Request{
+			Method:    "GET",
+			URL:       "https://petstore.example/pets/{{path_id}}",
+			Metadata:  restfile.RequestMetadata{Name: name},
+			Variables: []restfile.Variable{{Name: "path_id", Value: "7", Scope: directive.ScopeRequest}},
+		}
+	}
+	doc := &restfile.Document{Requests: []*restfile.Request{req("getPet"), req("deletePet")}}
+	for _, tt := range []struct {
+		name, existing string
+		kept           int
+		warnings       []string
+	}{
+		{
+			"constant with another value",
+			"# @const PATH_ID 666\nGET https://x.example/a\n",
+			0,
+			[]string{
+				`variable "path_id" is already declared in this file with a different value. Kept the file's declaration`,
+			},
+		},
+		{"constant with the same value", "# @const path_id 7\nGET https://x.example/a\n", 0, nil},
+		{"file variable", "@path_id = 666\nGET https://x.example/a\n", 2, nil},
+		{"global", "@global path_id = 666\nGET https://x.example/a\n", 2, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			res, err := openapi.MergeIntoBuffer("a.http", tt.existing, doc, openapi.MergeOptions{})
+			if err != nil {
+				t.Fatalf("err = %v, want nil", err)
+			}
+			if got := strings.Count(res.Text, "# @var request path_id 7"); got != tt.kept {
+				t.Fatalf("request variables kept = %d, want %d:\n%s", got, tt.kept, res.Text)
+			}
+			if !slices.Equal(res.Warnings, tt.warnings) {
+				t.Fatalf("warnings = %q, want %q", res.Warnings, tt.warnings)
+			}
+			if got := len(doc.Requests[0].Variables); got != 1 {
+				t.Fatalf("source request variables = %d, want 1", got)
 			}
 		})
 	}
