@@ -83,7 +83,7 @@ func (d *discoverScreen) clearFilter() {
 }
 
 func (d *discoverScreen) syncWidth(contentW int) {
-	d.filterInput.Width = max(contentW-discoverFilterPrefixW-inputCursorWidth, 1)
+	resizeInput(&d.filterInput, contentW-discoverFilterPrefixW-inputCursorWidth)
 }
 
 func (d *discoverScreen) hasFilterQuery() bool {
@@ -351,6 +351,11 @@ func (m *Model) handleDiscoverFilterKey(msg tea.KeyMsg) tea.Cmd {
 		return nil
 	}
 
+	return m.updateDiscoverFilter(msg)
+}
+
+// Ctrl+V delivers the pasted text in a later message, separately from the key.
+func (m *Model) updateDiscoverFilter(msg tea.Msg) tea.Cmd {
 	prev := m.discover.filterInput.Value()
 	var cmd tea.Cmd
 	m.discover.filterInput, cmd = m.discover.filterInput.Update(msg)

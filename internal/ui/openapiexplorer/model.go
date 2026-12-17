@@ -274,6 +274,19 @@ func (m *Model) SetSize(w, h int) {
 	m.syncLayout()
 }
 
+// Changing Width alone leaves the old viewport in place. Moving to the end
+// forces Bubbles to recompute both offsets, even for a blurred input.
+func resizeInput(in *textinput.Model, width int) {
+	width = max(width, 1)
+	if in.Width == width {
+		return
+	}
+	pos := in.Position()
+	in.Width = width
+	in.CursorEnd()
+	in.SetCursor(pos)
+}
+
 func (m *Model) syncLayout() {
 	fieldExtra := fieldChromeCompact
 	if !m.isCompactCard() {
@@ -284,7 +297,7 @@ func (m *Model) syncLayout() {
 	m.source.syncWidth(m.sourceLayout().inputW)
 
 	leftW, rightW, bodyH := m.browsePaneDims()
-	m.browse.searchInput.Width = max(leftW-searchInputPadding, 1)
+	resizeInput(&m.browse.searchInput, leftW-searchInputPadding)
 	m.browse.inspector.Width = max(rightW-paneInnerHorizontalPad, 1)
 	m.browse.inspector.Height = max(bodyH-inspectorVerticalChrome, 1)
 
@@ -358,8 +371,7 @@ func (m *Model) applyLoad(res openapi.SourceLoadResult, err error) {
 			m.source.resetForError(msg)
 		default:
 			m.discover.reset(res.Source, res.Discovered, res.Truncated)
-			m.mode = modeDiscover
-			m.discover.clamp(m.discoverVisibleRows())
+			m.leaveSource(modeDiscover)
 		}
 		return
 	}
@@ -386,9 +398,7 @@ func (m *Model) updateInputs(msg tea.Msg) tea.Cmd {
 		return m.source.updateInputs(msg)
 	case modeDiscover:
 		if m.discover.filterActive {
-			var cmd tea.Cmd
-			m.discover.filterInput, cmd = m.discover.filterInput.Update(msg)
-			return cmd
+			return m.updateDiscoverFilter(msg)
 		}
 	case modeBrowse:
 		if m.browse.searchActive {

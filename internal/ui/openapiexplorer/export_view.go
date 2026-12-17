@@ -66,8 +66,8 @@ func newExportScreen(baseVar string, openAfter, insert bool) exportScreen {
 }
 
 func (e *exportScreen) syncWidth(inW int) {
-	e.destInput.Width = min(inW, maxDestInputWidth)
-	e.baseInput.Width = min(inW, maxBaseVarInputWidth)
+	resizeInput(&e.destInput, min(inW, maxDestInputWidth))
+	resizeInput(&e.baseInput, min(inW, maxBaseVarInputWidth))
 }
 
 func (e *exportScreen) blur() {

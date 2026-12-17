@@ -84,9 +84,8 @@ func newSourceScreen(initialSource string, resolveRefs bool, st styles) sourceSc
 }
 
 func (s *sourceScreen) syncWidth(inW int) {
-	w := max(inW, 1)
-	s.input.Width = w
-	s.headerInput.Width = w
+	resizeInput(&s.input, inW)
+	resizeInput(&s.headerInput, inW)
 }
 
 func (s *sourceScreen) syncFocus() {
@@ -107,6 +106,10 @@ func (s *sourceScreen) blur() {
 func (s *sourceScreen) clearHeader() {
 	s.headerInput.SetValue("")
 	s.headerOrigin = nil
+	s.hideHeader()
+}
+
+func (s *sourceScreen) hideHeader() {
 	s.headerVisible = false
 	s.syncHeaderEcho()
 }
@@ -131,10 +134,23 @@ func (s *sourceScreen) resetForError(msg string) {
 }
 
 func (s *sourceScreen) updateInputs(msg tea.Msg) tea.Cmd {
-	var c1, c2 tea.Cmd
-	s.input, c1 = s.input.Update(msg)
-	s.headerInput, c2 = s.headerInput.Update(msg)
-	return tea.Batch(c1, c2)
+	var cmd tea.Cmd
+	switch s.field {
+	case sourceFieldInput:
+		s.input, cmd = s.input.Update(msg)
+	case sourceFieldHeader:
+		// Bind pasted headers to the current origin just like typed headers.
+		prev := s.headerInput.Value()
+		s.headerInput, cmd = s.headerInput.Update(msg)
+		if value := s.headerInput.Value(); value != prev {
+			if strings.TrimSpace(value) == "" {
+				s.headerOrigin = nil
+			} else {
+				s.headerOrigin, _ = parser.ParseSpecURL(s.input.Value())
+			}
+		}
+	}
+	return cmd
 }
 
 func (m *Model) sourceLayout() sourceLayout {
@@ -205,6 +221,7 @@ func (m *Model) canReturnFromSource() bool {
 func (m *Model) leaveSource(target mode) {
 	m.source.returnToDiscover = false
 	m.source.err = ""
+	m.source.hideHeader()
 	m.source.blur()
 	m.mode = target
 	if target == modeDiscover {
@@ -270,22 +287,7 @@ func (m *Model) handleSourceKey(msg tea.KeyMsg) tea.Cmd {
 	}
 
 	m.source.err = ""
-	var cmd tea.Cmd
-	switch m.source.field {
-	case sourceFieldInput:
-		m.source.input, cmd = m.source.input.Update(msg)
-	case sourceFieldHeader:
-		prev := m.source.headerInput.Value()
-		m.source.headerInput, cmd = m.source.headerInput.Update(msg)
-		if m.source.headerInput.Value() != prev {
-			if strings.TrimSpace(m.source.headerInput.Value()) == "" {
-				m.source.headerOrigin = nil
-			} else {
-				m.source.headerOrigin, _ = parser.ParseSpecURL(m.source.input.Value())
-			}
-		}
-	}
-	return cmd
+	return m.source.updateInputs(msg)
 }
 
 func (m *Model) submitSource() tea.Cmd {
@@ -423,7 +425,7 @@ func (m *Model) renderSourceInput(view string, focused bool, lay sourceLayout) s
 		return st.Width(max(lay.contentW-paneBorderWidth, 1)).
 			MaxWidth(lay.contentW).
 			Padding(0, panePadX).
-			Render(view)
+			Render(ansi.Truncate(view, lay.inputW+inputCursorWidth, ""))
 	}
 
 	inset := 0
