@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/unkn0wn-root/resterm/internal/openapi"
+	"github.com/unkn0wn-root/resterm/internal/recorder"
 	"github.com/unkn0wn-root/resterm/internal/ui/openapiexplorer"
 )
 
@@ -699,4 +700,49 @@ func TestTUIOpenAPIKeepsLongResultsWhole(t *testing.T) {
 			t.Fatalf("save changed the file: %d bytes, want %d, %v", len(saved), len(disk), err)
 		}
 	})
+}
+
+func TestWholeTextInsertsClearTheSelection(t *testing.T) {
+	const block = "### m\n# @mock method=GET path=/m\nHTTP/1.1 200 OK\n\nok\n"
+	routes := []struct {
+		name string
+		run  func(m *Model, path string)
+	}{
+		{"openapi insert", func(m *Model, _ string) {
+			pumpOpenAPI(m, m.executeExCommand("openapi spec.yaml"))
+			openAPIKeys(m, runeKey('j'), runeKey('e'), tea.KeyMsg{Type: tea.KeyEnter})
+		}},
+		{"mock capture", func(m *Model, _ string) { m.appendMockBlock(block) }},
+		{"record export", func(m *Model, path string) {
+			m.insertRecordExport(recordExportMsg{path: path, plan: &recorder.Plan{}, text: tuiOpenAPIInitial + block})
+		}},
+	}
+	for _, tt := range routes {
+		t.Run(tt.name, func(t *testing.T) {
+			dir, httpPath := openAPIWorkspace(t, map[string]string{"spec.yaml": tuiOpenAPISpec})
+			m := newOpenAPIModel(
+				t,
+				120,
+				40,
+				Config{FilePath: httpPath, InitialContent: tuiOpenAPIInitial, WorkspaceRoot: dir},
+			)
+			m.editor.MoveTo(0, 0)
+			m.editor.startSelection(m.editor.caretPosition(), selectionVisual)
+			m.editor.selection.Update(cursorPosition{Line: 0, Column: 8, Offset: 8})
+			m.editor.applySelectionHighlight()
+
+			tt.run(m, httpPath)
+			if m.editor.SelectionActive() || m.editor.hasSelection() {
+				t.Error("selection survived the insert")
+			}
+			if strings.Count(m.editor.Value(), "\n") <= strings.Count(tuiOpenAPIInitial, "\n") {
+				t.Fatalf("nothing was inserted:\n%s", m.editor.Value())
+			}
+			m.setFocus(focusEditor)
+			sendKeys(t, m, "x")
+			if got := m.editor.Value(); !strings.HasPrefix(got, tuiOpenAPIInitial) {
+				t.Fatalf("x removed the old selection:\n%s", got)
+			}
+		})
+	}
 }

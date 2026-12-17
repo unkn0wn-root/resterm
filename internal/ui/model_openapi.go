@@ -245,8 +245,7 @@ func (m *Model) handleOpenAPIInsertResult(msg openapiInsertResultMsg) tea.Cmd {
 
 	m.closeOpenAPIModal()
 	start := strings.Count(m.editor.Value(), "\n") + 1
-	m.editor.pushUndoSnapshot()
-	m.editor.SetValue(msg.merged.Text)
+	m.editor.replaceValue(msg.merged.Text)
 	m.refreshCurrentDocument([]byte(msg.merged.Text))
 	// Must follow refreshCurrentDocument because it resets dirty state on parse.
 	m.markDirty()

@@ -279,8 +279,7 @@ func (m *Model) appendMockBlock(block string) int {
 	}
 
 	start := strings.Count(value, "\n") + 1
-	m.editor.pushUndoSnapshot()
-	m.editor.SetValue(value + block)
+	m.editor.replaceValue(value + block)
 	m.editor.MoveTo(start-1, 0)
 	return start
 }
