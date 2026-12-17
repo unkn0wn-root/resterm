@@ -177,6 +177,8 @@ func (rb *requestBuilder) build() *restfile.Request {
 	}
 
 	rb.applySecurity(req)
+	// A parameter variable with the base name would hide the base URL.
+	rb.varNames.claim(rb.baseVarName)
 	rb.processParameters()
 	req.URL = rb.composeURL()
 

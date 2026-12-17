@@ -1537,3 +1537,23 @@ func TestServerTrailingSlash(t *testing.T) {
 		})
 	}
 }
+
+func TestBaseVariableKeepsItsName(t *testing.T) {
+	g := generate(t, "spec.yaml", `openapi: 3.0.3
+info: {title: t, version: "1"}
+servers: [{url: "https://api.example.com"}]
+paths:
+  /pets/{id}:
+    get:
+      operationId: pet
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}, example: "42"}
+      responses: {"200": {description: ok}}
+`, generator.Options{BaseURLVariable: "path_id"})
+	g.wantLines(t,
+		"# @var file path_id https://api.example.com",
+		"# @var request path_id_2 42",
+		"GET {{path_id}}/pets/{{path_id_2}}",
+	)
+	g.wantNoText(t, "# @var request path_id ")
+}
