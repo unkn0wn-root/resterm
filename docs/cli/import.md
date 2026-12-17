@@ -78,7 +78,7 @@ resterm --from-openapi https://petstore3.swagger.io/api/v3/openapi.json --http-o
 For a URL spec, relative `servers` URLs are resolved against it, and `--openapi-resolve-refs`
 follows external `$ref`s over HTTP. `--insecure`, `--proxy` and `--timeout` apply to the fetch.
 
-The base URL comes from the first entry in the spec's `servers` list and is saved as a file variable named `baseUrl`. Pass `--openapi-server-index` to pick another entry, counting from 0, and `--openapi-base-var` to use another variable name. An index past the end of the list falls back to the first server.
+The base URL comes from the first entry in the spec's `servers` list and is saved without its trailing `/` as a file variable named `baseUrl`, so a server of just `/` adds none. Pass `--openapi-server-index` to pick another entry, counting from 0, and `--openapi-base-var` to use another variable name. An index past the end of the list falls back to the first server.
 
 Security schemes in the spec become `@auth` on the requests that use them:
 

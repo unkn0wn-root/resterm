@@ -1486,3 +1486,54 @@ paths:
 		t.Errorf("warnings = %q, want %q", g.warnings, want)
 	}
 }
+
+func TestServerTrailingSlash(t *testing.T) {
+	const v3 = "openapi: 3.0.3\ninfo: {title: t, version: \"1\"}\n"
+	const v2 = "swagger: \"2.0\"\ninfo: {title: t, version: \"1\"}\n"
+	const pets = "paths:\n  /pets/:\n    get:\n%s      responses: {\"200\": {description: ok}}\n"
+	tests := []struct {
+		name string
+		head string
+		op   string
+		want []string
+	}{
+		{"root", v3 + "servers: [{url: /}]\n", "", []string{"GET /pets/"}},
+		{"relative", v3 + "servers: [{url: /v1/}]\n", "", []string{"# @var file baseUrl /v1", "GET {{baseUrl}}/pets/"}},
+		{"absolute", v3 + "servers: [{url: \"https://x/v1/\"}]\n", "", []string{"# @var file baseUrl https://x/v1"}},
+		{"swagger root", v2 + "basePath: /\n", "", []string{"GET /pets/"}},
+		{
+			"swagger base path",
+			v2 + "basePath: /v1/\n",
+			"",
+			[]string{"# @var file baseUrl /v1", "GET {{baseUrl}}/pets/"},
+		},
+		{
+			"operation root",
+			v3 + "servers: [{url: \"https://x/v1\"}]\n",
+			"      servers: [{url: /}]\n",
+			[]string{"# @var file baseUrl https://x/v1", "GET {{baseUrl}}/pets/"},
+		},
+		{
+			"operation absolute",
+			v3 + "servers: [{url: \"https://x/v1\"}]\n",
+			"      servers: [{url: \"https://y/v2/\"}]\n",
+			[]string{"# @var request baseUrl https://y/v2", "GET {{baseUrl}}/pets/"},
+		},
+		{
+			"operation without document server",
+			v3,
+			"      servers: [{url: \"https://y/v2/\"}]\n",
+			[]string{"GET https://y/v2/pets/"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := generate(t, "spec.yaml", tt.head+fmt.Sprintf(pets, tt.op), generator.Options{})
+			if !strings.Contains(strings.Join(tt.want, "\n"), "baseUrl") {
+				g.wantNoText(t, "baseUrl")
+			}
+			g.wantNoText(t, "//pets", "baseUrl /\n", "baseUrl https://x/v1/", "baseUrl https://y/v2/")
+			g.wantLines(t, tt.want...)
+		})
+	}
+}

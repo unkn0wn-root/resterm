@@ -42,7 +42,9 @@ func Generate(ctx context.Context, spec *model.Spec, opts Options) (*Result, err
 	doc := &restfile.Document{}
 	baseURL := ""
 	if includeRequests {
-		baseURL = spec.ServerURL(opts.PreferredServerIndex)
+		// The path is joined on with its own slash, and a server of / alone is no
+		// server at all.
+		baseURL = strings.TrimRight(spec.ServerURL(opts.PreferredServerIndex), "/")
 		if !declarable(baseURL) {
 			sess.noteWarning(fmt.Sprintf("server URL %q %s. Server ignored", baseURL, notDeclarable))
 			baseURL = ""
@@ -232,7 +234,7 @@ func (rb *requestBuilder) composeURL() string {
 		path = fmt.Sprintf("%s?%s", path, query)
 	}
 
-	override := rb.op.OverrideServerURL()
+	override := strings.TrimRight(rb.op.OverrideServerURL(), "/")
 	if !declarable(override) {
 		rb.sess.noteWarning(fmt.Sprintf("server URL %q %s. Server ignored", override, notDeclarable))
 		override = ""
