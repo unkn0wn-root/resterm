@@ -928,6 +928,61 @@ func TestUndoRestoresViewStart(t *testing.T) {
 	}
 }
 
+func TestUndoAndRedoReleasePoppedSnapshots(t *testing.T) {
+	editor := newTestEditor("a")
+	for _, s := range []string{"b", "c"} {
+		editor.pushUndoSnapshot()
+		editor.InsertString(s)
+	}
+	popped := func(stack []editorSnapshot) string {
+		return stack[:len(stack)+1][len(stack)].value
+	}
+	editor, _ = editor.UndoLastChange()
+	if v := popped(editor.undoStack); v != "" {
+		t.Fatalf("undo stack still holds popped snapshot %q", v)
+	}
+	editor, _ = editor.RedoLastChange()
+	if v := popped(editor.redoStack); v != "" {
+		t.Fatalf("redo stack still holds popped snapshot %q", v)
+	}
+}
+
+func TestAppendSnapshotDropsOldestPastBudget(t *testing.T) {
+	big := strings.Repeat("x", editorUndoBytes+1)
+	exact, quarter := big[:editorUndoBytes/4], big[:editorUndoBytes/4+1]
+	tests := []struct {
+		name  string
+		value string
+		count int
+		keep  int
+	}{
+		{"at the count limit", "x", editorUndoLimit, editorUndoLimit},
+		{"past the count limit", "x", editorUndoLimit + 1, editorUndoLimit},
+		{"under the byte budget", quarter, 3, 3},
+		{"at the byte budget", exact, 4, 4},
+		{"one snapshot past the byte budget at its size", exact, 5, 4},
+		{"past the byte budget", quarter, 5, 3},
+		{"one snapshot past the byte budget", big, 2, 1},
+	}
+	for _, tt := range tests {
+		var stack []editorSnapshot
+		for i := range tt.count {
+			stack = appendSnapshot(stack, editorSnapshot{value: tt.value, cursor: cursorPosition{Offset: i}})
+		}
+		got := make([]int, len(stack))
+		for i, s := range stack {
+			got[i] = s.cursor.Offset
+		}
+		want := make([]int, tt.keep)
+		for i := range want {
+			want[i] = tt.count - tt.keep + i
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: kept snapshots %v, want %v", tt.name, got, want)
+		}
+	}
+}
+
 func TestRedoRestoresUndoneChange(t *testing.T) {
 	editor := newTestEditor("abc")
 	editorPtr := &editor

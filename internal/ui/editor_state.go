@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -116,7 +117,10 @@ type requestEditor struct {
 	paths             editorPathCompletion
 }
 
-const editorUndoLimit = 64
+const (
+	editorUndoLimit = 64
+	editorUndoBytes = 64 << 20
+)
 
 type editorSnapshot struct {
 	value           string
@@ -208,15 +212,23 @@ func (e requestEditor) captureSnapshot() editorSnapshot {
 	}
 }
 
+// appendSnapshot drops the oldest snapshots while the stack is over its count or
+// byte budget, but always keeps the newest.
 func appendSnapshot(
 	stack []editorSnapshot,
 	snapshot editorSnapshot,
 ) []editorSnapshot {
 	stack = append(stack, snapshot)
-	if len(stack) > editorUndoLimit {
-		stack = stack[1:]
+	size := 0
+	for _, s := range stack {
+		size += len(s.value)
 	}
-	return stack
+	drop := 0
+	for drop < len(stack)-1 && (len(stack)-drop > editorUndoLimit || size > editorUndoBytes) {
+		size -= len(stack[drop].value)
+		drop++
+	}
+	return slices.Delete(stack, 0, drop)
 }
 
 func (e *requestEditor) storeUndoSnapshot() {
@@ -1529,7 +1541,7 @@ func (e requestEditor) UndoLastChange() (requestEditor, tea.Cmd) {
 
 	current := e.captureSnapshot()
 	last := e.undoStack[len(e.undoStack)-1]
-	e.undoStack = e.undoStack[:len(e.undoStack)-1]
+	e.undoStack = slices.Delete(e.undoStack, len(e.undoStack)-1, len(e.undoStack))
 	e.redoStack = appendSnapshot(e.redoStack, current)
 	e.restoreSnapshot(last)
 	status := statusMsg{
@@ -1547,7 +1559,7 @@ func (e requestEditor) RedoLastChange() (requestEditor, tea.Cmd) {
 
 	current := e.captureSnapshot()
 	next := e.redoStack[len(e.redoStack)-1]
-	e.redoStack = e.redoStack[:len(e.redoStack)-1]
+	e.redoStack = slices.Delete(e.redoStack, len(e.redoStack)-1, len(e.redoStack))
 	e.undoStack = appendSnapshot(e.undoStack, current)
 	e.restoreSnapshot(next)
 	status := statusMsg{
