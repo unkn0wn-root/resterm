@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/unkn0wn-root/resterm/internal/recorder"
 	"github.com/unkn0wn-root/resterm/internal/theme"
 	"github.com/unkn0wn-root/resterm/internal/watcher"
 )
@@ -662,4 +664,135 @@ func TestManualDirtyReloadRequiresConfirmation(t *testing.T) {
 			m.statusMessage.text,
 		)
 	}
+}
+
+func TestEditorKeepsLongFilesWhole(t *testing.T) {
+	th := theme.DefaultTheme()
+	open := func(path, content string) *Model {
+		m := New(Config{WorkspaceRoot: filepath.Dir(path), Theme: &th, FilePath: path, InitialContent: content})
+		return &m
+	}
+	empty := func(path string) *Model {
+		m := New(Config{WorkspaceRoot: filepath.Dir(path), Theme: &th})
+		return &m
+	}
+	typeAtEnd := func(m *Model) {
+		_ = m.setFocus(focusEditor)
+		_ = m.setInsertMode(true, false)
+		last := m.editor.LineCount() - 1
+		m.editor.MoveTo(last, m.editor.LineLength(last))
+		m.updateEditor(tea.KeyMsg{Type: tea.KeyEnter})
+		m.updateEditor(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	}
+	const block = "### mocked items\n# @mock method=GET path=/items\nHTTP/1.1 200 OK\n"
+	routes := []struct {
+		name string
+		run  func(t *testing.T, path, src string) (*Model, string)
+	}{
+		{"New", func(t *testing.T, path, src string) (*Model, string) {
+			return open(path, src), src
+		}},
+		{"openFile", func(t *testing.T, path, src string) (*Model, string) {
+			writeSampleFile(t, path, src)
+			m := empty(path)
+			m.openFile(path)
+			return m, src
+		}},
+		{"applyOpenFilePath", func(t *testing.T, path, src string) (*Model, string) {
+			writeSampleFile(t, path, src)
+			m := empty(path)
+			m.applyOpenFilePath(path)
+			return m, src
+		}},
+		{"reloadFileFromDisk", func(t *testing.T, path, src string) (*Model, string) {
+			m := open(path, "old")
+			writeSampleFile(t, path, src)
+			m.reloadFileFromDisk()
+			return m, src
+		}},
+		{"file watcher", func(t *testing.T, path, src string) (*Model, string) {
+			m := open(path, "old")
+			writeSampleFile(t, path, src)
+			m.handleFileChangeEvent(fileChangedMsg{path: path, kind: watcher.EventChanged})
+			return m, src
+		}},
+		{"external editor", func(t *testing.T, path, src string) (*Model, string) {
+			m := open(path, "old")
+			writeSampleFile(t, path, src)
+			m.handleExternalEditorMsg(externalEditorMsg{path: path})
+			select {
+			case msg := <-m.fileWatchChan:
+				m.handleFileChangeEvent(msg.(fileChangedMsg))
+			case <-time.After(time.Second):
+				t.Fatal("no file change after the external editor closed")
+			}
+			return m, src
+		}},
+		{"appendMockBlock", func(t *testing.T, path, src string) (*Model, string) {
+			m := open(path, src)
+			m.appendMockBlock(block)
+			return m, src + "\n\n" + block
+		}},
+		{"insertRecordExport", func(t *testing.T, path, src string) (*Model, string) {
+			m := open(path, src)
+			text := src + "\n\n" + block
+			m.insertRecordExport(recordExportMsg{path: path, plan: &recorder.Plan{}, text: text})
+			return m, text
+		}},
+		{"paste", func(t *testing.T, path, src string) (*Model, string) {
+			m := open(path, "head")
+			m.editor.clip = &recordingClipboard{text: src}
+			m.editor.MoveTo(0, 0)
+			m.editor, _ = m.editor.PasteClipboard(false)
+			return m, src + "head"
+		}},
+		{"typing", func(t *testing.T, path, src string) (*Model, string) {
+			m := open(path, src)
+			typeAtEnd(m)
+			return m, src + "\nx"
+		}},
+		{"undo", func(t *testing.T, path, src string) (*Model, string) {
+			m := open(path, src)
+			typeAtEnd(m)
+			m.editor, _ = m.editor.UndoLastChange()
+			return m, src
+		}},
+		{"redo", func(t *testing.T, path, src string) (*Model, string) {
+			m := open(path, src)
+			typeAtEnd(m)
+			m.editor, _ = m.editor.UndoLastChange()
+			m.editor, _ = m.editor.RedoLastChange()
+			return m, src + "\nx"
+		}},
+	}
+	check := func(t *testing.T, m *Model, path, want string) {
+		t.Helper()
+		if got := m.editor.Value(); got != want {
+			t.Fatalf("editor value has %d lines and %d bytes, want %d and %d",
+				strings.Count(got, "\n")+1, len(got), strings.Count(want, "\n")+1, len(want))
+		}
+		m.saveFile()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read saved file: %v", err)
+		}
+		if string(data) != want {
+			t.Fatalf("saved file has %d lines and %d bytes, want %d and %d",
+				strings.Count(string(data), "\n")+1, len(data), strings.Count(want, "\n")+1, len(want))
+		}
+	}
+	for _, lines := range []int{10_000, 10_001, 25_000} {
+		src := longRequestFile(lines)
+		for _, tt := range routes {
+			t.Run(fmt.Sprintf("%s/%d", tt.name, lines), func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), "long.http")
+				m, want := tt.run(t, path, src)
+				check(t, m, path, want)
+			})
+		}
+	}
+	t.Run("normalized", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "tabs.http")
+		check(t, open(path, "a\tb\r\nc"), path, "a    b\nc")
+	})
 }

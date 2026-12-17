@@ -1961,3 +1961,106 @@ GET https://example.com
 		t.Fatalf("expected second workflow list item to be selected, got %d", got)
 	}
 }
+
+func TestMoveCursorToLineAlignsView(t *testing.T) {
+	m := newTestModelWithDoc(longRequestFile(500))
+	m.editor.SetHeight(42)
+	m.editor.MoveTo(0, 5)
+	tests := []struct {
+		target    int
+		line      int
+		viewStart int
+	}{
+		{101, 101, 69},
+		{1, 1, 0},
+		{300, 300, 268},
+		{250, 250, 239},
+		{500, 500, 458},
+		{480, 480, 458},
+		{120, 120, 109},
+		{0, 1, 0},
+		{999, 500, 458},
+	}
+	for _, tt := range tests {
+		m.moveCursorToLine(tt.target)
+		pos := m.editor.caretPosition()
+		if pos.Line+1 != tt.line || pos.Column != 0 || m.editor.ViewStart() != tt.viewStart {
+			t.Errorf(
+				"moveCursorToLine(%d) = line %d column %d view %d, want line %d column 0 view %d",
+				tt.target, pos.Line+1, pos.Column, m.editor.ViewStart(), tt.line, tt.viewStart,
+			)
+		}
+	}
+}
+
+func TestMoveCursorToLineClearsSelection(t *testing.T) {
+	tests := []struct {
+		name   string
+		target int
+		start  func(*requestEditor)
+		keep   bool
+	}{
+		{"manual", 20, func(e *requestEditor) { e.SetManualSelection(e.positionAt(0), e.positionAt(5)) }, false},
+		{"visual", 20, func(e *requestEditor) { *e, _ = e.ToggleVisual() }, false},
+		{"visual line", 20, func(e *requestEditor) { *e, _ = e.ToggleVisualLine() }, false},
+		{"visual on target", 1, func(e *requestEditor) { *e, _ = e.ToggleVisual() }, true},
+	}
+	for _, tt := range tests {
+		m := newTestModelWithDoc(longRequestFile(50))
+		tt.start(&m.editor)
+		m.moveCursorToLine(tt.target)
+		if got := m.editor.hasSelection(); got != tt.keep {
+			t.Errorf("%s: selection kept = %v, want %v", tt.name, got, tt.keep)
+		}
+	}
+}
+
+func TestMoveCursorToLineKeepsCaretOnTarget(t *testing.T) {
+	m := newTestModelWithDoc(longRequestFile(500))
+	m.editor.SetHeight(42)
+	m.moveCursorToLine(120)
+	m.editor.MoveTo(119, 7)
+	view := m.editor.ViewStart()
+
+	m.moveCursorToLine(120)
+	if pos := m.editor.caretPosition(); pos.Line != 119 || pos.Column != 7 || m.editor.ViewStart() != view {
+		t.Fatalf("caret line %d column %d view %d, want line 119 column 7 view %d",
+			pos.Line, pos.Column, m.editor.ViewStart(), view)
+	}
+}
+
+func TestMoveCursorToLineAllocsDoNotGrowWithDistance(t *testing.T) {
+	m := newTestModelWithDoc(longRequestFile(500))
+	allocs := func(distance int) float64 {
+		return testing.AllocsPerRun(5, func() {
+			m.moveCursorToLine(1 + distance)
+			m.moveCursorToLine(1)
+		})
+	}
+	near, far := allocs(10), allocs(200)
+	if far > near*1.1 {
+		t.Fatalf("jump allocs = %.0f at distance 200, want at most 1.1x the %.0f at distance 10", far, near)
+	}
+}
+
+func TestNavigatorJumpScrollsLikeCursorSteps(t *testing.T) {
+	tests := []struct {
+		name       string
+		from       int
+		start, end int
+		viewStart  int
+	}{
+		{"below", 1, 101, 104, 69},
+		{"just below", 201, 210, 213, 191},
+		{"above", 300, 120, 123, 109},
+	}
+	for _, tt := range tests {
+		m := newTestModelWithDoc(longRequestFile(500))
+		m.editor.SetHeight(42)
+		m.moveCursorToLine(tt.from)
+		m.jumpToNavigatorWorkflow(&restfile.Workflow{LineRange: restfile.LineRange{Start: tt.start, End: tt.end}}, true)
+		if line, view := currentCursorLine(m.editor), m.editor.ViewStart(); line != tt.start || view != tt.viewStart {
+			t.Errorf("%s: line %d view %d, want line %d view %d", tt.name, line, view, tt.start, tt.viewStart)
+		}
+	}
+}

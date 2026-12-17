@@ -361,7 +361,7 @@ func (m *Model) handleEditorMouseClick(outer mouseRect, x, y int) (tea.Cmd, bool
 	}
 	lineMode := x-hit.body.x < m.editorMouseReservedWidth()
 	m.editor.ClearSelection()
-	m.editor.moveCursorTo(hit.pos.Line, hit.pos.Column)
+	m.editor.MoveTo(hit.pos.Line, hit.pos.Column)
 	m.mouseDrag = mouseDragState{
 		active:   true,
 		area:     mouseAreaEditor,

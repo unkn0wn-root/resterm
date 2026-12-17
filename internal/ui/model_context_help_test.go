@@ -26,7 +26,7 @@ func TestContextHelpResolvesDirectiveCommentStyles(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			model := New(Config{})
 			model.editor.SetValue(tt.line)
-			model.editor.moveCursorTo(tt.row, 0)
+			model.editor.MoveTo(tt.row, 0)
 			topic, ok := model.contextHelpTopic()
 			if !ok || topic.ID != tt.topic {
 				t.Fatalf("expected topic %q, got %+v (ok=%v)", tt.topic, topic, ok)
@@ -51,7 +51,7 @@ func TestContextHelpResolvesTemplateAndKeyword(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			model := New(Config{})
 			model.editor.SetValue(tt.line)
-			model.editor.moveCursorTo(0, tt.col)
+			model.editor.MoveTo(0, tt.col)
 			topic, ok := model.contextHelpTopic()
 			if !ok || topic.ID != tt.topic {
 				t.Fatalf("expected topic %q, got %+v (ok=%v)", tt.topic, topic, ok)
@@ -63,7 +63,7 @@ func TestContextHelpResolvesTemplateAndKeyword(t *testing.T) {
 func TestContextHelpNoMatchReturnsGuidance(t *testing.T) {
 	model := New(Config{})
 	model.editor.SetValue("unrecognized")
-	model.editor.moveCursorTo(0, 3)
+	model.editor.MoveTo(0, 3)
 
 	_ = model.syncDiagnostics()
 	completeDiagnosticParse(t, &model)
@@ -81,7 +81,7 @@ func TestContextHelpBindingOpensTopicOnlyInEditorNormalMode(t *testing.T) {
 	model.ready = true
 	model.focus = focusEditor
 	model.editor.SetValue("# @auth bearer token")
-	model.editor.moveCursorTo(0, 3)
+	model.editor.MoveTo(0, 3)
 	_ = model.setInsertMode(false, false)
 	_ = model.syncDiagnostics()
 	completeDiagnosticParse(t, &model)

@@ -1,8 +1,11 @@
 package textarea
 
 import (
+	"fmt"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 
 	"github.com/MakeNowJust/heredoc"
@@ -2101,6 +2104,223 @@ func TestView(t *testing.T) {
 	}
 }
 
+func numberedLines(n int) string {
+	lines := make([]string, n)
+	for i := range lines {
+		lines[i] = "GET https://example.com/items/" + strconv.Itoa(i+1) + " HTTP/1.1"
+	}
+	return strings.Join(lines, "\n")
+}
+
+func TestViewShowsPlaceholderOnlyWhenEmpty(t *testing.T) {
+	tests := []struct {
+		value string
+		want  bool
+	}{
+		{"", true},
+		{"\n", false},
+		{"x", false},
+	}
+	for _, tt := range tests {
+		m := newTextArea()
+		m.SetValue(tt.value)
+		if got := strings.Contains(stripString(m.View()), "Hello, World!"); got != tt.want {
+			t.Errorf("SetValue(%q): placeholder shown = %v, want %v", tt.value, got, tt.want)
+		}
+	}
+}
+
+func TestViewAllocsDoNotGrowWithLines(t *testing.T) {
+	allocs := func(lines int) float64 {
+		m := newTextArea()
+		m.SetHeight(40)
+		m.SetValue(numberedLines(lines))
+		return testing.AllocsPerRun(10, func() { _ = m.View() })
+	}
+	small, large := allocs(1_000), allocs(10_000)
+	if large > small*1.1 {
+		t.Fatalf("View allocs = %.0f at 10,000 lines, want at most 1.1x the %.0f at 1,000", large, small)
+	}
+}
+
+func TestRevisionTracksValue(t *testing.T) {
+	alt := func(r rune) tea.KeyMsg {
+		return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}, Alt: true}
+	}
+	msgs := []tea.Msg{
+		tea.KeyMsg{Type: tea.KeyRight},
+		tea.KeyMsg{Type: tea.KeyLeft},
+		tea.KeyMsg{Type: tea.KeyRight, Alt: true},
+		tea.KeyMsg{Type: tea.KeyDown},
+		tea.KeyMsg{Type: tea.KeyUp},
+		tea.KeyMsg{Type: tea.KeyBackspace, Alt: true},
+		tea.KeyMsg{Type: tea.KeyDelete, Alt: true},
+		tea.KeyMsg{Type: tea.KeyCtrlK},
+		tea.KeyMsg{Type: tea.KeyCtrlU},
+		tea.KeyMsg{Type: tea.KeyEnter},
+		tea.KeyMsg{Type: tea.KeyBackspace},
+		tea.KeyMsg{Type: tea.KeyDelete},
+		tea.KeyMsg{Type: tea.KeyHome},
+		tea.KeyMsg{Type: tea.KeyEnd},
+		tea.KeyMsg{Type: tea.KeyCtrlV},
+		tea.KeyMsg{Type: tea.KeyLeft, Alt: true},
+		alt('b'),
+		alt('<'),
+		alt('>'),
+		alt('c'),
+		alt('l'),
+		alt('u'),
+		tea.KeyMsg{Type: tea.KeyCtrlT},
+		keyPress('x'),
+		tea.KeyMsg{Type: tea.KeyRunes},
+		pasteMsg(""),
+		pasteMsg("a\nb"),
+	}
+	positions := []struct {
+		name     string
+		value    string
+		row, col int
+	}{
+		{"empty buffer", "", 0, 0},
+		{"start", "foo bar\nbaz", 0, 0},
+		{"end", "foo bar\nbaz", 1, 3},
+		{"mid-word", "foo bar\nbaz", 0, 5},
+		{"line end before empty line", "foo\n\nbar", 0, 3},
+		{"line start", "foo bar\nbaz", 1, 0},
+		{"uppercase word", "FOO bar", 0, 0},
+		{"equal pair", "aa", 0, 1},
+		{"combining mark", "e\u0301x", 0, 1},
+	}
+	for _, p := range positions {
+		check := func(op any, do func(*Model)) {
+			m := newTextArea()
+			m.SetValue(p.value)
+			m.row, m.col = p.row, p.col
+			rev, value := m.Revision(), m.Value()
+			do(&m)
+			if (m.Revision() != rev) != (m.Value() != value) {
+				t.Errorf("%T %q at %s: revision %d to %d, value %q to %q",
+					op, op, p.name, rev, m.Revision(), value, m.Value())
+			}
+		}
+		check("Reset", (*Model).Reset)
+		for _, msg := range msgs {
+			check(msg, func(m *Model) { *m, _ = m.Update(msg) })
+		}
+	}
+}
+
+func TestWordLeftStopsAtStartOfText(t *testing.T) {
+	tests := []struct {
+		value            string
+		row, col         int
+		wantRow, wantCol int
+	}{
+		{"", 0, 0, 0, 0},
+		{"   ", 0, 3, 0, 0},
+		{"  ab", 0, 2, 0, 0},
+		{"\n  ", 1, 2, 0, 0},
+		{"ab  ", 0, 4, 0, 0},
+		{"ab\n  cd", 1, 2, 0, 0},
+		{"ab cd", 0, 5, 0, 3},
+		{"ab cd", 0, 3, 0, 0},
+	}
+	for _, tt := range tests {
+		for _, msg := range []tea.KeyMsg{
+			{Type: tea.KeyLeft, Alt: true},
+			{Type: tea.KeyRunes, Runes: []rune{'b'}, Alt: true},
+		} {
+			t.Run(fmt.Sprintf("%s in %q at %d:%d", msg, tt.value, tt.row, tt.col), func(t *testing.T) {
+				m := newTextArea()
+				m.SetValue(tt.value)
+				m.row, m.col = tt.row, tt.col
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					m, _ = m.Update(msg)
+				}()
+				select {
+				case <-done:
+				case <-time.After(time.Second):
+					t.Fatal("did not return")
+				}
+				if m.row != tt.wantRow || m.col != tt.wantCol {
+					t.Errorf("moved to %d:%d, want %d:%d", m.row, m.col, tt.wantRow, tt.wantCol)
+				}
+			})
+		}
+	}
+}
+
+func TestMoveToClampsWithoutScrolling(t *testing.T) {
+	tests := []struct {
+		name      string
+		line, col int
+		wantLine  int
+		wantCol   int
+	}{
+		{"inside", 4, 6, 4, 6},
+		{"line below zero", -1, 6, 0, 6},
+		{"line past end", 99, 6, 9, 6},
+		{"column below zero", 4, -1, 4, 0},
+		{"column past line end", 4, 99, 4, 40},
+	}
+	for _, tt := range tests {
+		m := newTextArea()
+		m.SetHeight(3)
+		m.SetValue(numberedLines(10))
+		start := m.ViewStart()
+		m.MoveTo(tt.line, tt.col)
+		if m.Line() != tt.wantLine || m.col != tt.wantCol || m.ViewStart() != start {
+			t.Errorf(
+				"%s: MoveTo(%d, %d) = line %d column %d view %d, want line %d column %d view %d",
+				tt.name, tt.line, tt.col, m.Line(), m.col, m.ViewStart(), tt.wantLine, tt.wantCol, start,
+			)
+		}
+	}
+}
+
+func TestValueKeepsEveryLine(t *testing.T) {
+	loads := []struct {
+		name string
+		load func(m *Model, text string) string
+	}{
+		{"SetValue", func(m *Model, text string) string {
+			m.SetValue(text)
+			return text
+		}},
+		{"InsertString mid-buffer", func(m *Model, text string) string {
+			m.SetValue("head\ntail")
+			m.MoveTo(0, 2)
+			m.InsertString(text)
+			return "he" + text + "ad\ntail"
+		}},
+		{"paste", func(m *Model, text string) string {
+			m.SetValue("head\ntail")
+			m.MoveTo(0, 2)
+			*m, _ = m.Update(pasteMsg(text))
+			return "he" + text + "ad\ntail"
+		}},
+		{"Enter and a rune at the end", func(m *Model, text string) string {
+			m.SetValue(text)
+			*m, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+			*m, _ = m.Update(keyPress('x'))
+			return text + "\nx"
+		}},
+	}
+	for _, lines := range []int{10_000, 10_001, 25_000} {
+		text := numberedLines(lines)
+		for _, tt := range loads {
+			m := newTextArea()
+			want := tt.load(&m, text)
+			if got := m.Value(); got != want {
+				t.Errorf("%s with %d lines: value has %d lines and %d bytes, want %d and %d",
+					tt.name, lines, strings.Count(got, "\n")+1, len(got), strings.Count(want, "\n")+1, len(want))
+			}
+		}
+	}
+}
+
 func newTextArea() Model {
 	textarea := New()
 
@@ -2148,4 +2368,114 @@ func rawViewLine(t *testing.T, m Model, index int) string {
 		t.Fatalf("view line %d out of range in %q", index, strings.Join(lines, "\n"))
 	}
 	return lines[index]
+}
+
+func TestRevisionIgnoresRefusedInput(t *testing.T) {
+	enter := tea.KeyMsg{Type: tea.KeyEnter}
+	tests := []struct {
+		name    string
+		setup   func(*Model)
+		do      func(*Model)
+		changes bool
+	}{
+		{"char limit reached", func(m *Model) { m.CharLimit = 3 }, func(m *Model) { m.InsertString("x") }, false},
+		{"under the char limit", func(m *Model) { m.CharLimit = 4 }, func(m *Model) { m.InsertString("x") }, true},
+		{"height limit reached", func(m *Model) { m.MaxHeight = 1 }, func(m *Model) { *m, _ = m.Update(enter) }, false},
+		{
+			"under the height limit",
+			func(m *Model) { m.MaxHeight = 2 },
+			func(m *Model) { *m, _ = m.Update(enter) },
+			true,
+		},
+		{"control rune only", nil, func(m *Model) { m.InsertString("\x00") }, false},
+		{"unfocused", func(m *Model) { m.Blur() }, func(m *Model) { *m, _ = m.Update(keyPress('x')) }, false},
+		{"insert rune", nil, func(m *Model) { m.InsertRune('x') }, true},
+	}
+	for _, tt := range tests {
+		m := newTextArea()
+		m.SetValue("abc")
+		if tt.setup != nil {
+			tt.setup(&m)
+		}
+		rev, value := m.Revision(), m.Value()
+		tt.do(&m)
+		if changed := m.Revision() != rev; changed != tt.changes || changed != (m.Value() != value) {
+			t.Errorf("%s: revision %d to %d, value %q to %q", tt.name, rev, m.Revision(), value, m.Value())
+		}
+	}
+}
+
+func TestJumpToScrollsLikeLineSteps(t *testing.T) {
+	tests := []struct {
+		name              string
+		row, view, target int
+	}{
+		{"down on screen", 10, 0, 300},
+		{"down from off screen", 10, 200, 300},
+		{"up on screen", 300, 280, 20},
+		{"up from off screen", 300, 0, 20},
+		{"one line down", 40, 0, 41},
+		{"same line", 120, 100, 120},
+		{"last line", 5, 0, 499},
+		{"past the end", 5, 0, 900},
+		{"before the start", 250, 230, -3},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			open := func() Model {
+				m := newTextArea()
+				m.SetHeight(42)
+				m.SetValue(numberedLines(500))
+				m.MoveTo(tt.row, 7)
+				m.SetViewStart(tt.view)
+				return m
+			}
+			got, want := open(), open()
+			got.JumpTo(tt.target)
+			target := clamp(tt.target, 0, 499)
+			for want.row < target {
+				want, _ = want.Update(tea.KeyMsg{Type: tea.KeyDown})
+			}
+			for want.row > target {
+				want, _ = want.Update(tea.KeyMsg{Type: tea.KeyUp})
+			}
+			want, _ = want.Update(tea.KeyMsg{Type: tea.KeyHome})
+			if got.row != want.row || got.col != want.col || got.ViewStart() != want.ViewStart() {
+				t.Fatalf("JumpTo(%d) = line %d column %d view %d, want line %d column %d view %d",
+					tt.target, got.row, got.col, got.ViewStart(), want.row, want.col, want.ViewStart())
+			}
+		})
+	}
+}
+
+func TestSetSelectionRangeCountsRunes(t *testing.T) {
+	m := newTextArea()
+	m.SetValue("e\u0301x " + strings.Repeat("\U0001F469\u200D\U0001F467", 20) + "\nend")
+	total := m.RuneCount()
+	tests := []struct {
+		name       string
+		start, end int
+		want       [2]int
+	}{
+		{"whole text", 0, total, [2]int{0, total}},
+		{"past the end", 2, total + 5, [2]int{2, total}},
+		{"reversed", total, 1, [2]int{1, total}},
+	}
+	for _, tt := range tests {
+		m.SetSelectionRange(tt.start, tt.end)
+		if got := [2]int{m.selectionStart, m.selectionEnd}; got != tt.want || !m.selectionActive {
+			t.Errorf(
+				"%s: SetSelectionRange(%d, %d) = %v active %v, want %v",
+				tt.name,
+				tt.start,
+				tt.end,
+				got,
+				m.selectionActive,
+				tt.want,
+			)
+		}
+	}
+	if allocs := testing.AllocsPerRun(10, func() { m.SetSelectionRange(0, total) }); allocs != 0 {
+		t.Fatalf("SetSelectionRange allocs = %.0f, want 0", allocs)
+	}
 }

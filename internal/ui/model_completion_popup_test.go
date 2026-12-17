@@ -246,7 +246,7 @@ func TestRenderCompletionPopupFlipsAboveNearBottom(t *testing.T) {
 		"# @body",
 		"# @body",
 	}, "\n"))
-	m.editor.moveCursorTo(7, len([]rune("# @body")))
+	m.editor.MoveTo(7, len([]rune("# @body")))
 	setTestCompletions(&m, []intellisense.Item{
 		{Label: "@body", Summary: "request body"},
 		{Label: "@variables", Summary: "workspace variables"},
@@ -271,7 +271,7 @@ func TestRenderCompletionPopupFlipsAboveNearBottom(t *testing.T) {
 func TestRenderCompletionPopupClampsLeftNearRightEdge(t *testing.T) {
 	m := newCompletionPopupModel(t, 70, 16)
 	m.editor.SetValue("# @verylongdirectivevaluewithmoretext")
-	m.editor.moveCursorTo(0, len([]rune("# @verylongdirectivevaluewithmoretext")))
+	m.editor.MoveTo(0, len([]rune("# @verylongdirectivevaluewithmoretext")))
 	setTestCompletions(&m, []intellisense.Item{
 		{Label: "@variables", Summary: "workspace variables"},
 		{Label: "@environment", Summary: "active environment"},
@@ -302,7 +302,7 @@ func TestRenderCompletionPopupClampsLeftNearRightEdge(t *testing.T) {
 func TestRenderCompletionPopupPreviewShowsHelpForSelectedHint(t *testing.T) {
 	m := newCompletionPopupModel(t, 110, 20)
 	m.editor.SetValue("# @auth")
-	m.editor.moveCursorTo(0, len([]rune("# @auth")))
+	m.editor.MoveTo(0, len([]rune("# @auth")))
 	setTestCompletions(&m, []intellisense.Item{
 		{
 			Label:   "@auth",

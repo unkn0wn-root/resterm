@@ -297,7 +297,7 @@ func (e *requestEditor) applyCompletion() tea.Cmd {
 		e.clearSelection()
 	}
 	line, col := e.positionForOffset(caretOffset)
-	e.moveCursorTo(line, col)
+	e.MoveTo(line, col)
 	e.applySelectionHighlight()
 	if selected.Placeholder == "" && selected.Continue {
 		e.completion.deactivate()

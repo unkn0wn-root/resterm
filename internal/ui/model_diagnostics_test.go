@@ -17,7 +17,7 @@ func newDiagnosticModel(t *testing.T, source string) Model {
 	_ = m.applyLayout()
 	_ = m.setFocus(focusEditor)
 	m.editor.SetValue(source)
-	m.editor.moveCursorTo(0, 0)
+	m.editor.MoveTo(0, 0)
 	m.setDocument(parser.Parse("", []byte(m.editor.Value())))
 	_ = m.syncDiagnostics()
 	return m
@@ -151,7 +151,7 @@ func TestDiagnosticsEarlyHelpAndCancellation(t *testing.T) {
 		t.Run(action, func(t *testing.T) {
 			m := newDiagnosticModel(t, "GET http://x")
 			m.editor.SetValue("# @sse max-event=5\nGET http://x")
-			m.editor.moveCursorTo(0, 0)
+			m.editor.MoveTo(0, 0)
 			cmd := m.showContextHelp()
 			if cmd == nil || m.diagnostics.running == 0 {
 				t.Fatal("explicit help didn't bypass debounce")
@@ -347,7 +347,7 @@ func TestDiagnosticsSettingsAndSessionOverride(t *testing.T) {
 
 func TestDiagnosticNavigationAndShortcutEligibility(t *testing.T) {
 	m := newDiagnosticModel(t, "# @nmae a\nGET http://x\n### next\n# @sse max-event=5\nGET http://x")
-	m.editor.moveCursorTo(0, 2)
+	m.editor.MoveTo(0, 2)
 	updateDiagnosticsModel(t, &m, keyMsgFor("]"))
 	updateDiagnosticsModel(t, &m, keyMsgFor("d"))
 	if m.editor.Line() != 3 || !m.diagnostics.popup.open {
@@ -423,7 +423,7 @@ func TestDiagnosticsUndoRedoRetainsDisplayWhileRefreshing(t *testing.T) {
 		if styles[2].GetForeground() != m.theme.EditorDiagnosticError.GetForeground() || !styles[2].GetUnderline() {
 			t.Fatal("unchanged @mock lost its error decoration during refresh")
 		}
-		m.editor.moveCursorTo(1, 2)
+		m.editor.MoveTo(1, 2)
 		if m.openDiagnosticPopup() {
 			t.Fatal("pending display opened a stale popup")
 		}

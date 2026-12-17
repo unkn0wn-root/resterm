@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -98,7 +99,6 @@ func statusCmdQuiet(level statusLevel, text string) tea.Cmd {
 type requestEditor struct {
 	textarea.Model
 	styler            *editorDiagnosticStyler
-	revision          uint64
 	selection         selectionState
 	mode              selectionMode
 	pendingMotion     string
@@ -117,7 +117,10 @@ type requestEditor struct {
 	paths             editorPathCompletion
 }
 
-const editorUndoLimit = 64
+const (
+	editorUndoLimit = 64
+	editorUndoBytes = 64 << 20
+)
 
 type editorSnapshot struct {
 	value           string
@@ -146,14 +149,9 @@ func newRequestEditor() requestEditor {
 	}
 }
 
-func (e requestEditor) Revision() uint64 {
-	return e.revision
-}
-
-func (e *requestEditor) noteContentChanged(value string) {
-	e.revision++
+func (e *requestEditor) noteContentChanged() {
 	if e.styler != nil {
-		e.styler.SetSource(value)
+		e.styler.SetSource(e.Value())
 	}
 }
 
@@ -185,8 +183,7 @@ func (e *requestEditor) SetValue(value string) {
 
 func (e *requestEditor) storeValue(value string) {
 	e.Model.SetValue(value)
-	// Classify the normalized text stored by the textarea.
-	e.noteContentChanged(e.Value())
+	e.noteContentChanged()
 }
 
 func (e *requestEditor) SetMotionsEnabled(enabled bool) {
@@ -215,15 +212,23 @@ func (e requestEditor) captureSnapshot() editorSnapshot {
 	}
 }
 
+// appendSnapshot drops the oldest snapshots while the stack is over its count or
+// byte budget, but always keeps the newest.
 func appendSnapshot(
 	stack []editorSnapshot,
 	snapshot editorSnapshot,
 ) []editorSnapshot {
 	stack = append(stack, snapshot)
-	if len(stack) > editorUndoLimit {
-		stack = stack[1:]
+	size := 0
+	for _, s := range stack {
+		size += len(s.value)
 	}
-	return stack
+	drop := 0
+	for drop < len(stack)-1 && (len(stack)-drop > editorUndoLimit || size > editorUndoBytes) {
+		size -= len(stack[drop].value)
+		drop++
+	}
+	return slices.Delete(stack, 0, drop)
 }
 
 func (e *requestEditor) storeUndoSnapshot() {
@@ -257,7 +262,7 @@ func (e *requestEditor) restoreSnapshot(snapshot editorSnapshot) {
 	e.placeholderExit = snapshot.placeholderExit
 	e.pendingMotion = ""
 	e.Model.SetViewStart(snapshot.viewStart)
-	e.moveCursorTo(snapshot.cursor.Line, snapshot.cursor.Column)
+	e.MoveTo(snapshot.cursor.Line, snapshot.cursor.Column)
 	e.applySelectionHighlight()
 	e.undoCoalescing = false
 }
@@ -353,7 +358,7 @@ func (e *requestEditor) startPlaceholder(start, end, exit int) {
 func (e *requestEditor) endPlaceholder(offset int) {
 	line, col := e.positionForOffset(e.clampOffset(offset))
 	e.clearSelection()
-	e.moveCursorTo(line, col)
+	e.MoveTo(line, col)
 	e.undoCoalescing = false
 }
 
@@ -403,10 +408,11 @@ func (e *requestEditor) applySearchHighlights() {
 		return
 	}
 
+	total := e.RuneCount()
 	ranges := make([]textarea.HighlightRange, 0, len(e.search.matches))
 	for i, match := range e.search.matches {
-		start := e.clampOffset(match.start)
-		end := e.clampOffset(match.end)
+		start := clamp(match.start, 0, total)
+		end := clamp(match.end, 0, total)
 		if end <= start {
 			continue
 		}
@@ -473,17 +479,22 @@ func (e requestEditor) selectionSummaryRange() (
 	return start, end
 }
 
+// updateModel passes msg to the textarea and refreshes the styler when the text changes.
+func (e *requestEditor) updateModel(msg tea.Msg) tea.Cmd {
+	rev := e.Revision()
+	var cmd tea.Cmd
+	e.Model, cmd = e.Model.Update(msg)
+	if e.Revision() != rev {
+		e.noteContentChanged()
+	}
+	return cmd
+}
+
 func (e requestEditor) Update(msg tea.Msg) (requestEditor, tea.Cmd) {
-	beforeValue := e.Value()
-	beforeRevision := e.revision
 	keyMsg, isKey := msg.(tea.KeyMsg)
 	if !isKey {
-		var innerCmd tea.Cmd
-		e.Model, innerCmd = e.Model.Update(msg)
-		if value := e.Value(); value != beforeValue && e.revision == beforeRevision {
-			e.noteContentChanged(value)
-		}
-		return e, innerCmd
+		cmd := e.updateModel(msg)
+		return e, cmd
 	}
 
 	before := e.caretPosition()
@@ -687,12 +698,7 @@ func (e requestEditor) Update(msg tea.Msg) (requestEditor, tea.Cmd) {
 		if autoChange {
 			e.pushUndoSnapshotAuto()
 		}
-		var innerCmd tea.Cmd
-		e.Model, innerCmd = e.Model.Update(transformed)
-		if value := e.Value(); value != beforeValue && e.revision == beforeRevision {
-			e.noteContentChanged(value)
-		}
-		if innerCmd != nil {
+		if innerCmd := e.updateModel(transformed); innerCmd != nil {
 			cmds = append(cmds, innerCmd)
 		}
 	}
@@ -777,7 +783,7 @@ func (e *requestEditor) UpdateVisualLineSelection(anchor, pos cursorPosition) {
 	}
 	e.selection.Update(pos)
 	e.ActivateSelection()
-	e.moveCursorTo(pos.Line, pos.Column)
+	e.MoveTo(pos.Line, pos.Column)
 }
 
 func (e *requestEditor) UpdateManualSelection(anchor, pos cursorPosition) {
@@ -785,7 +791,7 @@ func (e *requestEditor) UpdateManualSelection(anchor, pos cursorPosition) {
 		e.startSelection(anchor, selectionManual)
 	}
 	e.selection.Update(pos)
-	e.moveCursorTo(pos.Line, pos.Column)
+	e.MoveTo(pos.Line, pos.Column)
 	if e.selection.IsActive() {
 		e.applySelectionHighlight()
 	} else {
@@ -796,7 +802,7 @@ func (e *requestEditor) UpdateManualSelection(anchor, pos cursorPosition) {
 func (e *requestEditor) SetManualSelection(anchor, pos cursorPosition) {
 	e.startSelection(anchor, selectionManual)
 	e.selection.Update(pos)
-	e.moveCursorTo(pos.Line, pos.Column)
+	e.MoveTo(pos.Line, pos.Column)
 	if e.selection.IsActive() {
 		e.applySelectionHighlight()
 	} else {
@@ -1010,7 +1016,7 @@ func (e *requestEditor) changeLines(startLine, endLine int) (string, bool) {
 	if targetLine < 0 {
 		targetLine = 0
 	}
-	e.moveCursorTo(targetLine, 0)
+	e.MoveTo(targetLine, 0)
 	e.applySelectionHighlight()
 	return removed, true
 }
@@ -1157,14 +1163,14 @@ func (e requestEditor) ApplyInsertAction(
 	case editorInsertAfterCursor:
 		editorPtr.clearSelection()
 		cursor := editorPtr.caretPosition()
-		editorPtr.moveCursorTo(cursor.Line, charEnd(editorPtr.LineRunes(cursor.Line), cursor.Column))
+		editorPtr.MoveTo(cursor.Line, charEnd(editorPtr.LineRunes(cursor.Line), cursor.Column))
 	case editorInsertAtLineStartNonBlank:
 		editorPtr.clearSelection()
 		editorPtr.moveToLineStartNonBlank()
 	case editorInsertAtLineEnd:
 		editorPtr.clearSelection()
 		cursor := editorPtr.caretPosition()
-		editorPtr.moveCursorTo(cursor.Line, editorPtr.LineLength(cursor.Line))
+		editorPtr.MoveTo(cursor.Line, editorPtr.LineLength(cursor.Line))
 	case editorInsertOpenLineBelow:
 		cmd = editorPtr.openLineForInsert(true)
 	case editorInsertOpenLineAbove:
@@ -1206,7 +1212,7 @@ func (e *requestEditor) openLineForInsert(below bool) tea.Cmd {
 	e.SetValue(strings.Join(lines, "\n"))
 	e.SetViewStart(prevView)
 	e.clearSelection()
-	e.moveCursorTo(insertAt, utf8.RuneCountInString(indent))
+	e.MoveTo(insertAt, utf8.RuneCountInString(indent))
 	return nil
 }
 
@@ -1244,7 +1250,7 @@ func (e *requestEditor) substituteCharForInsert() tea.Cmd {
 	e.SetValue(string(runes))
 	e.SetViewStart(prevView)
 	e.clearSelection()
-	e.moveCursorTo(cursor.Line, cursor.Column)
+	e.MoveTo(cursor.Line, cursor.Column)
 
 	status := e.writeClipboardWithFallback(removed, "Changed character")
 	return toEditorEventCmd(editorEvent{status: &status})
@@ -1254,14 +1260,14 @@ func (e *requestEditor) changeCurrentLineForInsert() tea.Cmd {
 	line := e.Line()
 	if e.LineLength(line) == 0 {
 		e.clearSelection()
-		e.moveCursorTo(line, 0)
+		e.MoveTo(line, 0)
 		return nil
 	}
 
 	removed, ok := e.changeLines(line, line)
 	if !ok {
 		e.clearSelection()
-		e.moveCursorTo(line, 0)
+		e.MoveTo(line, 0)
 		return nil
 	}
 	status := e.writeClipboardWithFallback(removed, "Changed line")
@@ -1295,7 +1301,7 @@ func (e *requestEditor) changeToLineEndForInsert() tea.Cmd {
 	e.SetValue(string(runes))
 	e.SetViewStart(prevView)
 	e.clearSelection()
-	e.moveCursorTo(cursor.Line, cursor.Column)
+	e.MoveTo(cursor.Line, cursor.Column)
 
 	status := e.writeClipboardWithFallback(removed, "Changed to end of line")
 	return toEditorEventCmd(editorEvent{status: &status})
@@ -1346,7 +1352,7 @@ func (e requestEditor) DeleteCurrentLine() (requestEditor, tea.Cmd) {
 	}
 
 	editorPtr := &e
-	editorPtr.moveCursorTo(target, 0)
+	editorPtr.MoveTo(target, 0)
 	e.applySelectionHighlight()
 	status := editorPtr.writeClipboardWithFallback(clip, "Deleted line")
 	return e, toEditorEventCmd(editorEvent{status: &status})
@@ -1384,7 +1390,7 @@ func (e requestEditor) DeleteToLineEnd() (requestEditor, tea.Cmd) {
 	e.SetViewStart(prevView)
 	e.clearSelection()
 	editorPtr := &e
-	editorPtr.moveCursorTo(cursor.Line, cursor.Column)
+	editorPtr.MoveTo(cursor.Line, cursor.Column)
 	e.applySelectionHighlight()
 	status := (&e).writeClipboardWithFallback(segment, "Deleted to end of line")
 	return e, toEditorEventCmd(editorEvent{status: &status})
@@ -1422,7 +1428,7 @@ func (e requestEditor) DeleteCharAtCursor() (requestEditor, tea.Cmd) {
 	e.clearSelection()
 
 	editorPtr := &e
-	editorPtr.moveCursorTo(cursor.Line, cursor.Column)
+	editorPtr.MoveTo(cursor.Line, cursor.Column)
 	e.applySelectionHighlight()
 	status := (&e).writeClipboardWithFallback(deletedChar, "Deleted character")
 	return e, toEditorEventCmd(editorEvent{status: &status})
@@ -1509,7 +1515,7 @@ func (e requestEditor) PasteClipboard(after bool) (requestEditor, tea.Cmd) {
 		targetLine, targetCol = editorPtr.positionForOffset(destOffset)
 	}
 
-	editorPtr.moveCursorTo(targetLine, targetCol)
+	editorPtr.MoveTo(targetLine, targetCol)
 	e.applySelectionHighlight()
 	status := statusMsg{
 		level: statusInfo,
@@ -1535,7 +1541,7 @@ func (e requestEditor) UndoLastChange() (requestEditor, tea.Cmd) {
 
 	current := e.captureSnapshot()
 	last := e.undoStack[len(e.undoStack)-1]
-	e.undoStack = e.undoStack[:len(e.undoStack)-1]
+	e.undoStack = slices.Delete(e.undoStack, len(e.undoStack)-1, len(e.undoStack))
 	e.redoStack = appendSnapshot(e.redoStack, current)
 	e.restoreSnapshot(last)
 	status := statusMsg{
@@ -1553,7 +1559,7 @@ func (e requestEditor) RedoLastChange() (requestEditor, tea.Cmd) {
 
 	current := e.captureSnapshot()
 	next := e.redoStack[len(e.redoStack)-1]
-	e.redoStack = e.redoStack[:len(e.redoStack)-1]
+	e.redoStack = slices.Delete(e.redoStack, len(e.redoStack)-1, len(e.redoStack))
 	e.undoStack = appendSnapshot(e.undoStack, current)
 	e.restoreSnapshot(next)
 	status := statusMsg{
@@ -1641,7 +1647,7 @@ func (e requestEditor) executeFindMotion(
 	}
 
 	editorPtr := &e
-	editorPtr.moveCursorTo(cursor.Line, index)
+	editorPtr.MoveTo(cursor.Line, index)
 	e.applySelectionHighlight()
 	return e, nil
 }
@@ -1957,7 +1963,7 @@ func (e *requestEditor) removeSelection() (string, bool) {
 	if e.isVisualLineMode() {
 		col = 0
 	}
-	e.moveCursorTo(line, col)
+	e.MoveTo(line, col)
 	e.applySelectionHighlight()
 	e.Model.SetViewStart(prevView)
 	return removed, true
@@ -1988,36 +1994,9 @@ func (e *requestEditor) deleteRange(startOffset, endOffset int) (string, bool) {
 	e.SetViewStart(prevView)
 	e.clearSelection()
 	line, col := e.positionForOffset(startOffset)
-	e.moveCursorTo(line, col)
+	e.MoveTo(line, col)
 	e.applySelectionHighlight()
 	return removed, true
-}
-
-func (e *requestEditor) moveCursorTo(line, column int) {
-	if line < 0 {
-		line = 0
-	}
-
-	lc := e.LineCount()
-	if line >= lc {
-		line = max(lc-1, 0)
-	}
-
-	for e.Line() > line {
-		e.CursorUp()
-	}
-	for e.Line() < line {
-		e.CursorDown()
-	}
-
-	if column < 0 {
-		column = 0
-	}
-	lineRunes := e.LineLength(line)
-	if column > lineRunes {
-		column = lineRunes
-	}
-	e.SetCursor(column)
 }
 
 func (e *requestEditor) moveToBufferTop() {
@@ -2026,24 +2005,24 @@ func (e *requestEditor) moveToBufferTop() {
 	if lineRunes := e.LineRunes(0); len(lineRunes) > 0 {
 		col = firstNonWhitespaceColumnRunes(lineRunes)
 	}
-	e.moveCursorTo(line, col)
+	e.MoveTo(line, col)
 }
 
 func (e *requestEditor) moveToBufferBottom() {
 	lineCount := e.LineCount()
 	if lineCount <= 0 {
-		e.moveCursorTo(0, 0)
+		e.MoveTo(0, 0)
 		return
 	}
 	line := lineCount - 1
 	col := firstNonWhitespaceColumnRunes(e.LineRunes(line))
-	e.moveCursorTo(line, col)
+	e.MoveTo(line, col)
 }
 
 func (e *requestEditor) moveToLineStartNonBlank() {
 	lineCount := e.LineCount()
 	if lineCount <= 0 {
-		e.moveCursorTo(0, 0)
+		e.MoveTo(0, 0)
 		return
 	}
 	line := max(e.Line(), 0)
@@ -2051,7 +2030,7 @@ func (e *requestEditor) moveToLineStartNonBlank() {
 		line = lineCount - 1
 	}
 	col := firstNonWhitespaceColumnRunes(e.LineRunes(line))
-	e.moveCursorTo(line, col)
+	e.MoveTo(line, col)
 }
 
 func isWordRune(r rune) bool {
@@ -2185,7 +2164,7 @@ func (e *requestEditor) moveToWordStart(big bool) {
 
 func (e *requestEditor) moveToOffset(runes []rune, idx int) {
 	line, col := e.positionForOffset(min(idx, len(runes)))
-	e.moveCursorTo(line, col)
+	e.MoveTo(line, col)
 }
 
 func (e *requestEditor) executeMotion(fn func()) tea.Cmd {
@@ -2273,7 +2252,7 @@ func (e *requestEditor) jumpToSearchIndex(index int) tea.Cmd {
 	e.search.index = index
 	e.search.active = true
 	return e.executeMotion(func() {
-		e.moveCursorTo(line, col)
+		e.MoveTo(line, col)
 		e.applySelectionHighlight()
 	})
 }
