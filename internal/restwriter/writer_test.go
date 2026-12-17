@@ -401,3 +401,39 @@ func TestRenderVariablesKeepLeadingSeparators(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderKeepsLastBodyLineEndings(t *testing.T) {
+	tests := []struct {
+		body string
+		text string
+	}{
+		{"x", "x\n"},
+		{"x\n", "x\n\n"},
+		{"x\n\n", "x\n\n\n"},
+		{"a\n\nb\n", "a\n\nb\n\n"},
+	}
+	for _, tt := range tests {
+		t.Run("request "+tt.body, func(t *testing.T) {
+			req := testRequest()
+			req.Body.Text = tt.body
+			out := mustRender(t, &restfile.Document{Requests: []*restfile.Request{req}})
+			if want := "/api\n\n" + tt.text; !strings.HasSuffix(out, want) {
+				t.Fatalf("rendered %q, want suffix %q", out, want)
+			}
+			if got := parser.Parse("b.http", []byte(out)).Requests[0].Body.Text; got != tt.body {
+				t.Fatalf("body = %q, want %q\n%s", got, tt.body, out)
+			}
+		})
+		t.Run("mock "+tt.body, func(t *testing.T) {
+			m := testMock()
+			m.Responses[0].Body.Text = tt.body
+			out := mustRender(t, &restfile.Document{Mocks: []*restfile.Mock{m}})
+			if want := " OK\n\n" + tt.body + "\n"; !strings.HasSuffix(out, want) {
+				t.Fatalf("rendered %q, want suffix %q", out, want)
+			}
+			if got := parser.Parse("b.http", []byte(out)).Mocks[0].Responses[0].Body.Text; got != tt.body {
+				t.Fatalf("body = %q, want %q\n%s", got, tt.body, out)
+			}
+		})
+	}
+}

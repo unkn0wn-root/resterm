@@ -21,8 +21,9 @@ var (
 	errBlock      = errors.New("block does not round-trip through the request parser")
 )
 
-// The parser removes the last newline. The writer already adds one,
-// so bodies ending in a newline need another to preserve it.
+// The writer ends a request body so it reads back whole, but before a
+// separator the parser drops one more line ending from a mock body, so a mock
+// body ending in a newline needs another to preserve it.
 func separator(body string) string {
 	if strings.HasSuffix(body, "\n") {
 		return "\n" + separatorLine
@@ -35,22 +36,19 @@ func renderBlock(doc *restfile.Document) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	text += separator(inlineBody(doc))
+	text += separator(mockBody(doc))
 	if err := verifyBlock(doc, text); err != nil {
 		return "", err
 	}
 	return text, nil
 }
 
-func inlineBody(doc *restfile.Document) string {
-	var src restfile.BodySource
-	switch {
-	case len(doc.Mocks) > 0:
-		responses := doc.Mocks[len(doc.Mocks)-1].Responses
-		src = responses[len(responses)-1].Body
-	case len(doc.Requests) > 0:
-		src = doc.Requests[len(doc.Requests)-1].Body
+func mockBody(doc *restfile.Document) string {
+	if len(doc.Mocks) == 0 {
+		return ""
 	}
+	responses := doc.Mocks[len(doc.Mocks)-1].Responses
+	src := responses[len(responses)-1].Body
 	if src.FilePath != "" {
 		return ""
 	}

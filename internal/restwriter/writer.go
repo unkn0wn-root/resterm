@@ -123,6 +123,9 @@ func Render(doc *restfile.Document, opts Options) (string, error) {
 	if idx > 0 && len(doc.Workflows) > 0 {
 		writeBlockSeparator(&b, prevInlineBody)
 		b.WriteString("###\n")
+	} else if strings.HasSuffix(prevInlineBody, "\n") {
+		// The parser drops one line ending at the end of the file too.
+		b.WriteString("\n")
 	}
 	for _, wf := range doc.Workflows {
 		if idx > 0 {
