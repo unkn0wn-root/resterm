@@ -170,17 +170,26 @@ func renderHeader(b *output, text string) {
 // share @var and name their scope in the first word.
 func renderScopeVariables(w directiveWriter, vars []restfile.Variable) {
 	for _, v := range vars {
-		val := strings.TrimSpace(v.Value)
+		arg := nameValue(v.Name, strings.TrimSpace(v.Value))
 		if v.Scope == directive.ScopeGlobal {
 			name := directive.Global
 			if v.Secret {
 				name = directive.GlobalSecret
 			}
-			w.line(name, v.Name+" "+val)
+			w.line(name, arg)
 			continue
 		}
-		w.line(directive.Var, scopeToken(v.Scope, v.Secret)+" "+v.Name+" "+val)
+		w.line(directive.Var, scopeToken(v.Scope, v.Secret)+" "+arg)
 	}
+}
+
+// The parser reads a leading = or : as the separator after the name, so a value
+// that starts with one is written after an explicit =.
+func nameValue(name, val string) string {
+	if strings.HasPrefix(val, "=") || strings.HasPrefix(val, ":") {
+		return name + " = " + val
+	}
+	return name + " " + val
 }
 
 func renderRequest(w directiveWriter, req *restfile.Request) error {
@@ -456,11 +465,11 @@ func renderRequestVariables(w directiveWriter, vars []restfile.Variable) {
 		if v.Scope != directive.ScopeRequest {
 			continue
 		}
-		arg := scopeToken(v.Scope, v.Secret) + " " + v.Name
+		arg := v.Name
 		if val := strings.TrimSpace(v.Value); val != "" {
-			arg += " " + val
+			arg = nameValue(v.Name, val)
 		}
-		w.line(directive.Var, arg)
+		w.line(directive.Var, scopeToken(v.Scope, v.Secret)+" "+arg)
 	}
 }
 

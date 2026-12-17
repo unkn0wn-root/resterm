@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -352,5 +353,51 @@ func TestRenderHeaderKeepsLinesComments(t *testing.T) {
 				t.Fatalf("header declared %+v %+v (err %v):\n%s", back.Constants, back.Variables, err, out)
 			}
 		})
+	}
+}
+
+func TestRenderVariablesKeepLeadingSeparators(t *testing.T) {
+	tests := []struct {
+		val  string
+		line string
+	}{
+		{"=abc", "y = =abc"},
+		{":x", "y = :x"},
+		{"==", "y = =="},
+		{"a=b", "y a=b"},
+		{"a:b", "y a:b"},
+		{"abc", "y abc"},
+		{"{{token}}", "y {{token}}"},
+	}
+	scopes := map[string]directive.Scope{
+		"@var file ":    directive.ScopeFile,
+		"@global ":      directive.ScopeGlobal,
+		"@var request ": directive.ScopeRequest,
+	}
+	for _, tt := range tests {
+		for prefix, scope := range scopes {
+			t.Run(prefix+tt.val, func(t *testing.T) {
+				v := restfile.Variable{Name: "y", Value: tt.val, Scope: scope}
+				req := testRequest()
+				doc := &restfile.Document{Requests: []*restfile.Request{req}}
+				switch scope {
+				case directive.ScopeFile:
+					doc.Variables = []restfile.Variable{v}
+				case directive.ScopeGlobal:
+					doc.Globals = []restfile.Variable{v}
+				default:
+					req.Variables = []restfile.Variable{v}
+				}
+				out := mustRender(t, doc)
+				if want := "# " + prefix + tt.line + "\n"; !strings.Contains(out, want) {
+					t.Fatalf("rendered:\n%s\nwant line %q", out, want)
+				}
+				back := parser.Parse("v.http", []byte(out))
+				got := slices.Concat(back.Variables, back.Globals, back.Requests[0].Variables)
+				if len(got) != 1 || got[0].Value != tt.val {
+					t.Fatalf("read back %+v, want value %q\n%s", got, tt.val, out)
+				}
+			})
+		}
 	}
 }
