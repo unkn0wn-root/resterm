@@ -42,8 +42,7 @@ func Generate(ctx context.Context, spec *model.Spec, opts Options) (*Result, err
 	doc := &restfile.Document{}
 	baseURL := ""
 	if includeRequests {
-		// The path is joined on with its own slash, and a server of / alone is no
-		// server at all.
+		// The path supplies its own slash, so a document server of / needs no prefix.
 		baseURL = strings.TrimRight(spec.ServerURL(opts.PreferredServerIndex), "/")
 		if !declarable(baseURL) {
 			sess.noteWarning(fmt.Sprintf("server URL %q %s. Server ignored", baseURL, notDeclarable))
@@ -236,7 +235,13 @@ func (rb *requestBuilder) composeURL() string {
 		path = fmt.Sprintf("%s?%s", path, query)
 	}
 
-	override := strings.TrimRight(rb.op.OverrideServerURL(), "/")
+	override := rb.op.OverrideServerURL()
+	// An explicit / overrides the document server. Trimming it first would
+	// make it indistinguishable from an absent override.
+	if override == "/" {
+		return rootRelativePath(path)
+	}
+	override = strings.TrimRight(override, "/")
 	if !declarable(override) {
 		rb.sess.noteWarning(fmt.Sprintf("server URL %q %s. Server ignored", override, notDeclarable))
 		override = ""
@@ -257,7 +262,7 @@ func (rb *requestBuilder) composeURL() string {
 	case operationBase != "":
 		return joinBaseAndPath(operationBase, path)
 	default:
-		return path
+		return rootRelativePath(path)
 	}
 }
 
@@ -421,6 +426,15 @@ func responseStatusScore(code string) int {
 		}
 	}
 	return 0
+}
+
+func rootRelativePath(path string) string {
+	// A leading // replaces the host during URL resolution. A dot segment
+	// keeps both slashes in the path and resolves away.
+	if strings.HasPrefix(path, "//") {
+		return "/." + path
+	}
+	return path
 }
 
 func joinBaseAndPath(base, path string) string {

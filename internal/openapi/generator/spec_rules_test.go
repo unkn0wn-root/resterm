@@ -7,6 +7,7 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1250,6 +1251,7 @@ info: {title: t, version: "1"}
 paths:
   "/Products('a'):cancel/$count": {get: {operationId: odata, responses: {"200": {description: ok}}}}
   "/a%20b": {get: {operationId: encoded, responses: {"200": {description: ok}}}}
+  "//nested/path": {get: {operationId: doubleSlash, responses: {"200": {description: ok}}}}
   "/f/{name}.{ext}":
     get:
       operationId: file
@@ -1276,6 +1278,7 @@ paths:
 	g.wantLines(t,
 		"GET /Products('a'):cancel/$count",
 		"GET /a%20b",
+		"GET /.//nested/path",
 		"GET /f/{{path_name}}.{{path_ext}}",
 		"GET /{{path_a}}/{{path_path_a}}",
 		"GET /s%20p",
@@ -1514,7 +1517,7 @@ func TestServerTrailingSlash(t *testing.T) {
 			"operation root",
 			v3 + "servers: [{url: \"https://x/v1\"}]\n",
 			"      servers: [{url: /}]\n",
-			[]string{"# @var file baseUrl https://x/v1", "GET {{baseUrl}}/pets/"},
+			[]string{"# @var file baseUrl https://x/v1", "GET /pets/"},
 		},
 		{
 			"operation absolute",
@@ -1539,6 +1542,56 @@ func TestServerTrailingSlash(t *testing.T) {
 			g.wantLines(t, tt.want...)
 		})
 	}
+}
+
+func TestRootServerOverride(t *testing.T) {
+	const spec = `openapi: 3.0.3
+info: {title: t, version: "1"}
+servers: [{url: /v1/}]
+paths:
+  /health/:
+    servers: [{url: /internal}]
+    get:
+      servers: [{url: /}]
+      parameters:
+        - {in: query, name: verbose, schema: {type: boolean}}
+      responses: {"200": {description: ok}}
+  /status:
+    servers: [{url: /}]
+    get:
+      responses: {"200": {description: ok}}
+  //nested/path:
+    servers: [{url: /}]
+    get:
+      responses: {"200": {description: ok}}
+  /pets:
+    get:
+      responses: {"200": {description: ok}}
+`
+	g := generate(t, "spec.yaml", spec, generator.Options{})
+	g.wantLines(t,
+		"# @var file baseUrl /v1",
+		"GET /health/?verbose={{query_verbose}}",
+		"GET /status",
+		"GET /.//nested/path",
+		"GET {{baseUrl}}/pets",
+	)
+	g.wantNoText(t, "# @var request baseUrl")
+
+	// A remote spec gives / an origin before the generator sees it.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, spec)
+	}))
+	defer srv.Close()
+	g = generatePath(t, srv.URL+"/docs/spec.yaml", parser.Options{}, generator.Options{})
+	g.wantLines(t,
+		"# @var file baseUrl "+srv.URL+"/v1",
+		"# @var request baseUrl "+srv.URL,
+		"GET {{baseUrl}}/health/?verbose={{query_verbose}}",
+		"GET {{baseUrl}}/status",
+		"GET {{baseUrl}}//nested/path",
+		"GET {{baseUrl}}/pets",
+	)
 }
 
 func TestBaseVariableKeepsItsName(t *testing.T) {
