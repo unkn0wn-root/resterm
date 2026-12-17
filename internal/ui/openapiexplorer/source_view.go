@@ -32,6 +32,9 @@ const (
 )
 
 const (
+	sourceInputCharLimit = 512
+	headerInputCharLimit = 1024
+
 	sourceMinBoxedW          = 50
 	sourceBoxedRows          = 20 // pad(2) + header(4) + field1(5) + field2(5) + toggle(2) + footer(2)
 	sourceAiryRows           = 16 // pad(2) + header(4) + field1(3) + field2(3) + toggle(2) + footer(2)
@@ -162,52 +165,29 @@ func (m *Model) sourceLayout() sourceLayout {
 		errRows = statusLineRows
 	}
 
-	spaciousFrame := modalFrame{
-		boxW:     boxW,
-		contentW: max(boxW-2*modalSpaciousPadX, 1),
-		padX:     modalSpaciousPadX,
-		padY:     modalSpaciousPadY,
-	}
-	if boxW >= sourceMinBoxedW && availH >= sourceBoxedRows+errRows {
-		errLines, padAfter := modalWrappedBudget(errText, spaciousFrame.contentW, availH-sourceBoxedRows)
-		return sourceLayout{
-			modalFrame:  spaciousFrame,
-			inputW:      max(spaciousFrame.contentW-sourceBoxedInputChrome, 1),
-			tier:        sourceTierBoxed,
-			errLines:    errLines,
-			errPadAfter: padAfter,
-			fits:        true,
-		}
-	}
-	if boxW >= modalMinSpaciousW && availH >= sourceAiryRows+errRows {
-		errLines, padAfter := modalWrappedBudget(errText, spaciousFrame.contentW, availH-sourceAiryRows)
-		return sourceLayout{
-			modalFrame:  spaciousFrame,
-			inputW:      max(spaciousFrame.contentW-sourceAiryInputChrome, 1),
-			tier:        sourceTierAiry,
-			errLines:    errLines,
-			errPadAfter: padAfter,
-			fits:        true,
-		}
+	tier, rows, chrome := sourceTierCompact, sourceCompactRows, sourceCompactInputChrome
+	switch {
+	case boxW >= sourceMinBoxedW && availH >= sourceBoxedRows+errRows:
+		tier, rows, chrome = sourceTierBoxed, sourceBoxedRows, sourceBoxedInputChrome
+	case boxW >= modalMinSpaciousW && availH >= sourceAiryRows+errRows:
+		tier, rows, chrome = sourceTierAiry, sourceAiryRows, sourceAiryInputChrome
 	}
 
-	compactFrame := modalFrame{
-		boxW:     boxW,
-		contentW: max(boxW-2*modalCompactPadX, 1),
-		padX:     modalCompactPadX,
-		padY:     0,
+	frame := newModalFrame(boxW, tier != sourceTierCompact)
+	lay := sourceLayout{
+		modalFrame: frame,
+		inputW:     max(frame.contentW-chrome, 1),
+		tier:       tier,
+		fits:       availH >= rows,
 	}
-	var errLines []string
 	if errText != "" {
-		errLines = []string{truncateLine(errText, compactFrame.contentW)}
+		if tier == sourceTierCompact {
+			lay.errLines = []string{truncateLine(errText, frame.contentW)}
+		} else {
+			lay.errLines, lay.errPadAfter = modalWrappedBudget(errText, frame.contentW, availH-rows)
+		}
 	}
-	return sourceLayout{
-		modalFrame: compactFrame,
-		inputW:     max(compactFrame.contentW-sourceCompactInputChrome, 1),
-		tier:       sourceTierCompact,
-		errLines:   errLines,
-		fits:       availH >= sourceCompactRows,
-	}
+	return lay
 }
 
 func (m *Model) sourceFits() bool {
@@ -225,7 +205,7 @@ func (m *Model) leaveSource(target mode) {
 	m.source.blur()
 	m.mode = target
 	if target == modeDiscover {
-		m.discover.clamp(m.discoverVisibleRows())
+		m.syncDiscoverLayout()
 	}
 }
 
@@ -323,7 +303,6 @@ func (m *Model) submitSource() tea.Cmd {
 
 func (m *Model) renderSourceView() string {
 	lay := m.sourceLayout()
-	m.source.syncWidth(lay.inputW)
 	if !lay.fits {
 		return m.renderModalTooSmall("Open OpenAPI Spec", m.canReturnFromSource(), lay.modalFrame)
 	}
@@ -355,10 +334,10 @@ func (m *Model) renderSourceView() string {
 		m.renderModalRule(lay.contentW, ""),
 		"",
 		srcLabel,
-		m.renderSourceInput(m.source.input.View(), m.source.field == sourceFieldInput, lay),
+		m.renderSourceInput(m.source.input, lay),
 		"",
 		hdrLabel,
-		m.renderSourceInput(m.source.headerInput.View(), m.source.field == sourceFieldHeader, lay),
+		m.renderSourceInput(m.source.headerInput, lay),
 		"",
 		m.renderSourceToggle(lay),
 		"",
@@ -385,9 +364,9 @@ func (m *Model) renderSourceCompact(lay sourceLayout) string {
 	lines := []string{
 		m.st.title.Render(truncateLine("Open OpenAPI Spec", lay.contentW)),
 		m.st.label.Render(truncateLine("Spec Path, Directory, or URL:", lay.contentW)),
-		m.renderSourceInput(m.source.input.View(), m.source.field == sourceFieldInput, lay),
+		m.renderSourceInput(m.source.input, lay),
 		m.st.label.Render(truncateLine(hdrLabel, lay.contentW)),
-		m.renderSourceInput(m.source.headerInput.View(), m.source.field == sourceFieldHeader, lay),
+		m.renderSourceInput(m.source.headerInput, lay),
 		m.renderSourceToggle(lay),
 	}
 	for _, line := range lay.errLines {
@@ -416,7 +395,11 @@ func (m *Model) renderSourceFieldLabel(label, meta string, focused bool, w int) 
 	return m.renderSplitLine(label, "", meta, lblSt, m.st.muted, w)
 }
 
-func (m *Model) renderSourceInput(view string, focused bool, lay sourceLayout) string {
+func (m *Model) renderSourceInput(in textinput.Model, lay sourceLayout) string {
+	// An error can change the layout tier without a resize. Fit the copy
+	// to this frame while keeping the editor's viewport intact.
+	resizeInput(&in, lay.inputW)
+	view, focused := in.View(), in.Focused()
 	if lay.tier == sourceTierBoxed {
 		st := m.st.paneBorder
 		if focused {
@@ -474,34 +457,19 @@ func (m *Model) renderSourceToggle(lay sourceLayout) string {
 }
 
 func (m *Model) renderSourceHints(lay sourceLayout) string {
-	escLabel := "Close"
-	if m.canReturnFromSource() {
-		escLabel = "Back"
-	}
+	esc := escapeHint(m.canReturnFromSource())
 	visLabel := "Show"
 	if m.source.headerVisible {
 		visLabel = "Hide"
 	}
 
+	field := hintPair{"Tab", "Field"}
+	visibility := hintPair{"Ctrl+R", visLabel}
+	load := hintPair{"Enter", "Load"}
 	variants := [][]hintPair{
-		{
-			{key: "Tab", label: "Field"},
-			{key: "Ctrl+R", label: visLabel},
-			{key: "Space", label: "Toggle"},
-			{key: "Enter", label: "Load"},
-			{key: "Esc", label: escLabel},
-		},
-		{
-			{key: "Tab", label: "Field"},
-			{key: "Ctrl+R", label: visLabel},
-			{key: "Enter", label: "Load"},
-			{key: "Esc", label: escLabel},
-		},
-		{
-			{key: "Tab", label: "Field"},
-			{key: "Enter", label: "Load"},
-			{key: "Esc", label: escLabel},
-		},
+		{field, visibility, {"Space", "Toggle"}, load, esc},
+		{field, visibility, load, esc},
+		{field, load, esc},
 	}
 	return m.renderHintVariants(variants, lay.contentW, lay.tier != sourceTierCompact)
 }

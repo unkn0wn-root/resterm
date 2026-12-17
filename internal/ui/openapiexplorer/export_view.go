@@ -9,10 +9,25 @@ import (
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/unkn0wn-root/resterm/internal/openapi"
 	"github.com/unkn0wn-root/resterm/internal/openapi/generator"
+)
+
+const (
+	compactCardHeightThreshold = 26
+	cardTitleRows              = 1
+	cardHintRows               = 1
+	cardSepRows                = 1
+	exportCardMaxWidth         = 96
+	destInputCharLimit         = 512
+	baseVarInputCharLimit      = 128
+	maxDestInputWidth          = 76
+	maxBaseVarInputWidth       = 40
+	fieldChromeCompact         = 6
+	fieldChromeRegular         = 8
 )
 
 type exportTarget uint8
@@ -65,9 +80,15 @@ func newExportScreen(baseVar string, openAfter, insert bool) exportScreen {
 	}
 }
 
-func (e *exportScreen) syncWidth(inW int) {
-	resizeInput(&e.destInput, min(inW, maxDestInputWidth))
-	resizeInput(&e.baseInput, min(inW, maxBaseVarInputWidth))
+func (m *Model) syncExportLayout() {
+	fieldExtra := fieldChromeCompact
+	if !m.compactExport() {
+		fieldExtra = fieldChromeRegular
+	}
+	inW := max(m.exportFrame().contentW-fieldExtra, 1)
+
+	resizeInput(&m.export.destInput, min(inW, maxDestInputWidth))
+	resizeInput(&m.export.baseInput, min(inW, maxBaseVarInputWidth))
 }
 
 func (e *exportScreen) blur() {
@@ -304,9 +325,88 @@ func (m *Model) submitExport() tea.Cmd {
 	}
 }
 
+func (m *Model) compactExport() bool {
+	return m.cfg.Embedded || m.height <= compactCardHeightThreshold
+}
+
+func (m *Model) exportFrame() modalFrame {
+	w := min(m.availableCardWidth(), exportCardMaxWidth)
+	if !m.cfg.Embedded {
+		w -= paneBorderWidth
+	}
+	return newModalFrame(w, !m.compactExport())
+}
+
+func (m *Model) exportFits(body string) bool {
+	// Keep room for status even before an error appears.
+	rows := cardTitleRows + cardHintRows + statusLineRows
+	if !m.cfg.Embedded {
+		rows += paneBorderHeight
+	}
+	if !m.compactExport() {
+		rows += 3*cardSepRows + 2*modalSpaciousPadY
+	}
+	return lipgloss.Height(body)+rows <= m.height
+}
+
+func (m *Model) renderFieldInput(content string, focused, compact bool) string {
+	innerW := m.exportFrame().contentW
+	if compact {
+		prefix := cursorBlank
+		st := m.st.row
+		if focused {
+			prefix = m.st.rowSel.Render(cursorPrefix)
+			st = m.st.rowSel
+		}
+		return ansi.Truncate(prefix+st.Render(content), innerW, "")
+	}
+	st := m.st.paneBorder.MaxWidth(innerW).Padding(0, panePadX)
+	if focused {
+		st = m.st.paneFocus.MaxWidth(innerW).Padding(0, panePadX)
+	}
+	return st.Render(content)
+}
+
+func (m *Model) renderToggleLine(text string, focused bool) string {
+	maxW := max(m.exportFrame().contentW-len(cursorBlank), 1)
+	text = ansi.Truncate(text, maxW, truncEllipsis)
+	if focused {
+		return m.st.rowSel.Render(cursorPrefix + text)
+	}
+	return m.st.row.Render(cursorBlank + text)
+}
+
+func (m *Model) renderExportCard(title, body, status, hints string) string {
+	compact := m.compactExport()
+	frame := m.exportFrame()
+	innerW := frame.contentW
+
+	switch {
+	case !m.exportFits(body):
+		body = m.st.muted.Render(ansi.Truncate(tooSmallNotice, innerW, truncEllipsis))
+	case status != "" && compact:
+		body += "\n" + status
+	case status != "":
+		body += "\n\n" + status
+	}
+
+	titleLine := m.st.title.Render(ansi.Truncate(title, innerW, truncEllipsis))
+	hintLine := m.st.hint.Render(ansi.Truncate(hints, innerW, truncEllipsis))
+
+	var parts []string
+	if compact {
+		parts = []string{titleLine, body, hintLine}
+	} else {
+		parts = []string{titleLine, "", body, "", hintLine}
+	}
+	content := lipgloss.JoinVertical(lipgloss.Left, parts...)
+
+	return m.frameModalCard(content, frame)
+}
+
 func (m *Model) exportBody() string {
-	compact := m.isCompactCard()
-	innerW := m.cardInnerWidth()
+	compact := m.compactExport()
+	innerW := m.exportFrame().contentW
 	target := m.export.currentTarget()
 
 	summary := fmt.Sprintf(
@@ -398,7 +498,7 @@ func (m *Model) exportBody() string {
 }
 
 func (m *Model) renderExportView() string {
-	innerW := m.cardInnerWidth()
+	innerW := m.exportFrame().contentW
 	var status string
 	if m.export.inFlight {
 		status = m.st.subtitle.Render(ansi.Truncate("Exporting...", innerW, truncEllipsis))
@@ -407,7 +507,7 @@ func (m *Model) renderExportView() string {
 	}
 
 	hints := "Tab Next Field · ←/→ Target · Space Toggle · Enter Export · Esc Back"
-	return m.renderCenteredCard("Export to Resterm", m.exportBody(), status, hints)
+	return m.renderExportCard("Export to Resterm", m.exportBody(), status, hints)
 }
 
 func exportTargetLabel(target exportTarget, currentFile string, compact bool) string {

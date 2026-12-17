@@ -40,7 +40,19 @@ type catalogRow struct {
 }
 
 const (
-	catalogChromeRows = 3
+	minSplitWidth           = 100
+	defaultInspectorWidth   = 40
+	defaultInspectorHeight  = 16
+	searchInputCharLimit    = 256
+	searchInputPadding      = 10
+	inspectorVerticalChrome = 3
+	browseVerticalChrome    = 3
+	splitCatalogPercent     = 42
+	percentBase             = 100
+	splitDividerWidth       = 1
+	minCatalogSplitWidth    = 34
+	minInspectorSplitWidth  = 36
+	catalogChromeRows       = 3
 )
 
 var methodOrder = [...]model.HTTPMethod{
@@ -507,6 +519,29 @@ func (m *Model) highlightedOperation() (model.Operation, bool) {
 		return ops[0], true
 	}
 	return model.Operation{}, false
+}
+
+func (m *Model) syncBrowseLayout() {
+	leftW, rightW, bodyH := m.browsePaneDims()
+	resizeInput(&m.browse.searchInput, leftW-searchInputPadding)
+	m.browse.inspector.Width = max(rightW-paneInnerHorizontalPad, 1)
+	m.browse.inspector.Height = max(bodyH-inspectorVerticalChrome, 1)
+
+	if m.mode == modeBrowse {
+		m.ensureCursorVisible()
+		m.refreshInspector(true)
+	}
+}
+
+func (m *Model) browsePaneDims() (leftW, rightW, bodyH int) {
+	bodyH = max(m.height-browseVerticalChrome, 1)
+	if m.width >= minSplitWidth {
+		leftW = max(m.width*splitCatalogPercent/percentBase, minCatalogSplitWidth)
+		rightW = max(m.width-leftW-splitDividerWidth, minInspectorSplitWidth)
+		return leftW, rightW, bodyH
+	}
+	singleW := max(m.width, 1)
+	return singleW, singleW, bodyH
 }
 
 func (m *Model) renderBrowseView() string {

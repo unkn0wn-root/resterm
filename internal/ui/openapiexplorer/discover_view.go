@@ -179,53 +179,34 @@ func (m *Model) discoverLayoutFor(showFilter bool) discoverLayout {
 		minSpaciousList = discoverTwoLineRowH
 	}
 
-	spaciousFrame := modalFrame{
-		boxW:     boxW,
-		contentW: max(boxW-2*modalSpaciousPadX, 1),
-		padX:     modalSpaciousPadX,
-		padY:     modalSpaciousPadY,
-	}
-	if boxW >= modalMinSpaciousW {
-		statusRoom := availH - discoverSpaciousChrome - filterRows - minSpaciousList
-		var statusLines []string
-		var statusPadAfter bool
-		if hasStatus {
-			if statusRoom >= 1 {
-				statusLines, statusPadAfter = modalWrappedBudget(statusText, spaciousFrame.contentW, statusRoom)
-			} else {
-				statusLines = []string{truncateLine(statusText, spaciousFrame.contentW)}
-			}
+	// Keep at least one item visible when reserving space for the status.
+	listRoom := availH - discoverSpaciousChrome - filterRows
+	statusRoom := listRoom - minSpaciousList
+	if boxW >= modalMinSpaciousW && statusRoom >= 0 && (!hasStatus || statusRoom >= statusLineRows) {
+		frame := newModalFrame(boxW, true)
+		lines, padAfter := modalWrappedBudget(statusText, frame.contentW, statusRoom)
+		listRoom -= len(lines)
+		if padAfter {
+			listRoom--
 		}
-
-		spaciousChrome := discoverSpaciousChrome + filterRows + len(statusLines)
-		if statusPadAfter {
-			spaciousChrome++
+		vis := min(listRoom, discoverMaxSingleRows)
+		if hasTitles {
+			vis = min((listRoom+discoverTwoLineGap)/discoverTwoLineStride, discoverMaxSpaciousRows)
 		}
-		if spaciousBudget := availH - spaciousChrome; spaciousBudget >= minSpaciousList {
-			vis := min(spaciousBudget, discoverMaxSingleRows)
-			if hasTitles {
-				vis = min((spaciousBudget+discoverTwoLineGap)/discoverTwoLineStride, discoverMaxSpaciousRows)
-			}
-			return discoverLayout{
-				modalFrame:     spaciousFrame,
-				spacious:       true,
-				twoLine:        hasTitles,
-				showFilter:     showFilter,
-				statusLines:    statusLines,
-				statusIsErr:    statusIsErr,
-				statusPadAfter: statusPadAfter,
-				visItems:       max(vis, 1),
-				fits:           true,
-			}
+		return discoverLayout{
+			modalFrame:     frame,
+			spacious:       true,
+			twoLine:        hasTitles,
+			showFilter:     showFilter,
+			statusLines:    lines,
+			statusIsErr:    statusIsErr,
+			statusPadAfter: padAfter,
+			visItems:       vis,
+			fits:           true,
 		}
 	}
 
-	compactFrame := modalFrame{
-		boxW:     boxW,
-		contentW: max(boxW-2*modalCompactPadX, 1),
-		padX:     modalCompactPadX,
-		padY:     0,
-	}
+	compactFrame := newModalFrame(boxW, false)
 	var statusLines []string
 	if hasStatus {
 		statusLines = []string{truncateLine(statusText, compactFrame.contentW)}
@@ -246,6 +227,12 @@ func (m *Model) discoverLayoutFor(showFilter bool) discoverLayout {
 	}
 }
 
+func (m *Model) syncDiscoverLayout() {
+	lay := m.discoverLayout()
+	m.discover.syncWidth(lay.contentW)
+	m.discover.clamp(lay.visItems)
+}
+
 func (m *Model) discoverVisibleRows() int {
 	return m.discoverLayout().visItems
 }
@@ -263,7 +250,7 @@ func (m *Model) handleDiscoverKey(msg tea.KeyMsg) tea.Cmd {
 	case "esc":
 		if m.discover.hasFilterQuery() {
 			m.discover.clearFilter()
-			m.discover.clamp(m.discoverVisibleRows())
+			m.syncDiscoverLayout()
 			return nil
 		}
 		if m.browse.spec != nil {
@@ -304,15 +291,13 @@ func (m *Model) handleDiscoverKey(msg tea.KeyMsg) tea.Cmd {
 		}
 		return nil
 	case "/":
-		lay := m.discoverLayoutFor(true)
-		if !lay.fits {
+		if !m.discoverLayoutFor(true).fits {
 			return nil
 		}
 		m.discover.err = ""
 		m.discover.filterActive = true
-		m.discover.syncWidth(lay.contentW)
+		m.syncDiscoverLayout()
 		m.discover.filterInput.Focus()
-		m.discover.clamp(lay.visItems)
 		return textinput.Blink
 	case "o":
 		m.discover.err = ""
@@ -336,12 +321,12 @@ func (m *Model) handleDiscoverFilterKey(msg tea.KeyMsg) tea.Cmd {
 		return emitClose()
 	case "esc":
 		m.discover.clearFilter()
-		m.discover.clamp(m.discoverVisibleRows())
+		m.syncDiscoverLayout()
 		return nil
 	case "enter":
 		m.discover.filterActive = false
 		m.discover.filterInput.Blur()
-		m.discover.clamp(m.discoverVisibleRows())
+		m.syncDiscoverLayout()
 		return nil
 	case "down", "ctrl+n":
 		m.discover.move(1, m.discoverVisibleRows())
@@ -362,7 +347,7 @@ func (m *Model) updateDiscoverFilter(msg tea.Msg) tea.Cmd {
 	if m.discover.filterInput.Value() != prev {
 		m.discover.err = ""
 		m.discover.rebuildFiltered()
-		m.discover.clamp(m.discoverVisibleRows())
+		m.syncDiscoverLayout()
 	}
 	return cmd
 }
@@ -372,11 +357,7 @@ func (m *Model) renderDiscoverView() string {
 	if !lay.fits {
 		return m.renderModalTooSmall("Discovered OpenAPI Specs", m.browse.spec != nil, lay.modalFrame)
 	}
-	if lay.showFilter {
-		m.discover.syncWidth(lay.contentW)
-	}
 
-	m.discover.clamp(lay.visItems)
 	items := m.discover.filtered
 	top := m.discover.top
 	end := min(top+lay.visItems, len(items))
@@ -472,27 +453,6 @@ func (m *Model) renderDiscoverRoot(w int) string {
 		return ""
 	}
 	return m.st.muted.Render(truncateLeft(dir, w, truncEllipsis))
-}
-
-func truncateLeft(s string, maxW int, prefix string) string {
-	if maxW <= 0 {
-		return ""
-	}
-	w := ansi.StringWidth(s)
-	if w <= maxW {
-		return s
-	}
-	pw := ansi.StringWidth(prefix)
-	if maxW <= pw {
-		return ansi.Truncate(prefix, maxW, "")
-	}
-	cut := w - (maxW - pw)
-	out := ansi.TruncateLeft(s, cut, prefix)
-	for ansi.StringWidth(out) > maxW && cut < w {
-		cut++
-		out = ansi.TruncateLeft(s, cut, prefix)
-	}
-	return out
 }
 
 func (m *Model) renderDiscoverFilter(w int) string {
@@ -633,62 +593,37 @@ func (m *Model) renderDiscoverStatus(lay discoverLayout) []string {
 }
 
 func (m *Model) renderDiscoverHints(lay discoverLayout) string {
-	escLabel := "Close"
-	switch {
-	case m.discover.filterActive || m.discover.hasFilterQuery():
-		escLabel = "Clear"
-	case m.browse.spec != nil:
-		escLabel = "Back"
+	esc := escapeHint(m.browse.spec != nil)
+	if m.discover.filterActive || m.discover.hasFilterQuery() {
+		esc.label = "Clear"
 	}
 
+	open := hintPair{"Enter", "Open"}
+	custom := hintPair{"o", "Custom Path/URL"}
+	path := hintPair{"o", "Path/URL"}
 	var variants [][]hintPair
 	switch {
 	case m.discover.filterActive:
+		apply := hintPair{"Enter", "Apply"}
 		variants = [][]hintPair{
-			{{key: "Enter", label: "Apply"}, {key: "↑/↓", label: "Move"}, {key: "Esc", label: "Clear"}},
-			{{key: "Enter", label: "Apply"}, {key: "Esc", label: "Clear"}},
+			{apply, {"↑/↓", "Move"}, esc},
+			{apply, esc},
 		}
 	case len(m.discover.items) > 1:
+		move := hintPair{"j/k", "Move"}
+		filter := hintPair{"/", "Filter"}
 		variants = [][]hintPair{
-			{
-				{key: "j/k", label: "Move"},
-				{key: "Enter", label: "Open"},
-				{key: "/", label: "Filter"},
-				{key: "o", label: "Custom Path/URL"},
-				{key: "Esc", label: escLabel},
-			},
-			{
-				{key: "j/k", label: "Move"},
-				{key: "Enter", label: "Open"},
-				{key: "/", label: "Filter"},
-				{key: "o", label: "Path/URL"},
-				{key: "Esc", label: escLabel},
-			},
-			{
-				{key: "Enter", label: "Open"},
-				{key: "o", label: "Path"},
-				{key: "Esc", label: escLabel},
-			},
+			{move, open, filter, custom, esc},
+			{move, open, filter, path, esc},
+			{open, {"o", "Path"}, esc},
 		}
 	default:
 		variants = [][]hintPair{
-			{
-				{key: "Enter", label: "Open"},
-				{key: "o", label: "Custom Path/URL"},
-				{key: "Esc", label: escLabel},
-			},
-			{
-				{key: "Enter", label: "Open"},
-				{key: "o", label: "Path/URL"},
-				{key: "Esc", label: escLabel},
-			},
-			{
-				{key: "Enter", label: "Open"},
-				{key: "Esc", label: escLabel},
-			},
+			{open, custom, esc},
+			{open, path, esc},
+			{open, esc},
 		}
 	}
-
 	return m.renderHintVariants(variants, lay.contentW, lay.spacious)
 }
 
