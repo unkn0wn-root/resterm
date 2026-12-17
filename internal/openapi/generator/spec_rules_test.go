@@ -1557,3 +1557,67 @@ paths:
 	)
 	g.wantNoText(t, "# @var request path_id ")
 }
+
+func TestFloatExamplesHaveNoExponent(t *testing.T) {
+	g := generate(t, "spec.yaml", `openapi: 3.0.3
+info: {title: t, version: "1"}
+paths:
+  /p/{amount}:
+    post:
+      operationId: params
+      parameters:
+        - {name: amount, in: path, required: true, schema: {type: number}, example: 1234567.5}
+        - {name: q, in: query, schema: {type: number}, example: 1234567.5}
+        - {name: list, in: query, explode: false, schema: {type: array, items: {type: number}}, example: [1234567.5, null]}
+        - {name: obj, in: query, explode: false, schema: {type: object}, example: {a: 1234567.5, b: null}}
+        - {name: X-N, in: header, schema: {type: number}, example: 1234567.5}
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            example: {amount: 1234567.5, tags: [1234567.5]}
+      responses:
+        "200":
+          description: ok
+          headers:
+            X-Amount: {schema: {type: number}, example: 1234567.5}
+            X-List: {schema: {type: array}, example: [1234567.5, null]}
+          content:
+            text/plain: {example: 1234567.5}
+  /xml:
+    post:
+      operationId: xml
+      requestBody:
+        content:
+          application/xml:
+            example: {amount: 1234567.5}
+      responses: {"200": {description: ok}}
+  /mp:
+    post:
+      operationId: mp
+      requestBody:
+        content:
+          multipart/form-data:
+            example: {amount: 1234567.5}
+      responses: {"200": {description: ok}}
+`, generator.Options{Mode: generator.ModeBoth})
+	g.wantLines(t,
+		"# @var request path_amount 1234567.5",
+		"# @var request query_q 1234567.5",
+		"# @var request query_list 1234567.5,",
+		"# @var request query_obj a,1234567.5,b,",
+		"# @var request header_x_n 1234567.5",
+		"amount=1234567.5&tags=1234567.5",
+		"  <amount>1234567.5</amount>",
+		"X-Amount: 1234567.5",
+		"X-List: 1234567.5,",
+		"1234567.5",
+	)
+	if body := g.request(t, "mp").Body.Text; !strings.Contains(body, "\n\n1234567.5\n") {
+		t.Errorf("multipart body = %q", body)
+	}
+	i := slices.IndexFunc(g.doc.Mocks, func(m *restfile.Mock) bool { return m.Path == "/p/{amount}" })
+	if i < 0 || g.doc.Mocks[i].Responses[0].Body.Text != "1234567.5" {
+		t.Errorf("no mock with body 1234567.5 in:\n%s", g.text)
+	}
+	g.wantNoText(t, "e+06", "<nil>")
+}

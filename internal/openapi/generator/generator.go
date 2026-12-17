@@ -467,7 +467,11 @@ func stringifySample(value any, pretty bool) string {
 		return ""
 	case string:
 		return v
-	case float64, int, int64, uint64, bool:
+	case float64:
+		// Sprint writes large and small floats with an exponent, which a URL
+		// or form field would carry as written.
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	case int, int64, uint64, bool:
 		return fmt.Sprint(v)
 	}
 

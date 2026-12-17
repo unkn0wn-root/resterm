@@ -263,7 +263,7 @@ func mockBody(contentType string, value any) (string, error) {
 	case nil:
 		return "", nil
 	case bool, int, int64, uint64, float64:
-		return restwriter.CheckMockBody(fmt.Sprint(v))
+		return restwriter.CheckMockBody(stringifySample(v, false))
 	default:
 		if mt != "" {
 			return "", fmt.Errorf("cannot encode %T as %s", value, mt)
@@ -287,7 +287,7 @@ func mockHeaderValue(value any) string {
 	case []any:
 		parts := make([]string, len(v))
 		for i := range v {
-			parts[i] = fmt.Sprint(v[i])
+			parts[i] = stringifySample(v[i], false)
 		}
 		return strings.Join(parts, ",")
 	case map[string]any:
@@ -295,7 +295,7 @@ func mockHeaderValue(value any) string {
 	case nil:
 		return ""
 	default:
-		return fmt.Sprint(v)
+		return stringifySample(v, false)
 	}
 }
 

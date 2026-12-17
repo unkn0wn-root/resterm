@@ -347,7 +347,7 @@ func ensureStringSlice(value any) []string {
 	case []any:
 		out := make([]string, 0, len(v))
 		for _, item := range v {
-			out = append(out, fmt.Sprint(item))
+			out = append(out, stringifySample(item, false))
 		}
 		return out
 	case string:
@@ -359,7 +359,7 @@ func ensureStringSlice(value any) []string {
 	case nil:
 		return nil
 	default:
-		return []string{fmt.Sprint(v)}
+		return []string{stringifySample(v, false)}
 	}
 }
 
@@ -367,7 +367,7 @@ func ensureStringMap(value any) map[string]string {
 	result := make(map[string]string)
 	if m, ok := value.(map[string]any); ok {
 		for key, val := range m {
-			result[key] = fmt.Sprint(val)
+			result[key] = stringifySample(val, false)
 		}
 	}
 	return result

@@ -90,26 +90,10 @@ func addFormValue(vals url.Values, key string, v any) {
 		vals.Add(key, "")
 	case []any:
 		for _, elem := range x {
-			vals.Add(key, formScalar(elem))
+			vals.Add(key, stringifySample(elem, false))
 		}
 	default:
-		vals.Add(key, formScalar(x))
-	}
-}
-
-func formScalar(v any) string {
-	switch x := v.(type) {
-	case nil:
-		return ""
-	case string:
-		return x
-	case map[string]any, []any:
-		if data, err := json.Marshal(x); err == nil {
-			return string(data)
-		}
-		return fmt.Sprint(x)
-	default:
-		return fmt.Sprint(x)
+		vals.Add(key, stringifySample(x, false))
 	}
 }
 
@@ -151,7 +135,7 @@ func (rb *requestBuilder) encodeMultipartBody(
 			})
 			continue
 		}
-		raw := formScalar(fields[k])
+		raw := stringifySample(fields[k], false)
 		safeBody := rb.guardMultipartText(safeName, raw)
 		parts = append(parts, multipartPart{
 			name: safeName,
@@ -330,7 +314,7 @@ func writeXMLElement(b *bytes.Buffer, name string, value any, depth int) {
 		fmt.Fprintf(b, "%s</%s>\n", indent, tag)
 	default:
 		fmt.Fprintf(b, "%s<%s>", indent, tag)
-		_ = xml.EscapeText(b, []byte(fmt.Sprint(v)))
+		_ = xml.EscapeText(b, []byte(stringifySample(v, false)))
 		fmt.Fprintf(b, "</%s>\n", tag)
 	}
 }
