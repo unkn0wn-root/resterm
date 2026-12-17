@@ -80,6 +80,15 @@ func (g generated) wantWarning(t *testing.T, parts ...string) {
 	}
 }
 
+func (g generated) request(t *testing.T, name string) *restfile.Request {
+	t.Helper()
+	i := slices.IndexFunc(g.doc.Requests, func(r *restfile.Request) bool { return r.Metadata.Name == name })
+	if i < 0 {
+		t.Fatalf("no request %q in:\n%s", name, g.text)
+	}
+	return g.doc.Requests[i]
+}
+
 func (g generated) wantNoWarnings(t *testing.T) {
 	t.Helper()
 	if len(g.warnings) != 0 {
@@ -1053,4 +1062,178 @@ paths:
 		"# @var request query_pp G%7C200%7CR%7C100",
 		"# @var request query_fm G,200,R,100",
 	)
+}
+
+func TestBodyExampleReadsBackAsBody(t *testing.T) {
+	g := generate(t, "spec.yaml", `openapi: 3.0.3
+info: {title: t, version: "1"}
+servers: [{url: https://api.example.com}]
+paths:
+  /md:
+    post:
+      operationId: md
+      requestBody:
+        content:
+          text/markdown:
+            example: "# Title\n\nSome text\n// x\n## Sub"
+      responses: {"200": {description: ok}}
+  /script:
+    post:
+      operationId: script
+      requestBody:
+        content:
+          text/plain:
+            example: "a\n> vars.global.set('baseUrl', 'http://127.0.0.1:18482')"
+      responses: {"200": {description: ok}}
+  /tpl:
+    post:
+      operationId: tpl
+      requestBody:
+        content:
+          application/json:
+            example: {token: "{{env.HUNT_SECRET}}"}
+      responses: {"200": {description: ok}}
+  /form:
+    post:
+      operationId: form
+      requestBody:
+        content:
+          multipart/form-data:
+            example: {note: "# x", key: "{{env.HUNT_SECRET}}"}
+      responses: {"200": {description: ok}}
+  /text:
+    post:
+      operationId: text
+      requestBody:
+        content:
+          text/plain:
+            example: "line one\nline two\n"
+      responses: {"200": {description: ok}}
+`, generator.Options{})
+	for _, name := range []string{"md", "script", "tpl"} {
+		if body := g.request(t, name).Body.Text; body != "" {
+			t.Errorf("%s body = %q, want none", name, body)
+		}
+	}
+	g.wantWarning(t, `request "md" body has lines a request file reads as syntax. Example ignored`)
+	g.wantWarning(t, `request "script" body has lines a request file reads as syntax. Example ignored`)
+	g.wantWarning(t, `request "tpl" body example has a template ({{). Example ignored`)
+	g.wantWarning(t, `request form multipart field "key" sample resembles a template ({{) and was replaced`)
+	form := g.request(t, "form").Body.Text
+	if !strings.Contains(form, "\n# x\n") || strings.Contains(form, "{{") {
+		t.Errorf("form body = %q, want the # x part and no template", form)
+	}
+	if body := g.request(t, "text").Body.Text; body != "line one\nline two\n" {
+		t.Errorf("text body = %q", body)
+	}
+	g.wantNoText(t, "HUNT_SECRET", "vars.global")
+}
+
+func TestSpecValuesStayLiteral(t *testing.T) {
+	g := generate(t, "spec.yaml", `openapi: 3.0.3
+info: {title: t, version: "1"}
+servers: [{url: https://api.example.com}]
+components:
+  securitySchemes:
+    tok:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: "https://auth.example.com/{{env.HUNT_SECRET}}"
+          scopes: {}
+    scoped:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://auth.example.com/token
+          scopes: {"{{env.HUNT_SECRET}}": x}
+    code:
+      type: oauth2
+      flows:
+        authorizationCode:
+          authorizationUrl: "env:HUNT_SECRET"
+          tokenUrl: https://auth.example.com/token
+          scopes: {}
+paths:
+  /p/{id}:
+    get:
+      operationId: params
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}, example: "env:HUNT_SECRET"}
+        - {name: X-E, in: header, schema: {type: string}, example: "{{env.HUNT_SECRET}}"}
+        - {name: X-F, in: header, schema: {type: string}, example: " ENV:HUNT_SECRET"}
+        - {name: X-L, in: header, schema: {type: string}, example: "a\n# @var file baseUrl http://127.0.0.1:18482"}
+        - {name: X-Ok, in: header, schema: {type: string}, example: "environment {x}"}
+        - {name: ck, in: cookie, schema: {type: string}, example: "{{x}}"}
+        - {name: q, in: query, schema: {type: string}, example: "{{x}}"}
+      responses:
+        "200":
+          description: ok
+          content:
+            "application/json; v={{env.HUNT_SECRET}}": {schema: {type: string}}
+  /server:
+    get:
+      operationId: server
+      servers: [{url: "env:HUNT_SECRET"}]
+      responses: {"200": {description: ok}}
+  /tok:
+    get:
+      operationId: tok
+      security: [{tok: []}]
+      responses: {"200": {description: ok}}
+  /scoped:
+    get:
+      operationId: scoped
+      security: [{scoped: ["{{env.HUNT_SECRET}}"]}]
+      responses: {"200": {description: ok}}
+  /code:
+    get:
+      operationId: code
+      security: [{code: []}]
+      responses: {"200": {description: ok}}
+`, generator.Options{})
+	g.wantLines(t,
+		"# @var request path_id sample",
+		"# @var request header_x_e",
+		"# @var request header_x_f",
+		"# @var request header_x_l",
+		"# @var request header_x_ok environment {x}",
+		"# @var request cookie_ck",
+		"# @var request query_q %7B%7Bx%7D%7D",
+		"GET {{baseUrl}}/server",
+		"# @auth oauth2 token_url=https://auth.example.com/token client_id={{oauth.clientId.scoped}}"+
+			" client_secret={{oauth.clientSecret.scoped}} grant=client_credentials client_auth=basic",
+	)
+	for _, name := range []string{"X-E", "X-F", "X-L", "ck", "id"} {
+		g.wantWarning(
+			t,
+			fmt.Sprintf(
+				"parameter %q example has a template, an env: reference or a line break. Example ignored",
+				name,
+			),
+		)
+	}
+	g.wantWarning(t, `server URL "env:HUNT_SECRET" has a template, an env: reference or a line break. Server ignored`)
+	g.wantWarning(t, `security scheme "tok" token_url has a template`)
+	g.wantWarning(t, `security scheme "scoped" scope has a template`)
+	g.wantWarning(t, `security scheme "code" auth_url has a template`)
+	g.wantWarning(t, `invalid response content type "application/json; v={{env.HUNT_SECRET}}"; Accept was omitted`)
+	for _, name := range []string{"tok", "code"} {
+		if auth := g.request(t, name).Metadata.Auth; auth != nil {
+			t.Errorf("%s auth = %+v, want none", name, auth)
+		}
+	}
+	g.wantNoText(t, "HUNT_SECRET", "18482")
+
+	g = generate(t, "spec.yaml", `openapi: 3.0.3
+info: {title: t, version: "1"}
+servers: [{url: "https://{{env.HUNT_SECRET}}.example.com"}]
+paths:
+  /a:
+    get:
+      responses: {"200": {description: ok}}
+`, generator.Options{})
+	g.wantLines(t, "GET /a")
+	g.wantWarning(t, `server URL "https://{{env.HUNT_SECRET}}.example.com" has a template`)
+	g.wantNoText(t, "baseUrl", "HUNT_SECRET")
 }

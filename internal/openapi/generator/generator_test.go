@@ -761,3 +761,33 @@ paths:
 		}
 	})
 }
+
+func TestDeclarable(t *testing.T) {
+	tests := []struct {
+		v    string
+		want bool
+	}{
+		{"", true},
+		{"abc", true},
+		{"https://api.example.com/v1", true},
+		{"environment", true},
+		{"env", true},
+		{"x env:HOME", true},
+		{"{x}", true},
+		{"a}}", true},
+		{"{{x}}", false},
+		{"a{{", false},
+		{"env:HOME", false},
+		{"ENV:HOME", false},
+		{"Env:HOME", false},
+		{" env:HOME", false},
+		{"env:", false},
+		{"a\nb", false},
+		{"a\rb", false},
+	}
+	for _, tt := range tests {
+		if got := declarable(tt.v); got != tt.want {
+			t.Errorf("declarable(%q) = %v, want %v", tt.v, got, tt.want)
+		}
+	}
+}

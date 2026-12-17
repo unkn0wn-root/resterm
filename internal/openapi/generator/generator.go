@@ -42,6 +42,10 @@ func Generate(ctx context.Context, spec *model.Spec, opts Options) (*Result, err
 	baseURL := ""
 	if includeRequests {
 		baseURL = spec.ServerURL(opts.PreferredServerIndex)
+		if !declarable(baseURL) {
+			sess.noteWarning(fmt.Sprintf("server URL %q %s. Server ignored", baseURL, notDeclarable))
+			baseURL = ""
+		}
 		if baseURL != "" {
 			doc.Variables = append(doc.Variables, restfile.Variable{
 				Name:     baseVar,
@@ -197,7 +201,12 @@ func (rb *requestBuilder) composeURL() string {
 		path = fmt.Sprintf("%s?%s", path, query)
 	}
 
-	operationBase := cmp.Or(rb.op.OverrideServerURL(), rb.globalBase)
+	override := rb.op.OverrideServerURL()
+	if !declarable(override) {
+		rb.sess.noteWarning(fmt.Sprintf("server URL %q %s. Server ignored", override, notDeclarable))
+		override = ""
+	}
+	operationBase := cmp.Or(override, rb.globalBase)
 	switch {
 	case rb.globalBase != "":
 		url := joinBaseAndPath(varRef(rb.baseVarName), path)
@@ -265,21 +274,17 @@ func (rb *requestBuilder) applyRequestBody(req *restfile.Request) {
 	if !ok {
 		return
 	}
-	if kind, unsafe := containsUnsafeBodyRefLine(text); unsafe {
+	if kind, unsafe := unsafeBodyText(text); unsafe {
 		rb.sess.noteWarning(fmt.Sprintf(
-			"request %s has a body example containing a %s line; example ignored for safety",
+			"request %q body example has a %s. Example ignored",
 			rb.op.EffectiveID(),
 			kind,
 		))
 		return
 	}
-	text, err := restwriter.CheckInlineBody(text)
+	text, err := restwriter.CheckRequestBody(text, cmp.Or(req.Headers.Get(headerContentType), headerCT))
 	if err != nil {
-		rb.sess.noteWarning(fmt.Sprintf(
-			"request %s has a body example that cannot be represented; example ignored: %v",
-			rb.op.EffectiveID(),
-			err,
-		))
+		rb.sess.noteWarning(fmt.Sprintf("request %q %v. Example ignored", rb.op.EffectiveID(), err))
 		return
 	}
 	req.Body = restfile.BodySource{
@@ -408,6 +413,17 @@ func composeDescription(summary, description string) string {
 	default:
 		return summary + "\n" + description
 	}
+}
+
+// notDeclarable ends the warning for a value declarable refuses.
+const notDeclarable = "has a template, an env: reference or a line break"
+
+// declarable reports whether a spec value can go into the file as written. The
+// file expands {{ }} when it sends a request, reads a declared env: value from
+// the OS, and ends a line at a line break.
+func declarable(v string) bool {
+	_, env := vars.EnvRefKey(v)
+	return !env && !vars.HasPlaceholder(v) && !strings.ContainsAny(v, "\r\n")
 }
 
 func stringifySample(value any, pretty bool) string {

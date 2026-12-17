@@ -51,9 +51,14 @@ func (rb *requestBuilder) processParameters() {
 		case model.InCookie:
 			rb.cookieParams = append(rb.cookieParams, binding)
 		}
+		value := binding.SerializedValue
+		if !declarable(value) {
+			rb.sess.noteWarning(fmt.Sprintf("parameter %q example %s. Example ignored", param.Name, notDeclarable))
+			value = defaultParameterValue(param)
+		}
 		rb.variables = append(rb.variables, restfile.Variable{
 			Name:     binding.VarName,
-			Value:    binding.SerializedValue,
+			Value:    value,
 			Scope:    directive.ScopeRequest,
 			Authored: true,
 		})

@@ -14,6 +14,7 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/openapi/model"
 	"github.com/unkn0wn-root/resterm/internal/parser/bodyref"
+	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
 func (rb *requestBuilder) encodeBody(
@@ -196,7 +197,7 @@ func (rb *requestBuilder) encodeMultipartBody(
 
 func (rb *requestBuilder) guardMultipartText(fieldName, text string) string {
 	normalized := strings.ReplaceAll(text, "\r\n", "\n")
-	if kind, unsafe := containsUnsafeBodyRefLine(normalized); unsafe {
+	if kind, unsafe := unsafeBodyText(normalized); unsafe {
 		rb.sess.noteWarning(fmt.Sprintf(
 			"request %s multipart field %q sample resembles a %s and was replaced",
 			rb.op.EffectiveID(),
@@ -354,14 +355,19 @@ func collectObjectProperties(
 	return out
 }
 
-func containsUnsafeBodyRefLine(text string) (string, bool) {
+// unsafeBodyText names the first part of text that a request file replaces when it
+// sends the body: a template, a file include line or a file reference line.
+func unsafeBodyText(text string) (string, bool) {
+	if vars.HasPlaceholder(text) {
+		return "template ({{)", true
+	}
 	normalized := strings.ReplaceAll(text, "\r\n", "\n")
 	for line := range strings.SplitSeq(normalized, "\n") {
 		if _, isInc := bodyref.IncludeLine(line); isInc {
-			return "file include (@ path)", true
+			return "file include line (@ path)", true
 		}
 		if _, isFile := bodyref.ParseBodyFile(line, false); isFile {
-			return "file reference (< path)", true
+			return "file reference line (< path)", true
 		}
 	}
 	return "", false

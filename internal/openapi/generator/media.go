@@ -7,6 +7,7 @@ import (
 	"golang.org/x/net/http/httpguts"
 
 	"github.com/unkn0wn-root/resterm/internal/openapi/model"
+	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
 type mediaKind uint8
@@ -97,9 +98,11 @@ func baseMediaType(contentType string) string {
 	return strings.ToLower(strings.TrimSpace(mediaType))
 }
 
+// A content type goes into a header, which the file expands when it sends a
+// request, so one with {{ is refused like an invalid one.
 func safeContentType(contentType string) (string, bool) {
 	contentType = strings.TrimSpace(contentType)
-	if contentType != "" && !httpguts.ValidHeaderFieldValue(contentType) {
+	if contentType != "" && (!httpguts.ValidHeaderFieldValue(contentType) || vars.HasPlaceholder(contentType)) {
 		return "", false
 	}
 	return contentType, true

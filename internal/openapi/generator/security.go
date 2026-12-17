@@ -422,6 +422,14 @@ func (rb *requestBuilder) buildOAuthAuthSpec(
 			))
 			return nil
 		}
+		if !declarable(authURL) {
+			rb.sess.noteWarning(fmt.Sprintf(
+				"security scheme %q auth_url %s. Scheme ignored",
+				requirement.SchemeName,
+				notDeclarable,
+			))
+			return nil
+		}
 		params, ok := rb.oauthBaseParams(flow, requirement.SchemeName)
 		if !ok {
 			return nil
@@ -467,6 +475,10 @@ func (rb *requestBuilder) oauthBaseParams(flow *model.OAuthFlow, scheme string) 
 		))
 		return nil, false
 	}
+	if !declarable(tok) {
+		rb.sess.noteWarning(fmt.Sprintf("security scheme %q token_url %s. Scheme ignored", scheme, notDeclarable))
+		return nil, false
+	}
 	id := rb.sess.useCredential(oauthClientID, scheme)
 	secret := rb.sess.useCredential(oauthClientSecret, scheme)
 	return map[string]string{
@@ -483,6 +495,10 @@ func (rb *requestBuilder) finalizeOAuthParams(ps map[string]string, sc []string,
 		return
 	}
 	scope := strings.Join(sc, " ")
+	if !declarable(scope) {
+		rb.sess.noteWarning(fmt.Sprintf("security scheme %q scope %s. Scope ignored", scheme, notDeclarable))
+		return
+	}
 	ps[oauthParamScope] = scope
 	if trimmed := strings.TrimSpace(scope); trimmed != "" {
 		rb.sess.useCredentialValue(oauthScope, scheme, trimmed)
