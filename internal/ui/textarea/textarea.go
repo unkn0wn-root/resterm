@@ -1551,7 +1551,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 
 // View renders the text area in its current state.
 func (m Model) View() string {
-	if m.Value() == "" && m.row == 0 && m.col == 0 && m.Placeholder != "" {
+	if m.Placeholder != "" && len(m.value) == 1 && len(m.value[0]) == 0 {
 		return m.placeholderView()
 	}
 	selectionActive := m.selectionActive && m.selectionEnd > m.selectionStart
@@ -1582,6 +1582,7 @@ func (m Model) View() string {
 	}
 
 	numberStyler, _ := m.runeStyler.(LineNumberStyler)
+	textStyle, cursorLineStyle := m.style.computedText(), m.style.computedCursorLine()
 	displayLine := 0
 	for l, line := range m.value {
 		currentRow := displayLine
@@ -1602,11 +1603,9 @@ func (m Model) View() string {
 			}
 		}
 
-		var style lipgloss.Style
+		style := textStyle
 		if m.row == l {
-			style = m.style.computedCursorLine()
-		} else {
-			style = m.style.computedText()
+			style = cursorLineStyle
 		}
 
 		if !lineVisible {

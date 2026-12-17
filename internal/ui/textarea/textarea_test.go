@@ -1,6 +1,7 @@
 package textarea
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"unicode"
@@ -2098,6 +2099,45 @@ func TestView(t *testing.T) {
 				t.Fatalf(format, tt.want.cursorRow, tt.want.cursorCol, cursorRow, cursorCol)
 			}
 		})
+	}
+}
+
+func numberedLines(n int) string {
+	lines := make([]string, n)
+	for i := range lines {
+		lines[i] = "GET https://example.com/items/" + strconv.Itoa(i+1) + " HTTP/1.1"
+	}
+	return strings.Join(lines, "\n")
+}
+
+func TestViewShowsPlaceholderOnlyWhenEmpty(t *testing.T) {
+	tests := []struct {
+		value string
+		want  bool
+	}{
+		{"", true},
+		{"\n", false},
+		{"x", false},
+	}
+	for _, tt := range tests {
+		m := newTextArea()
+		m.SetValue(tt.value)
+		if got := strings.Contains(stripString(m.View()), "Hello, World!"); got != tt.want {
+			t.Errorf("SetValue(%q): placeholder shown = %v, want %v", tt.value, got, tt.want)
+		}
+	}
+}
+
+func TestViewAllocsDoNotGrowWithLines(t *testing.T) {
+	allocs := func(lines int) float64 {
+		m := newTextArea()
+		m.SetHeight(40)
+		m.SetValue(numberedLines(lines))
+		return testing.AllocsPerRun(10, func() { _ = m.View() })
+	}
+	small, large := allocs(1_000), allocs(10_000)
+	if large > small*1.1 {
+		t.Fatalf("View allocs = %.0f at 10,000 lines, want at most 1.1x the %.0f at 1,000", large, small)
 	}
 }
 
