@@ -2,11 +2,14 @@ package restwriter
 
 import (
 	"errors"
+	"net/http"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/parser/bodyref"
+	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/str"
 )
 
@@ -43,6 +46,36 @@ func CheckInlineBody(body string) (string, error) {
 		case strings.ContainsFunc(line, isBodyControl):
 			return "", errors.New("body contains control characters")
 		}
+	}
+	return body, nil
+}
+
+// CheckRequestBody writes body as the inline body of a request and reads it
+// back, so any line the parser takes as a comment, script, variable or file
+// reference fails the check. The content type decides where multipart parts
+// run, and inside them such lines stay body text.
+func CheckRequestBody(body, contentType string) (string, error) {
+	body, err := CheckInlineBody(body)
+	if err != nil {
+		return "", err
+	}
+	req := &restfile.Request{
+		Method:  http.MethodPost,
+		URL:     "http://localhost/",
+		Headers: http.Header{},
+		Body:    restfile.BodySource{Text: body},
+	}
+	if contentType != "" {
+		req.Headers.Set("Content-Type", contentType)
+	}
+	text, err := Render(&restfile.Document{Requests: []*restfile.Request{req}}, Options{})
+	if err != nil {
+		return "", err
+	}
+	doc := parser.Parse("", []byte(text))
+	if parser.Check(doc) != nil || len(doc.Requests) != 1 ||
+		doc.Requests[0].Body.Text != body {
+		return "", errors.New("body has lines a request file reads as syntax")
 	}
 	return body, nil
 }
