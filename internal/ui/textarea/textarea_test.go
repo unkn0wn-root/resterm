@@ -2447,3 +2447,35 @@ func TestJumpToScrollsLikeLineSteps(t *testing.T) {
 		})
 	}
 }
+
+func TestSetSelectionRangeCountsRunes(t *testing.T) {
+	m := newTextArea()
+	m.SetValue("e\u0301x " + strings.Repeat("\U0001F469\u200D\U0001F467", 20) + "\nend")
+	total := m.RuneCount()
+	tests := []struct {
+		name       string
+		start, end int
+		want       [2]int
+	}{
+		{"whole text", 0, total, [2]int{0, total}},
+		{"past the end", 2, total + 5, [2]int{2, total}},
+		{"reversed", total, 1, [2]int{1, total}},
+	}
+	for _, tt := range tests {
+		m.SetSelectionRange(tt.start, tt.end)
+		if got := [2]int{m.selectionStart, m.selectionEnd}; got != tt.want || !m.selectionActive {
+			t.Errorf(
+				"%s: SetSelectionRange(%d, %d) = %v active %v, want %v",
+				tt.name,
+				tt.start,
+				tt.end,
+				got,
+				m.selectionActive,
+				tt.want,
+			)
+		}
+	}
+	if allocs := testing.AllocsPerRun(10, func() { m.SetSelectionRange(0, total) }); allocs != 0 {
+		t.Fatalf("SetSelectionRange allocs = %.0f, want 0", allocs)
+	}
+}

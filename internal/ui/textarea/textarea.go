@@ -1119,7 +1119,7 @@ func (m *Model) SetSelectionRange(start, end int) {
 	if end < 0 {
 		end = 0
 	}
-	total := m.Length()
+	total := m.RuneCount()
 	if start > total {
 		start = total
 	}
