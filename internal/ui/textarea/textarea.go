@@ -38,9 +38,6 @@ const (
 	// between the cursor and either horizontal edge of the viewport before we
 	// start shifting content. Behaves similarly to Vim's sidescrolloff.
 	horizontalScrollMargin = 8
-
-	// XXX: in v2, make max lines dynamic and default max lines configurable.
-	maxLines = 10000
 )
 
 // Internal messages for clipboard operations.
@@ -402,7 +399,7 @@ func New() Model {
 			Foreground(lipgloss.Color("#1A1020")).
 			Bold(true),
 
-		value: make([][]rune, minHeight, maxLines),
+		value: make([][]rune, minHeight),
 		focus: false,
 		col:   0,
 		row:   0,
@@ -507,17 +504,6 @@ func (m *Model) insertRunesFromUserInput(runes []rune) {
 		lines = append(lines, runes[lstart:])
 	}
 
-	// Obey the maximum line limit.
-	if maxLines > 0 && len(m.value)+len(lines)-1 > maxLines {
-		allowedHeight := max(0, maxLines-len(m.value)+1)
-		lines = lines[:allowedHeight]
-	}
-
-	if len(lines) == 0 {
-		// Nothing left to insert.
-		return
-	}
-
 	// Save the remainder of the original line at the current
 	// cursor position.
 	m.col = m.editColumn()
@@ -528,28 +514,10 @@ func (m *Model) insertRunesFromUserInput(runes []rune) {
 	m.value[m.row] = append(m.value[m.row][:m.col], lines[0]...)
 	m.col += len(lines[0])
 
-	if numExtraLines := len(lines) - 1; numExtraLines > 0 {
-		// Add the new lines.
-		// We try to reuse the slice if there's already space.
-		var newGrid [][]rune
-		if cap(m.value) >= len(m.value)+numExtraLines {
-			// Can reuse the extra space.
-			newGrid = m.value[:len(m.value)+numExtraLines]
-		} else {
-			// No space left; need a new slice.
-			newGrid = make([][]rune, len(m.value)+numExtraLines)
-			copy(newGrid, m.value[:m.row+1])
-		}
-		// Add all the rows that were after the cursor in the original
-		// grid at the end of the new grid.
-		copy(newGrid[m.row+1+numExtraLines:], m.value[m.row+1:])
-		m.value = newGrid
-		// Insert all the new lines in the middle.
-		for _, l := range lines[1:] {
-			m.row++
-			m.value[m.row] = l
-			m.col = len(l)
-		}
+	if n := len(lines) - 1; n > 0 {
+		m.value = slices.Insert(m.value, m.row+1, lines[1:]...)
+		m.row += n
+		m.col = len(lines[n])
 	}
 
 	// Finally add the tail at the end of the last line inserted.
@@ -827,7 +795,7 @@ func (m *Model) Reset() {
 	if len(m.value) > 1 || len(m.value[0]) > 0 {
 		m.rev++
 	}
-	m.value = make([][]rune, minHeight, maxLines)
+	m.value = make([][]rune, minHeight)
 	m.col = 0
 	m.row = 0
 	m.horizOffset = 0

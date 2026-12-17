@@ -2238,6 +2238,47 @@ func TestMoveToClampsWithoutScrolling(t *testing.T) {
 	}
 }
 
+func TestValueKeepsEveryLine(t *testing.T) {
+	loads := []struct {
+		name string
+		load func(m *Model, text string) string
+	}{
+		{"SetValue", func(m *Model, text string) string {
+			m.SetValue(text)
+			return text
+		}},
+		{"InsertString mid-buffer", func(m *Model, text string) string {
+			m.SetValue("head\ntail")
+			m.MoveTo(0, 2)
+			m.InsertString(text)
+			return "he" + text + "ad\ntail"
+		}},
+		{"paste", func(m *Model, text string) string {
+			m.SetValue("head\ntail")
+			m.MoveTo(0, 2)
+			*m, _ = m.Update(pasteMsg(text))
+			return "he" + text + "ad\ntail"
+		}},
+		{"Enter and a rune at the end", func(m *Model, text string) string {
+			m.SetValue(text)
+			*m, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+			*m, _ = m.Update(keyPress('x'))
+			return text + "\nx"
+		}},
+	}
+	for _, lines := range []int{10_000, 10_001, 25_000} {
+		text := numberedLines(lines)
+		for _, tt := range loads {
+			m := newTextArea()
+			want := tt.load(&m, text)
+			if got := m.Value(); got != want {
+				t.Errorf("%s with %d lines: value has %d lines and %d bytes, want %d and %d",
+					tt.name, lines, strings.Count(got, "\n")+1, len(got), strings.Count(want, "\n")+1, len(want))
+			}
+		}
+	}
+}
+
 func newTextArea() Model {
 	textarea := New()
 

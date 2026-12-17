@@ -2478,7 +2478,7 @@ func longRequestFile(lines int) string {
 }
 
 func BenchmarkEditorLargeFile(b *testing.B) {
-	for _, lines := range []int{10_000} {
+	for _, lines := range []int{10_000, 50_000, 100_000} {
 		src := longRequestFile(lines)
 		open := func() requestEditor {
 			editor := newTestEditor(src)
