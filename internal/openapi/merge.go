@@ -66,16 +66,13 @@ func MergeIntoBuffer(path, existing string, doc *restfile.Document, opts MergeOp
 		}
 		text = existing + mergeSeparatorLine + block
 	}
-	after := restparser.Parse(path, []byte(text))
-	if restparser.Check(after) != nil {
-		return MergeResult{}, errAltersExisting
-	}
-	if len(after.Requests) != len(before.Requests)+len(doc.Requests) ||
-		len(after.Mocks) != len(before.Mocks)+len(doc.Mocks) {
+	check := restwriter.AppendCheck{Before: before, Added: trimmed}
+	after, err := check.Parse(text)
+	if errors.Is(err, restwriter.ErrMissingItem) &&
+		strings.LastIndex(existing, "/*") > strings.LastIndex(existing, "*/") {
 		return MergeResult{}, errors.New("the file ends inside an open /* comment. Close it and retry")
 	}
-	// preservedPrefix indexes after by the items of before, so the count check comes first.
-	if !preservedPrefix(before, after) {
+	if err != nil {
 		return MergeResult{}, errAltersExisting
 	}
 
@@ -200,30 +197,4 @@ func filterVars(src []restfile.Variable, existing map[string]string) ([]restfile
 		}
 	}
 	return out, warnings
-}
-
-func preservedPrefix(before, after *restfile.Document) bool {
-	for i, want := range before.Requests {
-		got := after.Requests[i]
-		if got.Method != want.Method || got.URL != want.URL || got.Metadata.Name != want.Metadata.Name {
-			return false
-		}
-		if got.Body.Text != want.Body.Text {
-			return false
-		}
-	}
-	for i, want := range before.Mocks {
-		got := after.Mocks[i]
-		if got.Method != want.Method || got.Path != want.Path || got.Name != want.Name {
-			return false
-		}
-		if !slices.EqualFunc(got.Responses, want.Responses, sameResponseBody) {
-			return false
-		}
-	}
-	return true
-}
-
-func sameResponseBody(got, want restfile.MockResponse) bool {
-	return got.Body.Text == want.Body.Text
 }

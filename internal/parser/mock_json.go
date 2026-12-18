@@ -41,13 +41,19 @@ func jsonValueError(raw string, err error) error {
 	return fmt.Errorf("%s is not a JSON value. Write json='%s' to match a body that is a JSON string", raw, quoted)
 }
 
-func compactJSON(raw string) ([]byte, error) {
+// CanonicalMockJSON returns the parser's stored form of a single matcher.
+// Sort top-level object keys to match repeated @match declarations. Raw
+// values retain their number precision and array order.
+func CanonicalMockJSON(raw []byte) ([]byte, error) {
 	var compact bytes.Buffer
-	if err := json.Compact(&compact, []byte(raw)); err != nil {
+	if err := json.Compact(&compact, raw); err != nil {
 		return nil, err
 	}
 	if err := restfile.CheckMockJSONKeys(compact.Bytes()); err != nil {
 		return nil, err
+	}
+	if fields, ok := mockJSONFields(compact.Bytes()); ok {
+		return encodeMockJSON(fields)
 	}
 	return compact.Bytes(), nil
 }
@@ -88,19 +94,6 @@ func mockJSONFields(raw []byte) (map[string]json.RawMessage, bool) {
 	return fields, true
 }
 
-// Sorting gives multiline and repeated matchers one stored form.
-func sortMockJSONFields(compact []byte) []byte {
-	fields, ok := mockJSONFields(compact)
-	if !ok {
-		return compact
-	}
-	sorted, err := encodeMockJSON(fields)
-	if err != nil {
-		return compact
-	}
-	return sorted
-}
-
 // Matchers are request data, so HTML escaping would change their stored form.
 func encodeMockJSON(fields map[string]json.RawMessage) ([]byte, error) {
 	var buf bytes.Buffer
@@ -113,7 +106,7 @@ func encodeMockJSON(fields map[string]json.RawMessage) ([]byte, error) {
 }
 
 func compactJSONObject(raw string) ([]byte, error) {
-	compact, err := compactJSON(raw)
+	compact, err := CanonicalMockJSON([]byte(raw))
 	if err != nil {
 		return nil, err
 	}

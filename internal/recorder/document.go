@@ -2,11 +2,13 @@ package recorder
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/unkn0wn-root/resterm/internal/mock"
 	"github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
+	"github.com/unkn0wn-root/resterm/internal/restwriter"
 )
 
 func ValidateMocks(src mock.Sources, doc *restfile.Document) error {
@@ -27,23 +29,37 @@ func ParseOverlay(path, text string) (*restfile.Document, error) {
 	return doc, nil
 }
 
-// AppendText preserves the existing final body, including its trailing newlines.
-func AppendText(path, existing, block string) (string, error) {
-	if block == "" {
-		return existing, nil
+// AppendTo validates the candidate against the parsed editor snapshot used
+// for Build. The returned document's Raw bytes are the complete new buffer.
+func (p *Plan) AppendTo(before *restfile.Document) (*restfile.Document, error) {
+	if before == nil {
+		return nil, errors.New("missing editor snapshot")
 	}
+	if p.Text == "" {
+		return before, nil
+	}
+	check := restwriter.AppendCheck{Before: before, Added: p.Document}
+	existing := string(before.Raw)
 	if strings.TrimSpace(existing) == "" {
-		return block, nil
+		if after, err := check.Parse(p.Text); err == nil {
+			return after, nil
+		}
+		return nil, errors.New("recording cannot be inserted into the document")
 	}
-
-	before := parser.Parse(path, []byte(existing))
+	var missing error
 	for _, joint := range joints(existing) {
-		text := existing + joint + block
-		if holds(before, parser.Parse(path, []byte(text))) {
-			return text, nil
+		after, err := check.Parse(existing + joint + p.Text)
+		if err == nil {
+			return after, nil
+		}
+		if errors.Is(err, restwriter.ErrMissingItem) {
+			missing = err
 		}
 	}
-	return "", errors.New("appending the recording would change existing content. End the file with ### and retry")
+	if missing != nil {
+		return nil, fmt.Errorf("%w. Close any open /* comment and retry", missing)
+	}
+	return nil, errors.New("appending the recording would change existing content. End the file with ### and retry")
 }
 
 func joints(existing string) [2]string {
@@ -51,21 +67,4 @@ func joints(existing string) [2]string {
 		return [2]string{separatorLine, "\n" + separatorLine}
 	}
 	return [2]string{"\n" + separatorLine, "\n\n" + separatorLine}
-}
-
-func holds(before, after *restfile.Document) bool {
-	if len(after.Requests) < len(before.Requests) || len(after.Mocks) < len(before.Mocks) {
-		return false
-	}
-	for i, want := range before.Requests {
-		if sameRequest(after.Requests[i], want) != nil {
-			return false
-		}
-	}
-	for i, want := range before.Mocks {
-		if sameMock(after.Mocks[i], want) != nil {
-			return false
-		}
-	}
-	return true
 }

@@ -183,7 +183,7 @@ func (b *builder) render(doc *restfile.Document, dst *restfile.BodySource, data 
 		case err == nil:
 			b.blocks = append(b.blocks, text)
 			return nil
-		case !errors.Is(err, errInlineBody):
+		case !errors.Is(err, restwriter.ErrInlineBody):
 			return err
 		}
 		dst.Text = ""
@@ -293,16 +293,14 @@ func declaredMatches(doc *restfile.Document) map[string]uint64 {
 }
 
 func matchKey(m *restfile.Mock) string {
-	var compact bytes.Buffer
-	if json.Compact(&compact, m.Match.JSON) != nil {
-		compact.Reset()
-	}
+	// Parsed and recorded mocks share the parser's JSON representation.
+	// Ignore the distinction between absent and empty rule maps.
 	key, _ := json.Marshal(struct {
-		Method, Path string
-		Query        map[string]restfile.MockQueryRule
-		Headers      map[string]restfile.MockHeaderRule
-		JSON         string
-	}{m.Method, m.Path, m.Match.Query, m.Match.Headers, compact.String()})
+		Method, Path    string
+		Query           map[string]restfile.MockQueryRule  `json:",omitempty"`
+		Headers         map[string]restfile.MockHeaderRule `json:",omitempty"`
+		JSON, JSONRules string
+	}{m.Method, m.Path, m.Match.Query, m.Match.Headers, string(m.Match.JSON), string(m.Match.JSONRules)})
 	return string(key)
 }
 

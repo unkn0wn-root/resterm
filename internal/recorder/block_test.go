@@ -39,7 +39,7 @@ func TestExportPreservesBodies(t *testing.T) {
 	}
 }
 
-func TestAppendTextKeepsTheDocumentsLastBody(t *testing.T) {
+func TestAppendToKeepsTheDocumentsLastBody(t *testing.T) {
 	block := buildExport(t, []Entry{textEntry(1, "/y", "added\n")}, ExportOptions{Mode: Requests})
 	for _, head := range []string{
 		"### one\n# @name one\nPOST http://example.invalid/\nContent-Type: text/plain\n\n",
@@ -48,11 +48,11 @@ func TestAppendTextKeepsTheDocumentsLastBody(t *testing.T) {
 		for _, body := range []string{"body", "body\n", "body\n\n", "a\n\nb\n"} {
 			existing := head + body
 			before := parser.Parse("buffer.http", []byte(existing))
-			text, err := AppendText("buffer.http", existing, block.Text)
+			after, err := block.AppendTo(before)
 			if err != nil {
 				t.Fatalf("append to %q: %v", existing, err)
 			}
-			after := parser.Parse("buffer.http", []byte(text))
+			text := string(after.Raw)
 			if err := parser.Check(after); err != nil {
 				t.Fatal(err)
 			}

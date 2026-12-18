@@ -1,11 +1,7 @@
 package recorder
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
-	"maps"
-	"slices"
 	"strings"
 
 	"github.com/unkn0wn-root/resterm/internal/parser"
@@ -16,10 +12,7 @@ import (
 // End each block so later appends cannot change how it is parsed.
 const separatorLine = "###\n"
 
-var (
-	errInlineBody = errors.New("inline body does not round-trip")
-	errBlock      = errors.New("block does not round-trip through the request parser")
-)
+var errBlock = errors.New("block does not round-trip through the request parser")
 
 // The writer ends a request body so it reads back whole, but before a
 // separator the parser drops one more line ending from a mock body, so a mock
@@ -78,7 +71,7 @@ func verifyBlock(doc *restfile.Document, text string) error {
 		}
 	}
 	for i, want := range doc.Mocks {
-		if err := sameMock(parsed.Mocks[i], want); err != nil {
+		if err := restwriter.CheckMock(parsed.Mocks[i], want); err != nil {
 			return err
 		}
 	}
@@ -86,81 +79,11 @@ func verifyBlock(doc *restfile.Document, text string) error {
 }
 
 func sameRequest(got, want *restfile.Request) error {
-	if err := sameBody(got.Body, want.Body); err != nil {
+	if err := restwriter.CheckRequestContent(got, want); err != nil {
 		return err
 	}
-	switch {
-	case got.Method != want.Method,
-		got.URL != want.URL,
-		got.Metadata.Name != want.Metadata.Name,
-		got.Metadata.Description != want.Metadata.Description,
-		!slices.EqualFunc(got.Metadata.Asserts, want.Metadata.Asserts, sameAssert),
-		!maps.EqualFunc(got.Headers, want.Headers, slices.Equal):
+	if got.Metadata.Description != want.Metadata.Description {
 		return errBlock
 	}
 	return nil
-}
-
-func sameAssert(a, b restfile.AssertSpec) bool {
-	return a.Expression == b.Expression && a.Message == b.Message
-}
-
-func sameMock(got, want *restfile.Mock) error {
-	if len(got.Responses) != len(want.Responses) {
-		return errBlock
-	}
-	for i, response := range want.Responses {
-		if err := sameBody(got.Responses[i].Body, response.Body); err != nil {
-			return err
-		}
-		switch {
-		case got.Responses[i].Status != response.Status,
-			!maps.EqualFunc(got.Responses[i].Headers, response.Headers, slices.Equal):
-			return errBlock
-		}
-	}
-	switch {
-	case got.Name != want.Name,
-		got.Method != want.Method,
-		got.Path != want.Path,
-		got.DisableInterpolation != want.DisableInterpolation,
-		!sameMatch(got.Match, want.Match):
-		return errBlock
-	}
-	return nil
-}
-
-// Only inline body differences can be fixed by moving the body to a fixture.
-func sameBody(got, want restfile.BodySource) error {
-	switch {
-	case got.Text == want.Text && got.FilePath == want.FilePath:
-		return nil
-	case want.FilePath == "":
-		return errInlineBody
-	default:
-		return errBlock
-	}
-}
-
-func sameMatch(got, want restfile.MockMatch) bool {
-	return maps.EqualFunc(got.Query, want.Query, sameRule) &&
-		maps.EqualFunc(got.Headers, want.Headers, sameRule) &&
-		sameJSON(got.JSON, want.JSON) && sameJSON(got.JSONRules, want.JSONRules)
-}
-
-func sameRule[R restfile.MockQueryRule | restfile.MockHeaderRule](a, b R) bool {
-	x, y := restfile.MockRule(a), restfile.MockRule(b)
-	return x.Op == y.Op && slices.Equal(x.Values, y.Values)
-}
-
-// The writer compacts JSON, so ignore whitespace when comparing.
-func sameJSON(got, want []byte) bool {
-	if len(got) == 0 || len(want) == 0 {
-		return len(got) == len(want)
-	}
-	var a, b bytes.Buffer
-	if json.Compact(&a, got) != nil || json.Compact(&b, want) != nil {
-		return false
-	}
-	return bytes.Equal(a.Bytes(), b.Bytes())
 }

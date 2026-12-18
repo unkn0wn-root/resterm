@@ -249,11 +249,11 @@ func TestAppendKeepsHeaderMatchedMocks(t *testing.T) {
 	const existing = "### tenant\n# @mock method=GET path=/existing name=tenant\n" +
 		"# @match headers={\"X-Tenant\":\"demo\"}\nHTTP/1.1 200 OK\nContent-Type: text/plain\n\noriginal\n"
 	p := buildExport(t, []Entry{textEntry(1, "/new", "new")}, ExportOptions{Mode: Requests})
-	text, err := AppendText("buffer.http", existing, p.Text)
+	doc, err := p.AppendTo(parser.Parse("buffer.http", []byte(existing)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc := parser.Parse("buffer.http", []byte(text))
+	text := string(doc.Raw)
 	if err := parser.Check(doc); err != nil {
 		t.Fatal(err)
 	}

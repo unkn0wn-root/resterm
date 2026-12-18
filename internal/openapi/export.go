@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -169,17 +168,17 @@ func renderChecked(doc *restfile.Document, opts restwriter.Options) (string, err
 
 // checkReadBack parses text and compares it with doc. A generated file holds
 // only variables, requests and mocks, so any other declaration is spec text
-// that turned into syntax. Requests are compared on what they send and mocks
-// only by count, so the parsed file must also render back to the same text.
+// that turned into syntax. Keep the second render to catch dropped syntax
+// beyond the fields compared directly.
 func checkReadBack(doc *restfile.Document, text string, opts restwriter.Options) error {
 	got := restparser.Parse("", []byte(text))
 	if err := restparser.Check(got); err != nil {
 		return fmt.Errorf("%w: %w", errReadBack, err)
 	}
-	if !slices.EqualFunc(got.Variables, doc.Variables, sameVariable) {
+	if !slices.EqualFunc(got.Variables, doc.Variables, restwriter.SameVariable) {
 		return errReadBack
 	}
-	if !slices.EqualFunc(got.Globals, doc.Globals, sameVariable) {
+	if !slices.EqualFunc(got.Globals, doc.Globals, restwriter.SameVariable) {
 		return errReadBack
 	}
 	if len(got.Constants) > 0 || len(got.Uses) > 0 || len(got.Patches) > 0 || len(got.Auth) > 0 {
@@ -196,55 +195,27 @@ func checkReadBack(doc *restfile.Document, text string, opts restwriter.Options)
 			return fmt.Errorf("request %q does not read back as written", want.Metadata.Name)
 		}
 	}
+	for i, want := range doc.Mocks {
+		if err := restwriter.CheckMock(got.Mocks[i], want); err != nil {
+			return fmt.Errorf("mock %d: %w", i+1, errReadBack)
+		}
+	}
 	if again, err := restwriter.Render(got, opts); err != nil || again != text {
 		return errReadBack
 	}
 	return nil
 }
 
-// The writer trims a value, so the trimmed value is the one it means to write.
-func sameVariable(got, want restfile.Variable) bool {
-	return got.Name == want.Name &&
-		got.Value == strings.TrimSpace(want.Value) &&
-		got.Scope == want.Scope &&
-		got.Secret == want.Secret
-}
-
 func sameRequest(got, want *restfile.Request) bool {
-	m, w := got.Metadata, want.Metadata
-	if got.Method != want.Method || got.URL != want.URL || m.Name != w.Name {
+	if restwriter.CheckRequestContent(got, want) != nil {
 		return false
 	}
-	if !maps.EqualFunc(got.Headers, want.Headers, slices.Equal) {
-		return false
-	}
-	if got.Body.Text != want.Body.Text || got.Body.FilePath != want.Body.FilePath {
-		return false
-	}
-	if got.Body.Options.ExpandTemplates != want.Body.Options.ExpandTemplates {
-		return false
-	}
-	if !slices.EqualFunc(got.Variables, want.Variables, sameVariable) {
-		return false
-	}
-	if !sameAuth(m.Auth, w.Auth) || m.AllowSensitiveHeaders != w.AllowSensitiveHeaders {
-		return false
-	}
-	if !maps.Equal(got.Settings, want.Settings) {
-		return false
-	}
+	m := got.Metadata
 	// The generator writes none of these, so any of them is spec text read as syntax.
 	if len(m.Scripts) > 0 || len(m.Uses) > 0 || len(m.Captures) > 0 || len(m.Applies) > 0 || len(m.Asserts) > 0 {
 		return false
 	}
 	return len(got.RunVars) == 0 && m.When == nil && m.ForEach == nil && got.SSH == nil && got.K8s == nil
-}
-
-func sameAuth(got, want *restfile.AuthSpec) bool {
-	if got == nil || want == nil {
-		return got == want
-	}
-	return got.Type == want.Type && maps.Equal(got.Params, want.Params)
 }
 
 func writeExport(
