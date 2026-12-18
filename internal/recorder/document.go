@@ -57,7 +57,7 @@ func (p *Plan) AppendTo(before *restfile.Document) (*restfile.Document, error) {
 		}
 	}
 	if missing != nil {
-		return nil, fmt.Errorf("%w. Close any open /* comment and retry", missing)
+		return nil, fmt.Errorf("%w. Check for an unclosed /* comment and retry", missing)
 	}
 	return nil, errors.New("appending the recording would change existing content. End the file with ### and retry")
 }

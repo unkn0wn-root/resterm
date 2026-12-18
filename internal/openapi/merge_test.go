@@ -1,6 +1,7 @@
 package openapi_test
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/openapi/model"
 	restparser "github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
+	"github.com/unkn0wn-root/resterm/internal/restwriter"
 )
 
 func TestMergeIntoBufferDeduplicatesVarsAndWarnsOnConflict(t *testing.T) {
@@ -119,7 +121,7 @@ func TestMergeIntoBufferRejectsBlockSwallowedByOpenComment(t *testing.T) {
 			"/* note\n",
 		} {
 			_, err := openapi.MergeIntoBuffer("a.http", existing, doc, openapi.MergeOptions{})
-			if err == nil || err.Error() != "the file ends inside an open /* comment. Close it and retry" {
+			if !errors.Is(err, restwriter.ErrMissingItem) || !strings.Contains(err.Error(), "unclosed /* comment") {
 				t.Errorf("mode=%s existing=%q: err = %v, want the open comment refusal", mode, existing, err)
 			}
 		}

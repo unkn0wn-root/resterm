@@ -104,7 +104,7 @@ func entryMock(e Entry, names restfile.Names) (*restfile.Mock, Issue) {
 		if len(e.Request.MatchJSON) > maxMatchBytes {
 			return nil, issueMockMatchLimit
 		}
-		// Match the spelling used for routes already parsed from the file.
+		// Match the form used for routes already parsed from the file.
 		m.Match.JSON, err = parser.CanonicalMockJSON(e.Request.MatchJSON)
 		if err != nil {
 			return nil, issueMockEngine

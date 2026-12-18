@@ -69,6 +69,13 @@ func TestCheckContentErrorClass(t *testing.T) {
 	if err := CheckRequestContent(got, orig); err == nil || errors.Is(err, ErrInlineBody) {
 		t.Fatal("changed reference must fail")
 	}
+	none := testRequest()
+	none.Body = restfile.BodySource{}
+	got = none.Clone()
+	got.Body.FilePath = "added.body"
+	if err := CheckRequestContent(got, none); err == nil || errors.Is(err, ErrInlineBody) {
+		t.Fatal("a body that was not written must not allow a fixture retry")
+	}
 	got = orig.Clone()
 	got.Metadata.AuthDisabled = true
 	if CheckRequestContent(got, orig) == nil {
@@ -78,6 +85,15 @@ func TestCheckContentErrorClass(t *testing.T) {
 	got.Metadata.NoLog = true
 	if CheckRequestContent(got, orig) == nil {
 		t.Fatal("changed no-log accepted")
+	}
+	orig.Metadata.Auth = &restfile.AuthSpec{Type: restfile.AuthOAuth2, Use: "main"}
+	got = orig.Clone()
+	if err := CheckRequestContent(got, orig); err != nil {
+		t.Fatalf("same auth profile rejected: %v", err)
+	}
+	got.Metadata.Auth.Use = "other"
+	if CheckRequestContent(got, orig) == nil {
+		t.Fatal("changed auth profile accepted")
 	}
 }
 
@@ -97,6 +113,7 @@ func TestAppendCheckBoundaries(t *testing.T) {
 	}
 	for name, candidate := range map[string]string{
 		"script":  strings.Replace(full, "log(1)", "log(2)", 1),
+		"handler": head + "> client.log(3)\r\n###\r\n" + tail,
 		"suffix":  strings.Replace(full, ".org/b", ".org/c", 1),
 		"binding": strings.Replace(full, "key value", "key other", 1),
 		"missing": head,

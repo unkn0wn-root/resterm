@@ -14,8 +14,9 @@ func TestAppendRejectsUnclosedComment(t *testing.T) {
 		p := buildExport(t, []Entry{textEntry(1, "/x", "hello")}, ExportOptions{Mode: mode})
 		for _, src := range []string{"/* unfinished\n", "### a\nGET https://example.org/a\n/* unfinished\n"} {
 			got, err := p.AppendTo(parser.Parse("buffer.http", []byte(src)))
-			if !errors.Is(err, restwriter.ErrMissingItem) || got != nil {
-				t.Fatalf("hidden %s in %q: got %v, want missing content", mode, src, err)
+			if !errors.Is(err, restwriter.ErrMissingItem) || !strings.Contains(err.Error(), "unclosed /* comment") ||
+				got != nil {
+				t.Fatalf("hidden %s in %q: got %v, want the open comment refusal", mode, src, err)
 			}
 		}
 	}
