@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/unkn0wn-root/resterm/internal/directive"
-	"github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/restwriter"
 	"github.com/unkn0wn-root/resterm/internal/vars"
@@ -248,11 +247,11 @@ func (b *builder) finish() (*Plan, error) {
 }
 
 func verifyJoin(p *Plan) error {
-	doc := parser.Parse(p.Document.Path, []byte(p.Text))
-	if parser.Check(doc) != nil ||
-		len(doc.Requests) != len(p.Document.Requests) ||
-		len(doc.Mocks) != len(p.Document.Mocks) ||
-		len(doc.Variables) != len(p.Document.Variables) {
+	check := restwriter.AppendCheck{
+		Before: &restfile.Document{Path: p.Document.Path},
+		Added:  p.Document,
+	}
+	if _, err := check.Verify(p.Text); err != nil {
 		return errors.New("recording does not round-trip through the request parser")
 	}
 	return nil

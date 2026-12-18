@@ -74,6 +74,11 @@ func TestCheckContentErrorClass(t *testing.T) {
 	if CheckRequestContent(got, orig) == nil {
 		t.Fatal("changed auth opt-out accepted")
 	}
+	got = orig.Clone()
+	got.Metadata.NoLog = true
+	if CheckRequestContent(got, orig) == nil {
+		t.Fatal("changed no-log accepted")
+	}
 }
 
 func TestAppendCheckBoundaries(t *testing.T) {
@@ -83,7 +88,7 @@ func TestAppendCheckBoundaries(t *testing.T) {
 	add := parser.Parse("t.http", []byte(tail))
 	check := AppendCheck{Before: before, Added: add}
 	full := head + "###\r\n" + tail
-	after, err := check.Parse(full)
+	after, err := check.Verify(full)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +102,7 @@ func TestAppendCheckBoundaries(t *testing.T) {
 		"missing": head,
 		"extra":   full + tail,
 	} {
-		if _, err := check.Parse(candidate); err == nil {
+		if _, err := check.Verify(candidate); err == nil {
 			t.Error(name)
 		}
 	}
@@ -108,11 +113,11 @@ func TestAppendCheckReportsChangesWithoutValues(t *testing.T) {
 	before := parser.Parse("t.http", nil)
 	added := parser.Parse(before.Path, []byte(src))
 	check := AppendCheck{Before: before, Added: added}
-	_, err := check.Parse(strings.Replace(src, "hidden-value", "different-value", 1))
+	_, err := check.Verify(strings.Replace(src, "hidden-value", "different-value", 1))
 	if err == nil || !strings.Contains(err.Error(), "global 1") || strings.Contains(err.Error(), "value") {
 		t.Fatalf("expected the position of the changed global without its value, got %v", err)
 	}
-	_, err = check.Parse("### b\nGET https://example.org/b\n")
+	_, err = check.Verify("### b\nGET https://example.org/b\n")
 	if !errors.Is(err, ErrMissingItem) || !strings.Contains(err.Error(), "global") {
 		t.Fatalf("lost global with unchanged request count: %v", err)
 	}
@@ -125,15 +130,53 @@ func TestAppendCheckSeparatesDiagnosticsFromContent(t *testing.T) {
 		Before: parser.Parse("t.http", []byte(src)),
 		Added:  parser.Parse("t.http", []byte(block)),
 	}
-	if _, err := check.Parse(src + block); err == nil {
+	if _, err := check.Verify(src + block); err == nil {
 		t.Fatal("strict parse accepted a document with an invalid auth directive")
 	}
 	after := parser.Parse("t.http", []byte(src+block))
-	if err := check.Check(after); err != nil {
+	if err := check.check(after); err != nil {
 		t.Fatalf("content changed: %v", err)
 	}
 	after.Path = "another.http"
-	if err := check.Check(after); err == nil {
+	if err := check.check(after); err == nil {
 		t.Fatal("accepted a different file")
+	}
+}
+
+func TestAppendCheckGuardsDeclarationsAndSettings(t *testing.T) {
+	const head = "# @const host example.org\n# @setting timeout 5s\n\n### a\nGET https://{{host}}/a\n"
+	const tail = "### b\nGET https://{{host}}/b\n"
+	before := parser.Parse("t.http", []byte(head))
+	added := parser.Parse("t.http", []byte(tail))
+	check := AppendCheck{Before: before, Added: added}
+
+	if _, err := check.Verify(head + "###\n" + tail); err != nil {
+		t.Fatalf("valid append rejected: %v", err)
+	}
+	for name, extra := range map[string]string{
+		"constant": "# @const leaked 1\n",
+		"workflow": "# @workflow leaked\n# @step a using=a\n",
+	} {
+		if _, err := check.Verify(head + "###\n" + extra + tail); err == nil {
+			t.Errorf("append accepted unexpected %s", name)
+		}
+	}
+
+	// File settings live in the preamble before the first separator.
+	const preamble = "# @setting timeout 5s\n"
+	preCheck := AppendCheck{Before: parser.Parse("t.http", []byte(preamble)), Added: added}
+	if _, err := preCheck.Verify(preamble + "###\n" + tail); err != nil {
+		t.Fatalf("valid append after file setting rejected: %v", err)
+	}
+	for name, extra := range map[string]string{
+		"new setting":     "# @setting retries 2\n",
+		"changed setting": "# @setting timeout 10s\n",
+	} {
+		if _, err := preCheck.Verify(preamble + extra + tail); err == nil {
+			t.Errorf("append accepted unexpected %s", name)
+		}
+	}
+	if _, err := (AppendCheck{}).Verify(tail); err == nil || !strings.Contains(err.Error(), "before and added") {
+		t.Fatalf("expected clear invalid-input error, got %v", err)
 	}
 }

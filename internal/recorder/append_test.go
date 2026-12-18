@@ -58,3 +58,22 @@ func TestBodyReadAsDeclarationStillUsesFixture(t *testing.T) {
 		}
 	}
 }
+
+func TestVerifyJoinRejectsChangedContent(t *testing.T) {
+	p := buildExport(t, []Entry{textEntry(1, "/pets", "hello")}, ExportOptions{Mode: Requests})
+	if err := verifyJoin(p); err != nil {
+		t.Fatalf("valid plan rejected: %v", err)
+	}
+	for name, mutated := range map[string]string{
+		"base variable": strings.Replace(p.Text, "http://example.invalid", "http://other.invalid", 1),
+		"request url":   strings.Replace(p.Text, "/pets", "/other", 1),
+		"constant":      "# @const leaked 1\n" + p.Text,
+		"setting":       "# @setting timeout 5s\n" + p.Text,
+	} {
+		bad := *p
+		bad.Text = mutated
+		if err := verifyJoin(&bad); err == nil {
+			t.Errorf("verifyJoin accepted mutated %s", name)
+		}
+	}
+}

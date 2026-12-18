@@ -52,7 +52,7 @@ func CheckRequestContent(got, want *restfile.Request) error {
 		return errChanged
 	}
 	if !sameAuth(m.Auth, w.Auth) || m.AuthDisabled != w.AuthDisabled ||
-		m.AllowSensitiveHeaders != w.AllowSensitiveHeaders {
+		m.NoLog != w.NoLog || m.AllowSensitiveHeaders != w.AllowSensitiveHeaders {
 		return errChanged
 	}
 	if !maps.Equal(got.Settings, want.Settings) || !slices.EqualFunc(got.Variables, want.Variables, SameVariable) {

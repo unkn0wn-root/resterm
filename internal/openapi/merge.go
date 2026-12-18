@@ -67,7 +67,7 @@ func MergeIntoBuffer(path, existing string, doc *restfile.Document, opts MergeOp
 		text = existing + mergeSeparatorLine + block
 	}
 	check := restwriter.AppendCheck{Before: before, Added: trimmed}
-	after, err := check.Parse(text)
+	after, err := check.Verify(text)
 	if errors.Is(err, restwriter.ErrMissingItem) &&
 		strings.LastIndex(existing, "/*") > strings.LastIndex(existing, "*/") {
 		return MergeResult{}, errors.New("the file ends inside an open /* comment. Close it and retry")

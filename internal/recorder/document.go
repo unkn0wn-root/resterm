@@ -41,14 +41,14 @@ func (p *Plan) AppendTo(before *restfile.Document) (*restfile.Document, error) {
 	check := restwriter.AppendCheck{Before: before, Added: p.Document}
 	existing := string(before.Raw)
 	if strings.TrimSpace(existing) == "" {
-		if after, err := check.Parse(p.Text); err == nil {
+		if after, err := check.Verify(p.Text); err == nil {
 			return after, nil
 		}
 		return nil, errors.New("recording cannot be inserted into the document")
 	}
 	var missing error
 	for _, joint := range joints(existing) {
-		after, err := check.Parse(existing + joint + p.Text)
+		after, err := check.Verify(existing + joint + p.Text)
 		if err == nil {
 			return after, nil
 		}

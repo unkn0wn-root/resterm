@@ -143,6 +143,10 @@ func (r exportRequest) run() tea.Msg {
 		return msg
 	}
 	msg.plan = p
+	if p.Text == "" {
+		msg.err = r.ctx.Err()
+		return msg
+	}
 
 	cleanup, err := p.PublishFixtures(r.ctx)
 	if err != nil {

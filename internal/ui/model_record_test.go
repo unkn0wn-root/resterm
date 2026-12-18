@@ -238,3 +238,20 @@ func TestStatusBarShowsRecorderSession(t *testing.T) {
 		t.Fatalf("cleared session still shown: %q", bar)
 	}
 }
+
+func TestTUIRecordEmptyPlanSkipsValidation(t *testing.T) {
+	req := exportRequest{
+		session: &recorder.Session{},
+		ctx:     t.Context(),
+		mode:    recorder.Mocks,
+		path:    filepath.Join(t.TempDir(), "buf.http"),
+		entries: []recorder.Entry{{ID: 1, Method: "get", URL: "http://example.invalid/x", Status: 200}},
+	}
+	msg := req.run().(recordExportMsg)
+	if msg.err != nil {
+		t.Fatalf("unexpected error for empty plan: %v", msg.err)
+	}
+	if msg.commit != nil || msg.text != "" || msg.plan == nil || msg.plan.Text != "" || len(msg.plan.Excluded) != 1 {
+		t.Fatalf("unexpected empty plan result: commit=%v text=%q plan=%+v", msg.commit != nil, msg.text, msg.plan)
+	}
+}

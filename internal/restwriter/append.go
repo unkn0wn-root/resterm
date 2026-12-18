@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/unkn0wn-root/resterm/internal/parser"
@@ -21,31 +22,33 @@ type AppendCheck struct {
 	Before, Added *restfile.Document
 }
 
-// Parse checks the candidate once and returns that parse for further validation.
-// It checks existing and added blocks in order within each kind.
-func (c AppendCheck) Parse(text string) (*restfile.Document, error) {
+// Verify parses text once, rejects parse errors and checks that existing and
+// added blocks survive the append in order.
+func (c AppendCheck) Verify(text string) (*restfile.Document, error) {
 	if c.Before == nil || c.Added == nil {
-		return nil, errChanged
+		return nil, errors.New("append check requires before and added documents")
 	}
 	after := parser.Parse(c.Before.Path, []byte(text))
 	if err := parser.Check(after); err != nil {
 		return nil, err
 	}
-	if err := c.Check(after); err != nil {
+	if err := c.check(after); err != nil {
 		return nil, err
 	}
 	return after, nil
 }
 
-// Check compares already parsed blocks, leaving diagnostic policy to the caller.
-// Use Parse when every parser error must reject the candidate.
-func (c AppendCheck) Check(after *restfile.Document) error {
+// check compares already parsed blocks, leaving diagnostic policy to the caller.
+func (c AppendCheck) check(after *restfile.Document) error {
 	b, a := c.Before, c.Added
-	if b == nil || a == nil || after == nil || b.Path != after.Path {
-		return errChanged
+	if b == nil || a == nil || after == nil {
+		return errors.New("append check requires before, added and parsed documents")
+	}
+	if b.Path != after.Path {
+		return errors.New("parsed document path changed during append")
 	}
 	if !bytes.HasPrefix(after.Raw, b.Raw) && len(bytes.TrimSpace(b.Raw)) != 0 {
-		return errChanged
+		return errors.New("existing text prefix changed during append")
 	}
 	sameRequest := func(x, y *restfile.Request) bool { return CheckRequestContent(x, y) == nil }
 	if err := checkJoin("request", after.Requests, b.Requests, a.Requests, sameRequest); err != nil {
@@ -59,6 +62,9 @@ func (c AppendCheck) Check(after *restfile.Document) error {
 		return err
 	}
 	if err := checkJoin("global", after.Globals, b.Globals, a.Globals, SameVariable); err != nil {
+		return err
+	}
+	if err := checkDocumentDeclarations(after, b, a); err != nil {
 		return err
 	}
 	// An open comment can both hide a block and extend the last request.
@@ -75,15 +81,54 @@ func (c AppendCheck) Check(after *restfile.Document) error {
 	return nil
 }
 
+func checkDocumentDeclarations(after, before, added *restfile.Document) error {
+	for _, decl := range []struct {
+		kind      string
+		got, want int
+	}{
+		{"constant", len(after.Constants), len(before.Constants) + len(added.Constants)},
+		{"auth profile", len(after.Auth), len(before.Auth) + len(added.Auth)},
+		{"ssh profile", len(after.SSH), len(before.SSH) + len(added.SSH)},
+		{"k8s profile", len(after.K8s), len(before.K8s) + len(added.K8s)},
+		{"patch", len(after.Patches), len(before.Patches) + len(added.Patches)},
+		{"use", len(after.Uses), len(before.Uses) + len(added.Uses)},
+		{"workflow", len(after.Workflows), len(before.Workflows) + len(added.Workflows)},
+	} {
+		if err := checkCount(decl.kind, decl.got, decl.want); err != nil {
+			return err
+		}
+	}
+	if !sameFileSettings(after.Settings, before.Settings, added.Settings) {
+		return errors.New("file settings changed during append")
+	}
+	return nil
+}
+
+func sameFileSettings(got, before, added map[string]string) bool {
+	if len(added) == 0 {
+		return maps.Equal(got, before)
+	}
+	want := make(map[string]string, len(before)+len(added))
+	maps.Copy(want, before)
+	maps.Copy(want, added)
+	return maps.Equal(got, want)
+}
+
+func checkCount(kind string, got, want int) error {
+	if got < want {
+		return fmt.Errorf("%w: %s count is %d, expected %d", ErrMissingItem, kind, got, want)
+	}
+	if got > want {
+		return fmt.Errorf("unexpected %s %d after append", kind, want+1)
+	}
+	return nil
+}
+
 // Compare both parts in order without allocating a combined slice. Report
 // positions only, since values can contain credentials or captured bodies.
 func checkJoin[T any](kind string, got, before, added []T, equal func(T, T) bool) error {
-	want := len(before) + len(added)
-	if len(got) < want {
-		return fmt.Errorf("%w: %s count is %d, expected %d", ErrMissingItem, kind, len(got), want)
-	}
-	if len(got) > want {
-		return fmt.Errorf("unexpected %s %d after append", kind, want+1)
+	if err := checkCount(kind, len(got), len(before)+len(added)); err != nil {
+		return err
 	}
 	for i, old := range before {
 		if !equal(got[i], old) {
