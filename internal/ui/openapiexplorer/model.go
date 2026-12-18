@@ -137,7 +137,7 @@ func New(cfg Config) *Model {
 		source:   newSourceScreen(cfg.InitialSource, cfg.InitialResolveRefs, st),
 		discover: newDiscoverScreen(st),
 		browse:   newBrowseScreen(cfg.InitialOptions, cfg.IncludeDeprecated, baseVar),
-		export:   newExportScreen(baseVar, cfg.OpenAfter && !cfg.Dirty, cfg.InsertFile != ""),
+		export:   newExportScreen(baseVar, cfg.OpenAfter && !cfg.Dirty, cfg.InsertFile != "", st),
 	}
 	m.source.input.Focus()
 	m.syncLayout()
@@ -226,12 +226,14 @@ func (m *Model) Update(msg tea.Msg) tea.Cmd {
 		if msg.err != nil {
 			m.export.inFlight = false
 			m.export.err = msg.err.Error()
+			m.export.syncFocus()
 			return nil
 		}
 		return func() tea.Msg { return msg.done }
 	case InsertFailedMsg:
 		m.export.inFlight = false
 		m.export.err = msg.Err.Error()
+		m.export.syncFocus()
 		return nil
 	case tea.KeyMsg:
 		return m.handleKey(msg)
@@ -361,7 +363,7 @@ func (m *Model) applySpec(src string, spec *model.Spec, warnings []string) {
 // CompactModal reports whether the active screen renders as a content-sized modal
 // rather than filling the full explorer modal dimensions.
 func (m *Model) CompactModal() bool {
-	return m.loading || m.mode == modeDiscover || m.mode == modeSource
+	return m.loading || m.mode == modeDiscover || m.mode == modeSource || m.mode == modeExport
 }
 
 func (m *Model) View() string {
@@ -387,7 +389,7 @@ func (m *Model) tooSmall() bool {
 	case modeDiscover:
 		return !m.discoverFits()
 	case modeExport:
-		return !m.exportFits(m.exportBody())
+		return !m.exportFits()
 	default:
 		return m.visibleCatalogRows() < 1
 	}

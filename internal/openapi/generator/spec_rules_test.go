@@ -1241,7 +1241,11 @@ paths:
       responses: {"200": {description: ok}}
 `, generator.Options{})
 	g.wantLines(t, "GET /a")
-	g.wantWarning(t, `server URL "https://{{env.HUNT_SECRET}}.example.com" has a template`)
+	const warning = `server URL "https://{{env.HUNT_SECRET}}.example.com" has a template, ` +
+		`an env: reference or a line break. Server ignored`
+	if !slices.Contains(g.warnings, warning) {
+		t.Errorf("warnings = %q, want %q", g.warnings, warning)
+	}
 	g.wantNoText(t, "baseUrl", "HUNT_SECRET")
 }
 

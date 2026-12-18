@@ -810,4 +810,29 @@ func TestTUIOpenAPIDiscoverModalIsCompactCenteredDialog(t *testing.T) {
 	if !strings.Contains(m.View(), "TUI Demo API") {
 		t.Fatalf("browse view missing loaded spec:\n%s", m.View())
 	}
+
+	// Opening the export dialog switches back into the same compact centered modal style.
+	openAPIKeys(m, runeKey('j'), runeKey('e'))
+	if !m.openapi.CompactModal() {
+		t.Fatal("expected CompactModal() true on export screen")
+	}
+	insCard := m.openapi.View()
+	if gotW, gotH := lipgloss.Width(insCard), lipgloss.Height(insCard); gotW > 80 || gotH > 18 {
+		t.Fatalf("export insert card = %dx%d, want <= 80x18:\n%s", gotW, gotH, insCard)
+	}
+	if v := m.View(); !strings.Contains(v, "Export to Resterm") || !strings.Contains(v, "1 operation") {
+		t.Fatalf("export modal content missing:\n%s", v)
+	}
+
+	openAPIKeys(m, tea.KeyMsg{Type: tea.KeyRight})
+	fileCard := m.openapi.View()
+	if gotW, gotH := lipgloss.Width(fileCard), lipgloss.Height(fileCard); gotW > 80 || gotH > 26 {
+		t.Fatalf("export file card = %dx%d, want <= 80x26:\n%s", gotW, gotH, fileCard)
+	}
+
+	// Esc returns to the full browse explorer.
+	openAPIKeys(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.openapi.CompactModal() {
+		t.Fatal("expected CompactModal() false after returning to browse")
+	}
 }

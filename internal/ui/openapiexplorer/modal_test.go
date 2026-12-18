@@ -2,7 +2,9 @@ package openapiexplorer
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,6 +14,8 @@ import (
 	"github.com/muesli/termenv"
 
 	"github.com/unkn0wn-root/resterm/internal/openapi"
+	"github.com/unkn0wn-root/resterm/internal/openapi/generator"
+	"github.com/unkn0wn-root/resterm/internal/openapi/model"
 	"github.com/unkn0wn-root/resterm/internal/theme"
 )
 
@@ -318,6 +322,18 @@ func TestExplorerDiscoverThemeSafeColors(t *testing.T) {
 		if key == "paper" && strings.Contains(srcView, trueColorSeq(th.PaneActiveForeground)) {
 			t.Errorf("%s source view used PaneActiveForeground", key)
 		}
+
+		m.applySpec("petstore.yaml", sampleExplorerSpec(), nil)
+		pressKey(m, "j")
+		pressKey(m, " ")
+		pressKey(m, "e")
+		expView := m.View()
+		if !strings.Contains(expView, trueColorSeq(th.PaneBorderFocusRequests)) {
+			t.Errorf("%s export view missing PaneBorderFocusRequests border color", key)
+		}
+		if key == "paper" && strings.Contains(expView, trueColorSeq(th.PaneActiveForeground)) {
+			t.Errorf("%s export view used PaneActiveForeground", key)
+		}
 	}
 }
 
@@ -407,6 +423,34 @@ func TestExplorerModalWrapsLongErrorMessages(t *testing.T) {
 		v := ansi.Strip(m.View())
 		if !strings.Contains(v, "no such file or directory") {
 			t.Fatalf("discover wrapped error lost trailing reason:\n%s", v)
+		}
+	})
+
+	t.Run("export screen wraps long destination exists error instead of truncating reason", func(t *testing.T) {
+		existsErr := "destination /Users/example/projects/resterm/_examples/petstore-collection.http already exists: file exists"
+		m := browsing(Config{
+			Theme:         theme.DefaultTheme(),
+			Embedded:      true,
+			InitialSource: "petstore.yaml",
+			InsertFile:    "work.http",
+			OpenAfter:     true,
+		}, sampleExplorerSpec())
+		m.SetSize(136, 36)
+		pressKey(m, "j")
+		pressKey(m, " ")
+		pressKey(m, "e")
+		pressKey(m, "right")
+		m.export.err = existsErr
+
+		v := ansi.Strip(m.View())
+		if !strings.Contains(v, "already exists: file exists") {
+			t.Fatalf("export wrapped error lost trailing reason:\n%s", v)
+		}
+		if strings.Contains(v, "...") {
+			t.Fatalf("expected full export error wrapped cleanly without ellipsis:\n%s", v)
+		}
+		if gotW := lipgloss.Width(v); gotW > modalCardMaxWidth {
+			t.Fatalf("width %d exceeds %d:\n%s", gotW, modalCardMaxWidth, v)
 		}
 	})
 }
@@ -559,8 +603,8 @@ func TestExplorerModalHelpersEdgeCases(t *testing.T) {
 	t.Run("source airy tier renders cleanly at 80x24 embedded height", func(t *testing.T) {
 		m := New(Config{Theme: theme.DefaultTheme(), Embedded: true})
 		m.SetSize(72, 18)
-		if lay := m.sourceLayout(); lay.tier != sourceTierAiry || !lay.fits {
-			t.Fatalf("tier=%v fits=%v, want sourceTierAiry/true", lay.tier, lay.fits)
+		if lay := m.sourceLayout(); lay.tier != formTierAiry || !lay.fits {
+			t.Fatalf("tier=%v fits=%v, want formTierAiry/true", lay.tier, lay.fits)
 		}
 		v := ansi.Strip(m.View())
 		if gotW, gotH := lipgloss.Width(v), lipgloss.Height(v); gotW > 72 || gotH > 18 {
@@ -585,5 +629,646 @@ func TestExplorerShortenHome(t *testing.T) {
 		if got := shortenHome(tt.in); got != tt.want {
 			t.Errorf("shortenHome(%q) = %q, want %q", tt.in, got, tt.want)
 		}
+	}
+}
+
+func TestModalToggleFit(t *testing.T) {
+	t.Parallel()
+
+	const long = "Open generated file after write"
+	tests := []struct {
+		name      string
+		texts     []toggleText
+		avail     int
+		spacious  bool
+		wantLabel string
+		wantRight string
+	}{
+		{"spacious right-aligned", []toggleText{{"Open x", "note"}}, 40, true, "Open x", "note"},
+		{
+			"falls back to next text",
+			[]toggleText{{long, "note"}, {"Open", "note"}},
+			len(long) + modalSplitMinGap + len("note") - 1,
+			true,
+			"Open",
+			"note",
+		},
+		{"compact inline", []toggleText{{"Open x", "note"}}, 40, false, "Open x (note)", ""},
+		{
+			"nothing fits truncates last",
+			[]toggleText{{long, "unsaved"}, {"Show file", "note"}},
+			8,
+			true,
+			"Show ...",
+			"",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			label, right := modalToggle{texts: tt.texts}.fit(tt.avail, tt.spacious)
+			if label != tt.wantLabel || right != tt.wantRight {
+				t.Fatalf("fit() = (%q, %q), want (%q, %q)", label, right, tt.wantLabel, tt.wantRight)
+			}
+		})
+	}
+}
+
+func TestExplorerExportRedesignLayoutAndTiers(t *testing.T) {
+	t.Parallel()
+
+	t.Run("boxed embedded modal matches openapi design language across targets", func(t *testing.T) {
+		m := browsing(Config{
+			Theme:         theme.DefaultTheme(),
+			Embedded:      true,
+			Dir:           "/workspace/api-project",
+			InitialSource: "petstore.yaml",
+			InsertFile:    "work.http",
+			OpenAfter:     true,
+		}, sampleExplorerSpec())
+		m.SetSize(136, 36)
+
+		// Single selected operation checks singular count and Insert layout.
+		pressKey(m, "j")
+		pressKey(m, " ")
+		pressKey(m, "e")
+		if m.mode != modeExport || !m.CompactModal() {
+			t.Fatalf("mode=%v compact=%v, want modeExport with CompactModal", m.mode, m.CompactModal())
+		}
+		if lay := m.exportLayout(); lay.tier != formTierBoxed || !lay.fits {
+			t.Fatalf("insert tier=%v fits=%v, want formTierBoxed/true", lay.tier, lay.fits)
+		}
+
+		insView := ansi.Strip(m.View())
+		if gotW, gotH := lipgloss.Width(insView), lipgloss.Height(insView); gotW > modalCardMaxWidth || gotH > 18 {
+			t.Fatalf("insert card = %dx%d, want <= %dx18:\n%s", gotW, gotH, modalCardMaxWidth, insView)
+		}
+		for _, want := range []string{
+			"Export to Resterm",
+			"1 operation",
+			"Petstore API · mode: requests · params: all",
+			"Export Target",
+			"appends to active buffer",
+			"Insert into work.http",
+			"Base URL Variable",
+			"= https://api.petstore.example.com/v1",
+			"Enter Insert",
+			"Esc Back",
+			"╭",
+		} {
+			if !strings.Contains(insView, want) {
+				t.Errorf("insert view missing %q:\n%s", want, insView)
+			}
+		}
+		if strings.Contains(insView, "1 operations") || strings.Contains(insView, "Space Toggle") ||
+			strings.Contains(insView, "> >") {
+			t.Errorf("unexpected artifact in insert view:\n%s", insView)
+		}
+
+		// Switch to Write .http file target.
+		pressKey(m, "right")
+		if lay := m.exportLayout(); lay.tier != formTierBoxed || !lay.fits {
+			t.Fatalf("file tier=%v fits=%v, want formTierBoxed/true", lay.tier, lay.fits)
+		}
+		fileView := ansi.Strip(m.View())
+		if gotW, gotH := lipgloss.Width(fileView), lipgloss.Height(fileView); gotW > modalCardMaxWidth || gotH > 26 {
+			t.Fatalf("file card = %dx%d, want <= %dx26:\n%s", gotW, gotH, modalCardMaxWidth, fileView)
+		}
+		for _, want := range []string{
+			"single .http file",
+			"Output .http File Path",
+			"in /workspace/api-project",
+			"petstore.http",
+			"Overwrite existing file",
+			"Open generated file after write",
+			"Space Toggle",
+			"Enter Export",
+		} {
+			if !strings.Contains(fileView, want) {
+				t.Errorf("file view missing %q:\n%s", want, fileView)
+			}
+		}
+		if strings.Contains(fileView, "> >") {
+			t.Errorf("double prompt glyph leaked into file view:\n%s", fileView)
+		}
+
+		// Switch to Split by tag target.
+		pressKey(m, "right")
+		splitView := ansi.Strip(m.View())
+		for _, want := range []string{
+			"one .http file per tag",
+			"Output Directory",
+			"Overwrite existing files",
+			"opens first file",
+		} {
+			if !strings.Contains(splitView, want) {
+				t.Errorf("split view missing %q:\n%s", want, splitView)
+			}
+		}
+	})
+
+	t.Run("dirty buffer disables open-after toggle with clear reason", func(t *testing.T) {
+		m := browsing(Config{
+			Theme:         theme.DefaultTheme(),
+			Embedded:      true,
+			InitialSource: "petstore.yaml",
+			InsertFile:    "work.http",
+			OpenAfter:     true,
+			Dirty:         true,
+		}, sampleExplorerSpec())
+		m.SetSize(136, 36)
+		pressKey(m, " ")
+		pressKey(m, "e")
+		pressKey(m, "right")
+
+		v := ansi.Strip(m.View())
+		if !strings.Contains(v, "2 operations") || !strings.Contains(v, "disabled · unsaved changes") {
+			t.Fatalf("expected plural count and dirty-buffer reason:\n%s", v)
+		}
+	})
+
+	for _, tc := range []struct {
+		name   string
+		w, h   int
+		want   string
+		reject string
+	}{
+		{
+			"dirty compact 72x18 says disabled with reason", 72, 18,
+			"[ ] Open generated file after write (disabled · unsaved changes)", "dirty buffer",
+		},
+		{"dirty narrow 50x14 keeps disabled", 50, 14, "Open generated file (disabled)", "dirty buffer"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := browsing(Config{
+				Theme:         theme.DefaultTheme(),
+				Embedded:      true,
+				InitialSource: "petstore.yaml",
+				OpenAfter:     true,
+				Dirty:         true,
+			}, sampleExplorerSpec())
+			m.SetSize(tc.w, tc.h)
+			pressKey(m, "j")
+			pressKey(m, " ")
+			pressKey(m, "e")
+			if lay := m.exportLayout(); lay.tier != formTierCompact || !lay.fits {
+				t.Fatalf("tier=%v fits=%v, want formTierCompact/true", lay.tier, lay.fits)
+			}
+			v := ansi.Strip(m.View())
+			if !strings.Contains(v, tc.want) || strings.Contains(v, tc.reject) {
+				t.Fatalf("want %q and no %q:\n%s", tc.want, tc.reject, v)
+			}
+		})
+	}
+
+	t.Run("file target never says opens first file", func(t *testing.T) {
+		m := browsing(Config{
+			Theme:         theme.DefaultTheme(),
+			Embedded:      true,
+			InitialSource: "petstore.yaml",
+			OpenAfter:     true,
+		}, sampleExplorerSpec())
+		pressKey(m, "j")
+		pressKey(m, " ")
+		pressKey(m, "e")
+		for _, size := range [][2]int{{136, 36}, {72, 18}} {
+			m.SetSize(size[0], size[1])
+			v := ansi.Strip(m.View())
+			if !strings.Contains(v, "Open generated file after write") || strings.Contains(v, "opens first file") {
+				t.Fatalf("file target at %v, want the open-after toggle without the split note:\n%s", size, v)
+			}
+		}
+	})
+
+	t.Run("mocks mode hides unused param scope and annotates base URL variable", func(t *testing.T) {
+		m := browsing(Config{
+			Theme:         theme.DefaultTheme(),
+			Embedded:      true,
+			InitialSource: "petstore.yaml",
+		}, sampleExplorerSpec())
+		m.SetSize(136, 36)
+		pressKey(m, "m")
+		pressKey(m, "j")
+		pressKey(m, " ")
+		pressKey(m, "e")
+
+		v := ansi.Strip(m.View())
+		if !strings.Contains(v, "mode: mocks") || strings.Contains(v, "params:") {
+			t.Fatalf("expected mocks-only subtitle:\n%s", v)
+		}
+		if !strings.Contains(v, "unused in mocks mode") {
+			t.Fatalf("expected unused baseUrl note in mocks mode:\n%s", v)
+		}
+	})
+
+	t.Run("airy tier renders cleanly at standalone 80x24 and compact at embedded 72x18", func(t *testing.T) {
+		standalone := browsing(Config{
+			Theme:         theme.DefaultTheme(),
+			Embedded:      false,
+			InitialSource: "petstore.yaml",
+		}, sampleExplorerSpec())
+		standalone.SetSize(80, 24)
+		pressKey(standalone, "j")
+		pressKey(standalone, " ")
+		pressKey(standalone, "e")
+		if lay := standalone.exportLayout(); lay.tier != formTierAiry || !lay.fits {
+			t.Fatalf("standalone 80x24 tier=%v fits=%v, want formTierAiry/true", lay.tier, lay.fits)
+		}
+		sv := ansi.Strip(standalone.View())
+		if gotW, gotH := lipgloss.Width(sv), lipgloss.Height(sv); gotW > 80 || gotH > 24 {
+			t.Fatalf("airy export view %dx%d exceeds 80x24:\n%s", gotW, gotH, sv)
+		}
+
+		embedded := browsing(Config{
+			Theme:         theme.DefaultTheme(),
+			Embedded:      true,
+			InitialSource: "petstore.yaml",
+			InsertFile:    "work.http",
+			OpenAfter:     true,
+		}, sampleExplorerSpec())
+		embedded.SetSize(72, 18)
+		pressKey(embedded, "j")
+		pressKey(embedded, " ")
+		pressKey(embedded, "e")
+		for range embedded.export.targets {
+			if lay := embedded.exportLayout(); lay.tier != formTierCompact || !lay.fits {
+				t.Fatalf("embedded 72x18 target %v tier=%v fits=%v, want formTierCompact/true",
+					embedded.export.currentTarget(), lay.tier, lay.fits)
+			}
+			pressKey(embedded, "right")
+		}
+	})
+
+	t.Run("same status same tier across targets", func(t *testing.T) {
+		for _, embedded := range []bool{true, false} {
+			for _, openAfter := range []bool{true, false} {
+				m := browsing(Config{
+					Theme:         theme.DefaultTheme(),
+					Embedded:      embedded,
+					InitialSource: "petstore.yaml",
+					InsertFile:    "work.http",
+					OpenAfter:     openAfter,
+				}, sampleExplorerSpec())
+				pressKey(m, "j")
+				pressKey(m, " ")
+				pressKey(m, "e")
+				for _, errText := range []string{"", "exists"} {
+					for _, w := range []int{50, 72, 80, 100} {
+						for h := 8; h <= 40; h++ {
+							m.SetSize(w, h)
+							m.export.err = errText
+							m.export.targetIdx = 0
+							want := m.exportLayout().tier
+							for i := range m.export.targets {
+								m.export.targetIdx = i
+								if got := m.exportLayout().tier; got != want {
+									t.Fatalf("embedded=%v openAfter=%v err=%q %dx%d target %v tier=%v, want %v",
+										embedded, openAfter, errText, w, h, m.export.currentTarget(), got, want)
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	})
+
+	t.Run("in-flight export blurs inputs, shows progress, and restores focus on error", func(t *testing.T) {
+		m := browsing(Config{
+			Theme:         theme.DefaultTheme(),
+			Embedded:      true,
+			InitialSource: "petstore.yaml",
+			InsertFile:    "work.http",
+		}, sampleExplorerSpec())
+		m.SetSize(120, 36)
+		pressKey(m, "j")
+		pressKey(m, " ")
+		pressKey(m, "e")
+		pressKey(m, "tab")
+		if !m.export.baseInput.Focused() {
+			t.Fatal("expected baseInput focused before submit")
+		}
+
+		pressKey(m, "enter")
+		if !m.export.inFlight || m.export.baseInput.Focused() {
+			t.Fatalf("inFlight=%v focused=%v, want true/false", m.export.inFlight, m.export.baseInput.Focused())
+		}
+		v := ansi.Strip(m.View())
+		if strings.Count(v, "Inserting") != 1 || !strings.Contains(v, "Inserting into work.http...") ||
+			!strings.Contains(v, "Ctrl+C Close") {
+			t.Fatalf("unexpected in-flight view:\n%s", v)
+		}
+		if got := m.exportHeaderTag(); got != "1 operation" {
+			t.Fatalf("header tag = %q while in flight, want %q", got, "1 operation")
+		}
+
+		m.Update(InsertFailedMsg{Err: fmt.Errorf("buffer changed")})
+		if m.export.inFlight || !m.export.baseInput.Focused() {
+			t.Fatalf(
+				"inFlight=%v focused=%v after error, want false/true",
+				m.export.inFlight,
+				m.export.baseInput.Focused(),
+			)
+		}
+	})
+
+	t.Run("in-flight file export keeps the operation count in the header", func(t *testing.T) {
+		m := browsing(Config{
+			Theme:         theme.DefaultTheme(),
+			Embedded:      true,
+			Dir:           t.TempDir(),
+			InitialSource: "petstore.yaml",
+		}, sampleExplorerSpec())
+		m.SetSize(120, 36)
+		pressKey(m, "j")
+		pressKey(m, " ")
+		pressKey(m, "e")
+		pressKey(m, "enter")
+		if !m.export.inFlight {
+			t.Fatal("export not in flight after Enter")
+		}
+		v := ansi.Strip(m.View())
+		if got := m.exportHeaderTag(); got != "1 operation" || strings.Count(v, "Exporting") != 1 {
+			t.Fatalf("header tag = %q, want %q and one Exporting:\n%s", got, "1 operation", v)
+		}
+	})
+}
+
+func TestExplorerExportErrorClearsOnlyOnEdit(t *testing.T) {
+	t.Parallel()
+
+	paste := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a"), Paste: true}
+	for _, tc := range []struct {
+		name    string
+		field   exportField
+		key     func(m *Model)
+		wantErr string
+	}{
+		{"paste into destination clears", exportFieldDest, func(m *Model) { m.updateInputs(paste) }, ""},
+		{"paste into base variable clears", exportFieldBaseVar, func(m *Model) { m.updateInputs(paste) }, ""},
+		{"cursor key keeps error", exportFieldDest, func(m *Model) { pressKey(m, "left") }, "exists"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := browsing(Config{
+				Theme:         theme.DefaultTheme(),
+				Embedded:      true,
+				InitialSource: "petstore.yaml",
+			}, sampleExplorerSpec())
+			m.SetSize(120, 36)
+			pressKey(m, "j")
+			pressKey(m, " ")
+			pressKey(m, "e")
+			m.export.field = tc.field
+			m.export.syncFocus()
+			m.export.err = "exists"
+			tc.key(m)
+			if m.export.err != tc.wantErr {
+				t.Fatalf("err = %q, want %q", m.export.err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestExplorerExportBaseURLMeta(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		servers []model.Server
+		mode    generator.Mode
+		want    string
+	}{
+		{"no server", nil, generator.ModeRequests, "unused, no base URL"},
+		{"root", []model.Server{{URL: "/"}}, generator.ModeRequests, "unused, no base URL"},
+		{"template", []model.Server{{URL: "{{host}}/v1"}}, generator.ModeRequests, "unused, server ignored"},
+		{
+			"trailing slash",
+			[]model.Server{{URL: "https://api.example.com/"}},
+			generator.ModeRequests,
+			"= https://api.example.com",
+		},
+		{"relative", []model.Server{{URL: "/v1"}}, generator.ModeBoth, "= /v1"},
+		{"mocks", []model.Server{{URL: "https://api.example.com"}}, generator.ModeMocks, "unused in mocks mode"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := sampleExplorerSpec()
+			spec.Servers = tc.servers
+			m := browsing(Config{Theme: theme.DefaultTheme(), InitialSource: "petstore.yaml"}, spec)
+			m.browse.genMode = tc.mode
+			if got := m.exportBaseVarMeta(60); got != tc.want {
+				t.Fatalf("exportBaseVarMeta() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestExplorerExportDestMeta(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := t.TempDir()
+	abs := filepath.Join(t.TempDir(), "a.http")
+	sep := string(filepath.Separator)
+
+	for _, tc := range []struct {
+		name, dir, dest string
+		split           bool
+		want            string
+	}{
+		{"file in folder", dir, "petstore.http", false, "in " + dir},
+		{"nested relative", dir, filepath.Join("out", "a.http"), false, "in " + filepath.Join(dir, "out")},
+		{"no folder", "", "petstore.http", false, "relative to current directory"},
+		{"home", dir, "~/x/a.http", false, "in " + filepath.Join("~", "x")},
+		{"absolute", dir, abs, false, "in " + filepath.Dir(abs)},
+		{"empty", dir, "", false, "required"},
+		{"split folder", dir, "out", true, "in " + filepath.Join(dir, "out")},
+		{"split folder with a separator", dir, "out" + sep, true, "in " + filepath.Join(dir, "out")},
+		{"split dot folder", dir, "." + sep + "out", true, "in " + filepath.Join(dir, "out")},
+		{"split dot", dir, ".", true, "in " + dir},
+		{"split parent", dir, "..", true, "in " + filepath.Dir(dir)},
+		{"split home", dir, "~", true, "in ~"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := browsing(Config{Theme: theme.DefaultTheme(), Dir: tc.dir, InitialSource: "petstore.yaml"},
+				sampleExplorerSpec())
+			if tc.split {
+				m.export.targetIdx = slices.Index(m.export.targets, targetSplit)
+			}
+			m.export.destInput.SetValue(tc.dest)
+			if got := m.exportDestMeta(200); got != tc.want {
+				t.Fatalf("exportDestMeta() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestExplorerExportTargetPillsFitLongFilenameAndNarrowWidths(t *testing.T) {
+	t.Parallel()
+
+	m := browsing(Config{
+		Theme:         theme.DefaultTheme(),
+		Embedded:      true,
+		InitialSource: "petstore.yaml",
+		InsertFile:    "very-long-workspace-collection-filename-for-api-testing.http",
+		OpenAfter:     true,
+	}, sampleExplorerSpec())
+	m.SetSize(120, 36)
+	pressKey(m, "j")
+	pressKey(m, " ")
+	pressKey(m, "e")
+
+	wide := ansi.Strip(m.View())
+	if !strings.Contains(wide, "Insert into current") || !strings.Contains(wide, "Write .http file") ||
+		!strings.Contains(wide, "Split by tag") {
+		t.Fatalf("long InsertFile clipped sibling target pills:\n%s", wide)
+	}
+
+	m.SetSize(50, 28)
+	narrow := ansi.Strip(m.View())
+	if !strings.Contains(narrow, "Insert") || !strings.Contains(narrow, "Write file") ||
+		!strings.Contains(narrow, "Split by tag") {
+		t.Fatalf("narrow width clipped target pills:\n%s", narrow)
+	}
+	if gotW := lipgloss.Width(narrow); gotW > 50 {
+		t.Fatalf("narrow width %d exceeds 50:\n%s", gotW, narrow)
+	}
+}
+
+func TestExplorerExportResizeAndViewPurity(t *testing.T) {
+	t.Parallel()
+
+	dest := "api/" + strings.Repeat("長い/", 40) + "petstore.http"
+	baseVar := "customBaseApiUrlVariableName"
+	m := browsing(Config{
+		Theme:         theme.DefaultTheme(),
+		Embedded:      true,
+		InitialSource: "petstore.yaml",
+		InsertFile:    "work.http",
+		OpenAfter:     true,
+	}, sampleExplorerSpec())
+	m.SetSize(120, 36)
+	pressKey(m, "j")
+	pressKey(m, " ")
+	pressKey(m, "e")
+	pressKey(m, "right")
+	m.export.destInput.SetValue(dest)
+	m.export.destInput.SetCursor(len([]rune(dest)) - 5)
+	m.export.baseInput.SetValue(baseVar)
+	m.export.baseInput.SetCursor(10)
+
+	for _, size := range [][2]int{{50, 26}, {72, 18}, {44, 12}, {80, 24}, {120, 36}} {
+		m.SetSize(size[0], size[1])
+		v := ansi.Strip(m.View())
+		if !strings.Contains(v, "Export Target") || !strings.Contains(v, "Base URL Variable") {
+			t.Fatalf("lost export content at %v:\n%s", size, v)
+		}
+		if m.export.destInput.Value() != dest || m.export.destInput.Position() != len([]rune(dest))-5 ||
+			m.export.baseInput.Value() != baseVar || m.export.baseInput.Position() != 10 {
+			t.Fatalf("input value or cursor mutated on resize %v", size)
+		}
+	}
+
+	// An error dropping the tier from boxed to airy must not mutate input widths during View().
+	m.SetSize(72, 24)
+	destW, baseW := m.export.destInput.Width, m.export.baseInput.Width
+	m.export.err = "destination already exists"
+	v := m.View()
+	if !strings.Contains(v, "Error:") || v != m.View() {
+		t.Fatalf("expected deterministic export error view:\n%s", v)
+	}
+	if m.export.destInput.Width != destW || m.export.baseInput.Width != baseW {
+		t.Fatal("rendering export error mutated input widths")
+	}
+}
+
+func TestExplorerExportValidationFocusesInvalidField(t *testing.T) {
+	t.Parallel()
+
+	m := browsing(Config{
+		Theme:         theme.DefaultTheme(),
+		Embedded:      true,
+		InitialSource: "petstore.yaml",
+	}, sampleExplorerSpec())
+	m.SetSize(120, 36)
+	pressKey(m, "j")
+	pressKey(m, " ")
+	pressKey(m, "e")
+
+	m.export.destInput.SetValue("   ")
+	if cmd := pressKey(m, "enter"); cmd != nil {
+		t.Fatal("blank destination unexpectedly submitted")
+	}
+	if m.export.field != exportFieldDest || !m.export.destInput.Focused() {
+		t.Fatalf("field=%v focused=%v, want exportFieldDest focused", m.export.field, m.export.destInput.Focused())
+	}
+
+	m.export.destInput.SetValue("petstore.http")
+	m.export.baseInput.SetValue("bad var name")
+	m.export.field = exportFieldTarget
+	m.export.syncFocus()
+	if cmd := pressKey(m, "enter"); cmd != nil {
+		t.Fatal("invalid base URL variable unexpectedly submitted")
+	}
+	if m.export.field != exportFieldBaseVar || !m.export.baseInput.Focused() {
+		t.Fatalf("field=%v focused=%v, want exportFieldBaseVar focused", m.export.field, m.export.baseInput.Focused())
+	}
+}
+
+func TestExplorerExportUnusedBaseVarSkipsCheck(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		servers []model.Server
+		mode    generator.Mode
+	}{
+		{"mocks", sampleExplorerSpec().Servers, generator.ModeMocks},
+		{"root server", []model.Server{{URL: "/"}}, generator.ModeRequests},
+		{"no server", nil, generator.ModeRequests},
+		{"ignored server", []model.Server{{URL: "{{host}}/v1"}}, generator.ModeRequests},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := sampleExplorerSpec()
+			spec.Servers = tc.servers
+			m := browsing(Config{Theme: theme.DefaultTheme(), Dir: t.TempDir(), InitialSource: "petstore.yaml"}, spec)
+			m.SetSize(120, 36)
+			m.browse.genMode = tc.mode
+			pressKey(m, "j")
+			pressKey(m, " ")
+			pressKey(m, "e")
+			m.export.baseInput.SetValue("bad var name")
+
+			msgs := runCmd(m, pressKey(m, "enter"))
+			if len(msgs) != 1 {
+				t.Fatalf("export messages = %#v, want one ExportedMsg", msgs)
+			}
+			if _, ok := msgs[0].(ExportedMsg); !ok {
+				t.Fatalf("got %#v, want an ExportedMsg", msgs[0])
+			}
+			if m.export.err != "" || m.browse.baseVar != generator.DefaultBaseURLVariable {
+				t.Fatalf("err = %q, baseVar = %q, want no error and %q", m.export.err, m.browse.baseVar,
+					generator.DefaultBaseURLVariable)
+			}
+		})
+	}
+}
+
+func TestExplorerExportWriteErrorRefocusesField(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "out.http"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := browsing(Config{Theme: theme.DefaultTheme(), Dir: dir, InitialSource: "petstore.yaml"}, sampleExplorerSpec())
+	m.SetSize(120, 36)
+	pressKey(m, "j")
+	pressKey(m, " ")
+	pressKey(m, "e")
+	pressKey(m, "tab")
+	m.export.destInput.SetValue("out.http")
+
+	runCmd(m, pressKey(m, "enter"))
+	if !strings.Contains(m.export.err, "already exists") || !m.export.destInput.Focused() {
+		t.Fatalf("err = %q, focused = %v, want an exists error and the destination focused",
+			m.export.err, m.export.destInput.Focused())
 	}
 }

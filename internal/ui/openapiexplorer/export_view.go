@@ -9,7 +9,6 @@ import (
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/unkn0wn-root/resterm/internal/openapi"
@@ -17,17 +16,15 @@ import (
 )
 
 const (
-	compactCardHeightThreshold = 26
-	cardTitleRows              = 1
-	cardHintRows               = 1
-	cardSepRows                = 1
-	exportCardMaxWidth         = 96
-	destInputCharLimit         = 512
-	baseVarInputCharLimit      = 128
-	maxDestInputWidth          = 76
-	maxBaseVarInputWidth       = 40
-	fieldChromeCompact         = 6
-	fieldChromeRegular         = 8
+	destInputCharLimit    = 512
+	baseVarInputCharLimit = 128
+
+	exportInsertBoxedRows      = 16 // pad(2) + header(4) + target(3) + baseVar(5) + footer(2)
+	exportInsertAiryRows       = 14 // pad(2) + header(4) + target(3) + baseVar(3) + footer(2)
+	exportInsertCompactRows    = 8  // title(1) + summary(1) + target(2) + baseVar(2) + reserved status(1) + hints(1)
+	exportFileExtraBoxedRows   = 7  // dest(5) + overwrite(1) + blank(1)
+	exportFileExtraAiryRows    = 5  // dest(3) + overwrite(1) + blank(1)
+	exportFileExtraCompactRows = 3  // dest(2) + overwrite(1)
 )
 
 type exportTarget uint8
@@ -48,6 +45,15 @@ const (
 	exportFieldOpenAfter
 )
 
+type targetLabelMode uint8
+
+const (
+	targetLabelFull targetLabelMode = iota
+	targetLabelMedium
+	targetLabelCompact
+	targetLabelShort
+)
+
 type exportScreen struct {
 	targets      []exportTarget
 	targetIdx    int
@@ -60,11 +66,16 @@ type exportScreen struct {
 	err          string
 }
 
-func newExportScreen(baseVar string, openAfter, insert bool) exportScreen {
+func newExportScreen(baseVar string, openAfter, insert bool, st styles) exportScreen {
 	destIn := textinput.New()
+	destIn.Prompt = ""
+	destIn.PlaceholderStyle = st.muted
 	destIn.CharLimit = destInputCharLimit
 
 	baseIn := textinput.New()
+	baseIn.Prompt = ""
+	baseIn.Placeholder = generator.DefaultBaseURLVariable
+	baseIn.PlaceholderStyle = st.muted
 	baseIn.SetValue(baseVar)
 	baseIn.CharLimit = baseVarInputCharLimit
 
@@ -80,15 +91,13 @@ func newExportScreen(baseVar string, openAfter, insert bool) exportScreen {
 	}
 }
 
-func (m *Model) syncExportLayout() {
-	fieldExtra := fieldChromeCompact
-	if !m.compactExport() {
-		fieldExtra = fieldChromeRegular
-	}
-	inW := max(m.exportFrame().contentW-fieldExtra, 1)
+func (e *exportScreen) syncWidth(inW int) {
+	resizeInput(&e.destInput, inW)
+	resizeInput(&e.baseInput, inW)
+}
 
-	resizeInput(&m.export.destInput, min(inW, maxDestInputWidth))
-	resizeInput(&m.export.baseInput, min(inW, maxBaseVarInputWidth))
+func (m *Model) syncExportLayout() {
+	m.export.syncWidth(m.exportLayout().inputW)
 }
 
 func (e *exportScreen) blur() {
@@ -107,10 +116,22 @@ func (e *exportScreen) syncFocus() {
 }
 
 func (e *exportScreen) updateInputs(msg tea.Msg) tea.Cmd {
-	var c1, c2 tea.Cmd
-	e.destInput, c1 = e.destInput.Update(msg)
-	e.baseInput, c2 = e.baseInput.Update(msg)
-	return tea.Batch(c1, c2)
+	var cmd tea.Cmd
+	switch e.field {
+	case exportFieldDest:
+		prev := e.destInput.Value()
+		e.destInput, cmd = e.destInput.Update(msg)
+		if e.destInput.Value() != prev {
+			e.err = ""
+		}
+	case exportFieldBaseVar:
+		prev := e.baseInput.Value()
+		e.baseInput, cmd = e.baseInput.Update(msg)
+		if e.baseInput.Value() != prev {
+			e.err = ""
+		}
+	}
+	return cmd
 }
 
 func (e *exportScreen) destValue() string {
@@ -138,6 +159,36 @@ func (e *exportScreen) currentTarget() exportTarget {
 	return e.targets[e.targetIdx]
 }
 
+func exportRows(hasDest, openAfter bool) formRows {
+	r := formRows{exportInsertBoxedRows, exportInsertAiryRows, exportInsertCompactRows}
+	if !hasDest {
+		return r
+	}
+	r.boxed += exportFileExtraBoxedRows
+	r.airy += exportFileExtraAiryRows
+	r.compact += exportFileExtraCompactRows
+	if openAfter {
+		r.boxed++
+		r.airy++
+		r.compact++
+	}
+	return r
+}
+
+func (m *Model) exportLayout() formLayout {
+	text, isErr := m.exportStatusText()
+	// Every target takes the file targets' tier, so switching never restyles the card.
+	return m.formLayout(
+		exportRows(true, m.cfg.OpenAfter),
+		exportRows(m.export.currentTarget() != targetInsert, m.cfg.OpenAfter),
+		text, isErr,
+	)
+}
+
+func (m *Model) exportFits() bool {
+	return m.exportLayout().fits
+}
+
 func (m *Model) openExportDialog() tea.Cmd {
 	if len(m.browse.selected) == 0 {
 		if row, ok := m.currentCatalogRow(); ok {
@@ -160,6 +211,7 @@ func (m *Model) openExportDialog() tea.Cmd {
 	m.export.baseInput.SetValue(m.browse.baseVar)
 	m.export.openAfter = m.cfg.OpenAfter && !m.cfg.Dirty
 	m.syncExportDestinationDefault()
+	m.syncExportLayout()
 	m.export.syncFocus()
 	m.mode = modeExport
 	return textinput.Blink
@@ -198,6 +250,13 @@ func (m *Model) activeExportFields() []exportField {
 	return fields
 }
 
+func (m *Model) stepExportTarget(delta int) {
+	m.export.targetIdx = stepIndex(m.export.targetIdx, len(m.export.targets), delta)
+	m.export.err = ""
+	m.syncExportDestinationDefault()
+	m.syncExportLayout()
+}
+
 func (m *Model) handleExportKey(msg tea.KeyMsg) tea.Cmd {
 	fields := m.activeExportFields()
 	curIdx := max(slices.Index(fields, m.export.field), 0)
@@ -219,27 +278,19 @@ func (m *Model) handleExportKey(msg tea.KeyMsg) tea.Cmd {
 		m.export.syncFocus()
 		return nil
 	case "left", "h":
-		if m.export.field == exportFieldTarget && len(m.export.targets) > 1 {
-			m.export.targetIdx = stepIndex(m.export.targetIdx, len(m.export.targets), -1)
-			m.export.err = ""
-			m.syncExportDestinationDefault()
+		if m.export.field == exportFieldTarget {
+			m.stepExportTarget(-1)
 			return nil
 		}
 	case "right", "l":
-		if m.export.field == exportFieldTarget && len(m.export.targets) > 1 {
-			m.export.targetIdx = stepIndex(m.export.targetIdx, len(m.export.targets), 1)
-			m.export.err = ""
-			m.syncExportDestinationDefault()
+		if m.export.field == exportFieldTarget {
+			m.stepExportTarget(1)
 			return nil
 		}
 	case " ":
 		switch m.export.field {
 		case exportFieldTarget:
-			if len(m.export.targets) > 1 {
-				m.export.targetIdx = stepIndex(m.export.targetIdx, len(m.export.targets), 1)
-				m.export.err = ""
-				m.syncExportDestinationDefault()
-			}
+			m.stepExportTarget(1)
 			return nil
 		case exportFieldOverwrite:
 			m.export.toggleOverwrite()
@@ -255,15 +306,7 @@ func (m *Model) handleExportKey(msg tea.KeyMsg) tea.Cmd {
 		return m.submitExport()
 	}
 
-	m.export.err = ""
-	var cmd tea.Cmd
-	switch m.export.field {
-	case exportFieldDest:
-		m.export.destInput, cmd = m.export.destInput.Update(msg)
-	case exportFieldBaseVar:
-		m.export.baseInput, cmd = m.export.baseInput.Update(msg)
-	}
-	return cmd
+	return m.export.updateInputs(msg)
 }
 
 func (m *Model) submitExport() tea.Cmd {
@@ -272,17 +315,27 @@ func (m *Model) submitExport() tea.Cmd {
 	if target != targetInsert {
 		if dest == "" {
 			m.export.err = "Enter a destination path."
+			m.export.field = exportFieldDest
+			m.export.syncFocus()
 			return nil
 		}
 		dest = m.joinDir(dest)
 	}
 
-	baseVar := cmp.Or(strings.TrimSpace(m.export.baseInput.Value()), generator.DefaultBaseURLVariable)
-	if err := generator.ValidateBaseURLVariable(baseVar); err != nil {
-		m.export.err = err.Error()
-		return nil
+	baseVar := m.browse.baseVar
+	// Mocks and a file without a base URL never reference the variable,
+	// so a name typed there is neither checked nor kept.
+	u, _ := generator.DeclaredBaseURL(m.browse.spec, m.browse.serverIdx)
+	if u != "" && m.browse.genMode.WritesRequests() {
+		baseVar = cmp.Or(strings.TrimSpace(m.export.baseInput.Value()), generator.DefaultBaseURLVariable)
+		if err := generator.ValidateBaseURLVariable(baseVar); err != nil {
+			m.export.err = err.Error()
+			m.export.field = exportFieldBaseVar
+			m.export.syncFocus()
+			return nil
+		}
+		m.browse.baseVar = baseVar
 	}
-	m.browse.baseVar = baseVar
 
 	openAfter := m.export.openAfter
 	layout := openapi.LayoutSingleFile
@@ -310,6 +363,7 @@ func (m *Model) submitExport() tea.Cmd {
 
 	m.export.err = ""
 	m.export.inFlight = true
+	m.export.blur()
 	from, id, spec := m, m.id, m.browse.spec
 	seq, ctx, cancel := m.exportSlot.start()
 	return func() tea.Msg {
@@ -325,207 +379,344 @@ func (m *Model) submitExport() tea.Cmd {
 	}
 }
 
-func (m *Model) compactExport() bool {
-	return m.cfg.Embedded || m.height <= compactCardHeightThreshold
+func (m *Model) renderExportView() string {
+	lay := m.exportLayout()
+	if !lay.fits {
+		return m.renderModalTooSmall("Export to Resterm", true, lay.modalFrame)
+	}
+	if lay.tier == formTierCompact {
+		return m.renderExportCompact(lay)
+	}
+	return m.renderExportSpacious(lay)
 }
 
-func (m *Model) exportFrame() modalFrame {
-	w := min(m.availableCardWidth(), exportCardMaxWidth)
-	if !m.cfg.Embedded {
-		w -= paneBorderWidth
-	}
-	return newModalFrame(w, !m.compactExport())
-}
-
-func (m *Model) exportFits(body string) bool {
-	// Keep room for status even before an error appears.
-	rows := cardTitleRows + cardHintRows + statusLineRows
-	if !m.cfg.Embedded {
-		rows += paneBorderHeight
-	}
-	if !m.compactExport() {
-		rows += 3*cardSepRows + 2*modalSpaciousPadY
-	}
-	return lipgloss.Height(body)+rows <= m.height
-}
-
-func (m *Model) renderFieldInput(content string, focused, compact bool) string {
-	innerW := m.exportFrame().contentW
-	if compact {
-		prefix := cursorBlank
-		st := m.st.row
-		if focused {
-			prefix = m.st.rowSel.Render(cursorPrefix)
-			st = m.st.rowSel
-		}
-		return ansi.Truncate(prefix+st.Render(content), innerW, "")
-	}
-	st := m.st.paneBorder.MaxWidth(innerW).Padding(0, panePadX)
-	if focused {
-		st = m.st.paneFocus.MaxWidth(innerW).Padding(0, panePadX)
-	}
-	return st.Render(content)
-}
-
-func (m *Model) renderToggleLine(text string, focused bool) string {
-	maxW := max(m.exportFrame().contentW-len(cursorBlank), 1)
-	text = ansi.Truncate(text, maxW, truncEllipsis)
-	if focused {
-		return m.st.rowSel.Render(cursorPrefix + text)
-	}
-	return m.st.row.Render(cursorBlank + text)
-}
-
-func (m *Model) renderExportCard(title, body, status, hints string) string {
-	compact := m.compactExport()
-	frame := m.exportFrame()
-	innerW := frame.contentW
-
-	switch {
-	case !m.exportFits(body):
-		body = m.st.muted.Render(ansi.Truncate(tooSmallNotice, innerW, truncEllipsis))
-	case status != "" && compact:
-		body += "\n" + status
-	case status != "":
-		body += "\n\n" + status
-	}
-
-	titleLine := m.st.title.Render(ansi.Truncate(title, innerW, truncEllipsis))
-	hintLine := m.st.hint.Render(ansi.Truncate(hints, innerW, truncEllipsis))
-
-	var parts []string
-	if compact {
-		parts = []string{titleLine, body, hintLine}
-	} else {
-		parts = []string{titleLine, "", body, "", hintLine}
-	}
-	content := lipgloss.JoinVertical(lipgloss.Left, parts...)
-
-	return m.frameModalCard(content, frame)
-}
-
-func (m *Model) exportBody() string {
-	compact := m.compactExport()
-	innerW := m.exportFrame().contentW
+func (m *Model) renderExportSpacious(lay formLayout) string {
 	target := m.export.currentTarget()
-
-	summary := fmt.Sprintf(
-		"Selected: %d operation(s) · mode: %s · params: %s",
-		len(m.browse.selected),
-		m.browse.genMode,
-		m.browse.paramScope,
-	)
-
-	var targetPills []string
-	for i, t := range m.export.targets {
-		label := exportTargetLabel(t, m.cfg.InsertFile, compact)
-		if i == m.export.targetIdx {
-			targetPills = append(targetPills, m.st.pillActive.Render(label))
-		} else {
-			targetPills = append(targetPills, m.st.pillInactive.Render(label))
-		}
+	lines := []string{
+		m.renderSplitLine("Export to Resterm", "Export", m.exportHeaderTag(), m.st.title, m.st.muted, lay.contentW),
+		m.st.muted.Render(m.exportSubtitle(lay.contentW)),
+		m.renderModalRule(lay.contentW, ""),
+		"",
+		m.renderModalFieldLabel(
+			"Export Target",
+			m.exportTargetMeta(),
+			m.export.field == exportFieldTarget,
+			lay.contentW,
+		),
+		m.renderExportTargets(lay),
+		"",
 	}
-
-	pillSep := "  "
-	if compact {
-		pillSep = " "
-	}
-	targetLine := strings.Join(targetPills, pillSep)
-	if m.export.field == exportFieldTarget {
-		targetLine = m.st.rowSel.Render(cursorPrefix) + targetLine
-	} else {
-		targetLine = cursorBlank + targetLine
-	}
-	targetLine = ansi.Truncate(targetLine, innerW, truncEllipsis)
-
-	var lines []string
-	appendSep := func() {
-		if !compact {
-			lines = append(lines, "")
-		}
-	}
-
-	lines = append(lines, m.st.subtitle.Render(ansi.Truncate(summary, innerW, truncEllipsis)))
-	appendSep()
-	lines = append(lines,
-		m.st.label.Render(ansi.Truncate("Export Target (←/→ or Space):", innerW, truncEllipsis)),
-		targetLine,
-	)
 
 	if target != targetInsert {
-		destLabel := "Output .http File Path:"
-		if target == targetSplit {
-			destLabel = "Output Directory (split by tag):"
-		}
-		appendSep()
+		destLabel := m.exportDestLabel(false)
+		destMeta := m.exportDestMeta(lay.contentW - ansi.StringWidth(destLabel) - modalSplitMinGap)
 		lines = append(lines,
-			m.st.label.Render(ansi.Truncate(destLabel, innerW, truncEllipsis)),
-			m.renderFieldInput(m.export.destInput.View(), m.export.field == exportFieldDest, compact),
+			m.renderModalFieldLabel(destLabel, destMeta, m.export.field == exportFieldDest, lay.contentW),
+			m.renderModalInput(m.export.destInput, lay.inputW, lay.contentW, lay.tier),
+			"",
 		)
 	}
 
-	appendSep()
+	const baseLabel = "Base URL Variable"
+	baseMeta := m.exportBaseVarMeta(lay.contentW - ansi.StringWidth(baseLabel) - modalSplitMinGap)
 	lines = append(lines,
-		m.st.label.Render(ansi.Truncate("Base URL Variable:", innerW, truncEllipsis)),
-		m.renderFieldInput(m.export.baseInput.View(), m.export.field == exportFieldBaseVar, compact),
+		m.renderModalFieldLabel(baseLabel, baseMeta, m.export.field == exportFieldBaseVar, lay.contentW),
+		m.renderModalInput(m.export.baseInput, lay.inputW, lay.contentW, lay.tier),
+		"",
 	)
 
 	if target != targetInsert {
-		appendSep()
-		lines = append(lines, m.renderToggleLine(
-			checkGlyph(m.export.overwrite())+" Overwrite existing file(s)",
-			m.export.field == exportFieldOverwrite,
-		))
+		lines = append(lines, m.renderExportToggleRows(lay)...)
+		lines = append(lines, "")
+	}
 
-		if m.cfg.OpenAfter {
-			label := checkGlyph(m.export.openAfter) +
-				" Open generated file after write"
-			if m.cfg.Dirty {
-				if compact {
-					label += " (disabled: dirty buffer)"
-				} else {
-					label += " (disabled: unsaved changes in current buffer)"
-				}
-			}
-			lines = append(lines, m.renderToggleLine(
-				label,
-				m.export.field == exportFieldOpenAfter,
-			))
+	lines = append(lines, m.renderModalStatus(lay.status, m.st.subtitle)...)
+	lines = append(lines,
+		m.renderModalRule(lay.contentW, ""),
+		m.renderExportHints(lay),
+	)
+	return m.frameModalCard(strings.Join(lines, "\n"), lay.modalFrame)
+}
+
+func (m *Model) renderExportCompact(lay formLayout) string {
+	target := m.export.currentTarget()
+	lines := []string{
+		m.renderSplitLine("Export to Resterm", "Export", m.exportHeaderTag(), m.st.title, m.st.muted, lay.contentW),
+		m.st.muted.Render(m.exportSubtitle(lay.contentW)),
+		m.st.label.Render(truncateLine("Export Target:", lay.contentW)),
+		m.renderExportTargets(lay),
+	}
+
+	if target != targetInsert {
+		lines = append(lines,
+			m.st.label.Render(truncateLine(m.exportDestLabel(true), lay.contentW)),
+			m.renderModalInput(m.export.destInput, lay.inputW, lay.contentW, lay.tier),
+		)
+	}
+
+	lines = append(lines,
+		m.st.label.Render(truncateLine("Base URL Variable:", lay.contentW)),
+		m.renderModalInput(m.export.baseInput, lay.inputW, lay.contentW, lay.tier),
+	)
+
+	if target != targetInsert {
+		lines = append(lines, m.renderExportToggleRows(lay)...)
+	}
+
+	lines = append(lines, m.renderModalStatus(lay.status, m.st.subtitle)...)
+	lines = append(lines, m.renderExportHints(lay))
+	return m.frameModalCard(strings.Join(lines, "\n"), lay.modalFrame)
+}
+
+func (m *Model) exportHeaderTag() string {
+	n := len(m.browse.selected)
+	if n == 1 {
+		return "1 operation"
+	}
+	return fmt.Sprintf("%d operations", n)
+}
+
+func (m *Model) exportSubtitle(maxW int) string {
+	meta := "mode: " + string(m.browse.genMode)
+	if m.browse.genMode.WritesRequests() {
+		meta += " · params: " + string(m.browse.paramScope)
+	}
+	title := ""
+	if m.browse.spec != nil {
+		title = singleLineText(m.browse.spec.Title)
+	}
+	if title == "" {
+		return truncateLine(meta, maxW)
+	}
+	const sep = " · "
+	full := title + sep + meta
+	if ansi.StringWidth(full) <= maxW {
+		return full
+	}
+	// Keep the mode/params summary intact by truncating only the spec title when room allows.
+	if titleW := maxW - ansi.StringWidth(sep) - ansi.StringWidth(meta); titleW >= modalSplitMinLeft {
+		return truncateLine(title, titleW) + sep + meta
+	}
+	return truncateLine(meta, maxW)
+}
+
+func (m *Model) exportTargetMeta() string {
+	switch m.export.currentTarget() {
+	case targetInsert:
+		return "appends to active buffer"
+	case targetFile:
+		return "single .http file"
+	default:
+		return "one .http file per tag"
+	}
+}
+
+func (m *Model) exportDestLabel(compact bool) string {
+	if m.export.currentTarget() == targetSplit {
+		if compact {
+			return "Output Directory:"
+		}
+		return "Output Directory"
+	}
+	if compact {
+		return "Output .http File Path:"
+	}
+	return "Output .http File Path"
+}
+
+func (m *Model) exportDestMeta(maxW int) string {
+	raw := m.export.destValue()
+	if raw == "" {
+		return "required"
+	}
+	dir := filepath.Clean(m.joinDir(raw))
+	if m.export.currentTarget() != targetSplit {
+		dir = filepath.Dir(dir)
+	}
+	if !filepath.IsAbs(dir) {
+		return truncateLine("relative to current directory", maxW)
+	}
+	const prefix = "in "
+	return prefix + truncateLeft(shortenHome(dir), maxW-ansi.StringWidth(prefix), truncEllipsis)
+}
+
+func (m *Model) exportBaseVarMeta(maxW int) string {
+	if !m.browse.genMode.WritesRequests() {
+		return "unused in mocks mode"
+	}
+	u, err := generator.DeclaredBaseURL(m.browse.spec, m.browse.serverIdx)
+	switch {
+	case err != nil:
+		return "unused, server ignored"
+	case u == "":
+		return "unused, no base URL"
+	}
+	return truncateLine("= "+u, maxW)
+}
+
+func (m *Model) renderExportTargets(lay formLayout) string {
+	spacious := lay.tier.spacious()
+	inset := 0
+	if spacious {
+		inset = modalRowInsetX
+	}
+	pad := strings.Repeat(" ", inset)
+	avail := max(lay.contentW-2*inset-modalCursorWidth, 1)
+	pills := m.renderExportTargetPills(avail, spacious)
+	if m.export.field == exportFieldTarget {
+		return pad + m.st.hintKey.Render(modalCursor) + pills
+	}
+	return pad + cursorBlank + pills
+}
+
+func (m *Model) renderExportTargetPills(availW int, spacious bool) string {
+	type pillAttempt struct {
+		mode targetLabelMode
+		sep  string
+	}
+	attempts := []pillAttempt{
+		{targetLabelCompact, " "},
+		{targetLabelShort, " "},
+	}
+	if spacious {
+		attempts = []pillAttempt{
+			{targetLabelFull, "  "},
+			{targetLabelMedium, "  "},
+			{targetLabelCompact, " "},
+			{targetLabelShort, " "},
 		}
 	}
 
-	return strings.Join(lines, "\n")
+	var last string
+	for _, a := range attempts {
+		rendered := m.joinExportTargetPills(a.mode, a.sep)
+		if ansi.StringWidth(rendered) <= availW {
+			return rendered
+		}
+		last = rendered
+	}
+	return ansi.Truncate(last, availW, truncEllipsis)
 }
 
-func (m *Model) renderExportView() string {
-	innerW := m.exportFrame().contentW
-	var status string
-	if m.export.inFlight {
-		status = m.st.subtitle.Render(ansi.Truncate("Exporting...", innerW, truncEllipsis))
-	} else if m.export.err != "" {
-		status = m.st.errText.Render(ansi.Truncate("Error: "+m.export.err, innerW, truncEllipsis))
+func (m *Model) joinExportTargetPills(mode targetLabelMode, sep string) string {
+	pills := make([]string, 0, len(m.export.targets))
+	for i, t := range m.export.targets {
+		label := exportTargetLabel(t, m.cfg.InsertFile, mode)
+		if i == m.export.targetIdx {
+			pills = append(pills, m.st.pillActive.Render(label))
+		} else {
+			pills = append(pills, m.st.pillInactive.Render(label))
+		}
+	}
+	return strings.Join(pills, sep)
+}
+
+func (m *Model) renderExportToggleRows(lay formLayout) []string {
+	overwriteLabel := "Overwrite existing file"
+	if m.export.currentTarget() == targetSplit {
+		overwriteLabel = "Overwrite existing files"
+	}
+	rows := []string{
+		m.renderModalToggle(modalToggle{
+			texts:   []toggleText{{label: overwriteLabel}},
+			checked: m.export.overwrite(),
+			focused: m.export.field == exportFieldOverwrite,
+		}, lay.contentW, lay.tier),
 	}
 
-	hints := "Tab Next Field · ←/→ Target · Space Toggle · Enter Export · Esc Back"
-	return m.renderExportCard("Export to Resterm", m.exportBody(), status, hints)
+	if m.cfg.OpenAfter {
+		rows = append(rows, m.renderModalToggle(modalToggle{
+			texts:    m.exportOpenAfterTexts(),
+			checked:  m.export.openAfter,
+			focused:  m.export.field == exportFieldOpenAfter,
+			disabled: m.cfg.Dirty,
+		}, lay.contentW, lay.tier))
+	}
+	return rows
 }
 
-func exportTargetLabel(target exportTarget, currentFile string, compact bool) string {
+func (m *Model) exportOpenAfterTexts() []toggleText {
+	const label, short = "Open generated file after write", "Open generated file"
+	if m.cfg.Dirty {
+		const reason = "disabled · unsaved changes"
+		return []toggleText{{label, reason}, {short, reason}, {short, "disabled"}}
+	}
+	if m.export.currentTarget() == targetSplit {
+		return []toggleText{{label, "opens first file"}, {label, ""}}
+	}
+	return []toggleText{{label, ""}}
+}
+
+func (m *Model) exportStatusText() (text string, isErr bool) {
+	switch {
+	case m.export.inFlight:
+		if m.export.currentTarget() == targetInsert {
+			if m.cfg.InsertFile != "" {
+				return "Inserting into " + filepath.Base(m.cfg.InsertFile) + "...", false
+			}
+			return "Inserting...", false
+		}
+		return "Exporting...", false
+	case m.export.err != "":
+		return "Error: " + m.export.err, true
+	default:
+		return "", false
+	}
+}
+
+func (m *Model) renderExportHints(lay formLayout) string {
+	spacious := lay.tier.spacious()
+	if m.export.inFlight {
+		return m.renderHintVariants([][]hintPair{{{"Ctrl+C", "Close"}}}, lay.contentW, spacious)
+	}
+
+	field := hintPair{"Tab", "Field"}
+	target := hintPair{"←/→", "Target"}
+	back := escapeHint(true)
+	if m.export.currentTarget() == targetInsert {
+		submit := hintPair{"Enter", "Insert"}
+		return m.renderHintVariants([][]hintPair{
+			{field, target, submit, back},
+			{field, submit, back},
+			{submit, back},
+		}, lay.contentW, spacious)
+	}
+	submit := hintPair{"Enter", "Export"}
+	return m.renderHintVariants([][]hintPair{
+		{field, target, {"Space", "Toggle"}, submit, back},
+		{field, target, submit, back},
+		{field, submit, back},
+		{submit, back},
+	}, lay.contentW, spacious)
+}
+
+func exportTargetLabel(target exportTarget, currentFile string, mode targetLabelMode) string {
 	switch target {
 	case targetInsert:
-		if compact {
+		switch mode {
+		case targetLabelFull:
+			if currentFile != "" {
+				return "Insert into " + filepath.Base(currentFile)
+			}
+			return "Insert into current"
+		case targetLabelMedium:
+			return "Insert into current"
+		default:
 			return "Insert"
 		}
-		if currentFile != "" {
-			return "Insert into " + filepath.Base(currentFile)
-		}
-		return "Insert into current .http"
 	case targetFile:
-		if compact {
+		switch mode {
+		case targetLabelFull, targetLabelMedium:
+			return "Write .http file"
+		case targetLabelCompact:
 			return "Write file"
+		default:
+			return "File"
 		}
-		return "Write .http file"
 	default:
+		if mode == targetLabelShort {
+			return "Split"
+		}
 		return "Split by tag"
 	}
 }

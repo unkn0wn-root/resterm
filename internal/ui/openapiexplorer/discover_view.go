@@ -46,14 +46,12 @@ type discoverScreen struct {
 
 type discoverLayout struct {
 	modalFrame
-	spacious       bool
-	twoLine        bool
-	showFilter     bool
-	statusLines    []string
-	statusIsErr    bool
-	statusPadAfter bool
-	visItems       int
-	fits           bool
+	spacious   bool
+	twoLine    bool
+	showFilter bool
+	status     modalStatus
+	visItems   int
+	fits       bool
 }
 
 func newDiscoverScreen(st styles) discoverScreen {
@@ -184,9 +182,9 @@ func (m *Model) discoverLayoutFor(showFilter bool) discoverLayout {
 	statusRoom := listRoom - minSpaciousList
 	if boxW >= modalMinSpaciousW && statusRoom >= 0 && (!hasStatus || statusRoom >= statusLineRows) {
 		frame := newModalFrame(boxW, true)
-		lines, padAfter := modalWrappedBudget(statusText, frame.contentW, statusRoom)
-		listRoom -= len(lines)
-		if padAfter {
+		status := newModalStatus(statusText, statusIsErr, frame.contentW, statusRoom)
+		listRoom -= len(status.lines)
+		if status.padAfter {
 			listRoom--
 		}
 		vis := min(listRoom, discoverMaxSingleRows)
@@ -194,36 +192,30 @@ func (m *Model) discoverLayoutFor(showFilter bool) discoverLayout {
 			vis = min((listRoom+discoverTwoLineGap)/discoverTwoLineStride, discoverMaxSpaciousRows)
 		}
 		return discoverLayout{
-			modalFrame:     frame,
-			spacious:       true,
-			twoLine:        hasTitles,
-			showFilter:     showFilter,
-			statusLines:    lines,
-			statusIsErr:    statusIsErr,
-			statusPadAfter: padAfter,
-			visItems:       vis,
-			fits:           true,
+			modalFrame: frame,
+			spacious:   true,
+			twoLine:    hasTitles,
+			showFilter: showFilter,
+			status:     status,
+			visItems:   vis,
+			fits:       true,
 		}
 	}
 
 	compactFrame := newModalFrame(boxW, false)
-	var statusLines []string
-	if hasStatus {
-		statusLines = []string{truncateLine(statusText, compactFrame.contentW)}
-	}
+	status := newModalStatus(statusText, statusIsErr, compactFrame.contentW, statusLineRows)
 	compactChrome := discoverCompactChrome + filterRows
 	// Reserve one row for status/error so an error notice fits without hiding the list.
 	minCompactAvail := availH - compactChrome - statusLineRows
-	vis := min(max(availH-compactChrome-len(statusLines), 1), discoverMaxSingleRows)
+	vis := min(max(availH-compactChrome-len(status.lines), 1), discoverMaxSingleRows)
 	return discoverLayout{
-		modalFrame:  compactFrame,
-		spacious:    false,
-		twoLine:     false,
-		showFilter:  showFilter,
-		statusLines: statusLines,
-		statusIsErr: statusIsErr,
-		visItems:    vis,
-		fits:        minCompactAvail >= 1,
+		modalFrame: compactFrame,
+		spacious:   false,
+		twoLine:    false,
+		showFilter: showFilter,
+		status:     status,
+		visItems:   vis,
+		fits:       minCompactAvail >= 1,
 	}
 }
 
@@ -399,22 +391,16 @@ func (m *Model) renderDiscoverView() string {
 		}
 	}
 
-	statusLines := m.renderDiscoverStatus(lay)
 	if lay.spacious {
 		lines = append(lines, "")
-		if len(statusLines) > 0 {
-			lines = append(lines, statusLines...)
-			if lay.statusPadAfter {
-				lines = append(lines, "")
-			}
-		}
+	}
+	lines = append(lines, m.renderModalStatus(lay.status, m.st.muted)...)
+	if lay.spacious {
 		below := ""
 		if rem := len(items) - end; rem > 0 {
 			below = fmt.Sprintf("▼ %d more", rem)
 		}
 		lines = append(lines, m.renderModalRule(lay.contentW, below))
-	} else if len(statusLines) > 0 {
-		lines = append(lines, statusLines...)
 	}
 
 	lines = append(lines, m.renderDiscoverHints(lay))
@@ -575,21 +561,6 @@ func (m *Model) discoverStatusText() (text string, isErr bool) {
 	default:
 		return "", false
 	}
-}
-
-func (m *Model) renderDiscoverStatus(lay discoverLayout) []string {
-	if len(lay.statusLines) == 0 {
-		return nil
-	}
-	st := m.st.muted
-	if lay.statusIsErr {
-		st = m.st.errText
-	}
-	out := make([]string, len(lay.statusLines))
-	for i, line := range lay.statusLines {
-		out[i] = st.Render(line)
-	}
-	return out
 }
 
 func (m *Model) renderDiscoverHints(lay discoverLayout) string {

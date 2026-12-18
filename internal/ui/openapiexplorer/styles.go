@@ -15,7 +15,6 @@ const (
 	checkBoxOn      = "[x]"
 	checkBoxOff     = "[ ]"
 	checkBoxPartial = "[-]"
-	cursorPrefix    = "> "
 	cursorBlank     = "  "
 	modalCursor     = "▸ "
 	tooSmallNotice  = "Terminal too small. Enlarge the window."

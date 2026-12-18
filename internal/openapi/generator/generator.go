@@ -35,18 +35,17 @@ func Generate(ctx context.Context, spec *model.Spec, opts Options) (*Result, err
 		warned:  make(map[string]bool),
 	}
 
-	includeRequests := mode == ModeRequests || mode == ModeBoth
+	includeRequests := mode.WritesRequests()
 	includeMocks := mode == ModeMocks || mode == ModeBoth
 
 	baseVar := cmp.Or(opts.BaseURLVariable, DefaultBaseURLVariable)
 	doc := &restfile.Document{}
 	baseURL := ""
 	if includeRequests {
-		// The path supplies its own slash, so a document server of / needs no prefix.
-		baseURL = strings.TrimRight(spec.ServerURL(opts.PreferredServerIndex), "/")
-		if !declarable(baseURL) {
-			sess.noteWarning(fmt.Sprintf("server URL %q %s. Server ignored", baseURL, notDeclarable))
-			baseURL = ""
+		var err error
+		baseURL, err = DeclaredBaseURL(spec, opts.PreferredServerIndex)
+		if err != nil {
+			sess.noteWarning(err.Error())
 		}
 		if baseURL != "" {
 			doc.Variables = append(doc.Variables, restfile.Variable{
@@ -242,10 +241,9 @@ func (rb *requestBuilder) composeURL() string {
 	if override == "/" {
 		return rootRelativePath(path)
 	}
-	override = strings.TrimRight(override, "/")
-	if !declarable(override) {
-		rb.sess.noteWarning(fmt.Sprintf("server URL %q %s. Server ignored", override, notDeclarable))
-		override = ""
+	override, err := declaredServerURL(override)
+	if err != nil {
+		rb.sess.noteWarning(err.Error())
 	}
 	operationBase := cmp.Or(override, rb.globalBase)
 	switch {
@@ -463,6 +461,22 @@ func composeDescription(summary, description string) string {
 	default:
 		return summary + "\n" + description
 	}
+}
+
+// DeclaredBaseURL returns the value a file with requests declares for the base URL
+// variable, and requests reference the variable only when it is not "". The error is
+// the warning for a server the file must ignore.
+func DeclaredBaseURL(spec *model.Spec, serverIdx int) (string, error) {
+	return declaredServerURL(spec.ServerURL(serverIdx))
+}
+
+func declaredServerURL(u string) (string, error) {
+	// The path supplies its own slash, so a server of / needs no prefix.
+	u = strings.TrimRight(u, "/")
+	if !declarable(u) {
+		return "", fmt.Errorf("server URL %q %s. Server ignored", u, notDeclarable)
+	}
+	return u, nil
 }
 
 // notDeclarable ends the warning for a value declarable refuses.
