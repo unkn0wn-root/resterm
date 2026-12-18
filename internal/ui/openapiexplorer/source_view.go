@@ -118,12 +118,17 @@ func (s *sourceScreen) updateInputs(msg tea.Msg) tea.Cmd {
 	var cmd tea.Cmd
 	switch s.field {
 	case sourceFieldInput:
+		prev := s.input.Value()
 		s.input, cmd = s.input.Update(msg)
+		if s.input.Value() != prev {
+			s.err = ""
+		}
 	case sourceFieldHeader:
 		// Bind pasted headers to the current origin just like typed headers.
 		prev := s.headerInput.Value()
 		s.headerInput, cmd = s.headerInput.Update(msg)
 		if value := s.headerInput.Value(); value != prev {
+			s.err = ""
 			if strings.TrimSpace(value) == "" {
 				s.headerOrigin = nil
 			} else {
@@ -219,7 +224,6 @@ func (m *Model) handleSourceKey(msg tea.KeyMsg) tea.Cmd {
 		return m.submitSource()
 	}
 
-	m.source.err = ""
 	return m.source.updateInputs(msg)
 }
 

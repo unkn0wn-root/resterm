@@ -1028,6 +1028,34 @@ func TestExplorerExportErrorClearsOnlyOnEdit(t *testing.T) {
 	}
 }
 
+func TestSourceErrorClearsOnlyOnEdit(t *testing.T) {
+	t.Parallel()
+
+	paste := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a"), Paste: true}
+	for _, tc := range []struct {
+		name    string
+		field   sourceField
+		key     func(m *Model)
+		wantErr string
+	}{
+		{"paste into source clears", sourceFieldInput, func(m *Model) { m.updateInputs(paste) }, ""},
+		{"paste into header clears", sourceFieldHeader, func(m *Model) { m.updateInputs(paste) }, ""},
+		{"cursor key keeps error", sourceFieldInput, func(m *Model) { pressKey(m, "left") }, "boom"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := New(Config{Theme: theme.DefaultTheme(), Embedded: true, InitialSource: "petstore.yaml"})
+			m.SetSize(120, 36)
+			m.source.field = tc.field
+			m.source.syncFocus()
+			m.source.err = "boom"
+			tc.key(m)
+			if m.source.err != tc.wantErr {
+				t.Fatalf("err = %q, want %q", m.source.err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestExplorerExportBaseURLMeta(t *testing.T) {
 	t.Parallel()
 
