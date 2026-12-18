@@ -127,6 +127,27 @@ func TestTUIRecordRejectsStaleExport(t *testing.T) {
 	}
 }
 
+func TestTUIRecordRejectsHiddenMock(t *testing.T) {
+	m := newMockTestModel(t, "/* unfinished\n")
+	recordTestTraffic(t, m)
+	before, revision, dirty := m.editor.Value(), m.editor.Revision(), m.dirty
+	msg := m.exportRecording(recorder.Mocks, nil)().(recordExportMsg)
+	if msg.err == nil || !strings.Contains(msg.err.Error(), "comment") {
+		t.Fatalf("expected an open comment warning, got %v", msg.err)
+	}
+	_ = m.handleRecordExport(msg)
+	if m.editor.Value() != before || m.editor.Revision() != revision || m.dirty != dirty || m.record.exporting {
+		t.Fatal("failed export changed the editor or left the recorder busy")
+	}
+	if !m.hasUnexportedRecordings() || len(msg.plan.Fixtures) != 1 {
+		t.Fatal("failed export must retain the capture for retry")
+	}
+	path := filepath.Join(filepath.Dir(m.currentFile), msg.plan.Fixtures[0].Path)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("failed export left a fixture")
+	}
+}
+
 func TestModalPrecedenceMatchesRender(t *testing.T) {
 	m := newMockTestModel(t, "")
 	m.showMockLogs = true
@@ -215,5 +236,22 @@ func TestStatusBarShowsRecorderSession(t *testing.T) {
 	_ = m.executeExCommand("record clear")
 	if bar := ansi.Strip(m.renderStatusBar()); strings.Contains(bar, statusBarRecordIcon) {
 		t.Fatalf("cleared session still shown: %q", bar)
+	}
+}
+
+func TestTUIRecordEmptyPlanSkipsValidation(t *testing.T) {
+	req := exportRequest{
+		session: &recorder.Session{},
+		ctx:     t.Context(),
+		mode:    recorder.Mocks,
+		path:    filepath.Join(t.TempDir(), "buf.http"),
+		entries: []recorder.Entry{{ID: 1, Method: "get", URL: "http://example.invalid/x", Status: 200}},
+	}
+	msg := req.run().(recordExportMsg)
+	if msg.err != nil {
+		t.Fatalf("unexpected error for empty plan: %v", msg.err)
+	}
+	if msg.commit != nil || msg.text != "" || msg.plan == nil || msg.plan.Text != "" || len(msg.plan.Excluded) != 1 {
+		t.Fatalf("unexpected empty plan result: commit=%v text=%q plan=%+v", msg.commit != nil, msg.text, msg.plan)
 	}
 }

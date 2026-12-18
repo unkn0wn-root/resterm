@@ -74,7 +74,6 @@ type exportRequest struct {
 	ctx      context.Context
 	mode     recorder.Mode
 	path     string
-	text     string
 	revision uint64
 	entries  []recorder.Entry
 	existing *restfile.Document
@@ -101,13 +100,12 @@ func (m *Model) exportRecording(mode recorder.Mode, args []string) tea.Cmd {
 		ctx:      m.record.ctx,
 		mode:     mode,
 		path:     m.currentFile,
-		text:     m.editor.Value(),
 		revision: m.editor.Revision(),
 		entries:  entries,
 		mocks:    m.captureSources(),
 	}
 
-	existing, err := recorder.ParseOverlay(req.path, req.text)
+	existing, err := recorder.ParseOverlay(req.path, m.editor.Value())
 	if err != nil {
 		return statusCmd(statusWarn, err.Error())
 	}
@@ -145,6 +143,10 @@ func (r exportRequest) run() tea.Msg {
 		return msg
 	}
 	msg.plan = p
+	if p.Text == "" {
+		msg.err = r.ctx.Err()
+		return msg
+	}
 
 	cleanup, err := p.PublishFixtures(r.ctx)
 	if err != nil {
@@ -152,28 +154,20 @@ func (r exportRequest) run() tea.Msg {
 		return msg
 	}
 	msg.commit = newExportCommit(r.ctx, cleanup)
-	msg.text, err = recorder.AppendText(r.path, r.text, p.Text)
+	overlay, err := p.AppendTo(r.existing)
+	if err == nil && r.mode.Wants(recorder.Mocks) {
+		err = recorder.ValidateMocks(r.mocks, overlay)
+	}
 	if err == nil {
-		err = r.verify(msg.text)
+		err = r.ctx.Err()
 	}
 	if err != nil {
 		msg.commit.Abort()
 		msg.err = err
+		return msg
 	}
+	msg.text = string(overlay.Raw)
 	return msg
-}
-
-func (r exportRequest) verify(text string) error {
-	overlay, err := recorder.ParseOverlay(r.path, text)
-	if err != nil {
-		return err
-	}
-	if r.mode.Wants(recorder.Mocks) {
-		if err := recorder.ValidateMocks(r.mocks, overlay); err != nil {
-			return err
-		}
-	}
-	return r.ctx.Err()
 }
 
 func (m *Model) handleRecordExport(msg recordExportMsg) tea.Cmd {

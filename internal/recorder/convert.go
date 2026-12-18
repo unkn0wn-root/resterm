@@ -1,7 +1,6 @@
 package recorder
 
 import (
-	"bytes"
 	"fmt"
 	"net/url"
 	"slices"
@@ -10,6 +9,7 @@ import (
 	"time"
 
 	"github.com/unkn0wn-root/resterm/internal/mock"
+	"github.com/unkn0wn-root/resterm/internal/parser"
 	httpbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/http"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/restwriter"
@@ -99,12 +99,16 @@ func entryMock(e Entry, names restfile.Names) (*restfile.Mock, Issue) {
 		Responses: []restfile.MockResponse{{Status: e.Status, Headers: e.Response.Headers.Clone()}},
 	}
 	m.Match.Query = query
-	if e.Request.Issue.ok() {
+	if e.Request.Issue.ok() && len(e.Request.MatchJSON) != 0 {
 		// Omitting the matcher would make the mock accept more requests.
 		if len(e.Request.MatchJSON) > maxMatchBytes {
 			return nil, issueMockMatchLimit
 		}
-		m.Match.JSON = bytes.Clone(e.Request.MatchJSON)
+		// Match the form used for routes already parsed from the file.
+		m.Match.JSON, err = parser.CanonicalMockJSON(e.Request.MatchJSON)
+		if err != nil {
+			return nil, issueMockEngine
+		}
 	}
 	if _, err := mock.Compile([]*restfile.Document{{Mocks: []*restfile.Mock{m}}}); err != nil {
 		return nil, issueMockEngine

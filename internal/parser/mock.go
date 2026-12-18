@@ -283,7 +283,7 @@ func (m *mockBuilder) addMatch(b *documentBuilder, d parsedDirective) {
 		addMatchers(b, d, "headers", raw, m.match.Headers, canonHeaderMatcher)
 	}
 	if raw, ok := vals.Lookup("json"); ok {
-		compact, err := compactJSON(raw)
+		compact, err := CanonicalMockJSON([]byte(raw))
 		b.setMockJSON(d, "json", &m.match.JSON, compact, jsonValueError(raw, err))
 	}
 	if raw, ok := vals.Lookup("json-rules"); ok {
@@ -301,7 +301,7 @@ func (b *documentBuilder) setMockJSON(d parsedDirective, opt string, dst *[]byte
 		return
 	}
 	if len(*dst) == 0 {
-		*dst = sortMockJSONFields(compact)
+		*dst = compact
 		return
 	}
 	merged, err := mergeMockJSON(*dst, compact)
