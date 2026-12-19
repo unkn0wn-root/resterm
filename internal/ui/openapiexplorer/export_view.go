@@ -239,15 +239,45 @@ func (m *Model) syncExportDestinationDefault() {
 	}
 }
 
-func (m *Model) activeExportFields() []exportField {
-	if m.export.currentTarget() == targetInsert {
-		return []exportField{exportFieldTarget, exportFieldBaseVar}
+// The generator decides whether the export declares a base variable. Keep
+// keyboard navigation, the preview and validation in sync with that decision.
+func (m *Model) exportBaseURL() (url, unusedReason string) {
+	if !m.browse.genMode.WritesRequests() {
+		return "", "unused in mocks mode"
 	}
-	fields := []exportField{exportFieldTarget, exportFieldDest, exportFieldBaseVar, exportFieldOverwrite}
-	if m.cfg.OpenAfter {
-		fields = append(fields, exportFieldOpenAfter)
+	url, err := generator.DeclaredBaseURL(m.browse.spec, m.browse.serverIdx)
+	if err != nil {
+		return "", "unused, server ignored"
+	}
+	if url == "" {
+		return "", "unused, no base URL"
+	}
+	return url, ""
+}
+
+func (m *Model) activeExportFields() []exportField {
+	fields := []exportField{exportFieldTarget}
+	hasDest := m.export.currentTarget() != targetInsert
+	if hasDest {
+		fields = append(fields, exportFieldDest)
+	}
+	if url, _ := m.exportBaseURL(); url != "" {
+		fields = append(fields, exportFieldBaseVar)
+	}
+	if hasDest {
+		fields = append(fields, exportFieldOverwrite)
+		if m.cfg.OpenAfter {
+			fields = append(fields, exportFieldOpenAfter)
+		}
 	}
 	return fields
+}
+
+func (m *Model) stepExportField(delta int) {
+	fields := m.activeExportFields()
+	curIdx := max(slices.Index(fields, m.export.field), 0)
+	m.export.field = fields[stepIndex(curIdx, len(fields), delta)]
+	m.export.syncFocus()
 }
 
 func (m *Model) stepExportTarget(delta int) {
@@ -258,9 +288,6 @@ func (m *Model) stepExportTarget(delta int) {
 }
 
 func (m *Model) handleExportKey(msg tea.KeyMsg) tea.Cmd {
-	fields := m.activeExportFields()
-	curIdx := max(slices.Index(fields, m.export.field), 0)
-
 	switch msg.String() {
 	case "esc":
 		m.mode = modeBrowse
@@ -270,12 +297,10 @@ func (m *Model) handleExportKey(msg tea.KeyMsg) tea.Cmd {
 	case "ctrl+c":
 		return emitClose()
 	case "tab", "down":
-		m.export.field = fields[stepIndex(curIdx, len(fields), 1)]
-		m.export.syncFocus()
+		m.stepExportField(1)
 		return nil
 	case "shift+tab", "up":
-		m.export.field = fields[stepIndex(curIdx, len(fields), -1)]
-		m.export.syncFocus()
+		m.stepExportField(-1)
 		return nil
 	case "left", "h":
 		if m.export.field == exportFieldTarget {
@@ -322,12 +347,8 @@ func (m *Model) submitExport() tea.Cmd {
 		dest = m.joinDir(dest)
 	}
 
-	baseVar := m.browse.baseVar
-	// Mocks and a file without a base URL never reference the variable,
-	// so a name typed there is neither checked nor kept.
-	u, _ := generator.DeclaredBaseURL(m.browse.spec, m.browse.serverIdx)
-	if u != "" && m.browse.genMode.WritesRequests() {
-		baseVar = cmp.Or(strings.TrimSpace(m.export.baseInput.Value()), generator.DefaultBaseURLVariable)
+	if url, _ := m.exportBaseURL(); url != "" {
+		baseVar := cmp.Or(strings.TrimSpace(m.export.baseInput.Value()), generator.DefaultBaseURLVariable)
 		if err := generator.ValidateBaseURLVariable(baseVar); err != nil {
 			m.export.err = err.Error()
 			m.export.field = exportFieldBaseVar
@@ -354,7 +375,7 @@ func (m *Model) submitExport() tea.Cmd {
 			SelectedKeys:      m.browse.selected.Clone(),
 		},
 		Generator: generator.Options{
-			BaseURLVariable:      baseVar,
+			BaseURLVariable:      m.browse.baseVar,
 			PreferredServerIndex: m.browse.serverIdx,
 			Mode:                 m.browse.genMode,
 			ParamScope:           m.browse.paramScope,
@@ -417,13 +438,7 @@ func (m *Model) renderExportSpacious(lay formLayout) string {
 		)
 	}
 
-	const baseLabel = "Base URL Variable"
-	baseMeta := m.exportBaseVarMeta(lay.contentW - ansi.StringWidth(baseLabel) - modalSplitMinGap)
-	lines = append(lines,
-		m.renderModalFieldLabel(baseLabel, baseMeta, m.export.field == exportFieldBaseVar, lay.contentW),
-		m.renderModalInput(m.export.baseInput, lay.inputW, lay.contentW, lay.tier),
-		"",
-	)
+	lines = append(lines, m.renderExportBaseVar(lay), "")
 
 	if target != targetInsert {
 		lines = append(lines, m.renderExportToggleRows(lay)...)
@@ -454,10 +469,7 @@ func (m *Model) renderExportCompact(lay formLayout) string {
 		)
 	}
 
-	lines = append(lines,
-		m.st.label.Render(truncateLine("Base URL Variable:", lay.contentW)),
-		m.renderModalInput(m.export.baseInput, lay.inputW, lay.contentW, lay.tier),
-	)
+	lines = append(lines, m.renderExportBaseVar(lay))
 
 	if target != targetInsert {
 		lines = append(lines, m.renderExportToggleRows(lay)...)
@@ -540,18 +552,37 @@ func (m *Model) exportDestMeta(maxW int) string {
 	return prefix + truncateLeft(shortenHome(dir), maxW-ansi.StringWidth(prefix), truncEllipsis)
 }
 
-func (m *Model) exportBaseVarMeta(maxW int) string {
-	if !m.browse.genMode.WritesRequests() {
-		return "unused in mocks mode"
+func (m *Model) renderExportBaseVar(lay formLayout) string {
+	label := "Base URL Variable"
+	if lay.tier == formTierCompact {
+		label += ":"
 	}
-	u, err := generator.DeclaredBaseURL(m.browse.spec, m.browse.serverIdx)
-	switch {
-	case err != nil:
-		return "unused, server ignored"
-	case u == "":
-		return "unused, no base URL"
+	maxW := lay.contentW - ansi.StringWidth(label) - modalSplitMinGap
+	in := m.export.baseInput
+	url, meta := m.exportBaseURL()
+	if url == "" {
+		in.TextStyle = m.st.muted
+		if ansi.StringWidth(meta) > maxW {
+			meta = "unused"
+		}
+	} else {
+		prefix := "= "
+		if m.export.currentTarget() == targetInsert {
+			// MergeIntoBuffer keeps an existing declaration with the same name.
+			prefix = "if unset · "
+		}
+		// In compact layouts omit a partial URL and keep the full field label.
+		if lay.tier.spacious() || ansi.StringWidth(prefix)+ansi.StringWidth(url) <= maxW {
+			meta = truncateLine(prefix+url, maxW)
+		}
 	}
-	return truncateLine("= "+u, maxW)
+
+	labelStyle := m.st.label
+	if lay.tier.spacious() && m.export.field != exportFieldBaseVar {
+		labelStyle = m.st.subtitle
+	}
+	return m.renderSplitLine(label, "Base URL", meta, labelStyle, m.st.muted, lay.contentW) + "\n" +
+		m.renderModalInput(in, lay.inputW, lay.contentW, lay.tier)
 }
 
 func (m *Model) renderExportTargets(lay formLayout) string {
@@ -675,6 +706,12 @@ func (m *Model) renderExportHints(lay formLayout) string {
 	back := escapeHint(true)
 	if m.export.currentTarget() == targetInsert {
 		submit := hintPair{"Enter", "Insert"}
+		if len(m.activeExportFields()) == 1 {
+			return m.renderHintVariants([][]hintPair{
+				{target, submit, back},
+				{submit, back},
+			}, lay.contentW, spacious)
+		}
 		return m.renderHintVariants([][]hintPair{
 			{field, target, submit, back},
 			{field, submit, back},

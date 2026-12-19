@@ -127,6 +127,27 @@ func TestTUIOpenAPIModalInsertIntoCurrentBuffer(t *testing.T) {
 	}
 }
 
+func TestTUIOpenAPIInsertLabelsIfUnsetWhenBufferKeepsBaseURL(t *testing.T) {
+	dir, httpPath := openAPIWorkspace(t, map[string]string{"spec.yaml": tuiOpenAPISpec})
+	const initial = "@baseUrl = https://existing.example.com\n\n### Original\nGET {{baseUrl}}/old\n"
+	m := newOpenAPIModel(t, 120, 40, Config{FilePath: httpPath, InitialContent: initial, WorkspaceRoot: dir})
+
+	pumpOpenAPI(m, m.executeExCommand("openapi spec.yaml"))
+	openAPIKeys(m, runeKey('j'), runeKey('e'))
+	for _, size := range []tea.WindowSizeMsg{{Width: 120, Height: 40}, {Width: 80, Height: 24}} {
+		m.update(size)
+		if v := m.View(); !strings.Contains(v, "if unset · https://api.tui.example.com") {
+			t.Fatalf("missing if unset hint at %dx%d:\n%s", size.Width, size.Height, v)
+		}
+	}
+
+	openAPIKeys(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if got := m.editor.Value(); !strings.HasPrefix(got, initial) || !strings.Contains(got, "GET {{baseUrl}}/ping") ||
+		strings.Contains(got, "https://api.tui.example.com") {
+		t.Fatalf("inserted request should reuse the existing declaration:\n%s", got)
+	}
+}
+
 func TestTUIOpenAPIModalRespectsDirtyGuardOnWrite(t *testing.T) {
 	dir, httpPath := openAPIWorkspace(t, map[string]string{"spec.yaml": tuiOpenAPISpec})
 	m := newOpenAPIModel(t, 120, 40, Config{FilePath: httpPath, InitialContent: tuiOpenAPIInitial, WorkspaceRoot: dir})

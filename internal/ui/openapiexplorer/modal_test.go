@@ -710,7 +710,7 @@ func TestExplorerExportRedesignLayoutAndTiers(t *testing.T) {
 			"appends to active buffer",
 			"Insert into work.http",
 			"Base URL Variable",
-			"= https://api.petstore.example.com/v1",
+			"if unset · https://api.petstore.example.com/v1",
 			"Enter Insert",
 			"Esc Back",
 			"╭",
@@ -735,6 +735,7 @@ func TestExplorerExportRedesignLayoutAndTiers(t *testing.T) {
 		}
 		for _, want := range []string{
 			"single .http file",
+			"= https://api.petstore.example.com/v1",
 			"Output .http File Path",
 			"in /workspace/api-project",
 			"petstore.http",
@@ -756,6 +757,7 @@ func TestExplorerExportRedesignLayoutAndTiers(t *testing.T) {
 		splitView := ansi.Strip(m.View())
 		for _, want := range []string{
 			"one .http file per tag",
+			"= https://api.petstore.example.com/v1",
 			"Output Directory",
 			"Overwrite existing files",
 			"opens first file",
@@ -1082,10 +1084,76 @@ func TestExplorerExportBaseURLMeta(t *testing.T) {
 			spec.Servers = tc.servers
 			m := browsing(Config{Theme: theme.DefaultTheme(), InitialSource: "petstore.yaml"}, spec)
 			m.browse.genMode = tc.mode
-			if got := m.exportBaseVarMeta(60); got != tc.want {
-				t.Fatalf("exportBaseVarMeta() = %q, want %q", got, tc.want)
+			pressKey(m, "j")
+			pressKey(m, "e")
+			for _, size := range [][2]int{{80, 24}, {72, 18}, {120, 36}} {
+				m.SetSize(size[0], size[1])
+				field := ansi.Strip(m.renderExportBaseVar(m.exportLayout()))
+				label, _, _ := strings.Cut(field, "\n")
+				if !strings.HasSuffix(label, tc.want) {
+					t.Fatalf("at %v, label %q should end with %q", size, label, tc.want)
+				}
 			}
 		})
+	}
+}
+
+func TestExplorerExportUnusedBaseVarSkipsFocus(t *testing.T) {
+	t.Parallel()
+
+	m := browsing(Config{
+		Theme:         theme.DefaultTheme(),
+		Embedded:      true,
+		InsertFile:    "work.http",
+		OpenAfter:     true,
+		InitialSource: "petstore.yaml",
+	}, sampleExplorerSpec())
+	m.SetSize(72, 18)
+	pressKey(m, "m") // mocks
+	pressKey(m, "j")
+	pressKey(m, "e")
+	if v := ansi.Strip(m.View()); !strings.Contains(v, "unused in mocks mode") || strings.Contains(v, "Tab Field") {
+		t.Fatalf("Insert has only the target field in mocks mode:\n%s", v)
+	}
+	pressKey(m, "tab")
+	pressKey(m, "x")
+	if m.export.field != exportFieldTarget || m.export.baseInput.Focused() ||
+		m.export.baseInput.Value() != generator.DefaultBaseURLVariable {
+		t.Fatal("unused base variable received focus or input")
+	}
+	m.SetSize(26, 8)
+	if v := ansi.Strip(m.View()); !strings.Contains(v, "unused") || !strings.Contains(v, "Base URL") {
+		t.Fatalf("narrow Insert lost the unused indicator:\n%s", v)
+	}
+
+	for _, target := range []struct {
+		name string
+		w, h int
+	}{
+		{"Write file", 72, 18},
+		{"Split by tag", 120, 36},
+	} {
+		m.SetSize(target.w, target.h)
+		pressKey(m, "right")
+		pressKey(m, "tab")
+		pressKey(m, "down")
+		if m.export.field != exportFieldOverwrite {
+			t.Fatalf("%s: Down from destination focused %v, want overwrite", target.name, m.export.field)
+		}
+		pressKey(m, "shift+tab")
+		if !m.export.destInput.Focused() {
+			t.Fatalf("%s: Shift+Tab from overwrite skipped destination", target.name)
+		}
+		pressKey(m, "up")
+	}
+
+	pressKey(m, "esc")
+	pressKey(m, "m") // both
+	pressKey(m, "e")
+	pressKey(m, "tab")
+	pressKey(m, "tab")
+	if !m.export.baseInput.Focused() {
+		t.Fatal("base variable stayed disabled when returning to requests and mocks")
 	}
 }
 
