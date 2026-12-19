@@ -18,13 +18,6 @@ import (
 const (
 	destInputCharLimit    = 512
 	baseVarInputCharLimit = 128
-
-	exportInsertBoxedRows      = 16 // pad(2) + header(4) + target(3) + baseVar(5) + footer(2)
-	exportInsertAiryRows       = 14 // pad(2) + header(4) + target(3) + baseVar(3) + footer(2)
-	exportInsertCompactRows    = 8  // title(1) + summary(1) + target(2) + baseVar(2) + reserved status(1) + hints(1)
-	exportFileExtraBoxedRows   = 7  // dest(5) + overwrite(1) + blank(1)
-	exportFileExtraAiryRows    = 5  // dest(3) + overwrite(1) + blank(1)
-	exportFileExtraCompactRows = 3  // dest(2) + overwrite(1)
 )
 
 type exportTarget uint8
@@ -159,34 +152,9 @@ func (e *exportScreen) currentTarget() exportTarget {
 	return e.targets[e.targetIdx]
 }
 
-func exportRows(hasDest, openAfter bool) formRows {
-	r := formRows{exportInsertBoxedRows, exportInsertAiryRows, exportInsertCompactRows}
-	if !hasDest {
-		return r
-	}
-	r.boxed += exportFileExtraBoxedRows
-	r.airy += exportFileExtraAiryRows
-	r.compact += exportFileExtraCompactRows
-	if openAfter {
-		r.boxed++
-		r.airy++
-		r.compact++
-	}
-	return r
-}
-
 func (m *Model) exportLayout() formLayout {
 	text, isErr := m.exportStatusText()
-	// Every target takes the file targets' tier, so switching never restyles the card.
-	return m.formLayout(
-		exportRows(true, m.cfg.OpenAfter),
-		exportRows(m.export.currentTarget() != targetInsert, m.cfg.OpenAfter),
-		text, isErr,
-	)
-}
-
-func (m *Model) exportFits() bool {
-	return m.exportLayout().fits
+	return m.layoutForm(m.exportContent, text, isErr)
 }
 
 func (m *Model) openExportDialog() tea.Cmd {
@@ -401,19 +369,16 @@ func (m *Model) submitExport() tea.Cmd {
 }
 
 func (m *Model) renderExportView() string {
-	lay := m.exportLayout()
-	if !lay.fits {
-		return m.renderModalTooSmall("Export to Resterm", true, lay.modalFrame)
-	}
-	if lay.tier == formTierCompact {
-		return m.renderExportCompact(lay)
-	}
-	return m.renderExportSpacious(lay)
+	return m.renderForm(m.exportLayout(), "Export to Resterm", true)
 }
 
-func (m *Model) renderExportSpacious(lay formLayout) string {
-	target := m.export.currentTarget()
-	lines := []string{
+func (m *Model) exportContent(lay formFrame) formContent {
+	if lay.tier == formTierCompact {
+		return m.exportCompactContent(lay)
+	}
+
+	var content formContent
+	content.body = []string{
 		m.renderSplitLine("Export to Resterm", "Export", m.exportHeaderTag(), m.st.title, m.st.muted, lay.contentW),
 		m.st.muted.Render(m.exportSubtitle(lay.contentW)),
 		m.renderModalRule(lay.contentW, ""),
@@ -428,32 +393,21 @@ func (m *Model) renderExportSpacious(lay formLayout) string {
 		"",
 	}
 
-	if target != targetInsert {
-		destLabel := m.exportDestLabel(false)
-		destMeta := m.exportDestMeta(lay.contentW - ansi.StringWidth(destLabel) - modalSplitMinGap)
-		lines = append(lines,
-			m.renderModalFieldLabel(destLabel, destMeta, m.export.field == exportFieldDest, lay.contentW),
-			m.renderModalInput(m.export.destInput, lay.inputW, lay.contentW, lay.tier),
-			"",
-		)
-	}
-
-	lines = append(lines, m.renderExportBaseVar(lay), "")
-
-	if target != targetInsert {
-		lines = append(lines, m.renderExportToggleRows(lay)...)
-		lines = append(lines, "")
-	}
-
-	lines = append(lines, m.renderModalStatus(lay.status, m.st.subtitle)...)
-	lines = append(lines,
-		m.renderModalRule(lay.contentW, ""),
-		m.renderExportHints(lay),
+	hasDest := m.export.currentTarget() != targetInsert
+	destLabel := m.exportDestLabel(false)
+	destMeta := m.exportDestMeta(lay.contentW - ansi.StringWidth(destLabel) - modalSplitMinGap)
+	content.addSection(hasDest,
+		m.renderModalFieldLabel(destLabel, destMeta, m.export.field == exportFieldDest, lay.contentW),
+		m.renderModalInput(m.export.destInput, lay.inputW, lay.contentW, lay.tier),
+		"",
 	)
-	return m.frameModalCard(strings.Join(lines, "\n"), lay.modalFrame)
+	content.body = append(content.body, m.renderExportBaseVar(lay), "")
+	content.addSection(hasDest, append(m.renderExportToggleRows(lay), "")...)
+	content.footer = []string{m.renderModalRule(lay.contentW, ""), m.renderExportHints(lay)}
+	return content
 }
 
-func (m *Model) renderExportCompact(lay formLayout) string {
+func (m *Model) exportCompactContent(lay formFrame) formContent {
 	target := m.export.currentTarget()
 	lines := []string{
 		m.renderSplitLine("Export to Resterm", "Export", m.exportHeaderTag(), m.st.title, m.st.muted, lay.contentW),
@@ -475,9 +429,7 @@ func (m *Model) renderExportCompact(lay formLayout) string {
 		lines = append(lines, m.renderExportToggleRows(lay)...)
 	}
 
-	lines = append(lines, m.renderModalStatus(lay.status, m.st.subtitle)...)
-	lines = append(lines, m.renderExportHints(lay))
-	return m.frameModalCard(strings.Join(lines, "\n"), lay.modalFrame)
+	return formContent{body: lines, footer: []string{m.renderExportHints(lay)}}
 }
 
 func (m *Model) exportHeaderTag() string {
@@ -552,7 +504,7 @@ func (m *Model) exportDestMeta(maxW int) string {
 	return prefix + truncateLeft(shortenHome(dir), maxW-ansi.StringWidth(prefix), truncEllipsis)
 }
 
-func (m *Model) renderExportBaseVar(lay formLayout) string {
+func (m *Model) renderExportBaseVar(lay formFrame) string {
 	label := "Base URL Variable"
 	if lay.tier == formTierCompact {
 		label += ":"
@@ -585,7 +537,7 @@ func (m *Model) renderExportBaseVar(lay formLayout) string {
 		m.renderModalInput(in, lay.inputW, lay.contentW, lay.tier)
 }
 
-func (m *Model) renderExportTargets(lay formLayout) string {
+func (m *Model) renderExportTargets(lay formFrame) string {
 	spacious := lay.tier.spacious()
 	inset := 0
 	if spacious {
@@ -642,7 +594,7 @@ func (m *Model) joinExportTargetPills(mode targetLabelMode, sep string) string {
 	return strings.Join(pills, sep)
 }
 
-func (m *Model) renderExportToggleRows(lay formLayout) []string {
+func (m *Model) renderExportToggleRows(lay formFrame) []string {
 	overwriteLabel := "Overwrite existing file"
 	if m.export.currentTarget() == targetSplit {
 		overwriteLabel = "Overwrite existing files"
@@ -695,7 +647,7 @@ func (m *Model) exportStatusText() (text string, isErr bool) {
 	}
 }
 
-func (m *Model) renderExportHints(lay formLayout) string {
+func (m *Model) renderExportHints(lay formFrame) string {
 	spacious := lay.tier.spacious()
 	if m.export.inFlight {
 		return m.renderHintVariants([][]hintPair{{{"Ctrl+C", "Close"}}}, lay.contentW, spacious)

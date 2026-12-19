@@ -913,7 +913,7 @@ func TestExplorerExportRedesignLayoutAndTiers(t *testing.T) {
 				pressKey(m, "j")
 				pressKey(m, " ")
 				pressKey(m, "e")
-				for _, errText := range []string{"", "exists"} {
+				for _, errText := range []string{"", "exists", strings.Repeat("long error ", 20)} {
 					for _, w := range []int{50, 72, 80, 100} {
 						for h := 8; h <= 40; h++ {
 							m.SetSize(w, h)
@@ -1088,7 +1088,7 @@ func TestExplorerExportBaseURLMeta(t *testing.T) {
 			pressKey(m, "e")
 			for _, size := range [][2]int{{80, 24}, {72, 18}, {120, 36}} {
 				m.SetSize(size[0], size[1])
-				field := ansi.Strip(m.renderExportBaseVar(m.exportLayout()))
+				field := ansi.Strip(m.renderExportBaseVar(m.exportLayout().formFrame))
 				label, _, _ := strings.Cut(field, "\n")
 				if !strings.HasSuffix(label, tc.want) {
 					t.Fatalf("at %v, label %q should end with %q", size, label, tc.want)

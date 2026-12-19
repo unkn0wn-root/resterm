@@ -48,8 +48,6 @@ const (
 
 func (t modalFormTier) spacious() bool { return t != formTierCompact }
 
-type formRows struct{ boxed, airy, compact int }
-
 type modalStatus struct {
 	lines    []string
 	isErr    bool
@@ -62,14 +60,6 @@ func newModalStatus(text string, isErr bool, w, room int) modalStatus {
 	}
 	lines := wrapModalText(text, w, min(room, modalMaxErrLines))
 	return modalStatus{lines: lines, isErr: isErr, padAfter: len(lines)+1 <= room}
-}
-
-type formLayout struct {
-	modalFrame
-	inputW int
-	tier   modalFormTier
-	status modalStatus
-	fits   bool
 }
 
 type modalFrame struct {
@@ -144,38 +134,6 @@ func (m *Model) modalAvailDims() (boxW, availH int) {
 		h -= paneBorderHeight
 	}
 	return min(max(w, 1), modalCardMaxWidth), max(h, 1)
-}
-
-// pick chooses the tier and rows sizes the card, so a form whose variants differ in
-// height passes its tallest variant as pick and the tier holds across variants.
-func (m *Model) formLayout(pick, rows formRows, status string, isErr bool) formLayout {
-	boxW, availH := m.modalAvailDims()
-	statusRows := 0
-	if status != "" {
-		statusRows = statusLineRows
-	}
-
-	tier, need, chrome := formTierCompact, rows.compact, modalCompactInputChrome
-	switch {
-	case boxW >= modalMinBoxedW && availH >= pick.boxed+statusRows:
-		tier, need, chrome = formTierBoxed, rows.boxed, modalBoxedInputChrome
-	case boxW >= modalMinSpaciousW && availH >= pick.airy+statusRows:
-		tier, need, chrome = formTierAiry, rows.airy, modalAiryInputChrome
-	}
-
-	frame := newModalFrame(boxW, tier.spacious())
-	// Compact rows already reserve the status row.
-	room := statusLineRows
-	if tier.spacious() {
-		room = availH - need
-	}
-	return formLayout{
-		modalFrame: frame,
-		inputW:     max(frame.contentW-chrome, 1),
-		tier:       tier,
-		status:     newModalStatus(status, isErr, frame.contentW, room),
-		fits:       availH >= need,
-	}
 }
 
 func (m *Model) renderModalStatus(s modalStatus, note lipgloss.Style) []string {

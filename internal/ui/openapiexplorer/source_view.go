@@ -7,6 +7,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/unkn0wn-root/resterm/internal/http/origin"
 	"github.com/unkn0wn-root/resterm/internal/openapi"
@@ -25,10 +26,6 @@ const (
 const (
 	sourceInputCharLimit = 512
 	headerInputCharLimit = 1024
-
-	sourceBoxedRows   = 20 // pad(2) + header(4) + field1(5) + field2(5) + toggle(2) + footer(2)
-	sourceAiryRows    = 16 // pad(2) + header(4) + field1(3) + field2(3) + toggle(2) + footer(2)
-	sourceCompactRows = 8  // title(1) + fields(5) + reserved status(1) + hints(1)
 )
 
 type sourceScreen struct {
@@ -140,16 +137,11 @@ func (s *sourceScreen) updateInputs(msg tea.Msg) tea.Cmd {
 }
 
 func (m *Model) sourceLayout() formLayout {
-	rows := formRows{sourceBoxedRows, sourceAiryRows, sourceCompactRows}
 	status := ""
 	if m.source.err != "" {
 		status = "Error: " + m.source.err
 	}
-	return m.formLayout(rows, rows, status, true)
-}
-
-func (m *Model) sourceFits() bool {
-	return m.sourceLayout().fits
+	return m.layoutForm(m.sourceContent, status, true)
 }
 
 func (m *Model) canReturnFromSource() bool {
@@ -259,12 +251,12 @@ func (m *Model) submitSource() tea.Cmd {
 }
 
 func (m *Model) renderSourceView() string {
-	lay := m.sourceLayout()
-	if !lay.fits {
-		return m.renderModalTooSmall("Open OpenAPI Spec", m.canReturnFromSource(), lay.modalFrame)
-	}
+	return m.renderForm(m.sourceLayout(), "Open OpenAPI Spec", m.canReturnFromSource())
+}
+
+func (m *Model) sourceContent(lay formFrame) formContent {
 	if lay.tier == formTierCompact {
-		return m.renderSourceCompact(lay)
+		return m.sourceCompactContent(lay)
 	}
 
 	srcLabel := m.renderModalFieldLabel(
@@ -273,12 +265,17 @@ func (m *Model) renderSourceView() string {
 		m.source.field == sourceFieldInput,
 		lay.contentW,
 	)
-	hdrMeta := "optional · same-origin · hidden"
+	const headerLabel = "Remote Header"
+	hdrMeta := "same-origin · hidden"
 	if m.source.headerVisible {
-		hdrMeta = "optional · same-origin · visible"
+		hdrMeta = "same-origin · visible"
+	}
+	metaW := lay.contentW - ansi.StringWidth(headerLabel) - modalSplitMinGap
+	if full := "optional · " + hdrMeta; ansi.StringWidth(full) <= metaW {
+		hdrMeta = full
 	}
 	hdrLabel := m.renderModalFieldLabel(
-		"Remote Header",
+		headerLabel,
 		hdrMeta,
 		m.source.field == sourceFieldHeader,
 		lay.contentW,
@@ -299,16 +296,13 @@ func (m *Model) renderSourceView() string {
 		m.renderSourceToggle(lay),
 		"",
 	}
-	lines = append(lines, m.renderModalStatus(lay.status, m.st.muted)...)
-	lines = append(lines,
-		m.renderModalRule(lay.contentW, ""),
-		m.renderSourceHints(lay),
-	)
-
-	return m.frameModalCard(strings.Join(lines, "\n"), lay.modalFrame)
+	return formContent{
+		body:   lines,
+		footer: []string{m.renderModalRule(lay.contentW, ""), m.renderSourceHints(lay)},
+	}
 }
 
-func (m *Model) renderSourceCompact(lay formLayout) string {
+func (m *Model) sourceCompactContent(lay formFrame) formContent {
 	hdrLabel := "Remote Header (Ctrl+R show):"
 	if m.source.headerVisible {
 		hdrLabel = "Remote Header (Ctrl+R hide):"
@@ -321,9 +315,7 @@ func (m *Model) renderSourceCompact(lay formLayout) string {
 		m.renderModalInput(m.source.headerInput, lay.inputW, lay.contentW, lay.tier),
 		m.renderSourceToggle(lay),
 	}
-	lines = append(lines, m.renderModalStatus(lay.status, m.st.muted)...)
-	lines = append(lines, m.renderSourceHints(lay))
-	return m.frameModalCard(strings.Join(lines, "\n"), lay.modalFrame)
+	return formContent{body: lines, footer: []string{m.renderSourceHints(lay)}}
 }
 
 func (m *Model) sourceKindTag() string {
@@ -337,7 +329,7 @@ func (m *Model) sourceKindTag() string {
 	return "Local Path"
 }
 
-func (m *Model) renderSourceToggle(lay formLayout) string {
+func (m *Model) renderSourceToggle(lay formFrame) string {
 	return m.renderModalToggle(modalToggle{
 		texts:   []toggleText{{label: "Resolve external $ref references"}},
 		checked: m.source.resolveRefs,
@@ -345,7 +337,7 @@ func (m *Model) renderSourceToggle(lay formLayout) string {
 	}, lay.contentW, lay.tier)
 }
 
-func (m *Model) renderSourceHints(lay formLayout) string {
+func (m *Model) renderSourceHints(lay formFrame) string {
 	esc := escapeHint(m.canReturnFromSource())
 	visLabel := "Show"
 	if m.source.headerVisible {

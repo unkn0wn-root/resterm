@@ -201,10 +201,13 @@ func (m *Model) SetSize(w, h int) {
 }
 
 func (m *Model) syncLayout() {
-	m.syncExportLayout()
-	m.source.syncWidth(m.sourceLayout().inputW)
 	m.syncBrowseLayout()
-	if m.mode == modeDiscover {
+	switch m.mode {
+	case modeSource:
+		m.source.syncWidth(m.sourceLayout().inputW)
+	case modeExport:
+		m.syncExportLayout()
+	case modeDiscover:
 		m.syncDiscoverLayout()
 	}
 }
@@ -385,11 +388,11 @@ func (m *Model) View() string {
 func (m *Model) tooSmall() bool {
 	switch m.mode {
 	case modeSource:
-		return !m.sourceFits()
+		return !m.sourceLayout().fits
 	case modeDiscover:
 		return !m.discoverFits()
 	case modeExport:
-		return !m.exportFits()
+		return !m.exportLayout().fits
 	default:
 		return m.visibleCatalogRows() < 1
 	}
