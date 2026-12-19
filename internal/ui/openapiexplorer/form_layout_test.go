@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/unkn0wn-root/resterm/internal/openapi"
 	"github.com/unkn0wn-root/resterm/internal/theme"
 )
 
@@ -20,7 +21,7 @@ func TestExportLayoutKeepsWriteErrorWhenGrowing(t *testing.T) {
 	m.export.err = "destination /Users/alice/projects/resterm/_examples/petstore.http already exists: file already exists"
 	for _, tc := range []struct {
 		height int
-		tier   modalFormTier
+		tier   formTier
 	}{
 		{24, formTierAiry},
 		{26, formTierAiry},
@@ -102,5 +103,23 @@ func checkFormHeights(t *testing.T, m *Model, labels ...string) {
 		if visible == 0 {
 			t.Fatalf("form never fit at width %d", w)
 		}
+	}
+}
+
+func TestFailToSourceSyncsInputWidthAfterResize(t *testing.T) {
+	t.Parallel()
+
+	m := New(Config{Theme: theme.DefaultTheme(), Embedded: true})
+	m.SetSize(120, 36)
+	m.mode = modeDiscover
+	m.SetSize(48, 16)
+
+	m.applyLoad(openapi.SourceLoadResult{Kind: openapi.SourceKindDirectory, Source: "empty"}, nil)
+	if m.mode != modeSource {
+		t.Fatalf("mode = %v, want modeSource", m.mode)
+	}
+	want := m.sourceLayout().inputW
+	if m.source.input.Width != want || m.source.headerInput.Width != want {
+		t.Fatalf("input widths = (%d, %d), want %d", m.source.input.Width, m.source.headerInput.Width, want)
 	}
 }

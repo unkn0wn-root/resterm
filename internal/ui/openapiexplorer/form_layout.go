@@ -1,15 +1,57 @@
 package openapiexplorer
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
 )
 
+const (
+	modalMinBoxedW          = 50
+	modalBoxedInputChrome   = paneBorderWidth + 2*panePadX + inputCursorWidth
+	modalAiryInputChrome    = 2*modalRowInsetX + modalCursorWidth + inputCursorWidth
+	modalCompactInputChrome = modalCursorWidth + inputCursorWidth
+)
+
+type formTier uint8
+
+const (
+	formTierCompact formTier = iota
+	formTierAiry
+	formTierBoxed
+)
+
+func (t formTier) spacious() bool { return t != formTierCompact }
+
+func (t formTier) rowInset() int {
+	if t.spacious() {
+		return modalRowInsetX
+	}
+	return 0
+}
+
+var spaciousFormTiers = [...]struct {
+	tier         formTier
+	minW, chrome int
+}{
+	{formTierBoxed, modalMinBoxedW, modalBoxedInputChrome},
+	{formTierAiry, modalMinSpaciousW, modalAiryInputChrome},
+}
+
 type formFrame struct {
 	modalFrame
 	inputW int
-	tier   modalFormTier
+	tier   formTier
+}
+
+func newFormFrame(boxW int, tier formTier, chrome int) formFrame {
+	mf := newModalFrame(boxW, tier.spacious())
+	return formFrame{
+		modalFrame: mf,
+		inputW:     max(mf.contentW-chrome, 1),
+		tier:       tier,
+	}
 }
 
 type formContent struct {
@@ -26,8 +68,12 @@ func formHeight(rows []string) int {
 	return height
 }
 
-// Hidden sections count toward tier selection so switching export targets
-// keeps the same styling. They take no space on the displayed card.
+func (c formContent) height() int {
+	return formHeight(c.body) + formHeight(c.footer)
+}
+
+// Hidden sections reserve height for spacious tier selection so switching
+// variants keeps the same styling without taking space on the displayed card.
 func (c *formContent) addSection(visible bool, rows ...string) {
 	if visible {
 		c.body = append(c.body, rows...)
@@ -47,58 +93,56 @@ func (m *Model) layoutForm(build func(formFrame) formContent, text string, isErr
 	boxW, availH := m.modalAvailDims()
 	// Keep line breaks stable when a taller window adds horizontal padding.
 	statusW := newModalFrame(boxW, boxW >= modalMinSpaciousW).contentW
-	if strings.ContainsAny(text, "\r\n\t") {
-		text = singleLineText(text)
-	}
 	lines := wrapModalText(text, statusW, modalMaxErrLines)
 
-	var lay formLayout
-	for _, candidate := range []struct {
-		tier         modalFormTier
-		minW, chrome int
-	}{
-		{formTierBoxed, modalMinBoxedW, modalBoxedInputChrome},
-		{formTierAiry, modalMinSpaciousW, modalAiryInputChrome},
-		{formTierCompact, 1, modalCompactInputChrome},
-	} {
-		if boxW < candidate.minW {
+	for _, spec := range spaciousFormTiers {
+		if boxW < spec.minW {
 			continue
 		}
-		frame := newModalFrame(boxW, candidate.tier.spacious())
-		lay.formFrame = formFrame{
-			modalFrame: frame,
-			inputW:     max(frame.contentW-candidate.chrome, 1),
-			tier:       candidate.tier,
-		}
-		content := build(lay.formFrame)
-		room := availH - 2*frame.padY - formHeight(content.body) - formHeight(content.footer)
-		if lay.tier.spacious() && room < content.reserved+len(lines) {
+		f := newFormFrame(boxW, spec.tier, spec.chrome)
+		content := build(f)
+		room := availH - 2*f.padY - content.height()
+		if room < content.reserved+len(lines) {
 			continue
 		}
-		// A compact form must still accept an error without hiding a control.
-		if lay.tier == formTierCompact && room < statusLineRows {
-			return lay
+		return formLayout{
+			formFrame: f,
+			content:   content,
+			status: modalStatus{
+				lines:    lines,
+				isErr:    isErr,
+				padAfter: len(lines) > 0 && len(lines) < room,
+			},
+			fits: true,
 		}
-		if room < len(lines) {
-			lines = wrapModalText(text, statusW, room)
-		}
-		lay.content = content
-		lay.status = modalStatus{
-			lines:    lines,
-			isErr:    isErr,
-			padAfter: lay.tier.spacious() && len(lines) > 0 && len(lines) < room,
-		}
-		lay.fits = true
-		return lay
 	}
-	return lay
+
+	f := newFormFrame(boxW, formTierCompact, modalCompactInputChrome)
+	content := build(f)
+	room := availH - 2*f.padY - content.height()
+	// A compact form must still accept an error without hiding a control.
+	if room < statusLineRows {
+		return formLayout{formFrame: f}
+	}
+	if room < len(lines) {
+		lines = wrapModalText(text, statusW, room)
+	}
+	return formLayout{
+		formFrame: f,
+		content:   content,
+		status:    modalStatus{lines: lines, isErr: isErr},
+		fits:      true,
+	}
 }
 
 func (m *Model) renderForm(lay formLayout, title string, canBack bool) string {
 	if !lay.fits {
 		return m.renderModalTooSmall(title, canBack, lay.modalFrame)
 	}
-	lines := append(lay.content.body, m.renderModalStatus(lay.status, m.st.subtitle)...)
-	lines = append(lines, lay.content.footer...)
+	lines := slices.Concat(
+		lay.content.body,
+		m.renderModalStatus(lay.status, m.st.subtitle),
+		lay.content.footer,
+	)
 	return m.frameModalCard(strings.Join(lines, "\n"), lay.modalFrame)
 }

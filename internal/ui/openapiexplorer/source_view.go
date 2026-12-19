@@ -136,6 +136,10 @@ func (s *sourceScreen) updateInputs(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
+func (m *Model) syncSourceLayout() {
+	m.source.syncWidth(m.sourceLayout().inputW)
+}
+
 func (m *Model) sourceLayout() formLayout {
 	status := ""
 	if m.source.err != "" {
@@ -174,7 +178,7 @@ func (m *Model) openSourcePrompt() {
 			m.source.clearHeader()
 		}
 	}
-	m.source.syncWidth(m.sourceLayout().inputW)
+	m.syncSourceLayout()
 	m.source.syncFocus()
 }
 
@@ -254,23 +258,23 @@ func (m *Model) renderSourceView() string {
 	return m.renderForm(m.sourceLayout(), "Open OpenAPI Spec", m.canReturnFromSource())
 }
 
-func (m *Model) sourceContent(lay formFrame) formContent {
-	if lay.tier == formTierCompact {
-		return m.sourceCompactContent(lay)
+func (m *Model) sourceContent(f formFrame) formContent {
+	if f.tier == formTierCompact {
+		return m.sourceCompactContent(f)
 	}
 
 	srcLabel := m.renderModalFieldLabel(
 		"Spec Path, Directory, or URL",
 		m.sourceKindTag(),
 		m.source.field == sourceFieldInput,
-		lay.contentW,
+		f.contentW,
 	)
 	const headerLabel = "Remote Header"
 	hdrMeta := "same-origin · hidden"
 	if m.source.headerVisible {
 		hdrMeta = "same-origin · visible"
 	}
-	metaW := lay.contentW - ansi.StringWidth(headerLabel) - modalSplitMinGap
+	metaW := f.splitMetaWidth(headerLabel)
 	if full := "optional · " + hdrMeta; ansi.StringWidth(full) <= metaW {
 		hdrMeta = full
 	}
@@ -278,44 +282,44 @@ func (m *Model) sourceContent(lay formFrame) formContent {
 		headerLabel,
 		hdrMeta,
 		m.source.field == sourceFieldHeader,
-		lay.contentW,
+		f.contentW,
 	)
 
-	sub := truncateLine("Load from a local file, directory, or remote URL", lay.contentW)
+	sub := truncateLine("Load from a local file, directory, or remote URL", f.contentW)
 	lines := []string{
-		m.st.title.Render(truncateLine("Open OpenAPI Spec", lay.contentW)),
+		m.st.title.Render(truncateLine("Open OpenAPI Spec", f.contentW)),
 		m.st.muted.Render(sub),
-		m.renderModalRule(lay.contentW, ""),
+		m.renderModalRule(f.contentW, ""),
 		"",
 		srcLabel,
-		m.renderModalInput(m.source.input, lay.inputW, lay.contentW, lay.tier),
+		m.renderModalInput(m.source.input, f),
 		"",
 		hdrLabel,
-		m.renderModalInput(m.source.headerInput, lay.inputW, lay.contentW, lay.tier),
+		m.renderModalInput(m.source.headerInput, f),
 		"",
-		m.renderSourceToggle(lay),
+		m.renderSourceToggle(f),
 		"",
 	}
 	return formContent{
 		body:   lines,
-		footer: []string{m.renderModalRule(lay.contentW, ""), m.renderSourceHints(lay)},
+		footer: []string{m.renderModalRule(f.contentW, ""), m.renderSourceHints(f)},
 	}
 }
 
-func (m *Model) sourceCompactContent(lay formFrame) formContent {
+func (m *Model) sourceCompactContent(f formFrame) formContent {
 	hdrLabel := "Remote Header (Ctrl+R show):"
 	if m.source.headerVisible {
 		hdrLabel = "Remote Header (Ctrl+R hide):"
 	}
 	lines := []string{
-		m.st.title.Render(truncateLine("Open OpenAPI Spec", lay.contentW)),
-		m.st.label.Render(truncateLine("Spec Path, Directory, or URL:", lay.contentW)),
-		m.renderModalInput(m.source.input, lay.inputW, lay.contentW, lay.tier),
-		m.st.label.Render(truncateLine(hdrLabel, lay.contentW)),
-		m.renderModalInput(m.source.headerInput, lay.inputW, lay.contentW, lay.tier),
-		m.renderSourceToggle(lay),
+		m.st.title.Render(truncateLine("Open OpenAPI Spec", f.contentW)),
+		m.st.label.Render(truncateLine("Spec Path, Directory, or URL:", f.contentW)),
+		m.renderModalInput(m.source.input, f),
+		m.st.label.Render(truncateLine(hdrLabel, f.contentW)),
+		m.renderModalInput(m.source.headerInput, f),
+		m.renderSourceToggle(f),
 	}
-	return formContent{body: lines, footer: []string{m.renderSourceHints(lay)}}
+	return formContent{body: lines, footer: []string{m.renderSourceHints(f)}}
 }
 
 func (m *Model) sourceKindTag() string {
@@ -329,15 +333,15 @@ func (m *Model) sourceKindTag() string {
 	return "Local Path"
 }
 
-func (m *Model) renderSourceToggle(lay formFrame) string {
+func (m *Model) renderSourceToggle(f formFrame) string {
 	return m.renderModalToggle(modalToggle{
 		texts:   []toggleText{{label: "Resolve external $ref references"}},
 		checked: m.source.resolveRefs,
 		focused: m.source.field == sourceFieldResolveRefs,
-	}, lay.contentW, lay.tier)
+	}, f)
 }
 
-func (m *Model) renderSourceHints(lay formFrame) string {
+func (m *Model) renderSourceHints(f formFrame) string {
 	esc := escapeHint(m.canReturnFromSource())
 	visLabel := "Show"
 	if m.source.headerVisible {
@@ -352,5 +356,5 @@ func (m *Model) renderSourceHints(lay formFrame) string {
 		{field, visibility, load, esc},
 		{field, load, esc},
 	}
-	return m.renderHintVariants(variants, lay.contentW, lay.tier.spacious())
+	return m.renderHintVariants(variants, f.contentW, f.tier.spacious())
 }

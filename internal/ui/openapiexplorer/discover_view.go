@@ -229,10 +229,6 @@ func (m *Model) discoverVisibleRows() int {
 	return m.discoverLayout().visItems
 }
 
-func (m *Model) discoverFits() bool {
-	return m.discoverLayout().fits
-}
-
 func (m *Model) handleDiscoverKey(msg tea.KeyMsg) tea.Cmd {
 	if m.discover.filterActive {
 		return m.handleDiscoverFilterKey(msg)

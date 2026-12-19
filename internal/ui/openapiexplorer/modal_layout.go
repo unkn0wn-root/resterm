@@ -18,35 +18,21 @@ const (
 	cardMinWidth         = 44
 	statusLineRows       = 1
 
-	modalCardMaxWidth       = 80
-	modalMinSpaciousW       = 46
-	modalMinBoxedW          = 50
-	modalSpaciousPadX       = 2
-	modalSpaciousPadY       = 1
-	modalCompactPadX        = 1
-	modalRowInsetX          = 1
-	modalCursorWidth        = 2
-	inputCursorWidth        = 1
-	modalBoxedInputChrome   = paneBorderWidth + 2*panePadX + inputCursorWidth
-	modalAiryInputChrome    = 2*modalRowInsetX + modalCursorWidth + inputCursorWidth
-	modalCompactInputChrome = modalCursorWidth + inputCursorWidth
-	modalRuleMinDashes      = 4
-	modalSplitMinGap        = 2
-	modalSplitMinLeft       = 6
-	loadingSpaciousMinH     = 9
-	modalHintSepSpacious    = "   "
-	modalHintSepCompact     = "  "
+	modalCardMaxWidth    = 80
+	modalMinSpaciousW    = 46
+	modalSpaciousPadX    = 2
+	modalSpaciousPadY    = 1
+	modalCompactPadX     = 1
+	modalRowInsetX       = 1
+	modalCursorWidth     = 2
+	inputCursorWidth     = 1
+	modalRuleMinDashes   = 4
+	modalSplitMinGap     = 2
+	modalSplitMinLeft    = 6
+	loadingSpaciousMinH  = 9
+	modalHintSepSpacious = "   "
+	modalHintSepCompact  = "  "
 )
-
-type modalFormTier uint8
-
-const (
-	formTierCompact modalFormTier = iota
-	formTierAiry
-	formTierBoxed
-)
-
-func (t modalFormTier) spacious() bool { return t != formTierCompact }
 
 type modalStatus struct {
 	lines    []string
@@ -59,7 +45,7 @@ func newModalStatus(text string, isErr bool, w, room int) modalStatus {
 		return modalStatus{}
 	}
 	lines := wrapModalText(text, w, min(room, modalMaxErrLines))
-	return modalStatus{lines: lines, isErr: isErr, padAfter: len(lines)+1 <= room}
+	return modalStatus{lines: lines, isErr: isErr, padAfter: len(lines) > 0 && len(lines) < room}
 }
 
 type modalFrame struct {
@@ -67,6 +53,10 @@ type modalFrame struct {
 	contentW int
 	padX     int
 	padY     int
+}
+
+func (f modalFrame) splitMetaWidth(label string) int {
+	return f.contentW - ansi.StringWidth(label) - modalSplitMinGap
 }
 
 type toggleText struct{ label, note string }
@@ -293,46 +283,40 @@ func (m *Model) renderModalFieldLabel(label, meta string, focused bool, w int) s
 	return m.renderSplitLine(label, "", meta, lblSt, m.st.muted, w)
 }
 
-func (m *Model) renderModalInput(in textinput.Model, inputW, contentW int, tier modalFormTier) string {
+func (m *Model) renderModalInput(in textinput.Model, f formFrame) string {
 	// An error can change the layout tier without a resize.
 	// Fit the copy to this frame while keeping the editor's viewport intact.
-	resizeInput(&in, inputW)
+	resizeInput(&in, f.inputW)
 	view, focused := in.View(), in.Focused()
-	if tier == formTierBoxed {
+	if f.tier == formTierBoxed {
 		st := m.st.paneBorder
 		if focused {
 			st = m.st.paneFocus
 		}
-		return st.Width(max(contentW-paneBorderWidth, 1)).
-			MaxWidth(contentW).
+		return st.Width(max(f.contentW-paneBorderWidth, 1)).
+			MaxWidth(f.contentW).
 			Padding(0, panePadX).
-			Render(ansi.Truncate(view, inputW+inputCursorWidth, ""))
+			Render(ansi.Truncate(view, f.inputW+inputCursorWidth, ""))
 	}
 
-	inset := 0
-	if tier == formTierAiry {
-		inset = modalRowInsetX
-	}
+	inset := f.tier.rowInset()
 	pad := strings.Repeat(" ", inset)
-	avail := max(contentW-2*inset-modalCursorWidth, 1)
+	avail := max(f.contentW-2*inset-modalCursorWidth, 1)
 	if focused {
 		return pad + m.st.hintKey.Render(modalCursor) + ansi.Truncate(view, avail, "")
 	}
 	return pad + cursorBlank + ansi.Truncate(view, avail, "")
 }
 
-func (m *Model) renderModalToggle(t modalToggle, contentW int, tier modalFormTier) string {
+func (m *Model) renderModalToggle(t modalToggle, f formFrame) string {
 	box := checkGlyph(t.checked)
-	inset := 0
-	if tier.spacious() {
-		inset = modalRowInsetX
-	}
+	inset := f.tier.rowInset()
 	prefix := cursorBlank
 	if t.focused {
 		prefix = modalCursor
 	}
-	avail := max(contentW-2*inset-modalCursorWidth-ansi.StringWidth(box)-1, 1)
-	lbl, rightMeta := t.fit(avail, tier.spacious())
+	avail := max(f.contentW-2*inset-modalCursorWidth-ansi.StringWidth(box)-1, 1)
+	lbl, rightMeta := t.fit(avail, f.tier.spacious())
 
 	padStr := strings.Repeat(" ", inset)
 	gap := 0
@@ -360,7 +344,7 @@ func (m *Model) renderModalToggle(t modalToggle, contentW int, tier modalFormTie
 			b.WriteString(m.st.itemSubSel.Render(rightMeta))
 		}
 		rendered := b.String()
-		trail := max(contentW-ansi.StringWidth(rendered), 0)
+		trail := max(f.contentW-ansi.StringWidth(rendered), 0)
 		return rendered + m.st.selectedBg.Render(strings.Repeat(" ", trail))
 	}
 

@@ -15,6 +15,9 @@ const (
 // wrapModalText wraps plain text to width across at most maxLines lines,
 // breaking long path/URL tokens on slash boundaries before hard-wrapping.
 func wrapModalText(text string, width, maxLines int) []string {
+	if strings.ContainsAny(text, "\r\n\t") {
+		text = singleLineText(text)
+	}
 	text = strings.TrimSpace(text)
 	if text == "" || width <= 0 || maxLines <= 0 {
 		return nil

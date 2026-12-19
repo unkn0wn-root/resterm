@@ -484,6 +484,7 @@ func TestExplorerModalHelpersEdgeCases(t *testing.T) {
 			{"overflow fills last line", "one two three four five six seven", 14, 2, []string{"..."}},
 			{"tiny width", "hello world", 3, 2, []string{"hel"}},
 			{"wide CJK runes", "エラー: 日本語のファイルパスが見つかりません", 12, 3, []string{"エラー:"}},
+			{"short multiline collapses", "line one\nline\ttwo", 40, 3, []string{"line one line two"}},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
@@ -492,6 +493,9 @@ func TestExplorerModalHelpersEdgeCases(t *testing.T) {
 					t.Fatalf("lines=%d, want 1..%d: %q", len(got), tt.lines, got)
 				}
 				for _, line := range got {
+					if strings.ContainsAny(line, "\r\n\t") {
+						t.Errorf("line %q still contains raw whitespace", line)
+					}
 					if w := ansi.StringWidth(line); w > tt.w {
 						t.Errorf("line %q width=%d exceeds %d", line, w, tt.w)
 					}

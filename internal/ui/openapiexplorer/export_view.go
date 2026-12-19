@@ -372,64 +372,64 @@ func (m *Model) renderExportView() string {
 	return m.renderForm(m.exportLayout(), "Export to Resterm", true)
 }
 
-func (m *Model) exportContent(lay formFrame) formContent {
-	if lay.tier == formTierCompact {
-		return m.exportCompactContent(lay)
+func (m *Model) exportContent(f formFrame) formContent {
+	if f.tier == formTierCompact {
+		return m.exportCompactContent(f)
 	}
 
 	var content formContent
 	content.body = []string{
-		m.renderSplitLine("Export to Resterm", "Export", m.exportHeaderTag(), m.st.title, m.st.muted, lay.contentW),
-		m.st.muted.Render(m.exportSubtitle(lay.contentW)),
-		m.renderModalRule(lay.contentW, ""),
+		m.renderSplitLine("Export to Resterm", "Export", m.exportHeaderTag(), m.st.title, m.st.muted, f.contentW),
+		m.st.muted.Render(m.exportSubtitle(f.contentW)),
+		m.renderModalRule(f.contentW, ""),
 		"",
 		m.renderModalFieldLabel(
 			"Export Target",
 			m.exportTargetMeta(),
 			m.export.field == exportFieldTarget,
-			lay.contentW,
+			f.contentW,
 		),
-		m.renderExportTargets(lay),
+		m.renderExportTargets(f),
 		"",
 	}
 
 	hasDest := m.export.currentTarget() != targetInsert
 	destLabel := m.exportDestLabel(false)
-	destMeta := m.exportDestMeta(lay.contentW - ansi.StringWidth(destLabel) - modalSplitMinGap)
+	destMeta := m.exportDestMeta(f.splitMetaWidth(destLabel))
 	content.addSection(hasDest,
-		m.renderModalFieldLabel(destLabel, destMeta, m.export.field == exportFieldDest, lay.contentW),
-		m.renderModalInput(m.export.destInput, lay.inputW, lay.contentW, lay.tier),
+		m.renderModalFieldLabel(destLabel, destMeta, m.export.field == exportFieldDest, f.contentW),
+		m.renderModalInput(m.export.destInput, f),
 		"",
 	)
-	content.body = append(content.body, m.renderExportBaseVar(lay), "")
-	content.addSection(hasDest, append(m.renderExportToggleRows(lay), "")...)
-	content.footer = []string{m.renderModalRule(lay.contentW, ""), m.renderExportHints(lay)}
+	content.body = append(content.body, m.renderExportBaseVar(f), "")
+	content.addSection(hasDest, append(m.renderExportToggleRows(f), "")...)
+	content.footer = []string{m.renderModalRule(f.contentW, ""), m.renderExportHints(f)}
 	return content
 }
 
-func (m *Model) exportCompactContent(lay formFrame) formContent {
+func (m *Model) exportCompactContent(f formFrame) formContent {
 	target := m.export.currentTarget()
 	lines := []string{
-		m.renderSplitLine("Export to Resterm", "Export", m.exportHeaderTag(), m.st.title, m.st.muted, lay.contentW),
-		m.st.muted.Render(m.exportSubtitle(lay.contentW)),
-		m.st.label.Render(truncateLine("Export Target:", lay.contentW)),
-		m.renderExportTargets(lay),
+		m.renderSplitLine("Export to Resterm", "Export", m.exportHeaderTag(), m.st.title, m.st.muted, f.contentW),
+		m.st.muted.Render(m.exportSubtitle(f.contentW)),
+		m.st.label.Render(truncateLine("Export Target:", f.contentW)),
+		m.renderExportTargets(f),
 	}
 
 	if target != targetInsert {
 		lines = append(lines,
-			m.st.label.Render(truncateLine(m.exportDestLabel(true), lay.contentW)),
-			m.renderModalInput(m.export.destInput, lay.inputW, lay.contentW, lay.tier),
+			m.st.label.Render(truncateLine(m.exportDestLabel(true), f.contentW)),
+			m.renderModalInput(m.export.destInput, f),
 		)
 	}
 
-	lines = append(lines, m.renderExportBaseVar(lay))
+	lines = append(lines, m.renderExportBaseVar(f))
 
 	if target != targetInsert {
-		lines = append(lines, m.renderExportToggleRows(lay)...)
+		lines = append(lines, m.renderExportToggleRows(f)...)
 	}
 
-	return formContent{body: lines, footer: []string{m.renderExportHints(lay)}}
+	return formContent{body: lines, footer: []string{m.renderExportHints(f)}}
 }
 
 func (m *Model) exportHeaderTag() string {
@@ -504,47 +504,51 @@ func (m *Model) exportDestMeta(maxW int) string {
 	return prefix + truncateLeft(shortenHome(dir), maxW-ansi.StringWidth(prefix), truncEllipsis)
 }
 
-func (m *Model) renderExportBaseVar(lay formFrame) string {
-	label := "Base URL Variable"
-	if lay.tier == formTierCompact {
-		label += ":"
-	}
-	maxW := lay.contentW - ansi.StringWidth(label) - modalSplitMinGap
-	in := m.export.baseInput
-	url, meta := m.exportBaseURL()
+func (m *Model) exportBaseVarMeta(url, unusedReason string, maxW int, spacious bool) string {
 	if url == "" {
-		in.TextStyle = m.st.muted
-		if ansi.StringWidth(meta) > maxW {
-			meta = "unused"
+		if ansi.StringWidth(unusedReason) > maxW {
+			return "unused"
 		}
-	} else {
-		prefix := "= "
-		if m.export.currentTarget() == targetInsert {
-			// MergeIntoBuffer keeps an existing declaration with the same name.
-			prefix = "if unset · "
-		}
-		// In compact layouts omit a partial URL and keep the full field label.
-		if lay.tier.spacious() || ansi.StringWidth(prefix)+ansi.StringWidth(url) <= maxW {
-			meta = truncateLine(prefix+url, maxW)
-		}
+		return unusedReason
 	}
-
-	labelStyle := m.st.label
-	if lay.tier.spacious() && m.export.field != exportFieldBaseVar {
-		labelStyle = m.st.subtitle
+	prefix := "= "
+	if m.export.currentTarget() == targetInsert {
+		// MergeIntoBuffer keeps an existing declaration with the same name.
+		prefix = "if unset · "
 	}
-	return m.renderSplitLine(label, "Base URL", meta, labelStyle, m.st.muted, lay.contentW) + "\n" +
-		m.renderModalInput(in, lay.inputW, lay.contentW, lay.tier)
+	// In compact layouts omit a partial URL and keep the full field label.
+	full := prefix + url
+	if !spacious && ansi.StringWidth(full) > maxW {
+		return ""
+	}
+	return truncateLine(full, maxW)
 }
 
-func (m *Model) renderExportTargets(lay formFrame) string {
-	spacious := lay.tier.spacious()
-	inset := 0
-	if spacious {
-		inset = modalRowInsetX
+func (m *Model) renderExportBaseVar(f formFrame) string {
+	label := "Base URL Variable"
+	if f.tier == formTierCompact {
+		label += ":"
 	}
+	url, unusedReason := m.exportBaseURL()
+	in := m.export.baseInput
+	if url == "" {
+		in.TextStyle = m.st.muted
+	}
+	meta := m.exportBaseVarMeta(url, unusedReason, f.splitMetaWidth(label), f.tier.spacious())
+
+	labelStyle := m.st.label
+	if f.tier.spacious() && m.export.field != exportFieldBaseVar {
+		labelStyle = m.st.subtitle
+	}
+	return m.renderSplitLine(label, "Base URL", meta, labelStyle, m.st.muted, f.contentW) + "\n" +
+		m.renderModalInput(in, f)
+}
+
+func (m *Model) renderExportTargets(f formFrame) string {
+	spacious := f.tier.spacious()
+	inset := f.tier.rowInset()
 	pad := strings.Repeat(" ", inset)
-	avail := max(lay.contentW-2*inset-modalCursorWidth, 1)
+	avail := max(f.contentW-2*inset-modalCursorWidth, 1)
 	pills := m.renderExportTargetPills(avail, spacious)
 	if m.export.field == exportFieldTarget {
 		return pad + m.st.hintKey.Render(modalCursor) + pills
@@ -594,7 +598,7 @@ func (m *Model) joinExportTargetPills(mode targetLabelMode, sep string) string {
 	return strings.Join(pills, sep)
 }
 
-func (m *Model) renderExportToggleRows(lay formFrame) []string {
+func (m *Model) renderExportToggleRows(f formFrame) []string {
 	overwriteLabel := "Overwrite existing file"
 	if m.export.currentTarget() == targetSplit {
 		overwriteLabel = "Overwrite existing files"
@@ -604,7 +608,7 @@ func (m *Model) renderExportToggleRows(lay formFrame) []string {
 			texts:   []toggleText{{label: overwriteLabel}},
 			checked: m.export.overwrite(),
 			focused: m.export.field == exportFieldOverwrite,
-		}, lay.contentW, lay.tier),
+		}, f),
 	}
 
 	if m.cfg.OpenAfter {
@@ -613,7 +617,7 @@ func (m *Model) renderExportToggleRows(lay formFrame) []string {
 			checked:  m.export.openAfter,
 			focused:  m.export.field == exportFieldOpenAfter,
 			disabled: m.cfg.Dirty,
-		}, lay.contentW, lay.tier))
+		}, f))
 	}
 	return rows
 }
@@ -647,10 +651,10 @@ func (m *Model) exportStatusText() (text string, isErr bool) {
 	}
 }
 
-func (m *Model) renderExportHints(lay formFrame) string {
-	spacious := lay.tier.spacious()
+func (m *Model) renderExportHints(f formFrame) string {
+	spacious := f.tier.spacious()
 	if m.export.inFlight {
-		return m.renderHintVariants([][]hintPair{{{"Ctrl+C", "Close"}}}, lay.contentW, spacious)
+		return m.renderHintVariants([][]hintPair{{{"Ctrl+C", "Close"}}}, f.contentW, spacious)
 	}
 
 	field := hintPair{"Tab", "Field"}
@@ -662,13 +666,13 @@ func (m *Model) renderExportHints(lay formFrame) string {
 			return m.renderHintVariants([][]hintPair{
 				{target, submit, back},
 				{submit, back},
-			}, lay.contentW, spacious)
+			}, f.contentW, spacious)
 		}
 		return m.renderHintVariants([][]hintPair{
 			{field, target, submit, back},
 			{field, submit, back},
 			{submit, back},
-		}, lay.contentW, spacious)
+		}, f.contentW, spacious)
 	}
 	submit := hintPair{"Enter", "Export"}
 	return m.renderHintVariants([][]hintPair{
@@ -676,7 +680,7 @@ func (m *Model) renderExportHints(lay formFrame) string {
 		{field, target, submit, back},
 		{field, submit, back},
 		{submit, back},
-	}, lay.contentW, spacious)
+	}, f.contentW, spacious)
 }
 
 func exportTargetLabel(target exportTarget, currentFile string, mode targetLabelMode) string {
