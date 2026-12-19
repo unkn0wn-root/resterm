@@ -18,6 +18,7 @@ import (
 	"github.com/muesli/termenv"
 
 	"github.com/unkn0wn-root/resterm/internal/openapi"
+	"github.com/unkn0wn-root/resterm/internal/openapi/generator"
 	"github.com/unkn0wn-root/resterm/internal/openapi/model"
 	"github.com/unkn0wn-root/resterm/internal/openapi/parser"
 	"github.com/unkn0wn-root/resterm/internal/theme"
@@ -1553,6 +1554,79 @@ func TestExplorerCleansSourcePaths(t *testing.T) {
 	} {
 		if got := m.resolvePath(tc.src); got != tc.want {
 			t.Errorf("resolvePath(%q) = %q, want %q", tc.src, got, tc.want)
+		}
+	}
+}
+
+// Each browse option key changes one setting and the next press moves it on.
+func TestExplorerBrowseOptionKeys(t *testing.T) {
+	cfg := Config{Theme: theme.DefaultTheme(), InitialSource: "petstore.yaml"}
+	for _, tt := range []struct {
+		key  string
+		read func(m *Model) any
+		want []any
+	}{
+		{key: "d", read: func(m *Model) any { return m.browse.includeDeprecated }, want: []any{false, true, false}},
+		{
+			key:  "m",
+			read: func(m *Model) any { return m.browse.genMode },
+			want: []any{generator.ModeRequests, generator.ModeMocks, generator.ModeBoth, generator.ModeRequests},
+		},
+		{
+			key:  "p",
+			read: func(m *Model) any { return m.browse.paramScope },
+			want: []any{generator.ParamScopeAll, generator.ParamScopeRequired, generator.ParamScopeAll},
+		},
+		{key: "s", read: func(m *Model) any { return m.browse.serverIdx }, want: []any{0, 1, 0}},
+		{key: "tab", read: func(m *Model) any { return m.browse.focus }, want: []any{focusCatalog, focusInspector, focusCatalog}},
+		{key: "h", read: func(m *Model) any { return m.browse.collapsed["pets"] }, want: []any{false, true, true}},
+		{key: "o", read: func(m *Model) any { return m.mode }, want: []any{modeBrowse, modeSource}},
+	} {
+		t.Run(tt.key, func(t *testing.T) {
+			m := browsing(cfg, sampleExplorerSpec())
+			for i, want := range tt.want {
+				if i > 0 {
+					pressKey(m, tt.key)
+				}
+				if got := tt.read(m); got != want {
+					t.Fatalf("after %d presses of %q: %v, want %v", i, tt.key, got, want)
+				}
+			}
+		})
+	}
+
+	m := browsing(cfg, sampleExplorerSpec())
+	pressKey(m, "h")
+	pressKey(m, "l")
+	if m.browse.collapsed["pets"] {
+		t.Fatal("l did not expand the tag")
+	}
+	for _, key := range []string{"q", "esc"} {
+		m = browsing(cfg, sampleExplorerSpec())
+		if _, ok := pressKey(m, key)().(CloseMsg); !ok {
+			t.Fatalf("%s did not close the explorer", key)
+		}
+	}
+}
+
+func TestExplorerInspectorShowsOperationDetails(t *testing.T) {
+	m := browsing(Config{Theme: theme.DefaultTheme(), InitialSource: "petstore.yaml"}, sampleExplorerSpec())
+	m.SetSize(120, 40)
+	for _, tt := range []struct {
+		row  int
+		want []string
+	}{
+		{row: 1, want: []string{"[ ] pets (2)", "[ ] store (1)", "Authentication", "Parameters", "Responses"}},
+		{row: 2, want: []string{"Request Body"}},
+	} {
+		for m.browse.cursor < tt.row {
+			pressKey(m, "j")
+		}
+		v := ansi.Strip(m.View())
+		for _, want := range tt.want {
+			if !strings.Contains(v, want) {
+				t.Fatalf("row %d view lacks %q:\n%s", tt.row, want, v)
+			}
 		}
 	}
 }
