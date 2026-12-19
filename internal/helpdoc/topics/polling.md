@@ -3,7 +3,7 @@
 Use `@poll` to repeat a request until its response matches a condition:
 
 ```http
-# @poll every=500ms timeout=30s until=response.json().status == "completed"
+# @poll every=500ms until=response.json().status == "completed"
 GET {{base.url}}/jobs/{{job.id}}
 ```
 

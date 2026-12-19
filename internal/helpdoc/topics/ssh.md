@@ -3,7 +3,7 @@
 Route HTTP, gRPC, WebSocket, or SSE traffic through a jump host with `@ssh`. Resterm dials internal addresses through the tunnel, so requests target them directly.
 
 ```http
-# @ssh request host=bastion.example.com user=ops key=~/.ssh/id_ed25519
+# @ssh request host=jump.internal user=ops key=~/.ssh/id_ed25519
 GET http://internal-api/health
 ```
 
