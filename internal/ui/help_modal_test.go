@@ -2,8 +2,10 @@ package ui
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/charmbracelet/x/ansi"
 
@@ -243,5 +245,38 @@ func TestHelpTopicBrowserFailureIsReturnedAsMessage(t *testing.T) {
 	msg := model.handleHelpKey(keyMsgFor("o"))().(docsOpenedMsg)
 	if !errors.Is(msg.err, opener.err) {
 		t.Fatalf("expected browser error, got %v", msg.err)
+	}
+}
+
+// The ? modal and :help commands are written by hand, so a new : command must
+// be added to both.
+func TestHelpListsEveryCommand(t *testing.T) {
+	model := New(Config{})
+	var keys []string
+	for _, section := range model.helpSections() {
+		if section.title != helpCommandSectionTitle {
+			continue
+		}
+		for _, entry := range section.entries {
+			keys = append(keys, entry.key)
+		}
+	}
+	topic, _ := helpdoc.Lookup("commands")
+
+	for _, src := range []struct{ name, text string }{
+		{name: "? modal", text: strings.Join(keys, " ")},
+		{name: ":help commands", text: topic.Body},
+	} {
+		listed := make(map[string]bool)
+		for _, field := range strings.FieldsFunc(src.text, func(r rune) bool { return unicode.IsSpace(r) || r == '`' }) {
+			if name, ok := strings.CutPrefix(field, ":"); ok {
+				listed[strings.TrimSuffix(name, "!")] = true
+			}
+		}
+		for _, def := range exCommands.defs {
+			if !listed[def.name] && !slices.ContainsFunc(def.aliases, func(a string) bool { return listed[a] }) {
+				t.Errorf("%s does not list :%s", src.name, def.name)
+			}
+		}
 	}
 }

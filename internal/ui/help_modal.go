@@ -25,7 +25,10 @@ type helpEntry struct {
 	description string
 }
 
-const helpTopicsSectionTitle = "Documentation Topics"
+const (
+	helpTopicsSectionTitle  = "Documentation Topics"
+	helpCommandSectionTitle = "Command line"
+)
 
 func (m *Model) toggleHelp() {
 	if m.showHelp {
@@ -450,7 +453,7 @@ func (m Model) helpSections() []helpSection {
 			entries: editorEntries,
 		},
 		{
-			title: "Command line",
+			title: helpCommandSectionTitle,
 			entries: []helpEntry{
 				{":", "Open Vim-style command line"},
 				{":w / :write", "Save current file"},
@@ -461,6 +464,10 @@ func (m Model) helpSections() []helpSection {
 				{":noh", "Clear search highlights"},
 				{":help [topic] / :man [topic]", "Open embedded help or a documentation topic"},
 				{":docs [topic]", "Open web documentation"},
+				{":mock [command]", "Control the mock server"},
+				{":record [command]", "Record and export traffic"},
+				{":openapi [path|url]", "Explore and import OpenAPI specs"},
+				{":diagnostics [on|off|next|prev]", "Show or toggle diagnostics"},
 				{"Up / Down / Tab / Enter", "Select, complete, or run command suggestions"},
 			},
 		},

@@ -8,6 +8,9 @@ Press `:` outside editor insert mode to open the Vim-style command line. Type to
 :w                 save
 :q                 quit when clean
 :q!                quit without saving
+:wq                save and quit
+:x                 save if needed, then quit
+:noh               clear search highlights
 :help authentication
 :man requests      alias for :help requests
 :docs authentication
@@ -16,6 +19,8 @@ Press `:` outside editor insert mode to open the Vim-style command line. Type to
 :record start --upstream https://service.example.com
 :record as-request export captured traffic into the editor
 :record as-mock 1  export one captured response as a mock
+:openapi           explore OpenAPI specs in the workspace
+:openapi specs/payments.yaml --resolve-refs
 :diagnostics       show all editor warnings and errors
 :diagnostics next  jump to the next diagnostic
 :diagnostics prev  jump to the previous diagnostic
