@@ -36,6 +36,11 @@ func TestDocsCommandOpensTopicPage(t *testing.T) {
 	if model.statusMessage.level != statusInfo || !strings.Contains(model.statusMessage.text, "gRPC") {
 		t.Fatalf("unexpected success status: %+v", model.statusMessage)
 	}
+
+	msg, ok = model.openDocsQuery([]string{"openapi"})().(docsOpenedMsg)
+	if !ok || msg.url != "https://resterm.app/docs/openapi/" {
+		t.Fatalf("expected OpenAPI documentation URL, got %q", msg.url)
+	}
 }
 
 func TestBareDocsCommandOpensDocsIndex(t *testing.T) {

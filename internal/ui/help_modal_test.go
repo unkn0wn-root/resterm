@@ -171,6 +171,11 @@ func TestHelpQueryOpensExactTopicOrFilteredIndex(t *testing.T) {
 		t.Fatalf("expected exact alias to open authentication topic, got %+v", model.helpTopic)
 	}
 
+	model.openHelpQuery([]string{"openapi"})
+	if model.helpTopic == nil || model.helpTopic.ID != "openapi" {
+		t.Fatalf("expected :help openapi to open the openapi topic, got %+v", model.helpTopic)
+	}
+
 	model.openHelpQuery([]string{"request", "syntax"})
 	if model.helpTopic != nil {
 		t.Fatalf("expected an inexact query to open the index, got topic %q", model.helpTopic.ID)

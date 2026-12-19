@@ -40,6 +40,9 @@ func TestLookup(t *testing.T) {
 		{name: "plain variables", query: "variables", expected: "variables"},
 		{name: "directive variables", query: "@variables", expected: "graphql"},
 		{name: "directive alias", query: "@skip-if", expected: "rts"},
+		{name: "openapi", query: "openapi", expected: "openapi"},
+		{name: "swagger alias", query: "Swagger", expected: "openapi"},
+		{name: "explore keyword", query: "explore", expected: "openapi"},
 	}
 
 	for _, tt := range tests {
@@ -59,6 +62,10 @@ func TestLookup(t *testing.T) {
 	}
 	if _, ok := Lookup("@no-such-directive"); ok {
 		t.Fatal("Lookup() found an unknown directive")
+	}
+	// curl imports live under cli, so import must not jump to the OpenAPI topic.
+	if topic, ok := Lookup("import"); ok {
+		t.Fatalf("Lookup(import) = %q, want no topic", topic.ID)
 	}
 }
 
@@ -80,6 +87,7 @@ func TestSuggestExcludesIncidentalBodyMatches(t *testing.T) {
 		{query: "web", expected: "streaming"},
 		{query: "grpc", expected: "grpc"},
 		{query: "auth", expected: "authentication"},
+		{query: "swagger", expected: "openapi"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.query, func(t *testing.T) {
