@@ -12,17 +12,12 @@ const (
 	modalPathWrapMinRem = 12
 )
 
-func modalWrappedBudget(text string, contentW, room int) (lines []string, padAfter bool) {
-	if text == "" || room <= 0 {
-		return nil, false
-	}
-	lines = wrapModalText(text, contentW, min(room, modalMaxErrLines))
-	return lines, len(lines)+1 <= room
-}
-
 // wrapModalText wraps plain text to width across at most maxLines lines,
 // breaking long path/URL tokens on slash boundaries before hard-wrapping.
 func wrapModalText(text string, width, maxLines int) []string {
+	if strings.ContainsAny(text, "\r\n\t") {
+		text = singleLineText(text)
+	}
 	text = strings.TrimSpace(text)
 	if text == "" || width <= 0 || maxLines <= 0 {
 		return nil

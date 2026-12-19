@@ -34,11 +34,60 @@ const (
 	modalHintSepCompact  = "  "
 )
 
+type modalStatus struct {
+	lines    []string
+	isErr    bool
+	padAfter bool
+}
+
+func newModalStatus(text string, isErr bool, w, room int) modalStatus {
+	if text == "" || room <= 0 {
+		return modalStatus{}
+	}
+	lines := wrapModalText(text, w, min(room, modalMaxErrLines))
+	return modalStatus{lines: lines, isErr: isErr, padAfter: len(lines) > 0 && len(lines) < room}
+}
+
 type modalFrame struct {
 	boxW     int
 	contentW int
 	padX     int
 	padY     int
+}
+
+func (f modalFrame) splitMetaWidth(label string) int {
+	return f.contentW - ansi.StringWidth(label) - modalSplitMinGap
+}
+
+type toggleText struct{ label, note string }
+
+func (t toggleText) inline() string {
+	if t.note == "" {
+		return t.label
+	}
+	return t.label + " (" + t.note + ")"
+}
+
+type modalToggle struct {
+	texts    []toggleText // preferred first; the first that fits wins, else the last is truncated
+	checked  bool
+	focused  bool
+	disabled bool
+}
+
+func (t modalToggle) fit(avail int, spacious bool) (label, right string) {
+	for _, tx := range t.texts {
+		if spacious && tx.note != "" {
+			if ansi.StringWidth(tx.label)+modalSplitMinGap+ansi.StringWidth(tx.note) <= avail {
+				return tx.label, tx.note
+			}
+			continue // inline is always wider than right-aligned
+		}
+		if s := tx.inline(); ansi.StringWidth(s) <= avail {
+			return s, ""
+		}
+	}
+	return truncateLine(t.texts[len(t.texts)-1].inline(), avail), ""
 }
 
 type hintPair struct {
@@ -75,6 +124,21 @@ func (m *Model) modalAvailDims() (boxW, availH int) {
 		h -= paneBorderHeight
 	}
 	return min(max(w, 1), modalCardMaxWidth), max(h, 1)
+}
+
+func (m *Model) renderModalStatus(s modalStatus, note lipgloss.Style) []string {
+	st := note
+	if s.isErr {
+		st = m.st.errText
+	}
+	out := make([]string, 0, len(s.lines)+1)
+	for _, line := range s.lines {
+		out = append(out, st.Render(line))
+	}
+	if s.padAfter {
+		out = append(out, "")
+	}
+	return out
 }
 
 func newModalFrame(boxW int, spacious bool) modalFrame {
@@ -209,4 +273,96 @@ func (m *Model) formatHintPairs(pairs []hintPair, sep string) string {
 		parts = append(parts, m.st.hintKey.Render(p.key)+" "+m.st.hintText.Render(p.label))
 	}
 	return strings.Join(parts, sep)
+}
+
+func (m *Model) renderModalFieldLabel(label, meta string, focused bool, w int) string {
+	lblSt := m.st.subtitle
+	if focused {
+		lblSt = m.st.label
+	}
+	return m.renderSplitLine(label, "", meta, lblSt, m.st.muted, w)
+}
+
+func (m *Model) renderModalInput(in textinput.Model, f formFrame) string {
+	// An error can change the layout tier without a resize.
+	// Fit the copy to this frame while keeping the editor's viewport intact.
+	resizeInput(&in, f.inputW)
+	view, focused := in.View(), in.Focused()
+	if f.tier == formTierBoxed {
+		st := m.st.paneBorder
+		if focused {
+			st = m.st.paneFocus
+		}
+		return st.Width(max(f.contentW-paneBorderWidth, 1)).
+			MaxWidth(f.contentW).
+			Padding(0, panePadX).
+			Render(ansi.Truncate(view, f.inputW+inputCursorWidth, ""))
+	}
+
+	inset := f.tier.rowInset()
+	pad := strings.Repeat(" ", inset)
+	avail := max(f.contentW-2*inset-modalCursorWidth, 1)
+	if focused {
+		return pad + m.st.hintKey.Render(modalCursor) + ansi.Truncate(view, avail, "")
+	}
+	return pad + cursorBlank + ansi.Truncate(view, avail, "")
+}
+
+func (m *Model) renderModalToggle(t modalToggle, f formFrame) string {
+	box := checkGlyph(t.checked)
+	inset := f.tier.rowInset()
+	prefix := cursorBlank
+	if t.focused {
+		prefix = modalCursor
+	}
+	avail := max(f.contentW-2*inset-modalCursorWidth-ansi.StringWidth(box)-1, 1)
+	lbl, rightMeta := t.fit(avail, f.tier.spacious())
+
+	padStr := strings.Repeat(" ", inset)
+	gap := 0
+	if rightMeta != "" {
+		gap = max(avail-ansi.StringWidth(lbl)-ansi.StringWidth(rightMeta), modalSplitMinGap)
+	}
+
+	if t.focused {
+		textSt := m.st.itemTitleSel
+		checkSt := m.st.checkStyle(t.checked, true)
+		if t.disabled {
+			textSt = m.st.itemSubSel
+			checkSt = m.st.itemSubSel
+		}
+		var b strings.Builder
+		if inset > 0 {
+			b.WriteString(m.st.selectedBg.Render(padStr))
+		}
+		b.WriteString(textSt.Render(prefix))
+		b.WriteString(checkSt.Render(box))
+		b.WriteString(m.st.selectedBg.Render(" "))
+		b.WriteString(textSt.Render(lbl))
+		if rightMeta != "" {
+			b.WriteString(m.st.selectedBg.Render(strings.Repeat(" ", gap)))
+			b.WriteString(m.st.itemSubSel.Render(rightMeta))
+		}
+		rendered := b.String()
+		trail := max(f.contentW-ansi.StringWidth(rendered), 0)
+		return rendered + m.st.selectedBg.Render(strings.Repeat(" ", trail))
+	}
+
+	textSt := m.st.itemTitle
+	checkSt := m.st.checkStyle(t.checked, false)
+	if t.disabled {
+		textSt = m.st.muted
+		checkSt = m.st.checkOff
+	}
+	var b strings.Builder
+	b.WriteString(padStr)
+	b.WriteString(prefix)
+	b.WriteString(checkSt.Render(box))
+	b.WriteByte(' ')
+	b.WriteString(textSt.Render(lbl))
+	if rightMeta != "" {
+		b.WriteString(strings.Repeat(" ", gap))
+		b.WriteString(m.st.muted.Render(rightMeta))
+	}
+	return b.String()
 }

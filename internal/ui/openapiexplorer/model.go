@@ -137,7 +137,7 @@ func New(cfg Config) *Model {
 		source:   newSourceScreen(cfg.InitialSource, cfg.InitialResolveRefs, st),
 		discover: newDiscoverScreen(st),
 		browse:   newBrowseScreen(cfg.InitialOptions, cfg.IncludeDeprecated, baseVar),
-		export:   newExportScreen(baseVar, cfg.OpenAfter && !cfg.Dirty, cfg.InsertFile != ""),
+		export:   newExportScreen(baseVar, cfg.OpenAfter && !cfg.Dirty, cfg.InsertFile != "", st),
 	}
 	m.source.input.Focus()
 	m.syncLayout()
@@ -201,10 +201,13 @@ func (m *Model) SetSize(w, h int) {
 }
 
 func (m *Model) syncLayout() {
-	m.syncExportLayout()
-	m.source.syncWidth(m.sourceLayout().inputW)
 	m.syncBrowseLayout()
-	if m.mode == modeDiscover {
+	switch m.mode {
+	case modeSource:
+		m.syncSourceLayout()
+	case modeExport:
+		m.syncExportLayout()
+	case modeDiscover:
 		m.syncDiscoverLayout()
 	}
 }
@@ -226,12 +229,14 @@ func (m *Model) Update(msg tea.Msg) tea.Cmd {
 		if msg.err != nil {
 			m.export.inFlight = false
 			m.export.err = msg.err.Error()
+			m.export.syncFocus()
 			return nil
 		}
 		return func() tea.Msg { return msg.done }
 	case InsertFailedMsg:
 		m.export.inFlight = false
 		m.export.err = msg.Err.Error()
+		m.export.syncFocus()
 		return nil
 	case tea.KeyMsg:
 		return m.handleKey(msg)
@@ -240,21 +245,25 @@ func (m *Model) Update(msg tea.Msg) tea.Cmd {
 	}
 }
 
+func (m *Model) failToSource(msg string) {
+	m.mode = modeSource
+	m.source.resetForError(msg)
+	m.syncSourceLayout()
+}
+
 func (m *Model) applyLoad(res openapi.SourceLoadResult, err error) {
 	m.loading = false
 	m.loadingMsg = ""
 	if res.Kind == openapi.SourceKindDirectory {
 		switch {
 		case err != nil:
-			m.mode = modeSource
-			m.source.resetForError(err.Error())
+			m.failToSource(err.Error())
 		case len(res.Discovered) == 0:
-			m.mode = modeSource
 			msg := fmt.Sprintf("No OpenAPI/Swagger specs found in %s.", res.Source)
 			if res.Truncated {
 				msg = emptyCutNote
 			}
-			m.source.resetForError(msg)
+			m.failToSource(msg)
 		default:
 			m.discover.reset(res.Source, res.Discovered, res.Truncated)
 			m.leaveSource(modeDiscover)
@@ -267,8 +276,7 @@ func (m *Model) applyLoad(res openapi.SourceLoadResult, err error) {
 			m.discover.err = err.Error()
 			m.syncDiscoverLayout()
 		case m.browse.spec == nil || m.mode == modeSource:
-			m.mode = modeSource
-			m.source.resetForError(err.Error())
+			m.failToSource(err.Error())
 		default:
 			m.statusErr = err.Error()
 		}
@@ -361,7 +369,7 @@ func (m *Model) applySpec(src string, spec *model.Spec, warnings []string) {
 // CompactModal reports whether the active screen renders as a content-sized modal
 // rather than filling the full explorer modal dimensions.
 func (m *Model) CompactModal() bool {
-	return m.loading || m.mode == modeDiscover || m.mode == modeSource
+	return m.loading || m.mode == modeDiscover || m.mode == modeSource || m.mode == modeExport
 }
 
 func (m *Model) View() string {
@@ -383,11 +391,11 @@ func (m *Model) View() string {
 func (m *Model) tooSmall() bool {
 	switch m.mode {
 	case modeSource:
-		return !m.sourceFits()
+		return !m.sourceLayout().fits
 	case modeDiscover:
-		return !m.discoverFits()
+		return !m.discoverLayout().fits
 	case modeExport:
-		return !m.exportFits(m.exportBody())
+		return !m.exportLayout().fits
 	default:
 		return m.visibleCatalogRows() < 1
 	}

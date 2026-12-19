@@ -23,35 +23,10 @@ const (
 	sourceFieldCount
 )
 
-type sourceTier uint8
-
-const (
-	sourceTierCompact sourceTier = iota
-	sourceTierAiry
-	sourceTierBoxed
-)
-
 const (
 	sourceInputCharLimit = 512
 	headerInputCharLimit = 1024
-
-	sourceMinBoxedW          = 50
-	sourceBoxedRows          = 20 // pad(2) + header(4) + field1(5) + field2(5) + toggle(2) + footer(2)
-	sourceAiryRows           = 16 // pad(2) + header(4) + field1(3) + field2(3) + toggle(2) + footer(2)
-	sourceCompactRows        = 8  // title(1) + fields(5) + reserved status(1) + hints(1)
-	sourceBoxedInputChrome   = paneBorderWidth + 2*panePadX + inputCursorWidth
-	sourceAiryInputChrome    = 2*modalRowInsetX + modalCursorWidth + inputCursorWidth
-	sourceCompactInputChrome = modalCursorWidth + inputCursorWidth
 )
-
-type sourceLayout struct {
-	modalFrame
-	inputW      int
-	tier        sourceTier
-	errLines    []string
-	errPadAfter bool
-	fits        bool
-}
 
 type sourceScreen struct {
 	input            textinput.Model
@@ -140,12 +115,17 @@ func (s *sourceScreen) updateInputs(msg tea.Msg) tea.Cmd {
 	var cmd tea.Cmd
 	switch s.field {
 	case sourceFieldInput:
+		prev := s.input.Value()
 		s.input, cmd = s.input.Update(msg)
+		if s.input.Value() != prev {
+			s.err = ""
+		}
 	case sourceFieldHeader:
 		// Bind pasted headers to the current origin just like typed headers.
 		prev := s.headerInput.Value()
 		s.headerInput, cmd = s.headerInput.Update(msg)
 		if value := s.headerInput.Value(); value != prev {
+			s.err = ""
 			if strings.TrimSpace(value) == "" {
 				s.headerOrigin = nil
 			} else {
@@ -156,42 +136,16 @@ func (s *sourceScreen) updateInputs(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
-func (m *Model) sourceLayout() sourceLayout {
-	boxW, availH := m.modalAvailDims()
-	errText := ""
-	errRows := 0
-	if m.source.err != "" {
-		errText = "Error: " + m.source.err
-		errRows = statusLineRows
-	}
-
-	tier, rows, chrome := sourceTierCompact, sourceCompactRows, sourceCompactInputChrome
-	switch {
-	case boxW >= sourceMinBoxedW && availH >= sourceBoxedRows+errRows:
-		tier, rows, chrome = sourceTierBoxed, sourceBoxedRows, sourceBoxedInputChrome
-	case boxW >= modalMinSpaciousW && availH >= sourceAiryRows+errRows:
-		tier, rows, chrome = sourceTierAiry, sourceAiryRows, sourceAiryInputChrome
-	}
-
-	frame := newModalFrame(boxW, tier != sourceTierCompact)
-	lay := sourceLayout{
-		modalFrame: frame,
-		inputW:     max(frame.contentW-chrome, 1),
-		tier:       tier,
-		fits:       availH >= rows,
-	}
-	if errText != "" {
-		if tier == sourceTierCompact {
-			lay.errLines = []string{truncateLine(errText, frame.contentW)}
-		} else {
-			lay.errLines, lay.errPadAfter = modalWrappedBudget(errText, frame.contentW, availH-rows)
-		}
-	}
-	return lay
+func (m *Model) syncSourceLayout() {
+	m.source.syncWidth(m.sourceLayout().inputW)
 }
 
-func (m *Model) sourceFits() bool {
-	return m.sourceLayout().fits
+func (m *Model) sourceLayout() formLayout {
+	status := ""
+	if m.source.err != "" {
+		status = "Error: " + m.source.err
+	}
+	return m.layoutForm(m.sourceContent, status, true)
 }
 
 func (m *Model) canReturnFromSource() bool {
@@ -224,7 +178,7 @@ func (m *Model) openSourcePrompt() {
 			m.source.clearHeader()
 		}
 	}
-	m.source.syncWidth(m.sourceLayout().inputW)
+	m.syncSourceLayout()
 	m.source.syncFocus()
 }
 
@@ -266,7 +220,6 @@ func (m *Model) handleSourceKey(msg tea.KeyMsg) tea.Cmd {
 		return m.submitSource()
 	}
 
-	m.source.err = ""
 	return m.source.updateInputs(msg)
 }
 
@@ -302,78 +255,71 @@ func (m *Model) submitSource() tea.Cmd {
 }
 
 func (m *Model) renderSourceView() string {
-	lay := m.sourceLayout()
-	if !lay.fits {
-		return m.renderModalTooSmall("Open OpenAPI Spec", m.canReturnFromSource(), lay.modalFrame)
-	}
-	if lay.tier == sourceTierCompact {
-		return m.renderSourceCompact(lay)
+	return m.renderForm(m.sourceLayout(), "Open OpenAPI Spec", m.canReturnFromSource())
+}
+
+func (m *Model) sourceContent(f formFrame) formContent {
+	if f.tier == formTierCompact {
+		return m.sourceCompactContent(f)
 	}
 
-	srcLabel := m.renderSourceFieldLabel(
+	srcLabel := m.renderModalFieldLabel(
 		"Spec Path, Directory, or URL",
 		m.sourceKindTag(),
 		m.source.field == sourceFieldInput,
-		lay.contentW,
+		f.contentW,
 	)
-	hdrMeta := "optional · same-origin · hidden"
+	const headerLabel = "Remote Header"
+	hdrMeta := "same-origin · hidden"
 	if m.source.headerVisible {
-		hdrMeta = "optional · same-origin · visible"
+		hdrMeta = "same-origin · visible"
 	}
-	hdrLabel := m.renderSourceFieldLabel(
-		"Remote Header",
+	metaW := f.splitMetaWidth(headerLabel)
+	if full := "optional · " + hdrMeta; ansi.StringWidth(full) <= metaW {
+		hdrMeta = full
+	}
+	hdrLabel := m.renderModalFieldLabel(
+		headerLabel,
 		hdrMeta,
 		m.source.field == sourceFieldHeader,
-		lay.contentW,
+		f.contentW,
 	)
 
-	sub := truncateLine("Load from a local file, directory, or remote URL", lay.contentW)
+	sub := truncateLine("Load from a local file, directory, or remote URL", f.contentW)
 	lines := []string{
-		m.st.title.Render(truncateLine("Open OpenAPI Spec", lay.contentW)),
+		m.st.title.Render(truncateLine("Open OpenAPI Spec", f.contentW)),
 		m.st.muted.Render(sub),
-		m.renderModalRule(lay.contentW, ""),
+		m.renderModalRule(f.contentW, ""),
 		"",
 		srcLabel,
-		m.renderSourceInput(m.source.input, lay),
+		m.renderModalInput(m.source.input, f),
 		"",
 		hdrLabel,
-		m.renderSourceInput(m.source.headerInput, lay),
+		m.renderModalInput(m.source.headerInput, f),
 		"",
-		m.renderSourceToggle(lay),
+		m.renderSourceToggle(f),
 		"",
 	}
-	for _, line := range lay.errLines {
-		lines = append(lines, m.st.errText.Render(line))
+	return formContent{
+		body:   lines,
+		footer: []string{m.renderModalRule(f.contentW, ""), m.renderSourceHints(f)},
 	}
-	if lay.errPadAfter {
-		lines = append(lines, "")
-	}
-	lines = append(lines,
-		m.renderModalRule(lay.contentW, ""),
-		m.renderSourceHints(lay),
-	)
-
-	return m.frameModalCard(strings.Join(lines, "\n"), lay.modalFrame)
 }
 
-func (m *Model) renderSourceCompact(lay sourceLayout) string {
+func (m *Model) sourceCompactContent(f formFrame) formContent {
 	hdrLabel := "Remote Header (Ctrl+R show):"
 	if m.source.headerVisible {
 		hdrLabel = "Remote Header (Ctrl+R hide):"
 	}
 	lines := []string{
-		m.st.title.Render(truncateLine("Open OpenAPI Spec", lay.contentW)),
-		m.st.label.Render(truncateLine("Spec Path, Directory, or URL:", lay.contentW)),
-		m.renderSourceInput(m.source.input, lay),
-		m.st.label.Render(truncateLine(hdrLabel, lay.contentW)),
-		m.renderSourceInput(m.source.headerInput, lay),
-		m.renderSourceToggle(lay),
+		m.st.title.Render(truncateLine("Open OpenAPI Spec", f.contentW)),
+		m.st.label.Render(truncateLine("Spec Path, Directory, or URL:", f.contentW)),
+		m.renderModalInput(m.source.input, f),
+		m.st.label.Render(truncateLine(hdrLabel, f.contentW)),
+		m.renderModalInput(m.source.headerInput, f),
+		m.renderSourceToggle(f),
 	}
-	for _, line := range lay.errLines {
-		lines = append(lines, m.st.errText.Render(line))
-	}
-	lines = append(lines, m.renderSourceHints(lay))
-	return m.frameModalCard(strings.Join(lines, "\n"), lay.modalFrame)
+	return formContent{body: lines, footer: []string{m.renderSourceHints(f)}}
 }
 
 func (m *Model) sourceKindTag() string {
@@ -387,76 +333,15 @@ func (m *Model) sourceKindTag() string {
 	return "Local Path"
 }
 
-func (m *Model) renderSourceFieldLabel(label, meta string, focused bool, w int) string {
-	lblSt := m.st.subtitle
-	if focused {
-		lblSt = m.st.label
-	}
-	return m.renderSplitLine(label, "", meta, lblSt, m.st.muted, w)
+func (m *Model) renderSourceToggle(f formFrame) string {
+	return m.renderModalToggle(modalToggle{
+		texts:   []toggleText{{label: "Resolve external $ref references"}},
+		checked: m.source.resolveRefs,
+		focused: m.source.field == sourceFieldResolveRefs,
+	}, f)
 }
 
-func (m *Model) renderSourceInput(in textinput.Model, lay sourceLayout) string {
-	// An error can change the layout tier without a resize. Fit the copy
-	// to this frame while keeping the editor's viewport intact.
-	resizeInput(&in, lay.inputW)
-	view, focused := in.View(), in.Focused()
-	if lay.tier == sourceTierBoxed {
-		st := m.st.paneBorder
-		if focused {
-			st = m.st.paneFocus
-		}
-		return st.Width(max(lay.contentW-paneBorderWidth, 1)).
-			MaxWidth(lay.contentW).
-			Padding(0, panePadX).
-			Render(ansi.Truncate(view, lay.inputW+inputCursorWidth, ""))
-	}
-
-	inset := 0
-	if lay.tier == sourceTierAiry {
-		inset = modalRowInsetX
-	}
-	pad := strings.Repeat(" ", inset)
-	avail := max(lay.contentW-2*inset-modalCursorWidth, 1)
-	if focused {
-		return pad + m.st.hintKey.Render(modalCursor) + ansi.Truncate(view, avail, "")
-	}
-	return pad + cursorBlank + ansi.Truncate(view, avail, "")
-}
-
-func (m *Model) renderSourceToggle(lay sourceLayout) string {
-	const label = "Resolve external $ref references"
-	focused := m.source.field == sourceFieldResolveRefs
-	box := checkGlyph(m.source.resolveRefs)
-
-	inset := modalRowInsetX
-	if lay.tier == sourceTierCompact {
-		inset = 0
-	}
-	prefix := cursorBlank
-	if focused {
-		prefix = modalCursor
-	}
-	maxLabel := max(lay.contentW-2*inset-modalCursorWidth-ansi.StringWidth(box)-1, 1)
-	lbl := truncateLine(label, maxLabel)
-	padStr := strings.Repeat(" ", inset)
-
-	if focused {
-		var b strings.Builder
-		if inset > 0 {
-			b.WriteString(m.st.selectedBg.Render(padStr))
-		}
-		b.WriteString(m.st.itemTitleSel.Render(prefix))
-		b.WriteString(m.st.checkStyle(m.source.resolveRefs, true).Render(box))
-		b.WriteString(m.st.selectedBg.Render(" "))
-		b.WriteString(m.st.itemTitleSel.Render(lbl))
-		rendered := b.String()
-		trail := max(lay.contentW-ansi.StringWidth(rendered), 0)
-		return rendered + m.st.selectedBg.Render(strings.Repeat(" ", trail))
-	}
-	return padStr + prefix + m.st.checkStyle(m.source.resolveRefs, false).Render(box) + " " + m.st.itemTitle.Render(lbl)
-}
-
-func (m *Model) renderSourceHints(lay sourceLayout) string {
+func (m *Model) renderSourceHints(f formFrame) string {
 	esc := escapeHint(m.canReturnFromSource())
 	visLabel := "Show"
 	if m.source.headerVisible {
@@ -471,5 +356,5 @@ func (m *Model) renderSourceHints(lay sourceLayout) string {
 		{field, visibility, load, esc},
 		{field, load, esc},
 	}
-	return m.renderHintVariants(variants, lay.contentW, lay.tier != sourceTierCompact)
+	return m.renderHintVariants(variants, f.contentW, f.tier.spacious())
 }

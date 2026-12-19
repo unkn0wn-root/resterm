@@ -127,6 +127,27 @@ func TestTUIOpenAPIModalInsertIntoCurrentBuffer(t *testing.T) {
 	}
 }
 
+func TestTUIOpenAPIInsertLabelsIfUnsetWhenBufferKeepsBaseURL(t *testing.T) {
+	dir, httpPath := openAPIWorkspace(t, map[string]string{"spec.yaml": tuiOpenAPISpec})
+	const initial = "@baseUrl = https://existing.example.com\n\n### Original\nGET {{baseUrl}}/old\n"
+	m := newOpenAPIModel(t, 120, 40, Config{FilePath: httpPath, InitialContent: initial, WorkspaceRoot: dir})
+
+	pumpOpenAPI(m, m.executeExCommand("openapi spec.yaml"))
+	openAPIKeys(m, runeKey('j'), runeKey('e'))
+	for _, size := range []tea.WindowSizeMsg{{Width: 120, Height: 40}, {Width: 80, Height: 24}} {
+		m.update(size)
+		if v := m.View(); !strings.Contains(v, "if unset · https://api.tui.example.com") {
+			t.Fatalf("missing if unset hint at %dx%d:\n%s", size.Width, size.Height, v)
+		}
+	}
+
+	openAPIKeys(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if got := m.editor.Value(); !strings.HasPrefix(got, initial) || !strings.Contains(got, "GET {{baseUrl}}/ping") ||
+		strings.Contains(got, "https://api.tui.example.com") {
+		t.Fatalf("inserted request should reuse the existing declaration:\n%s", got)
+	}
+}
+
 func TestTUIOpenAPIModalRespectsDirtyGuardOnWrite(t *testing.T) {
 	dir, httpPath := openAPIWorkspace(t, map[string]string{"spec.yaml": tuiOpenAPISpec})
 	m := newOpenAPIModel(t, 120, 40, Config{FilePath: httpPath, InitialContent: tuiOpenAPIInitial, WorkspaceRoot: dir})
@@ -809,5 +830,30 @@ func TestTUIOpenAPIDiscoverModalIsCompactCenteredDialog(t *testing.T) {
 	}
 	if !strings.Contains(m.View(), "TUI Demo API") {
 		t.Fatalf("browse view missing loaded spec:\n%s", m.View())
+	}
+
+	// Opening the export dialog switches back into the same compact centered modal style.
+	openAPIKeys(m, runeKey('j'), runeKey('e'))
+	if !m.openapi.CompactModal() {
+		t.Fatal("expected CompactModal() true on export screen")
+	}
+	insCard := m.openapi.View()
+	if gotW, gotH := lipgloss.Width(insCard), lipgloss.Height(insCard); gotW > 80 || gotH > 18 {
+		t.Fatalf("export insert card = %dx%d, want <= 80x18:\n%s", gotW, gotH, insCard)
+	}
+	if v := m.View(); !strings.Contains(v, "Export to Resterm") || !strings.Contains(v, "1 operation") {
+		t.Fatalf("export modal content missing:\n%s", v)
+	}
+
+	openAPIKeys(m, tea.KeyMsg{Type: tea.KeyRight})
+	fileCard := m.openapi.View()
+	if gotW, gotH := lipgloss.Width(fileCard), lipgloss.Height(fileCard); gotW > 80 || gotH > 26 {
+		t.Fatalf("export file card = %dx%d, want <= 80x26:\n%s", gotW, gotH, fileCard)
+	}
+
+	// Esc returns to the full browse explorer.
+	openAPIKeys(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.openapi.CompactModal() {
+		t.Fatal("expected CompactModal() false after returning to browse")
 	}
 }

@@ -762,6 +762,46 @@ paths:
 	})
 }
 
+func TestDeclaredBaseURL(t *testing.T) {
+	tests := []struct {
+		name    string
+		servers []model.Server
+		want    string
+		wantErr bool
+	}{
+		{"relative", []model.Server{{URL: "/v1"}}, "/v1", false},
+		{"trailing slash", []model.Server{{URL: "https://api.example.com/"}}, "https://api.example.com", false},
+		{"root", []model.Server{{URL: "/"}}, "", false},
+		{"none", nil, "", false},
+		{"template", []model.Server{{URL: "{{host}}/v1"}}, "", true},
+		{"env ref", []model.Server{{URL: "env:HOST"}}, "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := DeclaredBaseURL(&model.Spec{Servers: tt.servers}, 0)
+			if got != tt.want || (err != nil) != tt.wantErr {
+				t.Fatalf("DeclaredBaseURL() = (%q, %v), want (%q, err=%v)", got, err, tt.want, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestModeWritesRequests(t *testing.T) {
+	for _, tt := range []struct {
+		mode Mode
+		want bool
+	}{
+		{"", true},
+		{ModeRequests, true},
+		{ModeBoth, true},
+		{ModeMocks, false},
+	} {
+		if got := tt.mode.WritesRequests(); got != tt.want {
+			t.Errorf("%s.WritesRequests() = %v, want %v", tt.mode, got, tt.want)
+		}
+	}
+}
+
 func TestDeclarable(t *testing.T) {
 	tests := []struct {
 		v    string

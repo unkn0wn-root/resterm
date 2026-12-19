@@ -18,6 +18,10 @@ const (
 	ModeBoth     Mode = "both"
 )
 
+func (m Mode) WritesRequests() bool {
+	return m == "" || m == ModeRequests || m == ModeBoth
+}
+
 func ParseMode(raw string) (Mode, error) {
 	switch Mode(strings.ToLower(strings.TrimSpace(raw))) {
 	case "", ModeRequests:
