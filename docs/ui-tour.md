@@ -28,7 +28,7 @@ The terminal interface has three main areas: the navigator on the left, the edit
 
 The editor supports common Vim motions such as `h`, `j`, `k`, `l`, `w`, `b`, `gg`, and `G`. Enter insert mode with `i`, `a`, `I`, `A`, `o`, or `O` (`I` moves to the first non-blank character). It also has visual selections with `v` / `V`, yank and delete/change operations, and undo/redo (`u` / `Ctrl+r`). Press `Shift+F` or `/` to search. `Ctrl+R` toggles regex, `n` jumps to the next match, and `p` to the previous one.
 
-Press `:` in a normal mode pane to open a Vim-style command line. Supported commands include `:w`, `:q`, `:q!`, `:wq`, `:x`, `:e [path]`, `:help`, `:man`, `:docs`, `:noh`, and the `:mock` commands. `:e` without a path opens the path prompt. With a path, it opens that file or workspace directly.
+Press `:` in a normal mode pane to open a Vim-style command line. Supported commands include `:w`, `:q`, `:q!`, `:wq`, `:x`, `:e [path]`, `:help`, `:man`, `:docs`, `:noh`, `:openapi`, `:diagnostics`, and the `:mock` and `:record` commands. `:e` without a path opens the path prompt. With a path, it opens that file or workspace directly.
 
 ## Finding help
 
@@ -39,7 +39,7 @@ Resterm keeps short docs inside the binary, so the built-in help works offline a
 - In editor normal mode, put the cursor on an `@directive`, an HTTP or protocol keyword, or inside `{{ ... }}`, then press `K` to open the matching topic. If there is no exact match, Resterm stays in the editor and shows a short hint.
 - Press `o` in a built-in topic, or run `:docs <topic>`, to open the matching page on resterm.app. `:docs` on its own opens the docs index. If the browser can't be opened, Resterm shows the URL so you can copy it.
 
-The command line suggests commands, topics, `:mock` subcommands, and file paths when the current argument takes one. `Up` / `Down` (or `Ctrl+P` / `Ctrl+N`) selects a suggestion, `Tab` completes it without running it, and `Enter` runs the selected one. `Tab` on a directory moves into it. `Enter` also moves into a directory when the command needs a file. If you haven't selected a row, `Enter` runs whatever is in the prompt. Paths with spaces are quoted automatically.
+The command line suggests commands, topics, `:mock` and `:record` subcommands, `:diagnostics` actions, `:openapi` flags, and file paths when the current argument takes one. `Up` / `Down` (or `Ctrl+P` / `Ctrl+N`) selects a suggestion, `Tab` completes it without running it, and `Enter` runs the selected one. `Tab` on a directory moves into it. `Enter` also moves into a directory when the command needs a file. If you haven't selected a row, `Enter` runs whatever is in the prompt. Paths with spaces are quoted automatically.
 
 `Ctrl+O` opens the same file picker as its own "Open File or Workspace" popup. Type a relative, absolute, or `~` path. Use `Up` / `Down` (or `Ctrl+P` / `Ctrl+N`) to select, `Tab` to complete or move into a directory, and `Enter` to open a supported file, or a directory as a workspace.
 

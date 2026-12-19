@@ -36,3 +36,13 @@ resterm init
 ```
 
 Run `resterm` in the same directory. Press `g Shift+M` to start the local mock server, then use `Ctrl+Enter` to try the sample requests. Press `Ctrl+E` to switch between the local `dev` and `test` environments. [`resterm init`](cli/init.md) covers the templates and flags.
+
+## Starting from an OpenAPI spec
+
+In a project that has an OpenAPI or Swagger spec, start `resterm` and run:
+
+```text
+:openapi
+```
+
+Resterm lists the specs in the workspace. Open one, select operations with `Space`, and press `e` to insert them into the open file or write a new `.http` file. [OpenAPI explorer](openapi.md) covers the rest.

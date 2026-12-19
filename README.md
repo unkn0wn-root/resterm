@@ -33,7 +33,7 @@ Resterm treats the file as the interface. A request is plain text in a `.http` o
 - local mock servers, and a proxy that records traffic as requests or mocks
 - `resterm run` to run requests and workflows from the command line, with JSON or JUnit output
 - headless Go API to run the same files from your own Go code
-- import from curl and OpenAPI, and share collections as bundles or zip files
+- import from curl and OpenAPI, with an explorer to pick operations from a spec, and share collections as bundles or zip files
 - custom key bindings and themes
 - open a file in `$EDITOR`, or a response body in your default app
 
@@ -162,7 +162,7 @@ There are more examples at [resterm.app/examples](https://resterm.app/examples/)
 
 ## Documentation
 
-The full docs are at [resterm.app/docs](https://resterm.app/docs/). Good places to start are [workflows](https://resterm.app/docs/workflows/), [mock servers](https://resterm.app/docs/mock-servers/), [recording](https://resterm.app/docs/recording/), [the CLI](https://resterm.app/docs/cli/) and [RestermScript](https://resterm.app/docs/rts/).
+The full docs are at [resterm.app/docs](https://resterm.app/docs/). Good places to start are [workflows](https://resterm.app/docs/workflows/), [mock servers](https://resterm.app/docs/mock-servers/), [recording](https://resterm.app/docs/recording/), [the OpenAPI explorer](https://resterm.app/docs/openapi/), [the CLI](https://resterm.app/docs/cli/) and [RestermScript](https://resterm.app/docs/rts/).
 
 Inside the TUI, `:help <topic>` opens the built-in manual and `:docs <topic>` opens the same page on the website.
 
