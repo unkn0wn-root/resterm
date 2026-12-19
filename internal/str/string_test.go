@@ -44,3 +44,21 @@ func TestIndent(t *testing.T) {
 		})
 	}
 }
+
+func TestCount(t *testing.T) {
+	tests := map[string]struct {
+		n    int
+		want string
+	}{
+		"none": {n: 0, want: "0 entries"},
+		"one":  {n: 1, want: "1 entry"},
+		"two":  {n: 2, want: "2 entries"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			if got := Count(tt.n, "entry", "entries"); got != tt.want {
+				t.Fatalf("Count(%d) = %q, want %q", tt.n, got, tt.want)
+			}
+		})
+	}
+}

@@ -24,6 +24,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/openapi/model"
 	"github.com/unkn0wn-root/resterm/internal/openapi/parser"
 	runfail "github.com/unkn0wn-root/resterm/internal/runx/fail"
+	"github.com/unkn0wn-root/resterm/internal/str"
 )
 
 const (
@@ -255,19 +256,19 @@ func writeOpenAPISummary(stdout, stderr io.Writer, summary *openapi.WriteSummary
 	if len(summary.Files) == 1 {
 		_, _ = fmt.Fprintf(
 			stdout,
-			"Generated %s (%d requests, %d mocks)\n",
+			"Generated %s (%s, %s)\n",
 			summary.Files[0],
-			summary.RequestCount,
-			summary.MockCount,
+			str.Count(summary.RequestCount, "request", "requests"),
+			str.Count(summary.MockCount, "mock", "mocks"),
 		)
 		return
 	}
 	_, _ = fmt.Fprintf(
 		stdout,
-		"Generated %d files (%d requests, %d mocks):\n",
+		"Generated %d files (%s, %s):\n",
 		len(summary.Files),
-		summary.RequestCount,
-		summary.MockCount,
+		str.Count(summary.RequestCount, "request", "requests"),
+		str.Count(summary.MockCount, "mock", "mocks"),
 	)
 	for _, f := range summary.Files {
 		_, _ = fmt.Fprintf(stdout, "  %s\n", f)

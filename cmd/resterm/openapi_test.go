@@ -67,6 +67,39 @@ paths:
           description: old
 `
 
+func TestWriteOpenAPISummaryCounts(t *testing.T) {
+	tests := []struct {
+		name string
+		sum  openapi.WriteSummary
+		want string
+	}{
+		{
+			"one of each",
+			openapi.WriteSummary{Files: []string{"a.http"}, RequestCount: 1, MockCount: 1},
+			"Generated a.http (1 request, 1 mock)\n",
+		},
+		{
+			"several and none",
+			openapi.WriteSummary{Files: []string{"a.http"}, RequestCount: 2},
+			"Generated a.http (2 requests, 0 mocks)\n",
+		},
+		{
+			"split",
+			openapi.WriteSummary{Files: []string{"a.http", "b.http"}, RequestCount: 1, MockCount: 3},
+			"Generated 2 files (1 request, 3 mocks):\n  a.http\n  b.http\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			writeOpenAPISummary(&stdout, &stderr, &tt.sum)
+			if got := stdout.String(); got != tt.want {
+				t.Fatalf("stdout = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestCLIOpenAPIImportFilterSplitAndCollision(t *testing.T) {
 	t.Parallel()
 

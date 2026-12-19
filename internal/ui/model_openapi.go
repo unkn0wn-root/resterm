@@ -17,6 +17,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/openapi"
 	"github.com/unkn0wn-root/resterm/internal/openapi/parser"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
+	"github.com/unkn0wn-root/resterm/internal/str"
 	"github.com/unkn0wn-root/resterm/internal/ui/openapiexplorer"
 )
 
@@ -227,17 +228,17 @@ func (m *Model) finishOpenAPIExport(msg openapiexplorer.ExportedMsg) tea.Cmd {
 		cmds = append(cmds, m.applyOpenFilePath(sum.Files[0]))
 	}
 	text := fmt.Sprintf(
-		"Generated %s (%d requests, %d mocks)",
+		"Generated %s (%s, %s)",
 		filepath.Base(sum.Files[0]),
-		sum.RequestCount,
-		sum.MockCount,
+		str.Count(sum.RequestCount, "request", "requests"),
+		str.Count(sum.MockCount, "mock", "mocks"),
 	)
 	if msg.Layout == openapi.LayoutSplitByTag {
 		text = fmt.Sprintf(
-			"Imported %d requests, %d mocks across %d files",
-			sum.RequestCount,
-			sum.MockCount,
-			len(sum.Files),
+			"Imported %s, %s across %s",
+			str.Count(sum.RequestCount, "request", "requests"),
+			str.Count(sum.MockCount, "mock", "mocks"),
+			str.Count(len(sum.Files), "file", "files"),
 		)
 	}
 	return batchCommands(append(cmds, statusCmd(statusSuccess, openAPIStatusText(text, sum.Warnings)))...)
@@ -264,7 +265,11 @@ func (m *Model) handleOpenAPIInsertResult(msg openapiInsertResultMsg) tea.Cmd {
 		Start: start,
 		End:   strings.Count(msg.merged.Text, "\n") + 1,
 	})
-	text := fmt.Sprintf("Inserted %d requests, %d mocks from OpenAPI", msg.merged.RequestCount, msg.merged.MockCount)
+	text := fmt.Sprintf(
+		"Inserted %s, %s from OpenAPI",
+		str.Count(msg.merged.RequestCount, "request", "requests"),
+		str.Count(msg.merged.MockCount, "mock", "mocks"),
+	)
 	return batchCommands(
 		m.setFocus(focusEditor),
 		m.scheduleMockReload(0),
@@ -274,7 +279,7 @@ func (m *Model) handleOpenAPIInsertResult(msg openapiInsertResultMsg) tea.Cmd {
 
 func openAPIStatusText(text string, warnings []string) string {
 	if len(warnings) > 0 {
-		text += fmt.Sprintf(" (%d warnings)", len(warnings))
+		text += fmt.Sprintf(" (%s)", str.Count(len(warnings), "warning", "warnings"))
 	}
 	return text
 }
