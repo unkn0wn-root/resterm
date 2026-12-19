@@ -251,3 +251,53 @@ func completionWorkspace(t *testing.T) string {
 	}
 	return root
 }
+
+// The spec source completes as a path, also after flags. Anywhere else the
+// picker shows the flags, and selecting one leaves the input alone.
+func TestOpenAPICommandLineCompletesSourceOrHintsFlags(t *testing.T) {
+	hints := []string{"openapi [path|url] [flags]", `--header|-H "Name: Value"`, "--resolve-refs"}
+	for _, tt := range []struct {
+		input string
+		path  bool
+	}{
+		{input: "openapi ", path: true},
+		{input: "openapi us", path: true},
+		{input: "openapi --resolve-refs ", path: true},
+		{input: `openapi -H "X-Api-Key: dev" `, path: true},
+		{input: "openapi --header=X-Api-Key:dev ", path: true},
+		{input: "openapi -"},
+		{input: "openapi -H "},
+		{input: "openapi users.http "},
+		{input: "openapi users.http --resolve-refs "},
+	} {
+		t.Run(tt.input, func(t *testing.T) {
+			model := New(Config{WorkspaceRoot: completionWorkspace(t)})
+			model.openCommandLine()
+			model.commandLineJustOpened = false
+			model.commandLine.input.SetValue(tt.input)
+			load := model.commandLine.refresh(model.commandSource())
+
+			if tt.path {
+				model.handlePathRead(completionPathRead(t, load))
+				if labels := completionLabels(model.commandLine); !slices.Contains(labels, "users.http") {
+					t.Fatalf("path suggestions = %q", labels)
+				}
+				return
+			}
+			if labels := completionLabels(model.commandLine); load != nil || !slices.Equal(labels, hints) {
+				t.Fatalf("suggestions = %q, want flag hints", labels)
+			}
+			for i := range hints {
+				model.commandLine.input.SetValue(tt.input)
+				model.commandLine.refresh(model.commandSource())
+				for range i + 1 {
+					model.commandLine.menu.Move(1)
+				}
+				model.handleCommandLineKey(tea.KeyMsg{Type: tea.KeyTab})
+				if got := model.commandLine.value(); got != tt.input {
+					t.Fatalf("hint %d rewrote the input to %q", i, got)
+				}
+			}
+		})
+	}
+}

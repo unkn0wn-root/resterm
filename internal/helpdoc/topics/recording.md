@@ -3,7 +3,8 @@
 Point your application's API base URL at `http://127.0.0.1:9000`. The recorder forwards HTTP traffic to `--upstream` and saves it as requests or mocks.
 
 ```sh
-resterm record --listen 127.0.0.1:9000 --upstream https://service.example.com --out captured.http
+resterm record --listen 127.0.0.1:9000 \
+  --upstream https://service.example.com --out captured.http
 ```
 
 The default mode is `requests`. Use `--mode mocks` or `--mode both` to save responses as mocks. Recordings are written as requests finish. The output file must be new and its parent directory must exist. Ctrl+C allows active requests up to 3 seconds to finish.

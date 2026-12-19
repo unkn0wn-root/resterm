@@ -1,0 +1,17 @@
+# Open a spec with :openapi, pick operations, and get requests, mocks or both.
+# resterm openapi import _examples/openapi-spec.yml --path "/users/{userId}" --method GET --mode both
+
+# @var file baseUrl https://api.resterm.dev/v1
+# @global-secret auth.apiKey replace-with-api-key
+
+### getUsersUserid
+# @name getUsersUserid
+# @description Get user by ID
+# @auth apikey header X-API-Key {{auth.apiKey}}
+# @var request path_userid sample
+GET {{baseUrl}}/users/{{path_userid}}
+Accept: application/json
+
+### Get user by ID 404 Not Found
+# @mock method=GET path=/users/{userId} name=status-404
+HTTP/1.1 404 Not Found

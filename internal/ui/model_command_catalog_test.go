@@ -70,6 +70,7 @@ func TestExCommandLabelsShowAliases(t *testing.T) {
 		{name: "nohlsearch", want: "nohlsearch (:noh)"},
 		{name: "mock", want: "mock [command]"},
 		{name: "docs", want: "docs [topic]"},
+		{name: "openapi", want: "openapi [path|url] [flags]"},
 	}
 
 	for _, tt := range tests {

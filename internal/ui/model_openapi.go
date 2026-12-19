@@ -31,6 +31,11 @@ const (
 	openAPIModalInnerPadY   = 2
 )
 
+const (
+	openAPIHeaderFlagName  = "header"
+	openAPIHeaderFlagAlias = "H"
+)
+
 type openapiInsertResultMsg struct {
 	explorer *openapiexplorer.Model
 	path     string
@@ -46,7 +51,12 @@ func (m *Model) executeOpenAPICommand(args []string) tea.Cmd {
 		headers     []string
 		resolveRefs bool
 	)
-	fs.StringListVarAliases(&headers, "Custom remote fetch header (Name: Value)", "header", "H")
+	fs.StringListVarAliases(
+		&headers,
+		"Custom remote fetch header (Name: Value)",
+		openAPIHeaderFlagName,
+		openAPIHeaderFlagAlias,
+	)
 	fs.BoolVar(&resolveRefs, "resolve-refs", false, "Resolve external $ref references")
 
 	if err := fs.Parse(args); err != nil {

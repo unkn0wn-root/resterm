@@ -1,6 +1,7 @@
 ---
 import authentication from '../../content/features/authentication.http?raw';
 import mockServers from '../../content/features/mock-servers.http?raw';
+import openapi from '../../content/features/openapi.http?raw';
 import protocols from '../../content/features/protocols.http?raw';
 import recording from '../../content/features/recording.http?raw';
 import requestFiles from '../../content/features/request-files.http?raw';
@@ -66,6 +67,14 @@ const features: Feature[] = [
     href: docHref('recording'),
     code: recording,
     example: 'recording',
+  },
+  {
+    badge: 'SPEC',
+    tone: 'post',
+    name: 'openapi',
+    href: docHref('openapi'),
+    code: openapi,
+    example: 'openapi-spec',
   },
   {
     badge: 'AUTH',

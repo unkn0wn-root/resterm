@@ -256,6 +256,13 @@ func topicDefs() []topicDef {
 			doc:     DocRef{Page: "recording"},
 		},
 		{
+			id: "openapi", title: "OpenAPI Explorer",
+			summary:  "Browse OpenAPI and Swagger specs and import operations as requests or mocks",
+			aliases:  []string{"swagger"},
+			doc:      DocRef{Page: "openapi"},
+			keywords: []string{"explore"},
+		},
+		{
 			id: "workflows", title: "Workflows",
 			summary: "Chain named requests with conditions, branches, and loops",
 			aliases: []string{"workflow"},

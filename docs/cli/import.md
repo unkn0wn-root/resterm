@@ -39,9 +39,9 @@ resterm \
   --openapi-server-index 1
 ```
 
-## Explore and Selectively Import OpenAPI Specs
+## Explore and selectively import OpenAPI specs
 
-Use `resterm openapi` from the CLI or `:openapi [path|url]` inside the TUI to open a local spec, scan a directory for OpenAPI/Swagger specs, or load a remote HTTP(S) spec. You can filter endpoints, inspect parameters, schemas and responses, and export only what you select:
+Use `resterm openapi explore` to open a local spec, scan a directory for OpenAPI/Swagger specs, or load a remote HTTP(S) spec. You can filter endpoints, inspect parameters, schemas and responses, and export only what you select. `import` and `list` work without the explorer:
 
 ```bash
 # Interactively explore a local file, directory, or remote spec URL
@@ -59,7 +59,7 @@ resterm openapi list ./specs
 resterm openapi list ./openapi.yml --tag devices --json
 ```
 
-Inside the Resterm TUI, run `:openapi [path|url]` to open the same Explorer modal. You can insert selected operations directly into the open `.http` buffer (deduplicating already-declared file/global variables), write a new `.http` file, or split selected operations by tag into a directory.
+Inside the TUI, `:openapi [path|url]` opens the same explorer and can also insert operations into the open file. [OpenAPI explorer](../openapi.md) describes its keys and export options.
 
 Given a folder, `resterm openapi list` and the Explorer look for specs up to eight folders deep. They skip hidden folders, `node_modules`, `vendor`, and folders Resterm cannot read, and `--no-recursive` keeps `openapi list` to the top folder. A search looks in nearer folders first, stops after 2,000 YAML and JSON files or 200 specs, and says so. List a subfolder to see the rest.
 

@@ -35,6 +35,7 @@ These Markdown files also supply the pages at https://resterm.app/docs/. To edit
 - [Profiling](profiling.md): Repeat a request to measure response times, percentiles and failures.
 - [Mock servers](mock-servers.md): Serve mock responses defined next to your requests, with matching and sequences.
 - [Recording traffic](recording.md): Put the Resterm proxy in front of an API and save the traffic as requests or mocks.
+- [OpenAPI explorer](openapi.md): Browse an OpenAPI or Swagger spec and import selected operations as requests or mocks.
 - [History and diffing](history.md): Browse, replay and diff past responses.
 - [Headless Go API](headless.md): Run request files from your own Go code with the headless package.
 

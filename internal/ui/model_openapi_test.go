@@ -12,6 +12,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/unkn0wn-root/resterm/internal/openapi"
 	"github.com/unkn0wn-root/resterm/internal/recorder"
@@ -124,6 +125,11 @@ func TestTUIOpenAPIModalInsertIntoCurrentBuffer(t *testing.T) {
 	}
 	if !strings.Contains(m.editor.Value(), "GET {{baseUrl}}/ping") {
 		t.Fatalf("expected inserted request in editor:\n%s", m.editor.Value())
+	}
+
+	m.update(runeKey('u'))
+	if got := m.editor.Value(); got != tuiOpenAPIInitial {
+		t.Fatalf("u did not undo the insert:\n%s", got)
 	}
 }
 
@@ -441,9 +447,10 @@ func TestTUIOpenAPIExportShowsWholeFormOrNotice(t *testing.T) {
 }
 
 func TestTUIOpenAPIHeaderNeedsURLSource(t *testing.T) {
-	var gotKey string
+	var gotKey, gotTenant string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotKey = r.Header.Get("X-Api-Key")
+		gotTenant = r.Header.Get("X-Tenant")
 		_, _ = w.Write([]byte(tuiOpenAPISpec))
 	}))
 	defer srv.Close()
@@ -471,9 +478,9 @@ func TestTUIOpenAPIHeaderNeedsURLSource(t *testing.T) {
 
 	t.Run("accept URL", func(t *testing.T) {
 		m := newOpenAPIModel(t, 120, 40, Config{WorkspaceRoot: dir})
-		pumpOpenAPI(m, m.executeExCommand(`openapi `+srv.URL+`/spec.yaml -H "X-Api-Key: k"`))
-		if gotKey != "k" || !strings.Contains(m.View(), "TUI Demo API") {
-			t.Fatalf("X-Api-Key=%q, view:\n%s", gotKey, m.View())
+		pumpOpenAPI(m, m.executeExCommand(`openapi `+srv.URL+`/spec.yaml -H "X-Api-Key: k" --header "X-Tenant: eu-1"`))
+		if gotKey != "k" || gotTenant != "eu-1" || !strings.Contains(m.View(), "TUI Demo API") {
+			t.Fatalf("X-Api-Key=%q X-Tenant=%q, view:\n%s", gotKey, gotTenant, m.View())
 		}
 	})
 }
@@ -855,5 +862,78 @@ func TestTUIOpenAPIDiscoverModalIsCompactCenteredDialog(t *testing.T) {
 	openAPIKeys(m, tea.KeyMsg{Type: tea.KeyEsc})
 	if m.openapi.CompactModal() {
 		t.Fatal("expected CompactModal() false after returning to browse")
+	}
+}
+
+func TestTUIOpenAPIResolveRefsFlagSetsTheToggle(t *testing.T) {
+	for _, tt := range []struct{ args, want string }{
+		{args: "openapi spec.yaml", want: "[ ] Resolve external $ref references"},
+		{args: "openapi spec.yaml --resolve-refs", want: "[x] Resolve external $ref references"},
+	} {
+		dir, _ := openAPIWorkspace(t, map[string]string{"spec.yaml": tuiOpenAPISpec})
+		m := newOpenAPIModel(t, 120, 40, Config{WorkspaceRoot: dir})
+		pumpOpenAPI(m, m.executeExCommand(tt.args))
+		openAPIKeys(m, runeKey('o'))
+		if v := ansi.Strip(m.View()); !strings.Contains(v, tt.want) {
+			t.Fatalf("%s: source form lacks %q:\n%s", tt.args, tt.want, v)
+		}
+	}
+}
+
+// Insert is offered only for a request file. Writing opens the new file by
+// default when nothing is unsaved.
+func TestTUIOpenAPIInsertNeedsRequestFile(t *testing.T) {
+	for _, tt := range []struct {
+		file   string
+		insert bool
+	}{
+		{file: "work.http", insert: true},
+		{file: "helpers.rts"},
+		{file: ""},
+	} {
+		t.Run(tt.file, func(t *testing.T) {
+			dir, _ := openAPIWorkspace(t, map[string]string{"spec.yaml": tuiOpenAPISpec})
+			cfg := Config{WorkspaceRoot: dir}
+			if tt.file != "" {
+				cfg.FilePath = filepath.Join(dir, tt.file)
+				if err := os.WriteFile(cfg.FilePath, []byte("let base = 1\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			m := newOpenAPIModel(t, 120, 40, cfg)
+			pumpOpenAPI(m, m.executeExCommand("openapi spec.yaml"))
+			openAPIKeys(m, runeKey('j'), runeKey('e'))
+			if got := strings.Contains(ansi.Strip(m.View()), "Insert into"); got != tt.insert {
+				t.Fatalf("insert offered = %v, want %v", got, tt.insert)
+			}
+			if tt.insert {
+				openAPIKeys(m, tea.KeyMsg{Type: tea.KeyRight})
+			}
+			if v := ansi.Strip(m.View()); !strings.Contains(v, "[x] Open generated file after write") {
+				t.Fatalf("open after write is not on:\n%s", v)
+			}
+		})
+	}
+}
+
+func TestTUIOpenAPISplitOpensFirstFile(t *testing.T) {
+	dir, httpPath := openAPIWorkspace(t, map[string]string{"spec.yaml": tuiOpenAPISpec})
+	files := []string{filepath.Join(dir, "pets.http"), filepath.Join(dir, "store.http")}
+	for _, f := range files {
+		if err := os.WriteFile(f, []byte("GET https://api.tui.example.com/ping\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := newOpenAPIModel(t, 120, 40, Config{FilePath: httpPath, InitialContent: tuiOpenAPIInitial, WorkspaceRoot: dir})
+
+	pumpOpenAPI(m, m.executeExCommand("openapi spec.yaml"))
+	pumpOpenAPI(m, m.update(openapiexplorer.ExportedMsg{
+		From:      m.openapi,
+		Layout:    openapi.LayoutSplitByTag,
+		Summary:   &openapi.WriteSummary{Files: files, RequestCount: 2},
+		OpenAfter: true,
+	}))
+	if m.currentFile != files[0] {
+		t.Fatalf("currentFile = %q, want the first split file %q", m.currentFile, files[0])
 	}
 }

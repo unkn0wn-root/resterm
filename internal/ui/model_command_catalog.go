@@ -13,13 +13,14 @@ import (
 
 // usage is only set when it adds argument hints beyond the plain name.
 type exCommandDef struct {
-	kind    exCommandKind
-	name    string
-	aliases []string
-	usage   string
-	summary string
-	hasArgs bool
-	noBang  bool
+	kind     exCommandKind
+	name     string
+	aliases  []string
+	usage    string
+	argHints []prompt.Item
+	summary  string
+	hasArgs  bool
+	noBang   bool
 }
 
 // anyArgs is the maxArgs of a subcommand that parses its own flags.
@@ -64,6 +65,11 @@ var recordStartHints = []prompt.Item{
 	{Label: "--skip|--only <[METHOD ]path>", Summary: "Capture filters in mock path syntax (repeatable)"},
 }
 
+var openAPIHints = []prompt.Item{
+	{Label: "--header|-H \"Name: Value\"", Summary: "Header for a URL spec (repeatable)"},
+	{Label: "--resolve-refs", Summary: "Resolve external $ref references"},
+}
+
 var exCommands = exCatalog{
 	defs: []exCommandDef{
 		{kind: exCommandWrite, name: "write", aliases: []string{"w"}, summary: "Save the current file"},
@@ -102,12 +108,13 @@ var exCommands = exCatalog{
 			usage: "docs [topic]", summary: "Open web documentation", hasArgs: true, noBang: true,
 		},
 		{
-			kind:    exCommandOpenAPI,
-			name:    "openapi",
-			usage:   "openapi [path|url]",
-			summary: "Explore and import an OpenAPI/Swagger spec",
-			hasArgs: true,
-			noBang:  true,
+			kind:     exCommandOpenAPI,
+			name:     "openapi",
+			usage:    "openapi [path|url] [flags]",
+			argHints: openAPIHints,
+			summary:  "Explore and import an OpenAPI/Swagger spec",
+			hasArgs:  true,
+			noBang:   true,
 		},
 	},
 	mock: []subCommandDef{
@@ -257,7 +264,10 @@ func (c exCatalog) Suggestions(input string) []prompt.Item {
 		}
 		return items
 	default:
-		return nil
+		if len(def.argHints) == 0 {
+			return nil
+		}
+		return hintItems(body, def.usage, def.argHints)
 	}
 }
 
@@ -320,11 +330,7 @@ func subSuggestions(body lineBody, command string, defs []subCommandDef, rest st
 		if len(def.argHints) == 0 {
 			return []prompt.Item{body.item(def.usage(), "", body.text)}
 		}
-		items := []prompt.Item{body.item(def.label(), "", body.text)}
-		for _, hint := range def.argHints {
-			items = append(items, body.item(hint.Label, hint.Summary, body.text))
-		}
-		return items
+		return hintItems(body, def.label(), def.argHints)
 	}
 
 	out := make([]prompt.Item, 0, len(defs))
@@ -339,6 +345,15 @@ func subSuggestions(body lineBody, command string, defs []subCommandDef, rest st
 		out = append(out, body.item(def.label(), def.summary, insert))
 	}
 	return out
+}
+
+// hintItems lists usage and option hints. Each leaves the input unchanged when selected.
+func hintItems(body lineBody, label string, hints []prompt.Item) []prompt.Item {
+	items := []prompt.Item{body.item(label, "", body.text)}
+	for _, hint := range hints {
+		items = append(items, body.item(hint.Label, hint.Summary, body.text))
+	}
+	return items
 }
 
 // cutSpace splits the first word off s. Anything after that word counts,

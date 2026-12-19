@@ -97,12 +97,23 @@ func (a argCursor) editPath() (pathArg, bool) {
 	return pathArg{kind: pathArgWorkspace, value: a.value(), edit: a.edit()}, true
 }
 
+// openAPIPath completes the spec source, the first argument that is not a flag.
+// A bare -H or --header takes the next token as its value.
 func (a argCursor) openAPIPath() (pathArg, bool) {
-	if a.index != 1 {
-		return pathArg{}, false
-	}
 	v := a.value()
 	if strings.HasPrefix(v, "-") {
+		return pathArg{}, false
+	}
+	i := 1
+	for ; i < a.index; i++ {
+		switch tok := a.line.Tokens[i].Value; {
+		case tok == "--"+openAPIHeaderFlagName || tok == "-"+openAPIHeaderFlagAlias:
+			i++
+		case !strings.HasPrefix(tok, "-"):
+			return pathArg{}, false
+		}
+	}
+	if i != a.index {
 		return pathArg{}, false
 	}
 	return pathArg{kind: pathArgOpenAPI, value: v, edit: a.edit()}, true

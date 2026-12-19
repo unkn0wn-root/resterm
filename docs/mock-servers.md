@@ -321,4 +321,4 @@ Press `g a` or run `:mock capture` to append the focused live or pinned HTTP res
 
 Inline capture does not accept persisted history entries, binary or non-UTF-8 bodies, bodies over 4 MiB, lines longer than the parser allows, or bodies containing a `###` separator. Check captured headers and bodies for credentials or personal data before saving.
 
-OpenAPI imports can create the same blocks with `--openapi-mode mocks` or combine requests and mocks with `--openapi-mode both`.
+OpenAPI imports can create the same blocks with `--openapi-mode mocks` or combine requests and mocks with `--openapi-mode both`, and so can the [OpenAPI explorer](openapi.md).

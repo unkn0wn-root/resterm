@@ -59,7 +59,7 @@ The `_examples/` directory has request files that show Resterm's features. Run t
 | Example | What it shows | Needs | Run | Docs |
 | --- | --- | --- | --- | --- |
 | [curl-import.http](../_examples/curl-import.http) | Sample output from the CLI curl importer. The Run command imports the first of the two curl commands it was made from. | runs as-is | `resterm --from-curl "curl -G https://api.example.com/search -d q=hello -H 'X-Flag: yes'" --http-out curl.http` | [Import curl and OpenAPI](cli/import.md) |
-| [openapi-spec.yml](../_examples/openapi-spec.yml) | An OpenAPI document to try the OpenAPI importer on. | runs as-is | `resterm --from-openapi _examples/openapi-spec.yml --http-out openapi.http` | [Import curl and OpenAPI](cli/import.md) |
+| [openapi-spec.yml](../_examples/openapi-spec.yml) | An OpenAPI document to try the OpenAPI explorer and importer on. | runs as-is | `resterm openapi explore _examples/openapi-spec.yml` | [OpenAPI explorer](openapi.md) |
 | [themes/aurora.toml](../_examples/themes/aurora.toml) with [daybreak.toml](../_examples/themes/daybreak.toml) | The Aurora and Daybreak themes. | runs as-is | `RESTERM_THEMES_DIR="$(pwd)/_examples/themes" resterm` | [Testing a theme](theming.md#testing-a-theme) |
 | [bindings/bindings.toml](../_examples/bindings/bindings.toml) | A sample `bindings.toml`. | runs as-is | `RESTERM_CONFIG_DIR="$(pwd)/_examples/bindings" resterm` | [Key bindings](key-bindings.md) |
 
