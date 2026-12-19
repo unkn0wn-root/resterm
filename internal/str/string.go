@@ -1,6 +1,7 @@
 package str
 
 import (
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -67,4 +68,13 @@ func AllBlank(lines []string) bool {
 		}
 	}
 	return true
+}
+
+// Count returns n followed by one or many, as in "1 file" or "2 files".
+func Count(n int, one, many string) string {
+	noun := many
+	if n == 1 {
+		noun = one
+	}
+	return strconv.Itoa(n) + " " + noun
 }

@@ -570,22 +570,44 @@ func TestTUIOpenAPIStatusCountsWarnings(t *testing.T) {
 		"      tags: [system]\n      security: [{missing: []}]\n",
 		1,
 	)
+	two := spec + `  /users:
+    get:
+      operationId: listUsers
+      tags: [users]
+      security: [{other: []}]
+      responses:
+        '200':
+          description: ok
+`
+	one := []tea.KeyMsg{runeKey('j'), runeKey('e')}
+	all := []tea.KeyMsg{runeKey('a'), runeKey('e')}
+	right := tea.KeyMsg{Type: tea.KeyRight}
 	tests := []struct {
 		name string
+		spec string
 		keys []tea.KeyMsg
 		want string
 	}{
-		{"insert", nil, "Inserted 1 requests, 0 mocks from OpenAPI (1 warnings)"},
-		{"file", []tea.KeyMsg{{Type: tea.KeyRight}}, "Generated spec.http (1 requests, 0 mocks) (1 warnings)"},
+		{"insert one", spec, one, "Inserted 1 request, 0 mocks from OpenAPI (1 warning)"},
+		{"file one", spec, append(one, right), "Generated spec.http (1 request, 0 mocks) (1 warning)"},
 		{
-			"split",
-			[]tea.KeyMsg{{Type: tea.KeyRight}, {Type: tea.KeyRight}},
-			"Imported 1 requests, 0 mocks across 1 files (1 warnings)",
+			"split one",
+			spec,
+			append(one, right, right),
+			"Imported 1 request, 0 mocks across 1 file (1 warning)",
+		},
+		{"insert two", two, all, "Inserted 2 requests, 0 mocks from OpenAPI (2 warnings)"},
+		{"file two", two, append(all, right), "Generated spec.http (2 requests, 0 mocks) (2 warnings)"},
+		{
+			"split two",
+			two,
+			append(all, right, right),
+			"Imported 2 requests, 0 mocks across 2 files (2 warnings)",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			dir, httpPath := openAPIWorkspace(t, map[string]string{"spec.yaml": spec})
+			dir, httpPath := openAPIWorkspace(t, map[string]string{"spec.yaml": tt.spec})
 			m := newOpenAPIModel(
 				t,
 				120,
@@ -593,7 +615,7 @@ func TestTUIOpenAPIStatusCountsWarnings(t *testing.T) {
 				Config{FilePath: httpPath, InitialContent: tuiOpenAPIInitial, WorkspaceRoot: dir},
 			)
 			pumpOpenAPI(m, m.executeExCommand("openapi spec.yaml"))
-			openAPIKeys(m, append([]tea.KeyMsg{runeKey('j'), runeKey('e')}, tt.keys...)...)
+			openAPIKeys(m, tt.keys...)
 			if got := pumpOpenAPIStatus(m, m.update(tea.KeyMsg{Type: tea.KeyEnter})); got != tt.want {
 				t.Fatalf("status = %q, want %q", got, tt.want)
 			}
@@ -684,7 +706,7 @@ func TestTUIOpenAPIKeepsLongResultsWhole(t *testing.T) {
 				Summary:   &openapi.WriteSummary{Files: []string{out}, RequestCount: 1},
 				OpenAfter: true,
 			}))
-			if status != "Generated spec.http (1 requests, 0 mocks)" || m.currentFile != out ||
+			if status != "Generated spec.http (1 request, 0 mocks)" || m.currentFile != out ||
 				m.editor.Value() != content {
 				t.Fatalf("%d lines: status %q, current %s, editor has %d lines",
 					n, status, m.currentFile, lines(m.editor.Value()))
