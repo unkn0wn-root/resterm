@@ -4,6 +4,7 @@ import (
 	"maps"
 	"slices"
 
+	rtrun "github.com/unkn0wn-root/resterm/internal/engine/runtime"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
@@ -102,10 +103,13 @@ func (e *Engine) buildVariablePlan(src varSources) variablePlan {
 	if src.sec == omitSecrets {
 		env = env.WithoutRefValues()
 	}
-	refs := env.Refs()
+	return e.layerPlan(src, env, e.constEntries(src, env))
+}
 
+func (e *Engine) layerPlan(src varSources, env vars.ResolvedEnv, consts []variableEntry) variablePlan {
+	refs := env.Refs()
 	plan := variablePlan{layers: make([]variableLayer, 0, len(sourceTable)), sec: src.sec}
-	plan.add(sourceConst, entries(sourceConst, src, refs))
+	plan.add(sourceConst, consts)
 	plan.addLiteral(sourceScript, src.run.scripts)
 	plan.addLiteral(sourceWorkflow, src.run.Overlay)
 	plan.addLiteral(sourceRun, src.run.RunVars)
@@ -333,17 +337,14 @@ func (e *Engine) pinHelpers(src varSources) map[declKey]string {
 	res := vars.NewResolver(e.buildVariablePlan(src).providers()...)
 	var out map[declKey]string
 	for i, t := range sourceTable {
-		if !t.template {
+		source := variableSource(i)
+		// Constants are pinned once per document in constEntries.
+		if !t.template || source == sourceConst {
 			continue
 		}
-		source := variableSource(i)
 		for _, d := range declarations(source, src.doc, src.req) {
-			if !d.authored || isEnvRef(d.authored, d.text) || !vars.HasPlaceholder(d.text) {
-				continue
-			}
-			// A helper that fails stays as written so the request reports it.
-			text, err := res.ExpandHelpers(d.text)
-			if err != nil || text == d.text {
+			text, ok := renderHelpers(res, d)
+			if !ok {
 				continue
 			}
 			if out == nil {
@@ -353,6 +354,63 @@ func (e *Engine) pinHelpers(src varSources) map[declKey]string {
 		}
 	}
 	return out
+}
+
+func (e *Engine) constEntries(src varSources, env vars.ResolvedEnv) []variableEntry {
+	ds := declarations(sourceConst, src.doc, src.req)
+	if len(ds) == 0 {
+		return nil
+	}
+	pins := e.constHelpers(src, env, ds)
+	refs := env.Refs()
+	out := make([]variableEntry, 0, len(ds))
+	for _, d := range ds {
+		text := d.text
+		if pinned, ok := pins[rtrun.ConstKey{Name: d.name, Text: d.text}]; ok && d.authored {
+			text = pinned
+		}
+		out = append(out, variableEntry{name: d.name, val: declaredValue(refs, d.authored, text)})
+	}
+	return out
+}
+
+func (e *Engine) constHelpers(
+	src varSources,
+	env vars.ResolvedEnv,
+	ds []declaration,
+) map[rtrun.ConstKey]string {
+	cs := e.rt.Constants()
+	if cs == nil {
+		return nil
+	}
+	if pins, ok := cs.Helpers(src.doc); ok {
+		return pins
+	}
+	// Document scope only, so a request variable cannot change what later requests get.
+	scope := varSources{doc: src.doc, globals: src.globals, sec: src.sec}
+	raw := entries(sourceConst, scope, env.Refs())
+	res := vars.NewResolver(e.layerPlan(scope, env, raw).providers()...)
+	var pins map[rtrun.ConstKey]string
+	for _, d := range ds {
+		text, ok := renderHelpers(res, d)
+		if !ok {
+			continue
+		}
+		if pins == nil {
+			pins = make(map[rtrun.ConstKey]string)
+		}
+		pins[rtrun.ConstKey{Name: d.name, Text: d.text}] = text
+	}
+	return cs.PinHelpers(src.doc, pins)
+}
+
+func renderHelpers(res *vars.Resolver, d declaration) (string, bool) {
+	if !d.authored || isEnvRef(d.authored, d.text) || !vars.HasPlaceholder(d.text) {
+		return "", false
+	}
+	text, err := res.ExpandHelpers(d.text)
+	// A helper that fails stays as written so the request reports it.
+	return text, err == nil && text != d.text
 }
 
 func declaredValue(refs *vars.EnvRefs, authored bool, text string) vars.Value {

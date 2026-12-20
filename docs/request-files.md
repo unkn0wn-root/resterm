@@ -60,7 +60,7 @@ Some directives can span multiple comment lines. Resterm keeps reading while the
 | Directive | Syntax | Description |
 | --- | --- | --- |
 | `@name` | `# @name identifier` | Friendly name used in the navigator, history, and captures. |
-| `@const` | `# @const name value` | A constant resolved when the file is loaded. It cannot change and is available to every request in the document. |
+| `@const` | `# @const name value` | A constant available to every request in the document. Captures and scripts cannot override it, and a helper such as `{{$uuid}}` in it keeps one value until the file is edited, saved or reloaded. |
 | `@description` / `@desc` | `# @description ...` | Multi-line description. Lines are joined with newlines. |
 | `@tag` / `@tags` | `# @tag smoke billing` | Tags for grouping and filters, separated by spaces. |
 | `@trace` | `# @trace dns<=40ms total<=200ms tolerance=25ms` | Enable per-phase tracing and optional latency budgets. `@trace off` turns it off. See [Timeline & tracing](ui-tour.md#timeline--tracing). |

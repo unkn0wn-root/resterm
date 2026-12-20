@@ -270,11 +270,11 @@ Timestamp helpers accept optional offsets: `{{$timestamp + 6d}}`, `{{$timestampI
 
 ## Variable declarations
 
-`@const`, `@var`, and `@global` provide static values evaluated before the request is sent. Constants resolve when the file is parsed and cannot be overridden by captures or scripts. Variables follow the usual resolution order and can change at runtime.
+`@const`, `@var`, and `@global` provide static values evaluated before the request is sent. Captures and scripts cannot override a constant. A helper in a constant, such as `{{$uuid}}`, gives every request, workflow step and loop item the same value until the file is edited, saved or reloaded. Other references in a constant, such as `{{token}}` or `{{= ... }}`, are read each time the constant is used. Variables follow the usual resolution order and can change at runtime.
 
 | Scope | Syntax | Visibility |
 | --- | --- | --- |
-| Constant | `# @const api.root https://api.example.com` | Immutable for the lifetime of the document. Available to every request in the file. |
+| Constant | `# @const api.root https://api.example.com` | Available to every request in the file. Captures and scripts cannot override it. |
 | Global | `# @global api.token value` / `# @global-secret api.token value` / `# @var global api.token value` | Visible to every request and every file (per environment). |
 | File | `# @file upload.root https://storage.example.com` / `# @file-secret upload.root ...` / `# @var file upload.root ...` | Visible to all requests in the same document only. |
 | Request | `# @request trace.id {{$uuid}}` / `# @request-secret trace.id ...` / `# @var request trace.id ...` | Visible only to the current request (useful for tests). |

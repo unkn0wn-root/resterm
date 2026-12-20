@@ -25,6 +25,7 @@ type Runtime struct {
 	gs *Globals
 	fs *Files
 	cs *Cookies
+	ks *Constants
 	ac *authcmd.Manager
 	oa *oauth.Manager
 	hs history.Store
@@ -45,6 +46,7 @@ func New(cfg Config) *Runtime {
 		gs: NewGlobals(),
 		fs: NewFiles(),
 		cs: NewCookies(),
+		ks: NewConstants(),
 		ac: authcmd.NewManager(),
 		oa: oauth.NewManager(cfg.Client),
 		hs: cfg.History,
@@ -81,6 +83,16 @@ func (r *Runtime) Cookies() *Cookies {
 		r.cs = NewCookies()
 	}
 	return r.cs
+}
+
+func (r *Runtime) Constants() *Constants {
+	if r == nil {
+		return nil
+	}
+	if r.ks == nil {
+		r.ks = NewConstants()
+	}
+	return r.ks
 }
 
 func (r *Runtime) AuthCmd() *authcmd.Manager {
