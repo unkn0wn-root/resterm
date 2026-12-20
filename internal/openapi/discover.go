@@ -2,9 +2,11 @@ package openapi
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -12,6 +14,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
+
+	"go.yaml.in/yaml/v4"
 
 	"github.com/unkn0wn-root/resterm/internal/openapi/parser"
 )
@@ -23,6 +28,9 @@ const (
 	yamlScanInitBufBytes       = 16 << 10
 	yamlScanMaxLineBytes       = 1 << 20
 	maxLeadingWhitespaceToSkip = 4 << 10
+	maxHeaderDecodeBytes       = 64 << 10
+	maxYAMLNodeDepth           = 8
+	maxYAMLAliasHops           = 16
 
 	specExtYAML = ".yaml"
 	specExtYML  = ".yml"
@@ -161,7 +169,7 @@ func (s *specScanner) scanFile(d fs.DirEntry, rel string) {
 		Path:        filepath.Join(s.root, rel),
 		RelPath:     filepath.ToSlash(rel),
 		SpecVersion: ver,
-		Title:       title,
+		Title:       displayTitle(title),
 	})
 }
 
@@ -186,79 +194,93 @@ func sniffSpecFile(p string) (version, title string, ok bool) {
 	defer func() { _ = f.Close() }()
 
 	br := bufio.NewReader(io.LimitReader(f, parser.MaxSpecBytes))
+	var bomOffset int64
 	if bom, err := br.Peek(len(utf8BOM)); err == nil && slices.Equal(bom, utf8BOM[:]) {
 		_, _ = br.Discard(len(utf8BOM))
+		bomOffset = int64(len(utf8BOM))
 	}
 
-	if strings.EqualFold(filepath.Ext(p), specExtJSON) || startsWithJSONObject(br) {
-		return sniffJSONSpec(br)
+	isJSON := strings.EqualFold(filepath.Ext(p), specExtJSON)
+	if !isJSON && !startsWithJSONObject(br) {
+		return sniffYAMLSpec(br)
 	}
-	return sniffYAMLSpec(br)
+	version, title, ok, syntaxErr := sniffJSONSpec(br)
+	if !isJSON && syntaxErr {
+		// Flow-style YAML stops the JSON decoder, so a small file is read again as YAML.
+		if _, err := f.Seek(bomOffset, io.SeekStart); err == nil {
+			if v, t, yok := sniffFlowYAML(f); yok {
+				return v, t, true
+			}
+		}
+	}
+	return version, title, ok
 }
 
-// startsWithJSONObject leaves the '{' unread for the JSON decoder.
 func startsWithJSONObject(br *bufio.Reader) bool {
-	for range maxLeadingWhitespaceToSkip {
-		b, err := br.ReadByte()
-		if err != nil {
-			return false
-		}
-		switch b {
-		case ' ', '\t', '\r', '\n':
-			continue
-		default:
-			_ = br.UnreadByte()
-			return b == '{'
-		}
-	}
-	return false
+	// Peek only, so the YAML scan still sees the first line's indentation.
+	buf, _ := br.Peek(maxLeadingWhitespaceToSkip)
+	buf = bytes.TrimLeft(buf, " \t\r\n")
+	return len(buf) > 0 && buf[0] == '{'
 }
 
-func sniffJSONSpec(r io.Reader) (version, title string, ok bool) {
+func sniffJSONSpec(r io.Reader) (version, title string, ok, syntaxErr bool) {
 	dec := json.NewDecoder(r)
 	tok, err := dec.Token()
 	if err != nil {
-		return "", "", false
+		return "", "", false, true
 	}
 	delim, isDelim := tok.(json.Delim)
 	if !isDelim || delim != '{' {
-		return "", "", false
+		return "", "", false, true
 	}
 
 	for dec.More() {
 		keyTok, err := dec.Token()
 		if err != nil {
-			break
+			return version, title, version != "", true
 		}
 		key, isStr := keyTok.(string)
 		if !isStr {
-			break
+			return version, title, version != "", true
 		}
 		switch key {
 		case specKeyOpenAPI, specKeySwagger:
 			var v string
-			if err := dec.Decode(&v); err == nil {
-				if v = strings.TrimSpace(v); isSpecVersion(v) {
-					version = v
+			if err := dec.Decode(&v); err != nil {
+				if isJSONSyntaxErr(err) {
+					return version, title, version != "", true
 				}
+				continue
+			}
+			if v = strings.TrimSpace(v); isSpecVersion(v) {
+				version = v
 			}
 		case specKeyInfo:
 			var info struct {
 				Title string `json:"title"`
 			}
-			if err := dec.Decode(&info); err == nil {
-				title = strings.TrimSpace(info.Title)
+			if err := dec.Decode(&info); err != nil {
+				if isJSONSyntaxErr(err) {
+					return version, title, version != "", true
+				}
+				continue
 			}
+			title = strings.TrimSpace(info.Title)
 		default:
 			if err := skipJSONValue(dec); err != nil {
-				return version, title, version != ""
+				return version, title, version != "", true
 			}
 		}
 		if version != "" && title != "" {
 			break
 		}
 	}
-	return version, title, version != ""
+	return version, title, version != "", false
+}
+
+func isJSONSyntaxErr(err error) bool {
+	var se *json.SyntaxError
+	return errors.As(err, &se) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 func skipJSONValue(dec *json.Decoder) error {
@@ -288,58 +310,296 @@ func skipJSONValue(dec *json.Decoder) error {
 	return nil
 }
 
+// The line scan gives the version and a fallback title, and the YAML decoder gives the exact one.
 func sniffYAMLSpec(r io.Reader) (version, title string, ok bool) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, yamlScanInitBufBytes), yamlScanMaxLineBytes)
 
-	inInfo := false
-	infoIndent := -1
-
+	s := yamlSniffer{infoIndent: -1}
 	for sc.Scan() {
-		line := sc.Text()
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") || trimmed == "---" || trimmed == "..." {
-			continue
-		}
-
-		indent := leadingSpaces(line)
-		if indent == 0 {
-			inInfo = false
-			infoIndent = -1
-			key, val, hasColon := splitYAMLKeyValue(line)
-			if !hasColon {
-				continue
-			}
-			switch key {
-			case specKeyOpenAPI, specKeySwagger:
-				if v := cleanYAMLScalar(val); isSpecVersion(v) {
-					version = v
-				}
-			case specKeyInfo:
-				if cleanYAMLScalar(val) == "" {
-					inInfo = true
-				}
-			}
-		} else if inInfo {
-			if infoIndent < 0 {
-				infoIndent = indent
-			}
-			if indent == infoIndent {
-				key, val, hasColon := splitYAMLKeyValue(trimmed)
-				if hasColon && key == specKeyTitle {
-					if v := cleanYAMLScalar(val); v != "" {
-						title = v
-					}
-				}
-			}
-		}
-
-		if version != "" && title != "" {
+		if !s.feed(sc.Text()) {
 			break
 		}
 	}
+	return s.result()
+}
 
-	return version, title, version != ""
+type yamlSniffer struct {
+	head        bytes.Buffer
+	headFull    bool
+	infoBuf     bytes.Buffer
+	infoFull    bool
+	captureInfo bool
+
+	started    bool
+	flow       bool
+	mapped     bool
+	inInfo     bool
+	infoDone   bool
+	rootIndent int
+	infoIndent int
+
+	version string
+	title   string
+}
+
+func (s *yamlSniffer) feed(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	indent := leadingSpaces(line)
+
+	switch {
+	case isDocumentMarker(line):
+		if s.started {
+			return false // only the first document describes the spec
+		}
+		rest := strings.TrimSpace(line[3:])
+		if rest != "" && rest[0] != '#' {
+			s.flow = isFlowStart(rest)
+			s.started = s.flow || stripYAMLNodeProps(rest) != ""
+		}
+	case trimmed == "" || trimmed[0] == '#' || line[0] == '%':
+	case s.flow:
+		// A document in flow style is decoded whole, not read line by line.
+	case !s.started && isFlowStart(trimmed):
+		s.started, s.flow = true, true
+	case !s.started && stripYAMLNodeProps(trimmed) == "":
+		// An anchor or tag line comes before the root node, so wait for the node.
+	case !s.started || indent == s.rootIndent:
+		s.started, s.rootIndent = true, indent
+		key, val, isKey := splitYAMLKeyValue(trimmed)
+		if !isKey {
+			break
+		}
+		s.mapped = true
+		if s.inInfo {
+			s.inInfo, s.infoDone = false, true
+		}
+		switch key {
+		case specKeyOpenAPI, specKeySwagger:
+			if v := cleanYAMLScalar(val); isSpecVersion(v) {
+				s.version = v
+			}
+		case specKeyInfo:
+			if !s.infoDone {
+				s.inInfo, s.infoIndent = true, -1
+				s.captureInfo = s.headFull
+			}
+		}
+	default:
+		if !s.inInfo || s.title != "" {
+			break
+		}
+		if s.infoIndent < 0 {
+			s.infoIndent = indent
+		}
+		if key, val, isKey := splitYAMLKeyValue(trimmed); isKey && key == specKeyTitle && indent == s.infoIndent {
+			s.title = cleanYAMLScalar(val)
+		}
+	}
+
+	if !s.infoDone {
+		appendBoundedLine(&s.head, &s.headFull, line)
+	}
+	if s.captureInfo && s.inInfo {
+		appendBoundedLine(&s.infoBuf, &s.infoFull, line)
+	}
+	if s.version == "" {
+		return true
+	}
+	if s.infoDone {
+		return false
+	}
+	bufFull := s.headFull && (!s.captureInfo || s.infoFull)
+	return !bufFull || s.title == ""
+}
+
+func (s *yamlSniffer) result() (version, title string, ok bool) {
+	switch {
+	case !s.mapped:
+		if s.headFull {
+			return "", "", false
+		}
+		h, parsed := decodeSpecHead(s.head.Bytes())
+		if !parsed || !isSpecVersion(h.version) {
+			return "", "", false
+		}
+		return h.version, h.title, true
+	case s.version == "":
+		return "", "", false
+	case s.infoDone || s.inInfo:
+		var buf []byte
+		switch {
+		case !s.headFull:
+			buf = s.head.Bytes()
+		case s.captureInfo && !s.infoFull:
+			buf = s.infoBuf.Bytes()
+		}
+		if len(buf) > 0 {
+			if h, parsed := decodeSpecHead(buf); parsed {
+				s.title = h.title
+			}
+		}
+	}
+	return s.version, s.title, true
+}
+
+func appendBoundedLine(buf *bytes.Buffer, full *bool, line string) {
+	if *full {
+		return
+	}
+	if buf.Len()+len(line)+1 > maxHeaderDecodeBytes {
+		*full = true
+		return
+	}
+	buf.WriteString(line)
+	buf.WriteByte('\n')
+}
+
+// A marker starts at column 0, so an indented --- inside a block scalar is text.
+func isDocumentMarker(line string) bool {
+	if len(line) < 3 || line[:3] != "---" && line[:3] != "..." {
+		return false
+	}
+	return len(line) == 3 || line[3] == ' ' || line[3] == '\t'
+}
+
+func stripYAMLNodeProps(s string) string {
+	for {
+		s = strings.TrimLeft(s, " \t")
+		if s == "" || (s[0] != '&' && s[0] != '!') {
+			return s
+		}
+		i := 0
+		for i < len(s) && s[i] != ' ' && s[i] != '\t' {
+			i++
+		}
+		s = s[i:]
+	}
+}
+
+func isFlowStart(s string) bool {
+	s = stripYAMLNodeProps(s)
+	return s != "" && (s[0] == '{' || s[0] == '[')
+}
+
+func sniffFlowYAML(r io.Reader) (version, title string, ok bool) {
+	data, err := io.ReadAll(io.LimitReader(r, maxHeaderDecodeBytes+1))
+	if err != nil || len(data) > maxHeaderDecodeBytes {
+		return "", "", false
+	}
+	h, parsed := decodeSpecHead(data)
+	if !parsed || !isSpecVersion(h.version) {
+		return "", "", false
+	}
+	return h.version, h.title, true
+}
+
+type specHead struct {
+	version string
+	title   string
+}
+
+// yaml.Node keeps an odd info or title value from failing the whole decode.
+func decodeSpecHead(data []byte) (specHead, bool) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return specHead{}, false
+	}
+	root := &doc
+	if root.Kind == yaml.DocumentNode && len(root.Content) > 0 {
+		root = root.Content[0]
+	}
+	root = derefYAMLNode(root)
+	if root == nil || root.Kind != yaml.MappingNode {
+		return specHead{}, false
+	}
+
+	ver := strings.TrimSpace(cmp.Or(
+		yamlScalarString(yamlMappingLookup(root, specKeyOpenAPI)),
+		yamlScalarString(yamlMappingLookup(root, specKeySwagger)),
+	))
+	var title string
+	if info := yamlMappingLookup(root, specKeyInfo); info != nil {
+		title = yamlScalarString(yamlMappingLookup(info, specKeyTitle))
+	}
+	return specHead{version: ver, title: title}, true
+}
+
+func derefYAMLNode(n *yaml.Node) *yaml.Node {
+	for range maxYAMLAliasHops {
+		if n == nil || n.Kind != yaml.AliasNode {
+			return n
+		}
+		n = n.Alias
+	}
+	return nil
+}
+
+func yamlScalarString(n *yaml.Node) string {
+	n = derefYAMLNode(n)
+	if n == nil || n.Kind != yaml.ScalarNode || n.Tag == "!!null" {
+		return ""
+	}
+	return n.Value
+}
+
+func yamlMappingLookup(n *yaml.Node, key string) *yaml.Node {
+	return yamlMappingLookupDepth(n, key, 0)
+}
+
+func yamlMappingLookupDepth(n *yaml.Node, key string, depth int) *yaml.Node {
+	n = derefYAMLNode(n)
+	if n == nil || n.Kind != yaml.MappingNode || depth > maxYAMLNodeDepth {
+		return nil
+	}
+	var merges []*yaml.Node
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		k := derefYAMLNode(n.Content[i])
+		v := n.Content[i+1]
+		if k == nil || k.Kind != yaml.ScalarNode {
+			continue
+		}
+		if k.Tag == "!!merge" {
+			merges = append(merges, v)
+			continue
+		}
+		if k.Value == key {
+			return derefYAMLNode(v)
+		}
+	}
+	for _, m := range merges {
+		m = derefYAMLNode(m)
+		if m == nil {
+			continue
+		}
+		switch m.Kind {
+		case yaml.MappingNode:
+			if found := yamlMappingLookupDepth(m, key, depth+1); found != nil {
+				return found
+			}
+		case yaml.SequenceNode:
+			for _, item := range m.Content {
+				if found := yamlMappingLookupDepth(item, key, depth+1); found != nil {
+					return found
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// Titles are printed to a terminal, so control characters are dropped.
+func displayTitle(s string) string {
+	s = strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsSpace(r):
+			return ' '
+		case unicode.IsControl(r):
+			return -1
+		}
+		return r
+	}, s)
+	return strings.Join(strings.Fields(s), " ")
 }
 
 func isSpecVersion(v string) bool {
@@ -354,21 +614,35 @@ func leadingSpaces(s string) int {
 	return n
 }
 
+// A plain key ends at a colon followed by white space, a quoted key at its closing quote.
 func splitYAMLKeyValue(line string) (key, val string, ok bool) {
-	k, v, found := strings.Cut(line, ":")
-	if !found {
+	s := strings.TrimSpace(line)
+	if s == "" {
 		return "", "", false
 	}
-	k = strings.Trim(strings.TrimSpace(k), `"'`)
-	if k == "" {
-		return "", "", false
+	if q := s[0]; q == '"' || q == '\'' {
+		end := strings.IndexByte(s[1:], q)
+		if end <= 0 {
+			return "", "", false
+		}
+		rest, ok := strings.CutPrefix(strings.TrimLeft(s[end+2:], " \t"), ":")
+		if !ok {
+			return "", "", false
+		}
+		return s[1 : end+1], strings.TrimSpace(rest), true
 	}
-	return k, strings.TrimSpace(v), true
+	for i := range len(s) {
+		if s[i] == ':' && (i == len(s)-1 || s[i+1] == ' ' || s[i+1] == '\t') {
+			key = strings.TrimSpace(s[:i])
+			return key, strings.TrimSpace(s[i+1:]), key != ""
+		}
+	}
+	return "", "", false
 }
 
 func cleanYAMLScalar(raw string) string {
 	raw = strings.TrimSpace(raw)
-	if raw == "" || raw == "|" || raw == ">" || strings.HasPrefix(raw, "{") || strings.HasPrefix(raw, "[") {
+	if raw == "" || raw[0] == '#' || raw == "|" || raw == ">" || raw[0] == '{' || raw[0] == '[' {
 		return ""
 	}
 	if len(raw) >= 2 && ((raw[0] == '"' && raw[len(raw)-1] == '"') || (raw[0] == '\'' && raw[len(raw)-1] == '\'')) {
