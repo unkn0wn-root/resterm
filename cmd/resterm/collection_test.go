@@ -455,3 +455,29 @@ func captureCollectionIO(t *testing.T, fn func() error) (string, string, error) 
 	_ = errR.Close()
 	return string(outData), string(errData), runErr
 }
+
+func TestRunCollectionExportPrintsDynamicJSONFileWarningsToStderr(t *testing.T) {
+	src := t.TempDir()
+	writeCollectionFile(t, src, "requests.http", `
+# @for-each json.file(vars.get("p")) as item
+GET https://example.com/{{= item }}
+`)
+
+	bundle := filepath.Join(t.TempDir(), "bundle")
+	stdout, stderr, err := captureCollectionIO(t, func() error {
+		return runCollection(t.Context(), []string{
+			"export",
+			"--workspace", src,
+			"--out", bundle,
+		})
+	})
+	if err != nil {
+		t.Fatalf("collection export: %v", err)
+	}
+	if !strings.Contains(stdout, "Exported") {
+		t.Fatalf("unexpected stdout: %q", stdout)
+	}
+	if !strings.Contains(stderr, "Warning: requests.http:2: dynamic json.file()") {
+		t.Fatalf("expected dynamic json.file warning on stderr, got %q", stderr)
+	}
+}

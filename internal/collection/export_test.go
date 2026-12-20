@@ -3,6 +3,7 @@ package collection
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"maps"
@@ -578,5 +579,497 @@ func assertRedactedLeaves(t *testing.T, v any) {
 		if s != envPlaceholder {
 			t.Fatalf("expected redacted leaf %q, got %q", envPlaceholder, s)
 		}
+	}
+}
+
+func TestExportBundleCollectsRTSJSONFileAssets(t *testing.T) {
+	ws := t.TempDir()
+	writeFile(t, ws, "scripts.http", `
+# @use ./helpers.rts as h
+# @patch file patched {headers: {"X-Patch": json.file("_data/patch.json").v}}
+
+### Pre-request and test json.file
+# @name RtsPre
+# @when json.file("_data/when.json").enabled
+# @assert response.json().ok == json.file("_data/assert.json").ok
+# @capture request cap json.file("_data/cap.json").id
+# @capture request tplCap {{= json.file("_data/tpl_cap.json").id }}
+# @apply {headers: {"X-Apply": json.file("_data/apply.json").v}}
+# @poll every=10ms timeout=1s until=json.file("_data/poll.json").done
+# @retry count=1
+# @retry-when json.file("_data/retry.json").again
+# @rts pre-request
+> request.setBody(json.stringify({admins: h.admins(json.file("_data/users.json"))}))
+# @script test lang=rts
+> < ./ext_test.rts
+POST https://example.com/echo
+X-Tpl: {{= rts.json.file("_data/header.json").v }}
+
+{{= json["file"]("_data/body_tpl.json").v }}
+
+### ForEach json.file
+# @name ForEach
+# @for-each json.file("_data/users.json") as user
+GET https://example.com/users?id={{= user.id }}
+
+### Expanded body file with template expression
+# @name ExpandBody
+# @body expand
+POST https://example.com/expand
+
+< ./body_tpl.txt
+
+# @workflow flow
+# @when json.file("_data/wf_when.json").go
+# @step First using=ForEach
+`)
+	writeFile(t, ws, "helpers.rts", `
+module helpers
+export fn admins(users) {
+  let cfg = json.file("_data/from_module.json")
+  return [users, cfg]
+}
+`)
+	writeFile(t, ws, "ext_test.rts", `let want = stdlib.json.file("_data/from_ext.json")`)
+	writeFile(t, ws, "body_tpl.txt", `{"v":"{{= json.file('_data/from_body_file.json').v }}"}`)
+
+	assets := []string{
+		"_data/patch.json",
+		"_data/when.json",
+		"_data/assert.json",
+		"_data/cap.json",
+		"_data/tpl_cap.json",
+		"_data/apply.json",
+		"_data/poll.json",
+		"_data/retry.json",
+		"_data/users.json",
+		"_data/header.json",
+		"_data/body_tpl.json",
+		"_data/wf_when.json",
+		"_data/from_module.json",
+		"_data/from_ext.json",
+		"_data/from_body_file.json",
+	}
+	for _, a := range assets {
+		writeFile(t, ws, a, `{"ok":true}`)
+	}
+
+	out := filepath.Join(t.TempDir(), "bundle")
+	res, err := ExportBundle(t.Context(), ExportOptions{
+		Workspace: ws,
+		OutDir:    out,
+		Recursive: true,
+	})
+	if err != nil {
+		t.Fatalf("export bundle: %v", err)
+	}
+	if len(res.Warnings) != 0 {
+		t.Fatalf("unexpected warnings: %v", res.Warnings)
+	}
+
+	mfData, err := os.ReadFile(res.ManifestPath)
+	if err != nil {
+		t.Fatalf("read manifest: %v", err)
+	}
+	mf, err := DecodeManifest(mfData)
+	if err != nil {
+		t.Fatalf("decode manifest: %v", err)
+	}
+	roles := make(map[string]FileRole, len(mf.Files))
+	for _, f := range mf.Files {
+		roles[f.Path] = f.Role
+	}
+	for _, a := range assets {
+		if roles[a] != RoleAsset {
+			t.Errorf("asset %q role = %q, want %q", a, roles[a], RoleAsset)
+		}
+	}
+
+	dst := t.TempDir()
+	if _, err := ImportBundle(t.Context(), ImportOptions{BundleDir: out, Workspace: dst}); err != nil {
+		t.Fatalf("import bundle: %v", err)
+	}
+	for _, a := range assets {
+		if _, err := os.Stat(filepath.Join(dst, filepath.FromSlash(a))); err != nil {
+			t.Errorf("imported asset %q missing: %v", a, err)
+		}
+	}
+}
+
+func TestExportBundleWarnsOnDynamicAndMissingOptionalJSONFile(t *testing.T) {
+	ws := t.TempDir()
+	writeFile(t, ws, "sub/api.http", `
+# @use ../shared.rts as s
+
+### Dynamic and optional
+# @when (try json.file("_data/optional_missing.json")).ok || (try json.file("_data/optional_present.json")).ok
+# @for-each json.file(vars.get("dataPath")) as item
+GET https://example.com/{{= item }}
+`)
+	writeFile(t, ws, "shared.rts", `
+export fn load(p) {
+  return json.file(p)
+}
+export fn local() {
+  return json.file("_data/module_relative_to_http.json")
+}
+`)
+	writeFile(t, ws, "sub/_data/optional_present.json", `{"ok":true}`)
+	writeFile(t, ws, "sub/_data/module_relative_to_http.json", `{"ok":true}`)
+
+	out := filepath.Join(t.TempDir(), "bundle")
+	res, err := ExportBundle(t.Context(), ExportOptions{
+		Workspace: ws,
+		OutDir:    out,
+		Recursive: true,
+	})
+	if err != nil {
+		t.Fatalf("export bundle: %v", err)
+	}
+
+	mfData, err := os.ReadFile(res.ManifestPath)
+	if err != nil {
+		t.Fatalf("read manifest: %v", err)
+	}
+	mf, err := DecodeManifest(mfData)
+	if err != nil {
+		t.Fatalf("decode manifest: %v", err)
+	}
+	paths := make(map[string]bool, len(mf.Files))
+	for _, f := range mf.Files {
+		paths[f.Path] = true
+	}
+	for _, want := range []string{
+		"sub/_data/optional_present.json",
+		"sub/_data/module_relative_to_http.json",
+	} {
+		if !paths[want] {
+			t.Errorf("expected %q in bundle manifest, got %v", want, paths)
+		}
+	}
+	if len(res.Warnings) != 3 {
+		t.Fatalf("warnings = %#v, want 3 warnings", res.Warnings)
+	}
+	joined := strings.Join(res.Warnings, "\n")
+	for _, sub := range []string{
+		"shared.rts:3: dynamic json.file()",
+		"sub/api.http:6: dynamic json.file()",
+		`sub/api.http:5: json.file("_data/optional_missing.json") was not bundled`,
+	} {
+		if !strings.Contains(joined, sub) {
+			t.Errorf("warnings missing %q:\n%s", sub, joined)
+		}
+	}
+}
+
+func TestExportWarnsOnMissingJSONFileTarget(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		line int
+	}{
+		{
+			"loop",
+			"### Missing\n# @for-each json.file(\"_data/missing.json\") as u\nGET https://example.com/{{= u }}\n",
+			2,
+		},
+		{"try", "### Missing\n# @when (try json.file(\"_data/missing.json\")).ok\nGET https://example.com\n", 2},
+		{
+			"ternary",
+			"### Missing\nGET https://example.com/{{= env.has(\"CI\") ? json.file(\"_data/missing.json\").a : \"local\" }}\n",
+			2,
+		},
+		{"when", "### Missing\n# @when false && json.file(\"_data/missing.json\").ok\nGET https://example.com\n", 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ws := t.TempDir()
+			writeFile(t, ws, "api.http", tt.src)
+			res, err := ExportBundle(t.Context(), ExportOptions{
+				Workspace: ws,
+				OutDir:    filepath.Join(t.TempDir(), "bundle"),
+			})
+			if err != nil {
+				t.Fatalf("export failed on a json.file target that may never be read: %v", err)
+			}
+			want := fmt.Sprintf(`api.http:%d: json.file("_data/missing.json") was not bundled`, tt.line)
+			if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], want) {
+				t.Fatalf("warnings = %q, want one containing %q", res.Warnings, want)
+			}
+		})
+	}
+}
+
+func TestExportFailsOnMissingRequiredFile(t *testing.T) {
+	ws := t.TempDir()
+	writeFile(t, ws, "api.http", "### Missing\nPOST https://example.com\n\n< ./payloads/missing.json\n")
+	_, err := ExportBundle(t.Context(), ExportOptions{
+		Workspace: ws,
+		OutDir:    filepath.Join(t.TempDir(), "bundle"),
+	})
+	if err == nil || !strings.Contains(err.Error(), "api.http:2: referenced file not found") {
+		t.Fatalf("error = %v, want the source location and referenced file not found", err)
+	}
+}
+
+func TestExportBundleResolvesUseModuleAliasesAndExternalRTSShadows(t *testing.T) {
+	ws := t.TempDir()
+	writeFile(t, ws, "json.rts", "module helpers\nexport fn id(x) { return x }\n")
+	writeFile(t, ws, "custom.rts", "module json\nexport fn file(x) { return x }\n")
+	writeFile(t, ws, "ext_shadowed.rts", `let v = json.file("not-a-real-file.json")`)
+	writeFile(t, ws, "_data/real.json", `{"ok":true}`)
+	writeFile(t, ws, "_data/inc.txt", "included-part")
+	writeFile(t, ws, "body_expand.txt", "@ ./_data/inc.txt\n{{= json.file(vars.get('p')) }}\n")
+
+	writeFile(t, ws, "ok.http", `
+# @use ./json.rts
+
+### Real asset still bundled
+# @for-each json.file("_data/real.json") as item
+GET https://example.com/{{= item }}
+
+### External RTS script respects loop var shadow
+# @for-each [{"file": null}] as json
+# @script test lang=rts
+> < ./ext_shadowed.rts
+GET https://example.com/shadow
+
+### Body expand includes @path and reports template file line numbers
+# @body expand
+POST https://example.com/expand
+
+< ./body_expand.txt
+`)
+	writeFile(t, ws, "shadowed.http", `
+# @use ./custom.rts
+
+### Calls custom.rts json.file (not stdlib)
+# @assert json.file("nonexistent.json") == "nonexistent.json"
+GET https://example.com/custom
+`)
+
+	out := filepath.Join(t.TempDir(), "bundle")
+	res, err := ExportBundle(t.Context(), ExportOptions{
+		Workspace: ws,
+		OutDir:    out,
+		Recursive: true,
+	})
+	if err != nil {
+		t.Fatalf("export bundle: %v", err)
+	}
+
+	mfData, err := os.ReadFile(res.ManifestPath)
+	if err != nil {
+		t.Fatalf("read manifest: %v", err)
+	}
+	mf, err := DecodeManifest(mfData)
+	if err != nil {
+		t.Fatalf("decode manifest: %v", err)
+	}
+	paths := make(map[string]bool, len(mf.Files))
+	for _, f := range mf.Files {
+		paths[f.Path] = true
+	}
+	for _, want := range []string{"_data/real.json", "_data/inc.txt"} {
+		if !paths[want] {
+			t.Errorf("expected %q in manifest, got %v", want, paths)
+		}
+	}
+	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "body_expand.txt:2: dynamic json.file()") {
+		t.Fatalf("warnings = %#v, want exact line warning for body_expand.txt:2", res.Warnings)
+	}
+}
+
+func TestExportSkipsJSONFileOutsideWorkspace(t *testing.T) {
+	root := t.TempDir()
+	ws := filepath.Join(root, "ws")
+	writeFile(t, root, "outside.json", `{"secret":"kept-outside-value"}`)
+	writeFile(t, ws, "api.http", "### Escape\n# @when json.file(\"../outside.json\").ok\nGET https://example.com\n"+
+		"\n### Link\n# @when json.file(\"link.json\").ok\nGET https://example.com\n")
+	if err := os.Symlink(filepath.Join(root, "outside.json"), filepath.Join(ws, "link.json")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	out := filepath.Join(t.TempDir(), "bundle")
+	res, err := ExportBundle(t.Context(), ExportOptions{Workspace: ws, OutDir: out})
+	if err != nil {
+		t.Fatalf("export failed: %v", err)
+	}
+	if len(res.Warnings) != 2 || !strings.Contains(res.Warnings[0], "resolves outside workspace") ||
+		!strings.Contains(res.Warnings[1], "resolves outside workspace via symlink") {
+		t.Fatalf("warnings = %q, want one per escaping target", res.Warnings)
+	}
+	assertNoBundleFileContains(t, out, "kept-outside-value")
+}
+
+func TestExportFailsOnRequiredFileOutsideWorkspace(t *testing.T) {
+	root := t.TempDir()
+	ws := filepath.Join(root, "ws")
+	writeFile(t, root, "outside.json", `{"secret":"outside"}`)
+	writeFile(t, ws, "api.http", "### Escape\nPOST https://example.com\n\n< ../outside.json\n")
+	_, err := ExportBundle(t.Context(), ExportOptions{Workspace: ws, OutDir: filepath.Join(t.TempDir(), "bundle")})
+	if err == nil || !strings.Contains(err.Error(), "resolves outside workspace") {
+		t.Fatalf("error = %v, want the workspace escape refusal", err)
+	}
+}
+
+func TestExportNeverCopiesEnvironmentFiles(t *testing.T) {
+	const secret = "sk-live-secret-value"
+	tests := []struct {
+		name string
+		file string // the file that holds the secret
+		ref  string // how the request names it
+		link bool   // ref is a symlink to file
+	}{
+		{"environment file", "resterm.env.json", "resterm.env.json", false},
+		{"other environment file name", "rest-client.env.json", "rest-client.env.json", false},
+		{"environment file in another case", "RESTERM.ENV.JSON", "RESTERM.ENV.JSON", false},
+		{"named environment file", "staging.env.json", "staging.env.json", false},
+		{"nested environment file", "sub/resterm.env.json", "sub/resterm.env.json", false},
+		{"dotenv file", ".env.prod", ".env.prod", false},
+		{"link to the environment file", "resterm.env.json", "data.json", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ws := t.TempDir()
+			writeFile(t, ws, tt.file, `{"dev":{"token":"`+secret+`"}}`)
+			if tt.link {
+				if err := os.Symlink(filepath.Join(ws, tt.file), filepath.Join(ws, tt.ref)); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+			}
+			writeFile(t, ws, "api.http", "### Read\n# @when json.file(\""+tt.ref+"\").dev\nGET https://example.com\n")
+			out := filepath.Join(t.TempDir(), "bundle")
+			res, err := ExportBundle(t.Context(), ExportOptions{Workspace: ws, OutDir: out, Recursive: true})
+			if err != nil {
+				t.Fatalf("export failed: %v", err)
+			}
+			if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "reads an environment file") {
+				t.Fatalf("warnings = %q, want one environment file warning", res.Warnings)
+			}
+			assertNoBundleFileContains(t, out, secret)
+
+			writeFile(t, ws, "api.http", "### Send\nPOST https://example.com\n\n< ./"+tt.ref+"\n")
+			_, err = ExportBundle(t.Context(), ExportOptions{
+				Workspace: ws,
+				OutDir:    filepath.Join(t.TempDir(), "bundle"),
+				Recursive: true,
+			})
+			if err == nil || !strings.Contains(err.Error(), "api.http:2: reference") ||
+				!strings.Contains(err.Error(), "reads an environment file") {
+				t.Fatalf("body reference error = %v, want the environment file refusal", err)
+			}
+		})
+	}
+}
+
+func assertNoBundleFileContains(t *testing.T, dir, text string) {
+	t.Helper()
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(p)
+		if err == nil && strings.Contains(string(data), text) {
+			t.Errorf("%s carries %q", p, text)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExportWarnsOnJSONFileTargetItCannotBundle(t *testing.T) {
+	ws := t.TempDir()
+	writeFile(t, ws, "api.http", "### Dir\n# @when json.file(\"data\").ok\nGET https://example.com\n\n"+
+		"### Loop\n# @when json.file(\"loop.json\").ok\nGET https://example.com\n\n"+
+		"### Locked\n# @when json.file(\"locked.json\").ok\nGET https://example.com\n")
+	if err := os.Mkdir(filepath.Join(ws, "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("loop.json", filepath.Join(ws, "loop.json")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	lockedPath := filepath.Join(ws, "locked.json")
+	writeFile(t, ws, "locked.json", `{"ok":true}`)
+	checkLocked := runtime.GOOS != "windows" && os.Geteuid() != 0
+	if checkLocked {
+		if err := os.Chmod(lockedPath, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(lockedPath, 0o644) })
+	}
+	res, err := ExportBundle(t.Context(), ExportOptions{Workspace: ws, OutDir: filepath.Join(t.TempDir(), "bundle")})
+	if err != nil {
+		t.Fatalf("export failed on a json.file target that may never be read: %v", err)
+	}
+	want := []string{`api.http:2: json.file("data")`, `api.http:6: json.file("loop.json")`}
+	if checkLocked {
+		want = append(want, `api.http:10: json.file("locked.json")`)
+	}
+	if len(res.Warnings) != len(want) {
+		t.Fatalf("warnings = %q, want %d in line order", res.Warnings, len(want))
+	}
+	for i, w := range want {
+		if !strings.HasPrefix(res.Warnings[i], w) {
+			t.Fatalf("warning %d = %q, want prefix %q", i, res.Warnings[i], w)
+		}
+	}
+}
+
+func TestExportRequiredReferenceErrorsNameTheLine(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "out.proto", "syntax = \"proto3\";\npackage acme;\n")
+	tests := []struct {
+		name  string
+		files map[string]string
+		want  string
+	}{
+		{
+			"include line in a body",
+			map[string]string{"api.http": "### Send\nPOST https://example.com\n\n{\n@ ./missing.json\n}\n"},
+			"api.http:5: referenced file not found",
+		},
+		{
+			"include line in a template file",
+			map[string]string{
+				"api.http":      "### Send\n# @body expand\nPOST https://example.com\n\n< ./tpl/body.json\n",
+				"tpl/body.json": "{\n  \"a\": 1,\n@ ./missing.json\n}\n",
+			},
+			"tpl/body.json:3: referenced file not found",
+		},
+		{
+			"missing proto file",
+			map[string]string{
+				"api.http": "### Call\n# @grpc acme.Svc/Call\n# @grpc-proto ./missing.proto\nGRPC localhost:8080\n",
+			},
+			"collect proto files for api.http:2",
+		},
+		{
+			"proto file outside the workspace",
+			map[string]string{
+				"api.http": "### Call\n# @grpc acme.Svc/Call\n# @grpc-proto ../out.proto\nGRPC localhost:8080\n",
+			},
+			"api.http:2: reference",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ws, err := os.MkdirTemp(root, "ws")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for rel, data := range tt.files {
+				writeFile(t, ws, rel, data)
+			}
+			_, err = ExportBundle(t.Context(), ExportOptions{
+				Workspace:    ws,
+				OutDir:       filepath.Join(t.TempDir(), "bundle"),
+				ProtoSources: protoSources,
+			})
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error = %v, want it to contain %q", err, tt.want)
+			}
+		})
 	}
 }

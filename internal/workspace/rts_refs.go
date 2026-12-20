@@ -1,140 +1,26 @@
 package workspace
 
 import (
-	"strings"
-
 	"github.com/unkn0wn-root/resterm/internal/rts"
 )
 
-const (
-	jsonFileMember = "file"
-
-	jsonNamespace   = "json"
-	rtsNamespace    = "rts"
-	stdlibNamespace = "stdlib"
-)
-
 func jsonFileExprs(src string) []string {
-	src = strings.TrimSpace(src)
-	if src == "" {
-		return nil
-	}
-	ex, err := rts.ParseExpr(src, rts.Pos{})
-	if err != nil {
-		return nil
-	}
-
-	var refs []string
-	walkExpr(ex, func(path string) {
-		refs = append(refs, path)
-	})
-	return refs
+	return staticJSONFilePaths(rts.FileRefsInExpr(src, rts.Pos{}))
 }
 
 func jsonFileModuleRefs(path string, src string) []string {
-	mod, err := rts.ParseModule(rts.NewFile(path, []byte(src)))
-	if err != nil {
+	return staticJSONFilePaths(rts.FileRefsInModule(rts.NewFile(path, []byte(src))))
+}
+
+func staticJSONFilePaths(refs []rts.FileRef) []string {
+	if len(refs) == 0 {
 		return nil
 	}
-
-	var refs []string
-	walkStmts(mod.Stmts, func(path string) {
-		refs = append(refs, path)
-	})
-	return refs
-}
-
-func walkStmts(stmts []rts.Stmt, add func(string)) {
-	for _, st := range stmts {
-		walkStmt(st, add)
-	}
-}
-
-func walkStmt(st rts.Stmt, add func(string)) {
-	switch s := st.(type) {
-	case *rts.LetStmt:
-		walkExpr(s.Val, add)
-	case *rts.AssignStmt:
-		walkExpr(s.Val, add)
-	case *rts.ReturnStmt:
-		walkExpr(s.Val, add)
-	case *rts.ExprStmt:
-		walkExpr(s.Exp, add)
-	case *rts.FnDef:
-		walkBlock(s.Body, add)
-	case *rts.IfStmt:
-		walkExpr(s.Cond, add)
-		walkBlock(s.Then, add)
-		for _, el := range s.Elifs {
-			walkExpr(el.Cond, add)
-			walkBlock(el.Body, add)
+	out := make([]string, 0, len(refs))
+	for _, r := range refs {
+		if r.Static {
+			out = append(out, r.Path)
 		}
-		walkBlock(s.Else, add)
-	case *rts.SwitchStmt:
-		walkExpr(s.Tag, add)
-		for _, cl := range s.Clauses {
-			for _, ex := range cl.Exprs {
-				walkExpr(ex, add)
-			}
-			walkBlock(cl.Body, add)
-		}
-	case *rts.ForStmt:
-		walkStmt(s.Init, add)
-		walkExpr(s.Cond, add)
-		walkStmt(s.Post, add)
-		if s.Range != nil {
-			walkExpr(s.Range.Expr, add)
-		}
-		walkBlock(s.Body, add)
 	}
-}
-
-func walkBlock(block *rts.Block, add func(string)) {
-	if block == nil {
-		return
-	}
-	walkStmts(block.Stmts, add)
-}
-
-func walkExpr(ex rts.Expr, add func(string)) {
-	rts.Inspect(ex, func(e rts.Expr) bool {
-		if call, ok := e.(*rts.Call); ok {
-			if path, ok := literalJSONFileCall(call); ok {
-				add(path)
-			}
-		}
-		return true
-	})
-}
-
-func literalJSONFileCall(call *rts.Call) (string, bool) {
-	if call == nil || len(call.Args) == 0 || !isJSONFileCallee(call.Callee) {
-		return "", false
-	}
-	lit, ok := call.Args[0].(*rts.Literal)
-	if !ok || lit.Kind != rts.LitStr {
-		return "", false
-	}
-	path := strings.TrimSpace(lit.S)
-	return path, path != ""
-}
-
-func isJSONFileCallee(ex rts.Expr) bool {
-	mem, ok := ex.(*rts.Member)
-	if !ok || mem.Name != jsonFileMember {
-		return false
-	}
-
-	switch base := mem.X.(type) {
-	case *rts.Ident:
-		return base.Name == jsonNamespace
-	case *rts.Member:
-		if base.Name != jsonNamespace {
-			return false
-		}
-		root, ok := base.X.(*rts.Ident)
-		return ok && (root.Name == rtsNamespace || root.Name == stdlibNamespace)
-	default:
-		return false
-	}
+	return out
 }

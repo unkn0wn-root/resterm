@@ -103,6 +103,10 @@ func runCollectionExport(ctx context.Context, args []string) error {
 		return fmt.Errorf("collection export: %w", err)
 	}
 
+	for _, w := range res.Warnings {
+		_ = writef(os.Stderr, "Warning: %s\n", w)
+	}
+
 	if err := writeCollectionOutput(
 		"collection export",
 		"Exported %d files to %s\n",
