@@ -143,6 +143,8 @@ func TestMergeIntoBufferAppendsAfterEveryClosedEnding(t *testing.T) {
 				"Content-Disposition: form-data; name=\"a\"\n\nv\n",
 			"### A\nGET https://x.example/a\n\n> {%\n  client.log(\"done\");\n%}\n",
 			"### M\n# @mock method=GET path=/m\nHTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"a\": 1}\n",
+			"### A\nPOST https://x.example/a\n\n{\"a\": 1}\n\n",
+			"### M\n# @mock method=GET path=/m\nHTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"a\": 1}\n\n",
 		} {
 			before := restparser.Parse("a.http", []byte(existing))
 			res, err := openapi.MergeIntoBuffer("a.http", existing, doc, openapi.MergeOptions{})
@@ -171,7 +173,6 @@ func TestMergeIntoBufferRejectsChangeToExistingBody(t *testing.T) {
 	want := "appending imported OpenAPI items would alter existing content. End the file with ### and retry"
 	for _, existing := range []string{
 		"### A\nPOST https://x.example/a\n\nline one\r",
-		"### M\n# @mock method=GET path=/m\nHTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"a\": 1}\n\n",
 	} {
 		_, err := openapi.MergeIntoBuffer("a.http", existing, doc, openapi.MergeOptions{})
 		if err == nil || err.Error() != want {

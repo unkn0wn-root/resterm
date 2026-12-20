@@ -156,6 +156,7 @@ func quoteMockJSON(raw []byte) string {
 func (w mockWriter) writeResponses(responses []restfile.MockResponse) error {
 	for i, resp := range responses {
 		if i > 0 {
+			w.b.closeBody()
 			w.b.WriteString(restfile.MockSequenceDelimiter + "\n")
 		}
 		if err := w.writeResponse(resp); err != nil {
@@ -180,8 +181,7 @@ func (w mockWriter) writeResponse(resp restfile.MockResponse) error {
 		w.b.WriteString("< " + file + "\n")
 	case body != "":
 		// A body can be large, so it is written straight through.
-		w.b.WriteString(body)
-		w.b.WriteString("\n")
+		w.b.writeBody(body)
 	}
 	return nil
 }

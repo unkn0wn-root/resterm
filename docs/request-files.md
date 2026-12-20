@@ -72,7 +72,7 @@ Some directives can span multiple comment lines. Resterm keeps reading while the
 
 ## Body content
 
-- **Inline**: everything after the blank line that separates headers and body.
+- **Inline**: everything after the blank line that separates headers and body, up to its last line of text. One blank line after the body is not sent, and each further one adds a line break, so a body that must end in a line break, such as NDJSON, is followed by two blank lines.
 - **External file**: `< ./payloads/create-user.json` loads the file relative to the request file and sends it as it is. Add `# @body expand` (or `# @body expand-templates`) to expand `{{...}}` templates and `@ path` include lines in the file first. To also search the workspace root and the current working directory, set `RESTERM_ENABLE_FALLBACK=1`.
 - **Inline includes**: lines in the body starting with `@ path/to/file` are replaced with the file contents (useful for multi-part templates). Only lines written in the body count. A value placed by a template never becomes an include, even when it contains a line that starts with `@`.
 - **XML/SOAP**: inline XML is sent exactly as written after template expansion. XML tags such as `<soap:Envelope>` are body text, not file references.

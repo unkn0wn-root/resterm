@@ -10,6 +10,6 @@ GET {{apiUrl}}/users
 Accept: application/json
 ```
 
-Start each request with a `###` separator. Comments may use `#`, `//`, or `--`. The body follows a blank line after the headers, or comes from a file with `< ./payload.json`.
+Start each request with a `###` separator. Comments may use `#`, `//`, or `--`. The body follows a blank line after the headers, or comes from a file with `< ./payload.json`. One blank line after the body is not sent. Each further one adds a line break to it.
 
 Related: `:help variables`, `:help authentication`, `:help transport`.

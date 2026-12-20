@@ -54,3 +54,13 @@ func TestRenderRequestTextKeepsGRPCSchemaSource(t *testing.T) {
 		})
 	}
 }
+
+func TestRenderRequestTextReadsBackBody(t *testing.T) {
+	for _, body := range []string{"a=1", "a=1\n", "a=1\n\n", "a\n\nb"} {
+		req := &restfile.Request{Method: "POST", URL: "http://example.com/", Body: restfile.BodySource{Text: body}}
+		text := RenderRequestText(req)
+		if got := parser.Parse("replay.http", []byte(text)).Requests[0].Body.Text; got != body {
+			t.Errorf("body %q read back as %q from %q", body, got, text)
+		}
+	}
+}

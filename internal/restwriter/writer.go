@@ -88,21 +88,16 @@ func Render(doc *restfile.Document, opts Options) (string, error) {
 		b.WriteString("\n")
 	}
 
-	var prevInlineBody string
 	idx := 0
 	for _, req := range doc.Requests {
 		if req == nil {
 			continue
 		}
 		if idx > 0 {
-			writeBlockSeparator(&b, prevInlineBody)
+			b.blankLine()
 		}
 		if err := renderRequest(w, req); err != nil {
 			return "", err
-		}
-		prevInlineBody = req.Body.Text
-		if req.Body.FilePath != "" || strings.TrimSpace(prevInlineBody) == "" {
-			prevInlineBody = ""
 		}
 		idx++
 	}
@@ -111,21 +106,17 @@ func Render(doc *restfile.Document, opts Options) (string, error) {
 			continue
 		}
 		if idx > 0 {
-			writeBlockSeparator(&b, prevInlineBody)
+			b.blankLine()
 		}
 		if err := renderMock(w, mock); err != nil {
 			return "", err
 		}
-		prevInlineBody = ""
 		idx++
 	}
 	// A request or mock block runs to the next separator, so a workflow after one needs its own.
 	if idx > 0 && len(doc.Workflows) > 0 {
-		writeBlockSeparator(&b, prevInlineBody)
+		b.blankLine()
 		b.WriteString("###\n")
-	} else if strings.HasSuffix(prevInlineBody, "\n") {
-		// The parser drops one line ending at the end of the file too.
-		b.WriteString("\n")
 	}
 	for _, wf := range doc.Workflows {
 		if idx > 0 {
@@ -135,18 +126,12 @@ func Render(doc *restfile.Document, opts Options) (string, error) {
 		b.WriteString("\n")
 		idx++
 	}
+	b.closeBody()
 
 	if b.err != nil {
 		return "", b.err
 	}
 	return b.String(), nil
-}
-
-// The parser drops one line ending before "###", so only a body that ends in "\n" needs a blank line after it.
-func writeBlockSeparator(b *output, prevInlineBody string) {
-	if prevInlineBody == "" || strings.HasSuffix(prevInlineBody, "\n") {
-		b.WriteString("\n")
-	}
 }
 
 // Header text can carry spec text, so a line that reads as a directive gets a
@@ -228,10 +213,7 @@ func renderRequest(w directiveWriter, req *restfile.Request) error {
 		w.b.oneLine("body file", req.Body.FilePath)
 		w.b.WriteString("< " + strings.TrimSpace(req.Body.FilePath) + "\n")
 	} else if strings.TrimSpace(req.Body.Text) != "" {
-		w.b.WriteString(req.Body.Text)
-		if !strings.HasSuffix(req.Body.Text, "\n") {
-			w.b.WriteString("\n")
-		}
+		w.b.writeBody(req.Body.Text)
 	}
 	return nil
 }

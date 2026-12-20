@@ -15,7 +15,28 @@ type directiveWriter struct{ b *output }
 // its line. Like a bufio.Writer error, err sticks, so callers check it once.
 type output struct {
 	strings.Builder
-	err error
+	err  error
+	body string
+}
+
+func (o *output) writeBody(s string) {
+	o.WriteString(s)
+	o.WriteString("\n")
+	o.body = s
+}
+
+// The parser drops this line, so a body's own trailing line break stays.
+func (o *output) blankLine() {
+	o.WriteString("\n")
+	o.body = ""
+}
+
+// The parser drops one blank line here, so only a body ending in a line break needs one.
+func (o *output) closeBody() {
+	if strings.HasSuffix(o.body, "\n") {
+		o.WriteString("\n")
+	}
+	o.body = ""
 }
 
 // oneLine records a field with a line break, which would end the field early

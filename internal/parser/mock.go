@@ -188,7 +188,6 @@ func (b *documentBuilder) checkMockRoute(d parsedDirective, m *mockBuilder, vals
 func (b *documentBuilder) handleMockBlockLine(ln line) {
 	m := b.mock
 	if ln.isSeparator() {
-		m.trimStructuralBlankLine()
 		b.handleSeparator(ln)
 		return
 	}
@@ -200,7 +199,6 @@ func (b *documentBuilder) handleMockBlockLine(ln line) {
 			b.addMockError(ln.no, "@mock sequence has an empty response")
 			return
 		}
-		m.trimStructuralBlankLine()
 		m.finishResponse(b, ln.no)
 		return
 	}
@@ -428,6 +426,13 @@ func (m *mockBuilder) finishResponse(b *documentBuilder, line int) {
 	if m.status == 0 {
 		b.addMockError(line, "@mock response status line is missing")
 	}
+	// One blank line before ###, --- or the end of the file is spacing, and a
+	// body made only of empty lines is empty.
+	if !slices.ContainsFunc(m.body, func(s string) bool { return s != "" }) {
+		m.body = nil
+	} else if last := len(m.body) - 1; m.body[last] == "" {
+		m.body = m.body[:last]
+	}
 	body := restfile.BodySource{MimeType: m.headers.Get("Content-Type")}
 	if len(m.body) > 0 {
 		file, ok := parseHTTPBodyFile(m.body[0], false)
@@ -452,12 +457,6 @@ func (m *mockBuilder) finishResponse(b *documentBuilder, line int) {
 // stray '---' is reported instead of finalizing a phantom empty response.
 func (m *mockBuilder) started() bool {
 	return m.status != 0 || len(m.body) > 0
-}
-
-func (m *mockBuilder) trimStructuralBlankLine() {
-	if last := len(m.body) - 1; last >= 0 && m.body[last] == "" {
-		m.body = m.body[:last]
-	}
 }
 
 func parseMockStatusLine(line string) (int, bool, error) {

@@ -38,6 +38,7 @@ Traceid: {{header_traceid}}
   "serialNumber": "SN-2005",
   "status": "active"
 }
+
 ### getDevice
 # @name getDevice
 # @description Get device by ID

@@ -130,6 +130,8 @@ type Builder struct {
 	headerLines  []restfile.HeaderLine
 	headerDone   bool
 	bodyLines    []bodyLine
+	contentEnd   int
+	spacingFrom  int
 	bodyFromFile string
 	mimeType     string
 }
@@ -201,6 +203,30 @@ func (b *Builder) MarkHeadersDone() {
 
 func (b *Builder) AppendBodyLine(no int, text, term string) {
 	b.bodyLines = append(b.bodyLines, bodyLine{no: no, text: text, term: term})
+	if text != "" {
+		b.contentEnd = len(b.bodyLines)
+		b.spacingFrom = 0
+	}
+}
+
+func (b *Builder) MarkBodyBreak() {
+	if b.contentEnd > 0 && b.spacingFrom == 0 {
+		b.spacingFrom = len(b.bodyLines)
+	}
+}
+
+// One blank line after the body is not sent and each further one is a line break.
+func (b *Builder) DropTrailingSpacing() {
+	if b.contentEnd == 0 {
+		b.bodyLines = nil
+		return
+	}
+	end := len(b.bodyLines)
+	// Blank lines after a comment or script below the body are not sent.
+	if b.spacingFrom > 0 {
+		end = b.spacingFrom
+	}
+	b.bodyLines = b.bodyLines[:max(b.contentEnd, end-1)]
 }
 
 func (b *Builder) BodyLines() []int {
@@ -217,6 +243,7 @@ func (b *Builder) BodyLines() []int {
 func (b *Builder) SetBodyFromFile(path string) {
 	b.bodyFromFile = strings.TrimSpace(path)
 	b.bodyLines = nil
+	b.contentEnd, b.spacingFrom = 0, 0
 }
 
 func (b *Builder) BodyFromFile() string {

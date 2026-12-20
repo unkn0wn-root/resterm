@@ -163,7 +163,9 @@ func (w *requestTextWriter) writeGraphQLSection(gql *restfile.GraphQLBody) {
 
 func (w *requestTextWriter) writeTextBlock(text string) {
 	w.WriteString(text)
-	if !strings.HasSuffix(text, "\n") {
+	w.WriteByte('\n')
+	// The parser drops one blank line before the end, so a trailing line break needs one more.
+	if strings.HasSuffix(text, "\n") {
 		w.WriteByte('\n')
 	}
 }
