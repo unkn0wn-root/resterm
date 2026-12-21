@@ -66,13 +66,14 @@ func ExportBundle(ctx context.Context, o ExportOptions) (ExportResult, error) {
 		return ExportResult{}, err
 	}
 
+	env := newEnvGuard(wsAbs, wsReal)
 	byPath := make(map[string]expFile)
-	warnings, err := collectRequests(byPath, wsAbs, wsReal, o)
+	warnings, err := collectRequests(byPath, wsAbs, wsReal, env, o)
 	if err != nil {
 		return ExportResult{}, err
 	}
 
-	envData, err := buildEnvTemplate(wsAbs, wsReal)
+	envData, err := buildEnvTemplate(wsAbs, wsReal, env)
 	if err != nil {
 		return ExportResult{}, err
 	}
@@ -127,6 +128,7 @@ type fileReadResult struct {
 type exportCollector struct {
 	rootAbs  string
 	rootReal string
+	env      *envGuard
 	byPath   map[string]expFile
 	reads    map[fileReadKey]fileReadResult
 	seenScan map[scanKey]struct{}
@@ -160,7 +162,7 @@ func (c *exportCollector) readFile(baseDir, refPath string) (string, []byte, err
 	if cached, ok := c.reads[key]; ok {
 		return cached.rel, cached.data, cached.err
 	}
-	_, rel, data, err := readWorkspaceFile(c.rootAbs, c.rootReal, baseDir, key.ref)
+	_, rel, data, err := readWorkspaceFile(c.rootAbs, c.rootReal, baseDir, key.ref, c.env)
 	c.reads[key] = fileReadResult{rel: rel, data: data, err: err}
 	return rel, data, err
 }
@@ -277,15 +279,26 @@ func (c *exportCollector) resolveUseAlias(baseDir, refPath string) string {
 	return rts.ModuleName(rts.NewFile(depRel, data))
 }
 
-func collectRequests(byPath map[string]expFile, rootAbs, rootReal string, o ExportOptions) ([]string, error) {
+func collectRequests(
+	byPath map[string]expFile,
+	rootAbs, rootReal string,
+	env *envGuard,
+	o ExportOptions,
+) ([]string, error) {
 	ents, err := files.ListRequests(rootAbs, files.ListOptions{Recursive: o.Recursive})
 	if err != nil {
 		return nil, fmt.Errorf("list request files: %w", err)
+	}
+	for _, ent := range ents {
+		if entPath := strings.TrimSpace(ent.Path); entPath != "" && files.IsRequest(entPath) {
+			env.scanAncestors(filepath.Dir(entPath), rootAbs)
+		}
 	}
 
 	col := exportCollector{
 		rootAbs:  rootAbs,
 		rootReal: rootReal,
+		env:      env,
 		byPath:   byPath,
 		reads:    make(map[fileReadKey]fileReadResult),
 		seenScan: make(map[scanKey]struct{}),
@@ -300,7 +313,7 @@ func collectRequests(byPath map[string]expFile, rootAbs, rootReal string, o Expo
 		}
 
 		found = true
-		abs, rel, data, err := readWorkspaceFile(rootAbs, rootReal, rootAbs, entPath)
+		abs, rel, data, err := readWorkspaceFile(rootAbs, rootReal, rootAbs, entPath, env)
 		if err != nil {
 			return nil, err
 		}

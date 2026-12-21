@@ -963,6 +963,131 @@ func TestExportNeverCopiesEnvironmentFiles(t *testing.T) {
 	}
 }
 
+func TestExportNeverExposesSymlinkedOrAliasedEnvironmentFiles(t *testing.T) {
+	const secret = "sk-synthetic-env-token-98765"
+	envBody := `{"dev":{"token":"` + secret + `"}}`
+
+	t.Run("symlinked resterm.env.json target referenced directly", func(t *testing.T) {
+		ws := t.TempDir()
+		writeFile(t, ws, "local/secrets.json", envBody)
+		if err := os.Symlink(
+			filepath.Join(ws, "local/secrets.json"),
+			filepath.Join(ws, "resterm.env.json"),
+		); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		writeFile(
+			t,
+			ws,
+			"api.http",
+			"### Read\n# @when json.file(\"local/secrets.json\").dev\nGET https://example.com\n",
+		)
+		out := filepath.Join(t.TempDir(), "bundle")
+		res, err := ExportBundle(t.Context(), ExportOptions{Workspace: ws, OutDir: out, Recursive: true})
+		if err != nil {
+			t.Fatalf("export failed: %v", err)
+		}
+		if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "reads an environment file") {
+			t.Fatalf("warnings = %q, want one environment file warning", res.Warnings)
+		}
+		assertNoBundleFileContains(t, out, secret)
+
+		// Required body ref must fail export.
+		writeFile(t, ws, "api.http", "### Send\nPOST https://example.com\n\n< ./local/secrets.json\n")
+		_, err = ExportBundle(t.Context(), ExportOptions{
+			Workspace: ws,
+			OutDir:    filepath.Join(t.TempDir(), "bundle-req"),
+			Recursive: true,
+		})
+		if err == nil || !strings.Contains(err.Error(), "reads an environment file") {
+			t.Fatalf("body reference error = %v, want environment file refusal", err)
+		}
+	})
+
+	t.Run("chained symlink through intermediate env filename", func(t *testing.T) {
+		ws := t.TempDir()
+		writeFile(t, ws, "c/raw.json", envBody)
+		if err := os.MkdirAll(filepath.Join(ws, "a"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(ws, "b"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("../c/raw.json", filepath.Join(ws, "b/staging.env.json")); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		if err := os.Symlink("../b/staging.env.json", filepath.Join(ws, "a/alias.json")); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		writeFile(t, ws, "api.http", "### Read\n# @when json.file(\"a/alias.json\").dev\nGET https://example.com\n")
+		out := filepath.Join(t.TempDir(), "bundle")
+		res, err := ExportBundle(t.Context(), ExportOptions{Workspace: ws, OutDir: out, Recursive: true})
+		if err != nil {
+			t.Fatalf("export failed: %v", err)
+		}
+		if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "reads an environment file") {
+			t.Fatalf("warnings = %q, want one environment file warning", res.Warnings)
+		}
+		assertNoBundleFileContains(t, out, secret)
+	})
+
+	t.Run("hard link to environment file", func(t *testing.T) {
+		ws := t.TempDir()
+		writeFile(t, ws, "resterm.env.json", envBody)
+		if err := os.Link(filepath.Join(ws, "resterm.env.json"), filepath.Join(ws, "copy.json")); err != nil {
+			t.Skipf("hard links unavailable: %v", err)
+		}
+		writeFile(t, ws, "api.http", "### Read\n# @when json.file(\"copy.json\").dev\nGET https://example.com\n")
+		out := filepath.Join(t.TempDir(), "bundle")
+		res, err := ExportBundle(t.Context(), ExportOptions{Workspace: ws, OutDir: out})
+		if err != nil {
+			t.Fatalf("export failed: %v", err)
+		}
+		if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "reads an environment file") {
+			t.Fatalf("warnings = %q, want one environment file warning", res.Warnings)
+		}
+		assertNoBundleFileContains(t, out, secret)
+	})
+
+	t.Run("symlinked subdir env file scanned before root request", func(t *testing.T) {
+		ws := t.TempDir()
+		writeFile(t, ws, "shared/creds.json", envBody)
+		writeFile(t, ws, "sub/other.http", "### Other\nGET https://example.com/other\n")
+		if err := os.Symlink("../shared/creds.json", filepath.Join(ws, "sub/resterm.env.json")); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		writeFile(t, ws, "a.http", "### Read\n# @when json.file(\"shared/creds.json\").dev\nGET https://example.com\n")
+		out := filepath.Join(t.TempDir(), "bundle")
+		res, err := ExportBundle(t.Context(), ExportOptions{Workspace: ws, OutDir: out, Recursive: true})
+		if err != nil {
+			t.Fatalf("export failed: %v", err)
+		}
+		if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "reads an environment file") {
+			t.Fatalf("warnings = %q, want one environment file warning", res.Warnings)
+		}
+		assertNoBundleFileContains(t, out, secret)
+	})
+
+	t.Run("env example symlinked to environment file is rejected", func(t *testing.T) {
+		ws := t.TempDir()
+		writeFile(t, ws, "resterm.env.json", envBody)
+		if err := os.Symlink(
+			filepath.Join(ws, "resterm.env.json"),
+			filepath.Join(ws, defaultEnvTemplateFile),
+		); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		writeFile(t, ws, "api.http", "### Ping\nGET https://example.com\n")
+		_, err := ExportBundle(t.Context(), ExportOptions{
+			Workspace: ws,
+			OutDir:    filepath.Join(t.TempDir(), "bundle"),
+		})
+		if err == nil || !strings.Contains(err.Error(), "reads an environment file") {
+			t.Fatalf("error = %v, want environment file refusal for %s", err, defaultEnvTemplateFile)
+		}
+	})
+}
+
 func assertNoBundleFileContains(t *testing.T, dir, text string) {
 	t.Helper()
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
