@@ -330,13 +330,14 @@ type yamlSniffer struct {
 	infoFull    bool
 	captureInfo bool
 
-	started    bool
-	flow       bool
-	mapped     bool
-	inInfo     bool
-	infoDone   bool
-	rootIndent int
-	infoIndent int
+	started     bool
+	flow        bool
+	explicitKey bool
+	mapped      bool
+	inInfo      bool
+	infoDone    bool
+	rootIndent  int
+	infoIndent  int
 
 	version string
 	title   string
@@ -370,6 +371,14 @@ func (s *yamlSniffer) feed(raw string) bool {
 	case !s.started || indent == s.rootIndent:
 		if !s.started && isYAMLSequenceStart(line) {
 			return false
+		}
+		if isYAMLExplicitKey(line) {
+			if !s.started {
+				s.started, s.rootIndent, s.explicitKey = true, indent, true
+			} else if s.inInfo {
+				s.inInfo, s.infoDone = false, true
+			}
+			break
 		}
 		key, val, isKey := splitYAMLKeyValue(line)
 		if !isKey {
@@ -428,7 +437,7 @@ func (s *yamlSniffer) feed(raw string) bool {
 func (s *yamlSniffer) result() (version, title string, ok bool) {
 	switch {
 	case !s.mapped:
-		if !s.flow || s.headFull {
+		if (!s.flow && !s.explicitKey) || s.headFull {
 			return "", "", false
 		}
 		h, parsed := decodeSpecHead(s.head.Bytes())
@@ -503,6 +512,11 @@ func isYAMLSequenceStart(s string) bool {
 		return false
 	}
 	return s[0] == '[' || s == "-" || strings.HasPrefix(s, "- ") || strings.HasPrefix(s, "-\t")
+}
+
+func isYAMLExplicitKey(s string) bool {
+	s = stripYAMLNodeProps(s)
+	return s == "?" || strings.HasPrefix(s, "? ") || strings.HasPrefix(s, "?\t")
 }
 
 func sniffFlowYAML(r io.Reader) (version, title string, ok bool) {

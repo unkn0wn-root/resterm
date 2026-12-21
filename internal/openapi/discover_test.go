@@ -948,6 +948,22 @@ func TestDiscoverSpecsYAMLMetadataForms(t *testing.T) {
 			wantVersion: "3.1.0",
 			wantTitle:   "Empty Key",
 		},
+		{
+			name:        "leading explicit mapping key before openapi",
+			file:        "explicit-leading.yaml",
+			content:     "? x-owner\n: api-team\nopenapi: 3.0.3\ninfo:\n  title: Demo\n  version: \"1\"\npaths: {}\n",
+			wantFound:   true,
+			wantVersion: "3.0.3",
+			wantTitle:   "Demo",
+		},
+		{
+			name:        "all explicit mapping keys",
+			file:        "explicit-all.yaml",
+			content:     "? openapi\n: 3.0.3\n? info\n: title: Explicit Demo\n",
+			wantFound:   true,
+			wantVersion: "3.0.3",
+			wantTitle:   "Explicit Demo",
+		},
 	}
 
 	for _, tt := range tests {
