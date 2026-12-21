@@ -67,6 +67,9 @@ func newEnvGuard(ctx context.Context, rootReal string) (*envGuard, error) {
 		return nil
 	})
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
 		return nil, fmt.Errorf("scan workspace environment files: %w", err)
 	}
 	return &envGuard{files: files}, nil
