@@ -2,7 +2,6 @@ package stdlib
 
 import (
 	"fmt"
-	"math"
 	"regexp"
 	"slices"
 
@@ -76,11 +75,11 @@ func coreAppend(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) 
 }
 
 func coreMin(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) {
-	return minMax(ctx, pos, args, sigMin, math.Min, slices.MinFunc)
+	return minMax(ctx, pos, args, sigMin, rts.MinNum, slices.MinFunc)
 }
 
 func coreMax(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) {
-	return minMax(ctx, pos, args, sigMax, math.Max, slices.MaxFunc)
+	return minMax(ctx, pos, args, sigMax, rts.MaxNum, slices.MaxFunc)
 }
 
 func minMax(
@@ -88,7 +87,7 @@ func minMax(
 	pos rts.Pos,
 	args []rts.Value,
 	sig string,
-	num func(x, y float64) float64,
+	num func(a, b rts.Value) rts.Value,
 	pick func([]rts.Value, func(a, b rts.Value) int) rts.Value,
 ) (rts.Value, error) {
 	na := rts.NewArgs(ctx, pos, args, sig)
@@ -115,13 +114,13 @@ func minMax(
 		return pick(vals, compare), nil
 	}
 
-	// Numbers use math.Min and math.Max, as math.min and math.max do. compare
-	// would put NaN first and treat -0 as equal to 0.
-	n := vals[0].N
+	// Numbers use rts.MinNum and rts.MaxNum, matching math.min/math.max on NaN
+	// and -0 while keeping exact large-integer digits.
+	best := vals[0]
 	for _, v := range vals[1:] {
-		n = num(n, v.N)
+		best = num(best, v)
 	}
-	return rts.Num(n), nil
+	return best, nil
 }
 
 func coreContains(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) {

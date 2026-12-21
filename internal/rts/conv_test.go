@@ -87,10 +87,84 @@ func TestParseNum(t *testing.T) {
 			t.Errorf("ToStr(ParseNum(%q)) = %q, %v, want %q", tt.in, got, err, tt.want)
 		}
 	}
-	for _, in := range []string{"", "x", "1 2", "1e400"} {
+	for _, in := range []string{"", "x", "1 2", "1e400", "1_000", "1_234_567_890_123_456_789"} {
 		if v, err := ParseNum(in); err == nil {
 			t.Errorf("ParseNum(%q) = %v, want an error", in, v)
 		}
+	}
+}
+
+func TestParseIntAndGoIntConstructors(t *testing.T) {
+	for in, want := range map[string]string{
+		"0":                              "0",
+		"-0":                             "0",
+		"+00042":                         "42",
+		"-0009007199254740993":           "-9007199254740993",
+		"9223372036854775808":            "9223372036854775808",
+		"-9223372036854775808":           "-9223372036854775808",
+		"123456789012345678901234567890": "123456789012345678901234567890",
+	} {
+		v, err := ParseInt(in)
+		if err != nil {
+			t.Fatalf("ParseInt(%q) error = %v", in, err)
+		}
+		if got, err := ToStr(nil, Pos{}, v); err != nil || got != want {
+			t.Errorf("ToStr(ParseInt(%q)) = %q, %v, want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", "+", "-", "1.5", "1e5", "1_000", "inf", "NaN", "1e400"} {
+		if v, err := ParseInt(in); err == nil {
+			t.Errorf("ParseInt(%q) = %v, want an error", in, v)
+		}
+	}
+	if got, _ := ToStr(nil, Pos{}, Int64(math.MaxInt64)); got != "9223372036854775807" {
+		t.Errorf("Int64(MaxInt64) = %q", got)
+	}
+	if got, _ := ToStr(nil, Pos{}, Int64(math.MinInt64)); got != "-9223372036854775808" {
+		t.Errorf("Int64(MinInt64) = %q", got)
+	}
+	if got, _ := ToStr(nil, Pos{}, Uint64(math.MaxUint64)); got != "18446744073709551615" {
+		t.Errorf("Uint64(MaxUint64) = %q", got)
+	}
+}
+
+func TestNumberEqualityOrderingAndKeys(t *testing.T) {
+	mustNum := func(s string) Value {
+		t.Helper()
+		v, err := ParseNum(s)
+		if err != nil {
+			t.Fatalf("ParseNum(%q): %v", s, err)
+		}
+		return v
+	}
+
+	a := mustNum("9007199254740992")
+	b := mustNum("9007199254740993")
+	c := Num(9007199254740992) // exact float64(2^53) without S
+	if !ValueEqual(a, c) || ValueEqual(c, b) || ValueEqual(a, b) {
+		t.Fatalf("equality broken: a==c:%v c==b:%v a==b:%v", ValueEqual(a, c), ValueEqual(c, b), ValueEqual(a, b))
+	}
+	if CompareNum(a, b) >= 0 || CompareNum(b, a) <= 0 || CompareNum(c, b) >= 0 {
+		t.Fatalf("ordering broken: a<b=%d b>a=%d c<b=%d", CompareNum(a, b), CompareNum(b, a), CompareNum(c, b))
+	}
+
+	// 1e23 is not exact in binary64 (rounds down to 99999999999999991611392).
+	e23Float := mustNum("1e23")
+	e23Exact := mustNum("100000000000000000000000")
+	if ValueEqual(e23Float, e23Exact) || CompareNum(e23Float, e23Exact) >= 0 {
+		t.Fatalf("1e23 vs exact 10^23: eq=%v cmp=%d", ValueEqual(e23Float, e23Exact), CompareNum(e23Float, e23Exact))
+	}
+	k1, ok1 := NumKey(e23Float)
+	k2, ok2 := NumKey(e23Exact)
+	if !ok1 || !ok2 || k1 == k2 {
+		t.Fatalf("NumKey(1e23)=%q, NumKey(10^23)=%q, want distinct", k1, k2)
+	}
+
+	// -0 and 0 must share one NumKey.
+	kz, _ := NumKey(Num(0))
+	knz, _ := NumKey(Num(math.Copysign(0, -1)))
+	if kz != "0" || knz != "0" {
+		t.Fatalf("NumKey(0)=%q, NumKey(-0)=%q, want both \"0\"", kz, knz)
 	}
 }
 
@@ -117,8 +191,15 @@ func TestDecodeJSON(t *testing.T) {
 			t.Errorf("DecodeJSON(%q) = %v, want an error", in, v)
 		}
 	}
-	if v, err := FromIface(nil, Pos{}, json.Number("1e400")); err == nil {
-		t.Errorf("FromIface(1e400) = %v, want an error", v)
+	if v, err := FromIface(nil, Pos{}, json.Number("1e400")); err == nil ||
+		!strings.Contains(err.Error(), "json number out of range") {
+		t.Errorf("FromIface(1e400) = %v, %v, want out of range", v, err)
+	}
+	for _, bad := range []json.Number{"abc", "NaN", "Inf", "-Inf", "1_000"} {
+		if v, err := FromIface(nil, Pos{}, bad); err == nil ||
+			!strings.Contains(err.Error(), "invalid json number") {
+			t.Errorf("FromIface(%q) = %v, %v, want invalid json number", bad, v, err)
+		}
 	}
 }
 

@@ -109,10 +109,11 @@ func intTry(v rts.Value) (rts.Value, bool) {
 		if s == "" {
 			return rts.Null(), false
 		}
-		if _, err := strconv.ParseInt(s, 10, 64); err != nil {
+		n, err := rts.ParseInt(s)
+		if err != nil {
 			return rts.Null(), false
 		}
-		return numTry(v)
+		return n, true
 	case rts.VNull:
 		return rts.Null(), false
 	default:

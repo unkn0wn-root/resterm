@@ -1,6 +1,9 @@
 package rts
 
-import "strings"
+import (
+	"math"
+	"strings"
+)
 
 type VKind int
 
@@ -140,10 +143,10 @@ func ValueEqual(a, b Value) bool {
 	case VBool:
 		return a.B == b.B
 	case VNum:
-		if a.S != "" && b.S != "" {
-			return a.S == b.S
+		if math.IsNaN(a.N) || math.IsNaN(b.N) {
+			return false
 		}
-		return a.N == b.N
+		return CompareNum(a, b) == 0
 	case VStr:
 		return a.S == b.S
 	default:

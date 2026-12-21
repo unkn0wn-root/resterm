@@ -499,17 +499,10 @@ func (vm *VM) eval(env *Env, ex Expr) (Value, error) {
 		case UnNot:
 			return Bool(!x.IsTruthy()), nil
 		case UnNeg:
-			n, err := toNum(e.Pos(), x)
-			if err != nil {
+			if _, err := toNum(e.Pos(), x); err != nil {
 				return Null(), WrapErr(vm.ctx, err)
 			}
-			v := Num(-n)
-			if digits, ok := strings.CutPrefix(x.S, "-"); ok {
-				v.S = digits
-			} else if x.S != "" {
-				v.S = "-" + x.S
-			}
-			return v, nil
+			return NegNum(x), nil
 		}
 		return Null(), Errf(vm.ctx, e.Pos(), "bad unary")
 	case *Binary:
@@ -650,15 +643,12 @@ func (vm *VM) listIndex(pos Pos, idx Value) (int, error) {
 	if idx.K != VNum {
 		return 0, Errf(vm.ctx, pos, "list index must be number")
 	}
-	const (
-		maxInt64Float = float64(^uint64(0) >> 1)
-		minInt64Float = -maxInt64Float - 1
-	)
+	const maxInt64Bound = float64(uint64(1) << 63)
 	n := idx.N
 	switch {
 	case math.IsNaN(n), math.IsInf(n, 0), math.Trunc(n) != n:
 		return 0, Errf(vm.ctx, pos, "list index must be integer")
-	case n > maxInt64Float, n < minInt64Float:
+	case n >= maxInt64Bound, n < -maxInt64Bound:
 		return 0, Errf(vm.ctx, pos, "list index out of range")
 	}
 	return int(n), nil
@@ -839,7 +829,7 @@ func (vm *VM) evalBin(env *Env, e *Binary) (Value, error) {
 	case OpNe:
 		return Bool(!ValueEqual(l, r)), nil
 	case OpLt, OpLe, OpGt, OpGe:
-		return cmp(vm.ctx, e.Pos(), e.Op, l, r)
+		return cmpValues(vm.ctx, e.Pos(), e.Op, l, r)
 	case OpIn, OpNotIn:
 		ok, err := ValueContains(vm.ctx, e.Pos(), r, l)
 		if err != nil {
@@ -891,17 +881,21 @@ func (vm *VM) checkStr(pos Pos, s string) error {
 	return nil
 }
 
-func cmp(ctx *Ctx, pos Pos, op BinOp, a, b Value) (Value, error) {
+func cmpValues(ctx *Ctx, pos Pos, op BinOp, a, b Value) (Value, error) {
 	if a.K == VNum && b.K == VNum {
+		if math.IsNaN(a.N) || math.IsNaN(b.N) {
+			return Bool(false), nil
+		}
+		c := CompareNum(a, b)
 		switch op {
 		case OpLt:
-			return Bool(a.N < b.N), nil
+			return Bool(c < 0), nil
 		case OpLe:
-			return Bool(a.N <= b.N), nil
+			return Bool(c <= 0), nil
 		case OpGt:
-			return Bool(a.N > b.N), nil
+			return Bool(c > 0), nil
 		case OpGe:
-			return Bool(a.N >= b.N), nil
+			return Bool(c >= 0), nil
 		}
 	}
 	if a.K == VStr && b.K == VStr {

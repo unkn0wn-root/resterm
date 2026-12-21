@@ -3,8 +3,8 @@ package stdlib
 import (
 	"cmp"
 	"math"
+	"math/bits"
 	"slices"
-	"strconv"
 
 	"github.com/unkn0wn-root/resterm/internal/rts"
 )
@@ -33,10 +33,7 @@ var listSpec = nsSpec{name: "list", fns: map[string]rts.NativeFunc{
 	"unique": listUnique,
 }}
 
-var (
-	maxNativeIntFloat = float64(int(^uint(0) >> 1))
-	minNativeIntFloat = -maxNativeIntFloat - 1
-)
+const maxNativeIntBound = float64(uint(1) << (bits.UintSize - 1))
 
 func listAppend(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) {
 	return appendList(ctx, pos, args, sigListAppend)
@@ -126,7 +123,7 @@ func compare(a, b rts.Value) int {
 	if a.K == rts.VStr {
 		return cmp.Compare(a.S, b.S)
 	}
-	return cmp.Compare(a.N, b.N)
+	return rts.CompareNum(a, b)
 }
 
 func listMap(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) {
@@ -350,7 +347,7 @@ func intNum(ctx *rts.Ctx, pos rts.Pos, v rts.Value, sig string) (int, error) {
 		return 0, rts.Errf(ctx, pos, "%s expects integer", sig)
 	}
 
-	if n > maxNativeIntFloat || n < minNativeIntFloat {
+	if n >= maxNativeIntBound || n < -maxNativeIntBound {
 		return 0, rts.Errf(ctx, pos, "%s out of range", sig)
 	}
 	return int(n), nil
@@ -385,17 +382,11 @@ func keyVal(ctx *rts.Ctx, pos rts.Pos, v rts.Value, sig string) (string, error) 
 		}
 		return "b:false", nil
 	case rts.VNum:
-		if math.IsNaN(v.N) || math.IsInf(v.N, 0) {
+		k, ok := rts.NumKey(v)
+		if !ok {
 			return "", rts.Errf(ctx, pos, "%s expects finite numbers", sig)
 		}
-		if v.S != "" {
-			return "f:" + v.S, nil
-		}
-		// Written in full, a large result of arithmetic matches the digits of an equal integer.
-		if math.Trunc(v.N) == v.N {
-			return "f:" + strconv.FormatFloat(v.N, 'f', 0, 64), nil
-		}
-		return "f:" + strconv.FormatFloat(v.N, 'g', -1, 64), nil
+		return "f:" + k, nil
 	case rts.VStr:
 		return "s:" + v.S, nil
 	default:

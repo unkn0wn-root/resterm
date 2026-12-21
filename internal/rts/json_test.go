@@ -15,6 +15,11 @@ var (
 		0, math.Copysign(0, -1), 1, -1.5, 0.1 + 0.2, 1e-6, 1e-7, -1e-7, 1e20, 1e21, -1e21, 1 << 53,
 		9007199254740993, 123456789012345678901234567890, math.MaxFloat64, math.SmallestNonzeroFloat64,
 	}
+	jsonExactInts = []string{
+		"9007199254740992", "9007199254740993", "-9007199254740993",
+		"1234567890123456789", "-9223372036854775808", "18446744073709551615",
+		"123456789012345678901234567890",
+	}
 	jsonStrs = []string{
 		"", "a", "id", "<b>&amp;</b>", `say "hi"`, `back\slash`, "a/b", "\x00\x01\x1f\x7f", "\b\f\n\r\t",
 		"\u2028\u2029", "\xff", "a\xc3(", "é", "😀", "\ufffd",
@@ -43,6 +48,10 @@ func randValue(r *rand.Rand, depth int) Value {
 	case n == 3:
 		return Bool(r.IntN(2) == 0)
 	case n == 4:
+		if r.IntN(3) == 0 {
+			v, _ := ParseNum(jsonExactInts[r.IntN(len(jsonExactInts))])
+			return v
+		}
 		return Num(jsonNums[r.IntN(len(jsonNums))])
 	case n == 5:
 		return Str(jsonStrs[r.IntN(len(jsonStrs))])

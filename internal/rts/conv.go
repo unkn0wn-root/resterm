@@ -2,33 +2,13 @@ package rts
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
-	"math/big"
 	"slices"
 	"strconv"
 )
-
-// Above maxExactInt, float64 skips integers.
-const maxExactInt = 1 << 53
-
-// ParseNum returns the number in s. An integer of maxExactInt or more also keeps
-// its digits, so an id is printed and compared as it was written. Arithmetic
-// and ordering use the rounded N.
-func ParseNum(s string) (Value, error) {
-	n, err := strconv.ParseFloat(s, 64)
-	if err != nil {
-		return Null(), err
-	}
-	v := Num(n)
-	if math.Abs(n) >= maxExactInt {
-		if i, ok := new(big.Int).SetString(s, 10); ok {
-			v.S = i.String()
-		}
-	}
-	return v, nil
-}
 
 // ToStr returns v as text. A string is returned as is and null is empty.
 // Bools, numbers, lists, dicts and objects with a JSON form are written as
@@ -143,7 +123,13 @@ func FromIface(ctx *Ctx, pos Pos, v any) (Value, error) {
 	case json.Number:
 		n, err := ParseNum(t.String())
 		if err != nil {
-			return Null(), Errf(ctx, pos, "json number out of range")
+			if errors.Is(err, strconv.ErrRange) {
+				return Null(), Errf(ctx, pos, "json number out of range")
+			}
+			return Null(), Errf(ctx, pos, "invalid json number")
+		}
+		if math.IsNaN(n.N) || math.IsInf(n.N, 0) {
+			return Null(), Errf(ctx, pos, "invalid json number")
 		}
 		return n, nil
 	case string:

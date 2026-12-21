@@ -34,11 +34,11 @@ func mathAbs(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) {
 		return rts.Null(), err
 	}
 
-	n, err := na.Num(0)
+	v, err := na.NumVal(0)
 	if err != nil {
 		return rts.Null(), err
 	}
-	return rts.Num(math.Abs(n)), nil
+	return rts.AbsNum(v), nil
 }
 
 func mathMin(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) {
@@ -47,16 +47,16 @@ func mathMin(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) {
 		return rts.Null(), err
 	}
 
-	a, err := na.Num(0)
+	a, err := na.NumVal(0)
 	if err != nil {
 		return rts.Null(), err
 	}
 
-	b, err := na.Num(1)
+	b, err := na.NumVal(1)
 	if err != nil {
 		return rts.Null(), err
 	}
-	return rts.Num(math.Min(a, b)), nil
+	return rts.MinNum(a, b), nil
 }
 
 func mathMax(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) {
@@ -65,16 +65,16 @@ func mathMax(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) {
 		return rts.Null(), err
 	}
 
-	a, err := na.Num(0)
+	a, err := na.NumVal(0)
 	if err != nil {
 		return rts.Null(), err
 	}
 
-	b, err := na.Num(1)
+	b, err := na.NumVal(1)
 	if err != nil {
 		return rts.Null(), err
 	}
-	return rts.Num(math.Max(a, b)), nil
+	return rts.MaxNum(a, b), nil
 }
 
 func mathClamp(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) {
@@ -83,30 +83,30 @@ func mathClamp(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) {
 		return rts.Null(), err
 	}
 
-	x, err := na.Num(0)
+	x, err := na.NumVal(0)
 	if err != nil {
 		return rts.Null(), err
 	}
 
-	lo, err := na.Num(1)
+	lo, err := na.NumVal(1)
 	if err != nil {
 		return rts.Null(), err
 	}
 
-	hi, err := na.Num(2)
+	hi, err := na.NumVal(2)
 	if err != nil {
 		return rts.Null(), err
 	}
-	if lo > hi {
+	if !math.IsNaN(lo.N) && !math.IsNaN(hi.N) && rts.CompareNum(lo, hi) > 0 {
 		return rts.Null(), rts.Errf(ctx, pos, "%s expects min <= max", sigMathClamp)
 	}
-	if x < lo {
-		return rts.Num(lo), nil
+	if !math.IsNaN(x.N) && !math.IsNaN(lo.N) && rts.CompareNum(x, lo) < 0 {
+		return lo, nil
 	}
-	if x > hi {
-		return rts.Num(hi), nil
+	if !math.IsNaN(x.N) && !math.IsNaN(hi.N) && rts.CompareNum(x, hi) > 0 {
+		return hi, nil
 	}
-	return rts.Num(x), nil
+	return x, nil
 }
 
 func mathFloor(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) {
@@ -115,11 +115,14 @@ func mathFloor(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) {
 		return rts.Null(), err
 	}
 
-	n, err := na.Num(0)
+	v, err := na.NumVal(0)
 	if err != nil {
 		return rts.Null(), err
 	}
-	return rts.Num(math.Floor(n)), nil
+	if v.IsExactInt() {
+		return v, nil
+	}
+	return rts.Num(math.Floor(v.N)), nil
 }
 
 func mathCeil(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) {
@@ -128,11 +131,14 @@ func mathCeil(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) {
 		return rts.Null(), err
 	}
 
-	n, err := na.Num(0)
+	v, err := na.NumVal(0)
 	if err != nil {
 		return rts.Null(), err
 	}
-	return rts.Num(math.Ceil(n)), nil
+	if v.IsExactInt() {
+		return v, nil
+	}
+	return rts.Num(math.Ceil(v.N)), nil
 }
 
 func mathRound(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) {
@@ -141,11 +147,14 @@ func mathRound(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) {
 		return rts.Null(), err
 	}
 
-	n, err := na.Num(0)
+	v, err := na.NumVal(0)
 	if err != nil {
 		return rts.Null(), err
 	}
-	return rts.Num(math.Round(n)), nil
+	if v.IsExactInt() {
+		return v, nil
+	}
+	return rts.Num(math.Round(v.N)), nil
 }
 
 func mathSum(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) {
