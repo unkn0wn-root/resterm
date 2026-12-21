@@ -93,6 +93,7 @@ func TestArgumentValueSuggestions(t *testing.T) {
 		{"# @settings http-insecure=", []string{"true", "false"}},
 		{"# @settings http-version=", []string{"1.1", "2"}},
 		{"# @body expand ", []string{"true", "false"}},
+		{"# @body trailing-newline ", []string{"true", "false"}},
 		{"# @graphql ", []string{"true", "false"}},
 	}
 
@@ -111,6 +112,7 @@ func TestSingleSettingLineEndsAtItsValue(t *testing.T) {
 		"# @setting http-version 2 ",
 		"# @setting insecure=true ",
 		"# @body expand true ",
+		"# @body trailing-newline true ",
 		"# @graphql true ",
 	} {
 		if items := suggest(line, Scope{}); len(items) != 0 {

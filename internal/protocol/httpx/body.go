@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
@@ -51,13 +52,15 @@ func (c *Client) prepareBody(
 				return out, nil
 			}, lookup, req)
 		}
+		data = ensureTrailingNewline(data, req.Body.Options.TrailingNewline.Val)
 		return bodyPlan{rd: bytes.NewReader(data)}, nil
 	case req.Body.Text != "" && req.Written.Body:
 		// A body written at run time is data. Expanding it, or reading an
 		// "@ path" line in it, could send variables or local files. Only
-		// multipart framing applies.
+		// multipart framing and explicit trailing-newline apply.
 		if !isMultipartRequest(req) {
-			return bodyPlan{rd: strings.NewReader(req.Body.Text)}, nil
+			text := ensureTrailingNewlineString(req.Body.Text, req.Body.Options.TrailingNewline.Val)
+			return bodyPlan{rd: strings.NewReader(text)}, nil
 		}
 		var b bytes.Buffer
 		writeBodyText(&b, req.Body.Text, true)
@@ -90,7 +93,22 @@ func (c *Client) textBodyPlan(
 	if err != nil {
 		return bodyPlan{}, err
 	}
+	processed = ensureTrailingNewline(processed, req.Body.Options.TrailingNewline.Val)
 	return bodyPlan{rd: bytes.NewReader(processed)}, nil
+}
+
+func ensureTrailingNewline(data []byte, enabled bool) []byte {
+	if !enabled || len(data) == 0 || data[len(data)-1] == '\n' {
+		return data
+	}
+	return append(slices.Clip(data), '\n')
+}
+
+func ensureTrailingNewlineString(text string, enabled bool) string {
+	if !enabled || len(text) == 0 || text[len(text)-1] == '\n' {
+		return text
+	}
+	return text + "\n"
 }
 
 // Multipart bodies need CRLF framing on the wire. The Content-Type header is

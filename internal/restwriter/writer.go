@@ -225,6 +225,13 @@ func renderBodyOptions(w directiveWriter, req *restfile.Request) {
 	if req.Body.Options.ForceInline || bodyTextNeedsInlineDirective(req) {
 		w.line(directive.Body, "inline")
 	}
+	if trailing, ok := req.Body.Options.TrailingNewline.Get(); ok {
+		if trailing {
+			w.line(directive.Body, "trailing-newline")
+		} else {
+			w.line(directive.Body, "trailing-newline false")
+		}
+	}
 }
 
 // An inline body whose first line reads as a file reference needs the directive

@@ -2,6 +2,9 @@ package runner
 
 import (
 	"bytes"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -164,4 +167,116 @@ func containsAny(items []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestRunPlanNDJSONTrailingNewlineAndWarning(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if len(body) == 0 || body[len(body)-1] != '\n' {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	tests := []struct {
+		name       string
+		directive  string
+		wantStatus int
+		wantWarn   bool
+	}{
+		{"missing newline warns and sends as written", "", http.StatusBadRequest, true},
+		{"trailing-newline appends lf without warning", "# @body trailing-newline\n", http.StatusOK, false},
+		{"trailing-newline false silences warning", "# @body trailing-newline false\n", http.StatusBadRequest, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			src := "### Bulk\n# @name Bulk\n" + tt.directive +
+				"POST " + srv.URL + "/_bulk\n" +
+				"Content-Type: application/x-ndjson\n\n" +
+				"{\"index\":{\"_index\":\"users\"}}\n{\"name\":\"David\"}\n"
+			pl, err := Build(Options{
+				FilePath:    filepath.Join(t.TempDir(), "bulk.http"),
+				FileContent: []byte(src),
+				Select:      Select{Request: "Bulk"},
+			})
+			if err != nil {
+				t.Fatalf("Build: %v", err)
+			}
+			rep, err := RunPlan(t.Context(), pl)
+			if err != nil {
+				t.Fatalf("RunPlan: %v", err)
+			}
+			if len(rep.Results) != 1 || rep.Results[0].Response == nil {
+				t.Fatalf("results = %+v, want 1 HTTP result", rep.Results)
+			}
+			if got := rep.Results[0].Response.StatusCode; got != tt.wantStatus {
+				t.Fatalf("status = %d, want %d", got, tt.wantStatus)
+			}
+			if hasWarn := containsAny(rep.Warnings, "@body trailing-newline"); hasWarn != tt.wantWarn {
+				t.Fatalf("warnings = %v, wantWarn = %v", rep.Warnings, tt.wantWarn)
+			}
+		})
+	}
+}
+
+func TestRunPlanSSETrailingNewlineAndWarning(t *testing.T) {
+	var gotBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		gotBody = string(body)
+		if len(body) == 0 || body[len(body)-1] != '\n' {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "data: ok\n\n")
+	}))
+	defer srv.Close()
+
+	tests := []struct {
+		name      string
+		directive string
+		wantBody  string
+		wantPass  bool
+		wantWarn  bool
+	}{
+		{"sse without trailing-newline warns and sends raw", "", `{"id":1}`, false, true},
+		{"sse with trailing-newline appends lf cleanly", "# @body trailing-newline\n", "{\"id\":1}\n", true, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotBody = ""
+			src := "### Events\n# @name Events\n" + tt.directive +
+				"# @sse max-events=1\n" +
+				"POST " + srv.URL + "/events\n" +
+				"Content-Type: application/x-ndjson\n\n" +
+				"{\"id\":1}\n"
+			pl, err := Build(Options{
+				FilePath:    filepath.Join(t.TempDir(), "sse.http"),
+				FileContent: []byte(src),
+				Select:      Select{Request: "Events"},
+			})
+			if err != nil {
+				t.Fatalf("Build: %v", err)
+			}
+			rep, err := RunPlan(t.Context(), pl)
+			if err != nil {
+				t.Fatalf("RunPlan: %v", err)
+			}
+			if gotBody != tt.wantBody {
+				t.Fatalf("server received body = %q, want %q", gotBody, tt.wantBody)
+			}
+			if len(rep.Results) != 1 || rep.Results[0].Passed != tt.wantPass {
+				t.Fatalf("passed = %v, want %v (results=%+v)", rep.Results[0].Passed, tt.wantPass, rep.Results)
+			}
+			if hasWarn := containsAny(rep.Warnings, "@body trailing-newline"); hasWarn != tt.wantWarn {
+				t.Fatalf("warnings = %v, wantWarn = %v", rep.Warnings, tt.wantWarn)
+			}
+		})
+	}
 }

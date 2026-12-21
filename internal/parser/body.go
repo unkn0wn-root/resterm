@@ -198,16 +198,6 @@ func (r *requestBuilder) handleBodyDirective(rest string) bool {
 		return false
 	}
 
-	var opt *bool
-	switch k {
-	case "expand", "expand-templates":
-		opt = &r.bodyOptions.ExpandTemplates
-	case "inline", "raw":
-		opt = &r.bodyOptions.ForceInline
-	default:
-		return false
-	}
-
 	enabled := true
 	if strings.TrimSpace(v) != "" {
 		b, ok := directive.ParseBool(v)
@@ -216,7 +206,17 @@ func (r *requestBuilder) handleBodyDirective(rest string) bool {
 		}
 		enabled = b
 	}
-	*opt = enabled
+
+	switch k {
+	case "expand", "expand-templates":
+		r.bodyOptions.ExpandTemplates = enabled
+	case "inline", "raw":
+		r.bodyOptions.ForceInline = enabled
+	case "trailing-newline":
+		r.bodyOptions.TrailingNewline = restfile.OptOf(enabled)
+	default:
+		return false
+	}
 	return true
 }
 

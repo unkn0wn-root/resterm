@@ -233,6 +233,9 @@ type MockResponse struct {
 type BodyOptions struct {
 	ExpandTemplates bool
 	ForceInline     bool
+	// TrailingNewline ensures a non-empty HTTP body ends with '\n'.
+	// Setting it to false explicitly opts out and silences missing-newline warnings.
+	TrailingNewline Opt[bool]
 }
 
 type GraphQLBody struct {
@@ -591,6 +594,12 @@ func (req *Request) RepeatUnsupported() string {
 // user to drive, because it has no steps or GraphQL operation to run.
 func (req *Request) InteractiveWebSocket() bool {
 	return req.WebSocket != nil && len(req.WebSocket.Steps) == 0 && req.Body.GraphQL == nil
+}
+
+// UsesHTTPBody reports whether the request sends a raw HTTP payload rather than
+// a structured protocol payload such as gRPC, GraphQL, or WebSocket.
+func (req *Request) UsesHTTPBody() bool {
+	return req != nil && req.GRPC == nil && req.Body.GraphQL == nil && req.WebSocket == nil
 }
 
 type SSERequest struct {

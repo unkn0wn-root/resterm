@@ -22,3 +22,27 @@ func TestIsMultipartMime(t *testing.T) {
 		}
 	}
 }
+
+func TestIsNDJSONMime(t *testing.T) {
+	tests := []struct {
+		ct   string
+		want bool
+	}{
+		{"application/x-ndjson", true},
+		{"application/x-ndjson; charset=utf-8", true},
+		{"APPLICATION/NDJSON", true},
+		{"  application/jsonl ; charset={{enc}}", true},
+		{"application/json-lines", true},
+		{"application/json", false},
+		{"application/json-seq", false},
+		{"application/x-ndjson extra", false},
+		{"{{ct}}", false},
+		{"", false},
+	}
+
+	for _, tt := range tests {
+		if got := IsNDJSONMime(tt.ct); got != tt.want {
+			t.Errorf("IsNDJSONMime(%q) = %v, want %v", tt.ct, got, tt.want)
+		}
+	}
+}

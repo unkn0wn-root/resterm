@@ -152,6 +152,7 @@ var patchArgs = []argument{
 var bodyArgs = []argument{
 	toggle("expand", "Expand body templates").alias("expand-templates"),
 	toggle("inline", "Force an inline body").alias("raw"),
+	toggle("trailing-newline", "Ensure a non-empty body ends with a newline"),
 }
 
 var settingArgs = []argument{

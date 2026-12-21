@@ -88,6 +88,7 @@ func TestRenderBodyOptions(t *testing.T) {
 				Options: restfile.BodyOptions{
 					ExpandTemplates: true,
 					ForceInline:     true,
+					TrailingNewline: restfile.OptOf(true),
 				},
 			},
 		}},
@@ -99,6 +100,23 @@ func TestRenderBodyOptions(t *testing.T) {
 	}
 	if !strings.Contains(out, "# @body inline") {
 		t.Fatalf("expected body inline directive in output: %q", out)
+	}
+	if !strings.Contains(out, "# @body trailing-newline\n") {
+		t.Fatalf("expected body trailing-newline directive in output: %q", out)
+	}
+	back := parser.Parse("body.http", []byte(out))
+	if err := CheckRequestContent(back.Requests[0], doc.Requests[0]); err != nil {
+		t.Fatalf("round-trip CheckRequestContent: %v\n%s", err, out)
+	}
+
+	doc.Requests[0].Body.Options.TrailingNewline = restfile.OptOf(false)
+	outFalse := mustRender(t, doc)
+	if !strings.Contains(outFalse, "# @body trailing-newline false\n") {
+		t.Fatalf("expected body trailing-newline false directive in output: %q", outFalse)
+	}
+	backFalse := parser.Parse("body-false.http", []byte(outFalse))
+	if err := CheckRequestContent(backFalse.Requests[0], doc.Requests[0]); err != nil {
+		t.Fatalf("round-trip false CheckRequestContent: %v\n%s", err, outFalse)
 	}
 }
 

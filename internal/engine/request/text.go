@@ -19,6 +19,7 @@ func renderRequestText(req *restfile.Request) string {
 	}
 
 	var w requestTextWriter
+	w.writeBodyOptions(req.Body.Options)
 	w.writeRequestLine(req.Method, req.URL)
 	w.writeHeaders(req.Headers)
 	w.blankLine()
@@ -41,6 +42,22 @@ func renderRequestText(req *restfile.Request) string {
 
 type requestTextWriter struct {
 	strings.Builder
+}
+
+func (w *requestTextWriter) writeBodyOptions(opts restfile.BodyOptions) {
+	if opts.ExpandTemplates {
+		w.writeLine(directive.Body.Comment() + " expand")
+	}
+	if opts.ForceInline {
+		w.writeLine(directive.Body.Comment() + " inline")
+	}
+	if trailing, ok := opts.TrailingNewline.Get(); ok {
+		if trailing {
+			w.writeLine(directive.Body.Comment() + " trailing-newline")
+		} else {
+			w.writeLine(directive.Body.Comment() + " trailing-newline false")
+		}
+	}
 }
 
 func (w *requestTextWriter) writeRequestLine(method, url string) {
@@ -81,7 +98,6 @@ func (w *requestTextWriter) writeSSESection(sse *restfile.SSERequest) {
 	}
 
 	w.writeLine(renderSSEDirectiveLine(sse.Options))
-	w.blankLine()
 }
 
 func (w *requestTextWriter) writeGRPCSection(grpc *restfile.GRPCRequest) {
