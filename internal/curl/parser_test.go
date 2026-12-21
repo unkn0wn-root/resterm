@@ -633,6 +633,26 @@ func TestParseCommandInlineNDJSONTrailingNewline(t *testing.T) {
 			want: restfile.OptOf(false),
 		},
 		{
+			name: "inline x-ndjson --data-urlencode opts out of auto-termination",
+			cmd:  `curl -H 'Content-Type: application/x-ndjson' --data-urlencode 'a=1' http://localhost/_bulk`,
+			want: restfile.OptOf(false),
+		},
+		{
+			name: "inline x-ndjson --json with preceding NDJSON header opts out",
+			cmd:  `curl -H 'Content-Type: application/x-ndjson' --json '{"n":1}' http://localhost/_bulk`,
+			want: restfile.OptOf(false),
+		},
+		{
+			name: "inline x-ndjson multiple -d flags opt out of auto-termination",
+			cmd:  `curl -H 'Content-Type: application/x-ndjson' -d '{"a":1}' -d '{"b":2}' http://localhost/_bulk`,
+			want: restfile.OptOf(false),
+		},
+		{
+			name: "empty inline x-ndjson -d leaves option unset",
+			cmd:  `curl -H 'Content-Type: application/x-ndjson' -d '' http://localhost/_bulk`,
+			want: restfile.Opt[bool]{},
+		},
+		{
 			name: "inline ndjson --data-binary with header after body opts out",
 			cmd:  `curl --data-binary '{"n":1}' -H 'Content-Type: application/ndjson; charset=utf-8' http://localhost/_bulk`,
 			want: restfile.OptOf(false),
