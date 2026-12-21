@@ -887,6 +887,67 @@ func TestDiscoverSpecsYAMLMetadataForms(t *testing.T) {
 			wantVersion: "3.1.0",
 			wantTitle:   "",
 		},
+		{
+			name: "shared merge sequence preserves higher-precedence match",
+			file: "merge-shared-seq.yaml",
+			content: "openapi: 3.1.0\n" +
+				"x-winner: &winner {title: Winner}\n" +
+				"x-seq: &seq [*winner]\n" +
+				"x-first: &first {<<: *seq}\n" +
+				"x-second: &second {title: Loser}\n" +
+				"info:\n  <<: *first\n  <<: *second\n  <<: *seq\n",
+			wantFound:   true,
+			wantVersion: "3.1.0",
+			wantTitle:   "Winner",
+		},
+		{
+			name:        "root anchor with trailing comment",
+			file:        "root-anchor-comment.yaml",
+			content:     "&doc # root anchor\nopenapi: 3.1.0\ninfo:\n  title: Anchored Comment\n",
+			wantFound:   true,
+			wantVersion: "3.1.0",
+			wantTitle:   "Anchored Comment",
+		},
+		{
+			name:        "document marker anchor with trailing comment",
+			file:        "marker-anchor-comment.yaml",
+			content:     "--- &doc # root anchor\nopenapi: 3.1.0\ninfo:\n  title: Marker Anchor Comment\n",
+			wantFound:   true,
+			wantVersion: "3.1.0",
+			wantTitle:   "Marker Anchor Comment",
+		},
+		{
+			name:        "root tag with trailing comment",
+			file:        "root-tag-comment.yaml",
+			content:     "!!map # root tag\nopenapi: 3.1.0\ninfo:\n  title: Tagged Comment\n",
+			wantFound:   true,
+			wantVersion: "3.1.0",
+			wantTitle:   "Tagged Comment",
+		},
+		{
+			name:        "first root key with escaped single quote",
+			file:        "escaped-single-key.yaml",
+			content:     "'x-it''s': 1\nopenapi: 3.1.0\ninfo:\n  title: Single Escaped\n",
+			wantFound:   true,
+			wantVersion: "3.1.0",
+			wantTitle:   "Single Escaped",
+		},
+		{
+			name:        "first root key with escaped double quote",
+			file:        "escaped-double-key.yaml",
+			content:     "\"x-\\\"a\\\"\": 1\nopenapi: 3.1.0\ninfo:\n  title: Double Escaped\n",
+			wantFound:   true,
+			wantVersion: "3.1.0",
+			wantTitle:   "Double Escaped",
+		},
+		{
+			name:        "first root key is empty quoted string",
+			file:        "empty-quoted-key.yaml",
+			content:     "\"\": 1\nopenapi: 3.1.0\ninfo:\n  title: Empty Key\n",
+			wantFound:   true,
+			wantVersion: "3.1.0",
+			wantTitle:   "Empty Key",
+		},
 	}
 
 	for _, tt := range tests {

@@ -342,16 +342,16 @@ type yamlSniffer struct {
 	title   string
 }
 
-func (s *yamlSniffer) feed(line string) bool {
-	trimmed := strings.TrimSpace(line)
-	indent := leadingSpaces(line)
+func (s *yamlSniffer) feed(raw string) bool {
+	line := strings.TrimSpace(raw)
+	indent := leadingSpaces(raw)
 
 	switch {
-	case isDocumentMarker(line):
+	case isDocumentMarker(raw):
 		if s.started {
 			return false // only the first document describes the spec
 		}
-		rest := strings.TrimSpace(line[3:])
+		rest := strings.TrimSpace(raw[3:])
 		if rest != "" && rest[0] != '#' {
 			if isFlowMappingStart(rest) {
 				s.flow = true
@@ -360,18 +360,18 @@ func (s *yamlSniffer) feed(line string) bool {
 				return false // root node is not a mapping (e.g. "--- [1]" or "--- scalar")
 			}
 		}
-	case trimmed == "" || trimmed[0] == '#' || line[0] == '%':
+	case line == "" || line[0] == '#' || raw[0] == '%':
 	case s.flow:
 		// A document in flow style is decoded whole, not read line by line.
-	case !s.started && isFlowMappingStart(trimmed):
+	case !s.started && isFlowMappingStart(line):
 		s.started, s.flow = true, true
-	case !s.started && stripYAMLNodeProps(trimmed) == "":
+	case !s.started && stripYAMLNodeProps(line) == "":
 		// An anchor or tag line comes before the root node, so wait for the node.
 	case !s.started || indent == s.rootIndent:
-		if !s.started && isYAMLSequenceStart(trimmed) {
+		if !s.started && isYAMLSequenceStart(line) {
 			return false
 		}
-		key, val, isKey := splitYAMLKeyValue(trimmed)
+		key, val, isKey := splitYAMLKeyValue(line)
 		if !isKey {
 			if !s.started {
 				return false
@@ -401,16 +401,16 @@ func (s *yamlSniffer) feed(line string) bool {
 		if s.infoIndent < 0 {
 			s.infoIndent = indent
 		}
-		if key, val, isKey := splitYAMLKeyValue(trimmed); isKey && key == specKeyTitle && indent == s.infoIndent {
+		if key, val, isKey := splitYAMLKeyValue(line); isKey && key == specKeyTitle && indent == s.infoIndent {
 			s.title = cleanYAMLScalar(val)
 		}
 	}
 
 	if !s.infoDone {
-		appendBoundedLine(&s.head, &s.headFull, line)
+		appendBoundedLine(&s.head, &s.headFull, raw)
 	}
 	if s.captureInfo && s.inInfo {
-		appendBoundedLine(&s.infoBuf, &s.infoFull, line)
+		appendBoundedLine(&s.infoBuf, &s.infoFull, raw)
 	}
 	if s.flow && s.headFull {
 		return false
@@ -478,7 +478,10 @@ func isDocumentMarker(line string) bool {
 func stripYAMLNodeProps(s string) string {
 	for {
 		s = strings.TrimLeft(s, " \t")
-		if s == "" || (s[0] != '&' && s[0] != '!') {
+		if s == "" || s[0] == '#' {
+			return ""
+		}
+		if s[0] != '&' && s[0] != '!' {
 			return s
 		}
 		i := 0
@@ -579,7 +582,7 @@ func yamlMappingLookup(n *yaml.Node, key string) *yaml.Node {
 	for len(stack) > 0 {
 		cur := derefYAMLNode(stack[len(stack)-1])
 		stack = stack[:len(stack)-1]
-		if cur == nil || cur.Kind != yaml.MappingNode {
+		if cur == nil {
 			continue
 		}
 		if seen != nil {
@@ -589,49 +592,45 @@ func yamlMappingLookup(n *yaml.Node, key string) *yaml.Node {
 			seen[cur] = struct{}{}
 		}
 
-		var merges []*yaml.Node
-		for i := 0; i+1 < len(cur.Content); i += 2 {
-			k := derefYAMLNode(cur.Content[i])
-			v := cur.Content[i+1]
-			if k == nil || k.Kind != yaml.ScalarNode {
-				continue
-			}
-			if k.Tag == "!!merge" {
-				merges = append(merges, v)
-				continue
-			}
-			if k.Value == key {
-				return derefYAMLNode(v)
-			}
-		}
-		if len(merges) == 0 {
-			continue
-		}
-		if seen == nil {
-			seen = map[*yaml.Node]struct{}{cur: {}}
-		}
-		// Push in reverse so earlier merge entries are searched first.
-		for i := len(merges) - 1; i >= 0; i-- {
-			m := derefYAMLNode(merges[i])
-			if m == nil {
-				continue
-			}
-			switch m.Kind {
-			case yaml.MappingNode:
-				if _, ok := seen[m]; !ok {
-					stack = append(stack, m)
+		switch cur.Kind {
+		case yaml.SequenceNode:
+			for i := len(cur.Content) - 1; i >= 0; i-- {
+				if item := derefYAMLNode(cur.Content[i]); item != nil && item.Kind == yaml.MappingNode {
+					if _, ok := seen[item]; !ok {
+						stack = append(stack, item)
+					}
 				}
-			case yaml.SequenceNode:
-				if _, ok := seen[m]; ok {
+			}
+		case yaml.MappingNode:
+			var merges []*yaml.Node
+			for i := 0; i+1 < len(cur.Content); i += 2 {
+				k := derefYAMLNode(cur.Content[i])
+				v := cur.Content[i+1]
+				if k == nil || k.Kind != yaml.ScalarNode {
 					continue
 				}
-				seen[m] = struct{}{}
-				for j := len(m.Content) - 1; j >= 0; j-- {
-					if item := derefYAMLNode(m.Content[j]); item != nil && item.Kind == yaml.MappingNode {
-						if _, ok := seen[item]; !ok {
-							stack = append(stack, item)
-						}
-					}
+				if k.Tag == "!!merge" {
+					merges = append(merges, v)
+					continue
+				}
+				if k.Value == key {
+					return derefYAMLNode(v)
+				}
+			}
+			if len(merges) == 0 {
+				continue
+			}
+			if seen == nil {
+				seen = map[*yaml.Node]struct{}{cur: {}}
+			}
+			// Push in reverse so earlier merge entries are searched first.
+			for i := len(merges) - 1; i >= 0; i-- {
+				m := derefYAMLNode(merges[i])
+				if m == nil || (m.Kind != yaml.MappingNode && m.Kind != yaml.SequenceNode) {
+					continue
+				}
+				if _, ok := seen[m]; !ok {
+					stack = append(stack, m)
 				}
 			}
 		}
@@ -672,15 +671,15 @@ func splitYAMLKeyValue(line string) (key, val string, ok bool) {
 		return "", "", false
 	}
 	if q := s[0]; q == '"' || q == '\'' {
-		end := strings.IndexByte(s[1:], q)
-		if end <= 0 {
+		end := findClosingYAMLQuote(s, q)
+		if end < 0 {
 			return "", "", false
 		}
-		rest, ok := strings.CutPrefix(strings.TrimLeft(s[end+2:], " \t"), ":")
+		rest, ok := strings.CutPrefix(strings.TrimLeft(s[end+1:], " \t"), ":")
 		if !ok {
 			return "", "", false
 		}
-		return s[1 : end+1], strings.TrimSpace(rest), true
+		return s[1:end], strings.TrimSpace(rest), true
 	}
 	for i := range len(s) {
 		if s[i] == ':' && (i == len(s)-1 || s[i+1] == ' ' || s[i+1] == '\t') {
@@ -689,6 +688,23 @@ func splitYAMLKeyValue(line string) (key, val string, ok bool) {
 		}
 	}
 	return "", "", false
+}
+
+func findClosingYAMLQuote(s string, q byte) int {
+	for i := 1; i < len(s); i++ {
+		if q == '"' && s[i] == '\\' {
+			i++
+			continue
+		}
+		if s[i] == q {
+			if q == '\'' && i+1 < len(s) && s[i+1] == '\'' {
+				i++
+				continue
+			}
+			return i
+		}
+	}
+	return -1
 }
 
 func cleanYAMLScalar(raw string) string {
