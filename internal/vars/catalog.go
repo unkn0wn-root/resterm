@@ -364,8 +364,10 @@ func parseGroup(name string, obj object) (Group, error) {
 }
 
 func flattenObject(raw json.RawMessage, name string) (map[string]string, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
 	var obj map[string]any
-	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+	if err := dec.Decode(&obj); err != nil || obj == nil {
 		return nil, diag.Newf(diag.ClassParse, "%q must be an object", name)
 	}
 	return flattenValue(obj), nil
@@ -416,13 +418,23 @@ func setValue(out map[string]string, name string, value any) {
 	switch v := value.(type) {
 	case string:
 		out[name] = v
-	case float64:
-		out[name] = strconv.FormatFloat(v, 'f', -1, 64)
+	case json.Number:
+		out[name] = numberText(v)
 	case bool:
 		out[name] = strconv.FormatBool(v)
 	case nil:
 		out[name] = ""
 	}
+}
+
+// numberText keeps an integer as written. Any other number loses trailing
+// zeros and its exponent, so 1.50 is 1.5 and 1e3 is 1000.
+func numberText(n json.Number) string {
+	f, err := n.Float64()
+	if err != nil || !strings.ContainsAny(n.String(), ".eE") {
+		return n.String()
+	}
+	return strconv.FormatFloat(f, 'f', -1, 64)
 }
 
 func checkCollisions(groups []Group) error {

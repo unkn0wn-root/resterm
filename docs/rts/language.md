@@ -219,7 +219,7 @@ RTS has these runtime types:
 
 - Null represents the absence of a value.
 - Bool represents true or false.
-- Number uses float64 for numeric values.
+- Number uses float64 for numeric values. Integers of 2^53 (9007199254740992) and above, such as large IDs, keep all their digits when they are printed, captured, or compared with `==`. Arithmetic and ordering (`<`, `>`) round them, and so does `==` when one side is a result of arithmetic.
 - String stores UTF-8 text.
 - List stores ordered values.
 - Dict stores key-value pairs.

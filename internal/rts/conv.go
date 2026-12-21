@@ -4,9 +4,31 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"math"
+	"math/big"
 	"slices"
 	"strconv"
 )
+
+// Above maxExactInt, float64 skips integers.
+const maxExactInt = 1 << 53
+
+// ParseNum returns the number in s. An integer of maxExactInt or more also keeps
+// its digits, so an id is printed and compared as it was written. Arithmetic
+// and ordering use the rounded N.
+func ParseNum(s string) (Value, error) {
+	n, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		return Null(), err
+	}
+	v := Num(n)
+	if math.Abs(n) >= maxExactInt {
+		if i, ok := new(big.Int).SetString(s, 10); ok {
+			v.S = i.String()
+		}
+	}
+	return v, nil
+}
 
 // ToStr returns v as text. A string is returned as is and null is empty.
 // Bools, numbers, lists, dicts and objects with a JSON form are written as
@@ -17,6 +39,9 @@ func ToStr(ctx *Ctx, pos Pos, v Value) (string, error) {
 	case VStr:
 		return v.S, nil
 	case VNum:
+		if v.S != "" {
+			return v.S, nil
+		}
 		if b, err := json.Marshal(v.N); err == nil {
 			return string(b), nil
 		}
@@ -77,6 +102,9 @@ func ToIface(v Value) any {
 	case VBool:
 		return v.B
 	case VNum:
+		if v.S != "" {
+			return json.Number(v.S)
+		}
 		return v.N
 	case VStr:
 		return v.S
@@ -112,6 +140,12 @@ func FromIface(ctx *Ctx, pos Pos, v any) (Value, error) {
 		return Bool(t), nil
 	case float64:
 		return Num(t), nil
+	case json.Number:
+		n, err := ParseNum(t.String())
+		if err != nil {
+			return Null(), Errf(ctx, pos, "json number out of range")
+		}
+		return n, nil
 	case string:
 		if ctx != nil && ctx.Lim.MaxStr > 0 && len(t) > ctx.Lim.MaxStr {
 			return Null(), Errf(ctx, pos, "string too long")

@@ -388,6 +388,13 @@ func keyVal(ctx *rts.Ctx, pos rts.Pos, v rts.Value, sig string) (string, error) 
 		if math.IsNaN(v.N) || math.IsInf(v.N, 0) {
 			return "", rts.Errf(ctx, pos, "%s expects finite numbers", sig)
 		}
+		if v.S != "" {
+			return "f:" + v.S, nil
+		}
+		// Written in full, a large result of arithmetic matches the digits of an equal integer.
+		if math.Trunc(v.N) == v.N {
+			return "f:" + strconv.FormatFloat(v.N, 'f', 0, 64), nil
+		}
 		return "f:" + strconv.FormatFloat(v.N, 'g', -1, 64), nil
 	case rts.VStr:
 		return "s:" + v.S, nil

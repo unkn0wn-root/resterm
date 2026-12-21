@@ -2,6 +2,7 @@ package rts
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"strings"
@@ -58,6 +59,66 @@ func TestToStrWritesResultsAndRejectsNaN(t *testing.T) {
 	_, err = ToStr(ctx, Pos{}, List([]Value{Num(math.NaN())}))
 	if err == nil || !strings.Contains(err.Error(), "json encode failed") {
 		t.Fatalf("ToStr([NaN]) error = %v, want json encode failed", err)
+	}
+}
+
+func TestParseNum(t *testing.T) {
+	tests := []struct {
+		in, want string
+	}{
+		{"9007199254740991", "9007199254740991"},
+		{"9007199254740993", "9007199254740993"},
+		{"-9007199254740993", "-9007199254740993"},
+		{"1152921504606846976", "1152921504606846976"},
+		{"+0001234567890123456789", "1234567890123456789"},
+		{"1234567890123456789.0", "1234567890123456800"},
+		{"1e21", "1e+21"},
+		{"0.12345678901234567890", "0.12345678901234568"},
+		{"0x1p60", "1152921504606847000"},
+		{"inf", "+Inf"},
+	}
+	for _, tt := range tests {
+		v, err := ParseNum(tt.in)
+		if err != nil {
+			t.Errorf("ParseNum(%q) error = %v", tt.in, err)
+			continue
+		}
+		if got, err := ToStr(nil, Pos{}, v); err != nil || got != tt.want {
+			t.Errorf("ToStr(ParseNum(%q)) = %q, %v, want %q", tt.in, got, err, tt.want)
+		}
+	}
+	for _, in := range []string{"", "x", "1 2", "1e400"} {
+		if v, err := ParseNum(in); err == nil {
+			t.Errorf("ParseNum(%q) = %v, want an error", in, v)
+		}
+	}
+}
+
+func TestDecodeJSON(t *testing.T) {
+	for in, want := range map[string]string{
+		`{"b":[1234567890123456789,1.50],"a":null}`: `{"a":null,"b":[1234567890123456789,1.5]}`,
+		` 1234567890123456789 `:                     "1234567890123456789",
+		"null":                                      "",
+	} {
+		v, err := DecodeJSON([]byte(in))
+		if err != nil {
+			t.Fatalf("DecodeJSON(%s) error = %v", in, err)
+		}
+		val, err := FromIface(nil, Pos{}, v)
+		if err != nil {
+			t.Fatalf("FromIface(%s) error = %v", in, err)
+		}
+		if got, err := ToStr(nil, Pos{}, val); err != nil || got != want {
+			t.Errorf("DecodeJSON(%s) = %q, %v, want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", "{", "{} {}", "[1] x", "01"} {
+		if v, err := DecodeJSON([]byte(in)); err == nil {
+			t.Errorf("DecodeJSON(%q) = %v, want an error", in, v)
+		}
+	}
+	if v, err := FromIface(nil, Pos{}, json.Number("1e400")); err == nil {
+		t.Errorf("FromIface(1e400) = %v, want an error", v)
 	}
 }
 

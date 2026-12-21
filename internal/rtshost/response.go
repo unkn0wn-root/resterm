@@ -1,8 +1,6 @@
 package rtshost
 
 import (
-	"encoding/json"
-
 	"github.com/unkn0wn-root/resterm/internal/http/header"
 	"github.com/unkn0wn-root/resterm/internal/jsonpath"
 	"github.com/unkn0wn-root/resterm/internal/rts"
@@ -117,7 +115,7 @@ func (o *responseObj) jsonDef() native.Def {
 				return rts.Null(), nil
 			}
 			if !o.parsed {
-				o.jsonErr = json.Unmarshal(o.resp.Body, &o.json)
+				o.json, o.jsonErr = rts.DecodeJSON(o.resp.Body)
 				o.parsed = true
 			}
 			if o.jsonErr != nil {

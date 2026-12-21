@@ -482,7 +482,7 @@ func (vm *VM) eval(env *Env, ex Expr) (Value, error) {
 		case LitBool:
 			return Bool(e.B), nil
 		case LitNum:
-			return Num(e.N), nil
+			return Value{K: VNum, N: e.N, S: e.S}, nil
 		case LitStr:
 			if err := vm.checkStr(e.Pos(), e.S); err != nil {
 				return Null(), err
@@ -503,7 +503,13 @@ func (vm *VM) eval(env *Env, ex Expr) (Value, error) {
 			if err != nil {
 				return Null(), WrapErr(vm.ctx, err)
 			}
-			return Num(-n), nil
+			v := Num(-n)
+			if digits, ok := strings.CutPrefix(x.S, "-"); ok {
+				v.S = digits
+			} else if x.S != "" {
+				v.S = "-" + x.S
+			}
+			return v, nil
 		}
 		return Null(), Errf(vm.ctx, e.Pos(), "bad unary")
 	case *Binary:

@@ -2,7 +2,6 @@ package rts
 
 import (
 	"fmt"
-	"strconv"
 )
 
 type controlKind uint8
@@ -899,11 +898,11 @@ func (p *parser) parsePrimary() Expr {
 		pos := p.cur.P
 		lit := p.cur.Lit
 		p.next()
-		n, err := strconv.ParseFloat(lit, 64)
+		n, err := ParseNum(lit)
 		if err != nil {
 			p.fail(pos, "invalid number")
 		}
-		return &Literal{P: pos, Kind: LitNum, N: n}
+		return &Literal{P: pos, Kind: LitNum, N: n.N, S: n.S}
 	case tokString:
 		pos := p.cur.P
 		lit := p.cur.Lit

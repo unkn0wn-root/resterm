@@ -181,6 +181,43 @@ func TestMatchChecksPatternLength(t *testing.T) {
 	}
 }
 
+func TestLargeIntegersKeepTheirDigits(t *testing.T) {
+	ctx := rts.NewCtx(context.Background(), rts.Limits{MaxSteps: 1000})
+	ctx.ReadFile = func(string) ([]byte, error) { return []byte(`{"id":1234567890123456789}`), nil }
+	const id = `json.parse("1234567890123456789")`
+	for _, src := range []string{
+		`str(` + id + `) == "1234567890123456789"`,
+		`"id-" + json.file("ids.json").id == "id-1234567890123456789"`,
+		`json.stringify([` + id + `, 1.50]) == "[1234567890123456789,1.5]"`,
+		`str(num("1234567890123456789")) == "1234567890123456789"`,
+		`str(int(" 1234567890123456789 ")) == "1234567890123456789"`,
+		`str(num(` + id + `)) == "1234567890123456789"`,
+		id + ` == 1234567890123456789`,
+		id + ` == num("1234567890123456789")`,
+		id + ` != 1234567890123456788`,
+		id + ` != 1234567890123456800`,
+		`!contains([1234567890123456788], ` + id + `)`,
+		`json.equal([` + id + `], [1234567890123456789])`,
+		`!json.equal([` + id + `], [1234567890123456788])`,
+		`len(list.unique([1234567890123456788, ` + id + `, 1234567890123456789])) == 2`,
+		`len(list.unique([json.parse("1e18"), 1000000000000000000])) == 1`,
+		`len(list.unique([9007199254740991 + 1, 9007199254740992])) == 1`,
+		`len(list.unique([1.25, 1, 2 / 2, 1.25])) == 2`,
+		`str(-1234567890123456789) == "-1234567890123456789"`,
+		`str(-json.parse("-1234567890123456789")) == "1234567890123456789"`,
+		`json.parse("-1234567890123456788") != -1234567890123456789`,
+		`json.parse("-1234567890123456789") == -1234567890123456789`,
+		`json.parse("9007199254740992") == 9007199254740991 + 1`,
+		`json.parse("1e18") == 1000000000000000000`,
+		`typeof(` + id + `) == "number"`,
+		id + ` > 5 && ` + id + ` + 1 > 5`,
+	} {
+		if got := evalExprCtx(t, ctx, src); !got.IsTruthy() {
+			t.Errorf("%s = false, want true", src)
+		}
+	}
+}
+
 func TestArgCountErrors(t *testing.T) {
 	ctx := testCtx()
 	errs := map[string]string{

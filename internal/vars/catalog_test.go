@@ -173,6 +173,39 @@ func TestGroupedCatalogValidation(t *testing.T) {
 	}
 }
 
+func TestEnvironmentNumbers(t *testing.T) {
+	c, err := parseCatalog([]byte(`{"dev": {
+		"id": 1234567890123456789,
+		"pow": 1152921504606846976,
+		"ids": [9007199254740993],
+		"port": 8080,
+		"neg": -5,
+		"ratio": 1.50,
+		"one": 1.0,
+		"exp": 1e3,
+		"tiny": 1e-7,
+		"huge": 1e400
+	}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"id":     "1234567890123456789",
+		"pow":    "1152921504606846976",
+		"ids[0]": "9007199254740993",
+		"port":   "8080",
+		"neg":    "-5",
+		"ratio":  "1.5",
+		"one":    "1",
+		"exp":    "1000",
+		"tiny":   "0.0000001",
+		"huge":   "1e400",
+	}
+	if got := c.envs[0].values; !maps.Equal(got, want) {
+		t.Fatalf("values = %v, want %v", got, want)
+	}
+}
+
 func TestFlatCatalogValidation(t *testing.T) {
 	tests := []struct {
 		name string

@@ -241,8 +241,9 @@ func TestApplyCapturesWritesNumbersAsJSONDoes(t *testing.T) {
 		{"1792164490814", "1792164490814"},
 		{"1e21", "1e+21"},
 		{"0.0000001", "1e-7"},
-		{"1152921504606846976", "1152921504606847000"},
-		{"9223372036854775808", "9223372036854776000"},
+		{"1.50", "1.5"},
+		{"1.0", "1"},
+		{"1e3", "1000"},
 		{"-0", "-0"},
 		{"[1000000, 0.5]", "[1000000,0.5]"},
 	}
@@ -278,6 +279,53 @@ func TestApplyCapturesWritesNumbersAsJSONDoes(t *testing.T) {
 			for _, v := range req.Variables {
 				if v.Value != tt.want {
 					t.Errorf("capture %s = %q, want %q", v.Name, v.Value, tt.want)
+				}
+			}
+		})
+	}
+}
+
+func TestApplyCapturesKeepsLargeIntegers(t *testing.T) {
+	const body = `{
+		"id": 1234567890123456789,
+		"pow": 1152921504606846976,
+		"zeros": 1234567890123456800,
+		"neg": -9007199254740993,
+		"wide": 12345678901234567890123456789,
+		"safe": 9007199254740991,
+		"exp": 1.234567890123456789e18,
+		"obj": {"id": 1234567890123456789, "price": 10.10}
+	}`
+	for path, want := range map[string]string{
+		"id":    "1234567890123456789",
+		"pow":   "1152921504606846976",
+		"zeros": "1234567890123456800",
+		"neg":   "-9007199254740993",
+		"wide":  "12345678901234567890123456789",
+		"safe":  "9007199254740991",
+		"exp":   "1234567890123456800",
+		"obj":   `{"id":1234567890123456789,"price":10.1}`,
+	} {
+		t.Run(path, func(t *testing.T) {
+			resp := &scripts.Response{Kind: scripts.ResponseKindHTTP, Status: "200 OK", Code: 200, Body: []byte(body)}
+			req := &restfile.Request{
+				Metadata: restfile.RequestMetadata{
+					Captures: []restfile.CaptureSpec{
+						{Scope: directive.ScopeRequest, Name: "shorthand", Expression: "response.json." + path},
+						{Scope: directive.ScopeRequest, Name: "call", Expression: "response.json()." + path},
+						{Scope: directive.ScopeRequest, Name: "template", Expression: "{{response.json." + path + "}}"},
+					},
+				},
+			}
+			if err := newCaptureEngine("").applyCaptures(captureRun{req: req, resp: resp}); err != nil {
+				t.Fatalf("applyCaptures: %v", err)
+			}
+			if len(req.Variables) != 3 {
+				t.Fatalf("captures = %+v, want three", req.Variables)
+			}
+			for _, v := range req.Variables {
+				if v.Value != want {
+					t.Errorf("capture %s = %q, want %q", v.Name, v.Value, want)
 				}
 			}
 		})
@@ -615,6 +663,32 @@ func TestApplyCapturesNonStrictKeepsTemplateMissingJSONEmpty(t *testing.T) {
 	}
 	if req.Variables[0].Value != "" {
 		t.Fatalf("expected missing json path to resolve empty in non-strict mode")
+	}
+}
+
+func TestApplyCapturesTemplateNumberOutOfRange(t *testing.T) {
+	for _, tt := range []struct{ path, strict, want, err string }{
+		{"ok", "false", "1", ""},
+		{"ok", "true", "1", ""},
+		{"big", "false", "", ""},
+		{"big", "true", "", "out of range"},
+	} {
+		req := &restfile.Request{
+			Settings: map[string]string{"capture.strict": tt.strict},
+			Metadata: restfile.RequestMetadata{Captures: []restfile.CaptureSpec{
+				{Scope: directive.ScopeRequest, Name: "v", Expression: "{{response.json." + tt.path + "}}"},
+			}},
+		}
+		resp := &scripts.Response{Kind: scripts.ResponseKindHTTP, Code: 200, Body: []byte(`{"big":1e400,"ok":1}`)}
+		err := newCaptureEngine("").applyCaptures(captureRun{req: req, resp: resp})
+		switch {
+		case tt.err != "":
+			if err == nil || !strings.Contains(err.Error(), tt.err) {
+				t.Errorf("%s strict=%s: error = %v, want %q", tt.path, tt.strict, err, tt.err)
+			}
+		case err != nil || len(req.Variables) != 1 || req.Variables[0].Value != tt.want:
+			t.Errorf("%s strict=%s: captures = %+v, %v, want %q", tt.path, tt.strict, req.Variables, err, tt.want)
+		}
 	}
 }
 

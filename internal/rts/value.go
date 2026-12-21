@@ -21,7 +21,7 @@ type Value struct {
 
 	B bool
 	N float64
-	S string
+	S string // Text of a string, or the digits ParseNum keeps for a large integer.
 	L []Value
 	M map[string]Value
 
@@ -140,6 +140,9 @@ func ValueEqual(a, b Value) bool {
 	case VBool:
 		return a.B == b.B
 	case VNum:
+		if a.S != "" && b.S != "" {
+			return a.S == b.S
+		}
 		return a.N == b.N
 	case VStr:
 		return a.S == b.S

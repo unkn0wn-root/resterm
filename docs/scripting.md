@@ -134,7 +134,7 @@ Objects:
   - `kind` (`"http"` or `"grpc"`), `status`, `statusCode`, `url`, `duration`
   - `contentType`, `isBinary`
   - `body` (raw string)
-  - `json()` (parsed JSON or `null`)
+  - `json()` (parsed JSON or `null`). JavaScript rounds integers above 2^53, so use [`@capture`](captures.md) to save a large ID.
   - `bytes()`, `arrayBuffer()`, `base64()` - the body as bytes or base64 text. For gRPC this is the protobuf message, while `body` holds its JSON form.
   - `filename()` - a file name for the body, taken from `Content-Disposition` or the URL, with an extension that matches the content type.
   - `saveBody(path)` - writes the body bytes to a file and returns `true`. A relative path is resolved from the directory Resterm was started in, not from the request file.

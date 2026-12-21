@@ -16,15 +16,18 @@ const (
 )
 
 func coreNum(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) {
-	return conv(ctx, pos, args, sigNum, "expects number/string/bool", numTry, rts.Num)
+	return conv(ctx, pos, args, sigNum, "expects number/string/bool", numTry)
 }
 
 func coreInt(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) {
-	return conv(ctx, pos, args, sigInt, "expects int/string/bool", intTry, rts.Num)
+	return conv(ctx, pos, args, sigInt, "expects int/string/bool", intTry)
 }
 
 func coreBool(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) {
-	return conv(ctx, pos, args, sigBool, "expects bool/number/string", boolTry, rts.Bool)
+	return conv(ctx, pos, args, sigBool, "expects bool/number/string", func(v rts.Value) (rts.Value, bool) {
+		b, ok := boolTry(v)
+		return rts.Bool(b), ok
+	})
 }
 
 func coreTypeof(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) {
@@ -35,89 +38,85 @@ func coreTypeof(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) 
 	return rts.Str(na.Arg(0).TypeName()), nil
 }
 
-type cfn[T any] func(rts.Value) (T, bool)
-
-func conv[T any](
+func conv(
 	ctx *rts.Ctx,
 	pos rts.Pos,
 	args []rts.Value,
 	sig, em string,
-	f cfn[T],
-	mk func(T) rts.Value,
+	f func(rts.Value) (rts.Value, bool),
 ) (rts.Value, error) {
 	na := rts.NewArgs(ctx, pos, args, sig)
 	if err := na.CountOptional(1); err != nil {
 		return rts.Null(), err
 	}
 	if v, ok := f(na.Arg(0)); ok {
-		return mk(v), nil
+		return v, nil
 	}
 	if na.Has(1) {
 		if v, ok := f(na.Arg(1)); ok {
-			return mk(v), nil
+			return v, nil
 		}
 	}
 	return rts.Null(), rts.Errf(ctx, pos, "%s %s", sig, em)
 }
 
-func numTry(v rts.Value) (float64, bool) {
+func numTry(v rts.Value) (rts.Value, bool) {
 	switch v.K {
 	case rts.VNum:
 		if math.IsNaN(v.N) || math.IsInf(v.N, 0) {
-			return 0, false
+			return rts.Null(), false
 		}
-		return v.N, true
+		return v, true
 	case rts.VBool:
 		if v.B {
-			return 1, true
+			return rts.Num(1), true
 		}
-		return 0, true
+		return rts.Num(0), true
 	case rts.VStr:
 		s := strings.TrimSpace(v.S)
 		if s == "" {
-			return 0, false
+			return rts.Null(), false
 		}
-		n, err := strconv.ParseFloat(s, 64)
+		n, err := rts.ParseNum(s)
 		if err != nil {
-			return 0, false
+			return rts.Null(), false
 		}
 		return n, true
 	case rts.VNull:
-		return 0, false
+		return rts.Null(), false
 	default:
-		return 0, false
+		return rts.Null(), false
 	}
 }
 
-func intTry(v rts.Value) (float64, bool) {
+func intTry(v rts.Value) (rts.Value, bool) {
 	switch v.K {
 	case rts.VNum:
 		if math.IsNaN(v.N) || math.IsInf(v.N, 0) {
-			return 0, false
+			return rts.Null(), false
 		}
 		if math.Trunc(v.N) != v.N {
-			return 0, false
+			return rts.Null(), false
 		}
-		return v.N, true
+		return v, true
 	case rts.VBool:
 		if v.B {
-			return 1, true
+			return rts.Num(1), true
 		}
-		return 0, true
+		return rts.Num(0), true
 	case rts.VStr:
 		s := strings.TrimSpace(v.S)
 		if s == "" {
-			return 0, false
+			return rts.Null(), false
 		}
-		n, err := strconv.ParseInt(s, 10, 64)
-		if err != nil {
-			return 0, false
+		if _, err := strconv.ParseInt(s, 10, 64); err != nil {
+			return rts.Null(), false
 		}
-		return float64(n), true
+		return numTry(v)
 	case rts.VNull:
-		return 0, false
+		return rts.Null(), false
 	default:
-		return 0, false
+		return rts.Null(), false
 	}
 }
 

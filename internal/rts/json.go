@@ -31,6 +31,21 @@ func EncodeJSON(v Value, o JSONOptions) (string, error) {
 	return b.String(), nil
 }
 
+// DecodeJSON is json.Unmarshal into an any, with numbers left as json.Number
+// for FromIface to read.
+func DecodeJSON(data []byte) (any, error) {
+	// A Decoder stops after the first value, so Unmarshal checks the whole text.
+	var raw json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	err := dec.Decode(&v)
+	return v, err
+}
+
 type jsonWriter struct {
 	JSONOptions
 	b   *bytes.Buffer
