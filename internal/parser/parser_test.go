@@ -6266,27 +6266,34 @@ func TestParseGraphQLWebSocketSubprotocol(t *testing.T) {
 	}
 }
 
-func TestParseBodyOptionsOnlyOnPlainHTTP(t *testing.T) {
+func TestParseBodyOptionsOnHTTPAndSSE(t *testing.T) {
 	for _, tt := range []struct {
-		name string
-		src  []string
-		want bool
+		name         string
+		methodLine   string
+		src          []string
+		wantExpand   bool
+		wantTrailing restfile.Opt[bool]
 	}{
-		{name: "http", want: true},
-		{name: "graphql", src: []string{"# @graphql"}},
-		{name: "sse", src: []string{"# @sse"}},
-		{name: "websocket", src: []string{"# @websocket"}},
-		{name: "graphql over sse", src: []string{"# @graphql", "# @sse"}},
-		{name: "graphql over websocket", src: []string{"# @graphql", "# @websocket"}},
+		{name: "http", methodLine: "POST http://x", wantExpand: true, wantTrailing: restfile.OptOf(true)},
+		{name: "sse", methodLine: "POST http://x", src: []string{"# @sse"}, wantExpand: true, wantTrailing: restfile.OptOf(true)},
+		{name: "grpc", methodLine: "GRPC localhost:50051", src: []string{"# @grpc /pkg.Svc/Call"}, wantExpand: true},
+		{name: "graphql", methodLine: "POST http://x", src: []string{"# @graphql"}},
+		{name: "websocket", methodLine: "POST http://x", src: []string{"# @websocket"}},
+		{name: "graphql over sse", methodLine: "POST http://x", src: []string{"# @graphql", "# @sse"}},
+		{name: "graphql over websocket", methodLine: "POST http://x", src: []string{"# @graphql", "# @websocket"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			src := append([]string{"# @body expand", "POST http://x"}, tt.src...)
+			src := append([]string{"# @body expand", "# @body trailing-newline", tt.methodLine}, tt.src...)
 			doc := Parse("body.http", []byte(strings.Join(src, "\n")+"\n\n{}\n"))
 			if len(doc.Errors) != 0 {
 				t.Fatalf("errors = %v, want none", doc.Errors)
 			}
-			if got := firstRequest(t, doc).Body.Options.ExpandTemplates; got != tt.want {
-				t.Fatalf("expand = %v, want %v", got, tt.want)
+			opts := firstRequest(t, doc).Body.Options
+			if opts.ExpandTemplates != tt.wantExpand {
+				t.Fatalf("expand = %v, want %v", opts.ExpandTemplates, tt.wantExpand)
+			}
+			if opts.TrailingNewline != tt.wantTrailing {
+				t.Fatalf("trailing-newline = %+v, want %+v", opts.TrailingNewline, tt.wantTrailing)
 			}
 		})
 	}

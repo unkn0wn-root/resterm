@@ -204,17 +204,26 @@ type activeReqExec struct {
 	wrap func(tea.Cmd) tea.Cmd
 }
 
+// Reuse the parsed document while the buffer is unchanged, so @const helpers keep their values.
+func (m *Model) ensureCurrentDocument(content string) *restfile.Document {
+	if m.docMatchesEditor() && m.doc.Path == m.currentFile && string(m.doc.Raw) == content {
+		return m.doc
+	}
+	doc := parser.Parse(m.currentFile, []byte(content))
+	m.setDocument(doc)
+	m.syncRequestList(doc)
+	m.syncRegistry(doc)
+	return doc
+}
+
 func (m *Model) prepareActiveRequestExec() (*activeReqExec, tea.Cmd) {
 	content := m.editor.Value()
-	doc := parser.Parse(m.currentFile, []byte(content))
+	doc := m.ensureCurrentDocument(content)
 	rc := m.restorePane(paneRegionResponse)
 	wrap := func(cmd tea.Cmd) tea.Cmd {
 		return batchCommands(rc, cmd)
 	}
 
-	m.setDocument(doc)
-	m.syncRequestList(doc)
-	m.syncRegistry(doc)
 	if err := docErr(doc); err != nil {
 		return nil, wrap(m.failErr(err))
 	}
@@ -352,10 +361,7 @@ func (m *Model) explainActiveRequest() tea.Cmd {
 // --compare selections.
 func (m *Model) startConfigCompareFromEditor() tea.Cmd {
 	content := m.editor.Value()
-	doc := parser.Parse(m.currentFile, []byte(content))
-	m.setDocument(doc)
-	m.syncRequestList(doc)
-	m.syncRegistry(doc)
+	doc := m.ensureCurrentDocument(content)
 	if err := docErr(doc); err != nil {
 		return batchCommands(m.restorePane(paneRegionResponse), m.failErr(err))
 	}

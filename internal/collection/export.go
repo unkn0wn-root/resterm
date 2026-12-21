@@ -1,17 +1,22 @@
 package collection
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/files"
 	"github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
+	"github.com/unkn0wn-root/resterm/internal/rts"
+	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
 const (
@@ -37,6 +42,7 @@ type ExportResult struct {
 	OutDir       string
 	ManifestPath string
 	FileCount    int
+	Warnings     []string
 }
 
 type expFile struct {
@@ -60,12 +66,17 @@ func ExportBundle(ctx context.Context, o ExportOptions) (ExportResult, error) {
 		return ExportResult{}, err
 	}
 
+	env, err := newEnvGuard(ctx, wsReal)
+	if err != nil {
+		return ExportResult{}, err
+	}
 	byPath := make(map[string]expFile)
-	if err := collectRequests(byPath, wsAbs, wsReal, o); err != nil {
+	warnings, err := collectRequests(byPath, wsAbs, wsReal, env, o)
+	if err != nil {
 		return ExportResult{}, err
 	}
 
-	envData, err := buildEnvTemplate(wsAbs, wsReal)
+	envData, err := buildEnvTemplate(wsAbs, wsReal, env)
 	if err != nil {
 		return ExportResult{}, err
 	}
@@ -87,13 +98,213 @@ func ExportBundle(ctx context.Context, o ExportOptions) (ExportResult, error) {
 		OutDir:       outAbs,
 		ManifestPath: filepath.Join(outAbs, ManifestFile),
 		FileCount:    len(mf.Files),
+		Warnings:     warnings,
 	}, nil
 }
 
-func collectRequests(byPath map[string]expFile, rootAbs, rootReal string, o ExportOptions) error {
+type scanKind uint8
+
+const (
+	scanRTS scanKind = iota
+	scanTemplate
+)
+
+type scanKey struct {
+	kind         scanKind
+	path         string
+	baseDir      string
+	shadows      string
+	scanIncludes bool
+}
+
+type fileReadKey struct {
+	baseDir string
+	ref     string
+}
+
+type fileReadResult struct {
+	rel  string
+	data []byte
+	err  error
+}
+
+type exportCollector struct {
+	rootAbs  string
+	rootReal string
+	env      *envGuard
+	byPath   map[string]expFile
+	reads    map[fileReadKey]fileReadResult
+	seenScan map[scanKey]struct{}
+	warnings map[exportWarning]struct{}
+}
+
+type exportWarning struct {
+	rel  string
+	line int
+	text string
+}
+
+func (c *exportCollector) warnDynamic(sourceRel string, line int, kind dynamicKind) {
+	c.warnings[exportWarning{sourceRel, line, kind.warningText()}] = struct{}{}
+}
+
+func (c *exportCollector) warnSkipped(sourceRel string, line int, refPath string, err error) {
+	text := fmt.Sprintf("json.file(%q) was not bundled: %v", refPath, err)
+	c.warnings[exportWarning{sourceRel, line, text}] = struct{}{}
+}
+
+func formatRefLoc(rel string, line int) string {
+	if line > 0 {
+		return fmt.Sprintf("%s:%d", rel, line)
+	}
+	return rel
+}
+
+func (c *exportCollector) readFile(baseDir, refPath string) (string, []byte, error) {
+	key := fileReadKey{baseDir: baseDir, ref: strings.TrimSpace(refPath)}
+	if cached, ok := c.reads[key]; ok {
+		return cached.rel, cached.data, cached.err
+	}
+	_, rel, data, err := readWorkspaceFile(c.rootAbs, c.rootReal, baseDir, key.ref, c.env)
+	c.reads[key] = fileReadResult{rel: rel, data: data, err: err}
+	return rel, data, err
+}
+
+func (c *exportCollector) addDep(sourceRel, baseDir string, r ref) error {
+	depRel, depData, err := c.readFile(baseDir, r.Path)
+	if err != nil {
+		// json.file() may never run, so a file the bundle cannot carry is only a warning.
+		if r.Optional {
+			c.warnSkipped(sourceRel, r.Line, r.Path, err)
+			return nil
+		}
+		return fmt.Errorf("%s: %w", formatRefLoc(sourceRel, r.Line), err)
+	}
+	if err := addFileNormalized(c.byPath, depRel, r.Role, depData); err != nil {
+		return err
+	}
+	if r.ScanRTS {
+		if err := c.scanRTSFile(depRel, depData, baseDir, r.Shadows); err != nil {
+			return err
+		}
+	}
+	if r.ScanTPL {
+		if err := c.scanTemplateFile(depRel, depData, baseDir, r.Shadows, r.ScanIncludes); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *exportCollector) scanRTSFile(modRel string, data []byte, baseDir string, shadows []string) error {
+	// json.file() resolves from the calling file's directory, so the key includes baseDir.
+	key := scanKey{
+		kind:    scanRTS,
+		path:    modRel,
+		baseDir: baseDir,
+		shadows: strings.Join(shadows, "\x00"),
+	}
+	if _, ok := c.seenScan[key]; ok {
+		return nil
+	}
+	c.seenScan[key] = struct{}{}
+
+	for _, r := range rts.FileRefsInModule(rts.NewFile(modRel, data), shadows...) {
+		if !r.Static {
+			c.warnDynamic(modRel, r.Pos.Line, dynamicJSONFile)
+			continue
+		}
+		if err := c.addDep(modRel, baseDir, ref{
+			Path:     r.Path,
+			Role:     RoleAsset,
+			Optional: true,
+			Line:     r.Pos.Line,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *exportCollector) scanTemplateFile(
+	fileRel string,
+	data []byte,
+	baseDir string,
+	shadows []string,
+	scanIncludes bool,
+) error {
+	key := scanKey{
+		kind:         scanTemplate,
+		path:         fileRel,
+		baseDir:      baseDir,
+		shadows:      strings.Join(shadows, "\x00"),
+		scanIncludes: scanIncludes,
+	}
+	if _, ok := c.seenScan[key]; ok {
+		return nil
+	}
+	c.seenScan[key] = struct{}{}
+
+	text := string(data)
+	if scanIncludes {
+		for inc := range bodyIncludes(text) {
+			if inc.Dynamic {
+				c.warnDynamic(fileRel, inc.Line, dynamicBodyInclude)
+				continue
+			}
+			if err := c.addDep(fileRel, baseDir, ref{Path: inc.Path, Role: RoleAsset, Line: inc.Line}); err != nil {
+				return err
+			}
+		}
+	}
+	for expr, lineOff := range vars.TemplateExprs(text) {
+		line := lineOff + 1
+		for _, r := range rts.FileRefsInExpr(expr, rts.Pos{Line: line}, shadows...) {
+			refLine := cmp.Or(r.Pos.Line, line)
+			if !r.Static {
+				c.warnDynamic(fileRel, refLine, dynamicJSONFile)
+				continue
+			}
+			if err := c.addDep(fileRel, baseDir, ref{
+				Path:     r.Path,
+				Role:     RoleAsset,
+				Optional: true,
+				Line:     refLine,
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (c *exportCollector) resolveUseAlias(baseDir, refPath string) string {
+	depRel, data, err := c.readFile(baseDir, refPath)
+	if err != nil {
+		return ""
+	}
+	return rts.ModuleName(rts.NewFile(depRel, data))
+}
+
+func collectRequests(
+	byPath map[string]expFile,
+	rootAbs, rootReal string,
+	env *envGuard,
+	o ExportOptions,
+) ([]string, error) {
 	ents, err := files.ListRequests(rootAbs, files.ListOptions{Recursive: o.Recursive})
 	if err != nil {
-		return fmt.Errorf("list request files: %w", err)
+		return nil, fmt.Errorf("list request files: %w", err)
+	}
+
+	col := exportCollector{
+		rootAbs:  rootAbs,
+		rootReal: rootReal,
+		env:      env,
+		byPath:   byPath,
+		reads:    make(map[fileReadKey]fileReadResult),
+		seenScan: make(map[scanKey]struct{}),
+		warnings: make(map[exportWarning]struct{}),
 	}
 
 	found := false
@@ -104,53 +315,68 @@ func collectRequests(byPath map[string]expFile, rootAbs, rootReal string, o Expo
 		}
 
 		found = true
-		abs, rel, data, err := readWorkspaceFile(rootAbs, rootReal, rootAbs, entPath)
+		abs, rel, data, err := readWorkspaceFile(rootAbs, rootReal, rootAbs, entPath, env)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if err := addFileNormalized(byPath, rel, RoleRequest, data); err != nil {
-			return err
+			return nil, err
 		}
 
 		doc := parser.Parse(abs, data)
 		if err := parser.Check(doc); err != nil {
-			return fmt.Errorf("parse %s: %w", rel, err)
+			return nil, fmt.Errorf("parse %s: %w", rel, err)
 		}
 
 		baseDir := filepath.Dir(abs)
-		refs := collectRefs(doc)
+		collected := collectRefs(doc, func(p string) string {
+			return col.resolveUseAlias(baseDir, p)
+		})
+		for _, dyn := range collected.Dynamic {
+			col.warnDynamic(rel, dyn.Line, dyn.Kind)
+		}
+
+		refs := collected.Files
 		for _, req := range doc.Requests {
-			if req.GRPC == nil || len(req.GRPC.ProtoFiles) == 0 {
+			if req.GRPC == nil || len(req.GRPC.ProtoFiles) == 0 || o.ProtoSources == nil {
 				continue
 			}
+			line := req.LineRange.Start
 			paths, err := o.ProtoSources(req.GRPC, baseDir)
 			if err != nil {
-				return fmt.Errorf("collect proto files for %s: %w", rel, err)
+				// The proto reader returns a diagnostic, which is shown in place of plain wrappers.
+				return nil, diag.Wrap(err, "collect proto files for "+formatRefLoc(rel, line))
 			}
 			for _, p := range paths {
-				refs = append(refs, ref{Path: p, Role: RoleAsset})
+				refs = append(refs, ref{Path: p, Role: RoleAsset, Line: line})
 			}
 		}
 		for _, r := range refs {
-			_, depRel, depData, depErr := readWorkspaceFile(rootAbs, rootReal, baseDir, r.Path)
-			if depErr != nil {
-				return depErr
-			}
-			if err := addFileNormalized(byPath, depRel, r.Role, depData); err != nil {
-				return err
+			if err := col.addDep(rel, baseDir, r); err != nil {
+				return nil, err
 			}
 		}
 	}
 
 	if !found {
-		return errors.New("no .http/.rest request files found in workspace")
+		return nil, errors.New("no .http/.rest request files found in workspace")
 	}
-	return nil
+	ws := slices.SortedFunc(maps.Keys(col.warnings), func(a, b exportWarning) int {
+		return cmp.Or(strings.Compare(a.rel, b.rel), cmp.Compare(a.line, b.line), strings.Compare(a.text, b.text))
+	})
+	out := make([]string, len(ws))
+	for i, w := range ws {
+		out[i] = formatRefLoc(w.rel, w.line) + ": " + w.text
+	}
+	return out, nil
 }
 
 // addFileNormalized stores a file keyed by a pre-normalized bundle path.
 // Callers must validate rel with NormRelPath before calling.
 func addFileNormalized(byPath map[string]expFile, rel string, role FileRole, data []byte) error {
+	if isManifestFile(rel) {
+		return fmt.Errorf("bundle path %q %w", rel, errManifestFile)
+	}
 	next := expFile{Role: role, Data: data}
 	if cur, ok := byPath[rel]; ok {
 		if !slices.Equal(cur.Data, next.Data) {

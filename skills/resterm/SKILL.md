@@ -45,7 +45,7 @@ Accept: application/json
 - `###` starts a request. Everything up to the next `###` belongs to it.
 - Lines that start with `#`, `//` or `--` are comments. Directives such as `# @name` are comments above the request line.
 - Give every request a `# @name`. `--request` and workflow steps find requests by that name, not by the text after `###`.
-- After the request line come the headers, then a blank line, then the body. A body line `< ./payload.json` sends that file instead, relative to the request file.
+- After the request line come the headers, then a blank line, then the body. A body line `< ./payload.json` sends that file instead, relative to the request file. One blank line after the body is not sent. Inline `application/x-ndjson` and `application/ndjson` bodies automatically end with `\n`; use `# @body trailing-newline` (or `false`) to control trailing newlines explicitly on other types or external files.
 - File-level directives such as `# @setting timeout 10s` or `# @file name value` go above the first `###` and apply to the whole file.
 - An unknown directive is a warning and is ignored. `resterm run` lists warnings in its report, so check them after a run.
 

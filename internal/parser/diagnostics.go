@@ -9,6 +9,7 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/directive"
+	"github.com/unkn0wn-root/resterm/internal/parser/bodyref"
 	"github.com/unkn0wn-root/resterm/internal/prerequest"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/rts"
@@ -30,6 +31,48 @@ func (b *documentBuilder) warnUnclosedBody(req *restfile.Request) {
 		}
 		b.pushWarning(restfile.ParseDiagnostic{Message: u.Message(), Span: u.Span})
 	}
+}
+
+// warnJSONLinesTrailingNewline warns when an inline JSON Lines body omits a
+// trailing newline. Strict NDJSON types (application/x-ndjson,
+// application/ndjson) are terminated automatically at send time, so they do
+// not need a warning.
+func (b *documentBuilder) warnJSONLinesTrailingNewline(req *restfile.Request) {
+	if !req.UsesHTTPBody() {
+		return
+	}
+	if req.Body.FilePath != "" || req.Body.Text == "" || req.Body.Options.TrailingNewline.Set {
+		return
+	}
+	if !restfile.IsJSONLinesMime(req.ContentType()) {
+		return
+	}
+	body := req.Body.Text
+	if strings.HasSuffix(body, "\n") || endsWithPlaceholder(body) {
+		return
+	}
+	lastLine := body
+	if idx := strings.LastIndexByte(body, '\n'); idx >= 0 {
+		lastLine = body[idx+1:]
+	}
+	if _, ok := bodyref.IncludeLine(lastLine); ok {
+		return
+	}
+
+	line := req.LineRange.End
+	if n := len(req.Body.Lines); n > 0 && req.Body.Lines[n-1] > 0 {
+		line = req.Body.Lines[n-1]
+	}
+	b.pushWarning(lineDiagnostic(
+		line,
+		"JSON Lines body has no trailing newline. Add # @body trailing-newline to end the last record, "+
+			"or # @body trailing-newline false to hide this warning",
+	))
+}
+
+func endsWithPlaceholder(text string) bool {
+	phs := vars.Placeholders(text)
+	return len(phs) > 0 && phs[len(phs)-1][1] == len(text)
 }
 
 func (b *documentBuilder) warnUnclosedArgs(d parsedDirective) {

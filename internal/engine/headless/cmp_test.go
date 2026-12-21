@@ -46,7 +46,7 @@ func newCmpFixture(t *testing.T) cmpFixture {
 	rt := rtrun.New(rtrun.Config{Client: cl})
 	t.Cleanup(func() { _ = rt.Close() })
 
-	cfg := engine.Config{Client: cl}
+	cfg := engine.Config{Client: cl, Catalog: testCatalog("one", "two")}
 	rq := request.New(cfg, rt)
 	eng := newWithDeps(rq, rt, cfg)
 
@@ -237,7 +237,7 @@ func TestCompareRowDurationIncludesPollWaits(t *testing.T) {
 	})
 	rt := rtrun.New(rtrun.Config{Client: cl})
 	t.Cleanup(func() { _ = rt.Close() })
-	cfg := engine.Config{Client: cl}
+	cfg := engine.Config{Client: cl, Catalog: testCatalog("one", "two")}
 	eng := newWithDeps(request.New(cfg, rt), rt, cfg)
 
 	const every = 100 * time.Millisecond

@@ -348,3 +348,47 @@ func referenceInExpr(text string) bool {
 	}
 	return strings.HasPrefix(strings.TrimSpace(text[ms[len(ms)-1][0]+2:]), "=")
 }
+
+func TestTemplateExprs(t *testing.T) {
+	t.Parallel()
+
+	type item struct {
+		expr string
+		line int
+	}
+	tests := []struct {
+		name  string
+		input string
+		want  []item
+	}{
+		{name: "empty", input: ""},
+		{name: "no expr placeholders", input: "hello {{name}} {{$uuid}} {{= }}"},
+		{
+			name:  "multiple lines and expressions",
+			input: "a={{= 1 + 2 }}\nplain {{var}}\nc={{= json.file('x.json') }} and {{= ok }}",
+			want: []item{
+				{expr: "1 + 2", line: 0},
+				{expr: "json.file('x.json')", line: 2},
+				{expr: "ok", line: 2},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var got []item
+			for expr, line := range TemplateExprs(tt.input) {
+				got = append(got, item{expr: expr, line: line})
+			}
+			if len(got) != len(tt.want) {
+				t.Fatalf("got %#v, want %#v", got, tt.want)
+			}
+			for i := range got {
+				if got[i] != tt.want[i] {
+					t.Fatalf("got[%d] = %#v, want %#v", i, got[i], tt.want[i])
+				}
+			}
+		})
+	}
+}

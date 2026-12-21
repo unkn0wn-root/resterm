@@ -2,6 +2,7 @@ package vars
 
 import (
 	"errors"
+	"iter"
 	"regexp"
 	"strings"
 	"unicode"
@@ -29,6 +30,26 @@ type tplSeg struct {
 
 func HasPlaceholder(input string) bool {
 	return strings.Contains(input, "{{")
+}
+
+// TemplateExprs yields each {{= }} expression with its 0-based line offset.
+func TemplateExprs(input string) iter.Seq2[string, int] {
+	return func(yield func(string, int) bool) {
+		if !HasPlaceholder(input) {
+			return
+		}
+		lineOff := 0
+		for _, seg := range CompileTemplate(input).segs {
+			if seg.ph && strings.HasPrefix(seg.name, "=") {
+				if expr := strings.TrimSpace(seg.name[1:]); expr != "" {
+					if !yield(expr, lineOff) {
+						return
+					}
+				}
+			}
+			lineOff += strings.Count(seg.text, "\n")
+		}
+	}
 }
 
 // Placeholders returns the start and end offsets of each placeholder in input.

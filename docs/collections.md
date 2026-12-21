@@ -2,7 +2,7 @@
 
 Export a collection bundle to share request files and their inputs with another developer, a CI job, or a support environment. You can commit the bundle to Git and import it into another workspace.
 
-A bundle contains your request files and the files they use: RTS modules, script includes, payloads, GraphQL queries and variables, gRPC descriptors and messages, proto files and the files they import, and WebSocket `send-file` payloads. Its `manifest.json` records a checksum for each file. Import checks those checksums before writing anything to disk.
+A bundle contains your request files and the files they use: RTS modules, script includes, payloads, JSON data files loaded with `json.file()`, GraphQL queries and variables, gRPC descriptors and messages, proto files and the files they import, and WebSocket `send-file` payloads. Its `manifest.json` records a checksum for each file. Import checks those checksums before writing anything to disk. If export cannot add a `json.file()` file, for example because its path is built at runtime or the file is missing, it prints a warning with the file and line. Environment files such as `resterm.env.json` or `.env` are never copied. The bundle holds the redacted `resterm.env.example.json` instead, and export stops if a payload points to one.
 
 ## What happens to environment files
 

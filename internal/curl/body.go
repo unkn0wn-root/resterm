@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/unkn0wn-root/resterm/internal/http/header"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
@@ -224,10 +225,23 @@ func (b *bodyBuilder) apply(req *restfile.Request, headers http.Header) error {
 		req.Body = restfile.BodySource{}
 	}
 
-	if ct := headers.Get(headerContentType); ct != "" {
+	ct := header.Value(headers, headerContentType)
+	if ct != "" {
 		req.Body.MimeType = ct
 	}
+	// curl never appends a trailing LF to inline data flags; opt out when the
+	// default trailing-newline policy would (or after template expansion could) append one.
+	if req.Body.FilePath == "" && req.Body.Text != "" &&
+		!strings.HasSuffix(req.Body.Text, "\n") &&
+		(req.Body.TrailingNewline(ct) || hasTemplatedMediaType(ct)) {
+		req.Body.Options.TrailingNewline = restfile.OptOf(false)
+	}
 	return nil
+}
+
+func hasTemplatedMediaType(ct string) bool {
+	before, after, ok := strings.Cut(ct, "{{")
+	return ok && !strings.Contains(before, ";") && strings.Contains(after, "}}")
 }
 
 func (f formField) encode() string {

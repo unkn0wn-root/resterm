@@ -161,7 +161,7 @@ func TestPrepareBodyNoFallbackDisallowsRawPath(t *testing.T) {
 	req := &restfile.Request{Body: restfile.BodySource{FilePath: "payload.json"}}
 	opts := Options{BaseDir: "/base/dir", NoFallback: true}
 
-	_, err := client.prepareBody(req, nil, opts)
+	_, err := client.prepareBody(req, "", nil, opts)
 	if err == nil {
 		t.Fatalf("expected error when file is missing in base dir and fallback is disabled")
 	}
@@ -220,7 +220,7 @@ func TestPrepareGraphQLPostBody(t *testing.T) {
 		Variables: "{ \"id\": \"{{id}}\" }",
 	}
 	resolver := vars.NewResolver(vars.NewMapProvider("env", map[string]string{"id": "123"}))
-	plan, err := client.prepareBody(req, resolver, Options{})
+	plan, err := client.prepareBody(req, "", resolver, Options{})
 	if err != nil {
 		t.Fatalf("prepare graphQL body: %v", err)
 	}
@@ -255,7 +255,7 @@ func TestPrepareGraphQLGetQueryParameters(t *testing.T) {
 		Variables:     "{ \"flag\": true }",
 		OperationName: "Ping",
 	}
-	plan, err := client.prepareBody(req, vars.NewResolver(), Options{})
+	plan, err := client.prepareBody(req, "", vars.NewResolver(), Options{})
 	if err != nil {
 		t.Fatalf("prepare graphQL body (GET): %v", err)
 	}
@@ -295,7 +295,7 @@ func TestPrepareGraphQLGetWithTemplatedURL(t *testing.T) {
 	resolver := vars.NewResolver(
 		vars.NewMapProvider("env", map[string]string{"base": "https://example.com"}),
 	)
-	plan, err := client.prepareBody(req, resolver, Options{})
+	plan, err := client.prepareBody(req, "", resolver, Options{})
 	if err != nil {
 		t.Fatalf("prepare graphQL body (GET with template): %v", err)
 	}
@@ -327,7 +327,7 @@ func TestPrepareBodyFileExpandTemplates(t *testing.T) {
 	req.Body.FilePath = "payload.json"
 	req.Body.Options.ExpandTemplates = true
 	resolver := vars.NewResolver(vars.NewMapProvider("env", map[string]string{"id": "123"}))
-	plan, err := client.prepareBody(req, resolver, Options{})
+	plan, err := client.prepareBody(req, "", resolver, Options{})
 	if err != nil {
 		t.Fatalf("prepare body: %v", err)
 	}
@@ -1249,7 +1249,7 @@ func TestPrepareBodyFileTemplateErrorKeepsBodyOut(t *testing.T) {
 	req.Body.FilePath = "payload.json"
 	req.Body.Options.ExpandTemplates = true
 
-	_, err := client.prepareBody(req, vars.NewResolver(), Options{})
+	_, err := client.prepareBody(req, "", vars.NewResolver(), Options{})
 
 	if err == nil {
 		t.Fatal("expected an undefined variable error")

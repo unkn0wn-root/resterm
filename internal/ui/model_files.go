@@ -27,6 +27,7 @@ type editorDocumentReplacement struct {
 	path                  string
 	value                 string
 	doc                   *restfile.Document
+	unparsed              bool
 	cacheCurrent          bool
 	reportWorkspaceErrors bool
 }
@@ -61,11 +62,12 @@ func (m *Model) openFile(path string) tea.Cmd {
 // installFile puts already read content into the editor. Past this point the
 // open cannot be aborted, so a workspace listing failure only warns.
 func (m *Model) installFile(path string, data []byte) tea.Cmd {
-	doc := parseEditableDocument(path, data)
+	doc, parsed := parseEditableDocument(path, data)
 	_ = m.replaceEditorWithDocument(editorDocumentReplacement{
 		path:                  path,
 		value:                 string(data),
 		doc:                   doc,
+		unparsed:              !parsed,
 		reportWorkspaceErrors: true,
 	})
 	m.watchFile(path, data)
@@ -254,7 +256,7 @@ func (m *Model) replaceEditorWithDocument(
 	m.currentRequest = nil
 	m.activeRequestKey = ""
 	m.activeRequestTitle = ""
-	m.setDocument(repl.doc)
+	m.setDocumentState(repl.doc, !repl.unparsed)
 	m.syncRegistry(m.doc)
 	m.syncRequestList(m.doc)
 
@@ -297,18 +299,24 @@ func (m *Model) replaceEditorContent(value string, opt editorContentOptions) {
 // Records the editor revision doc came from. The editor must already hold that
 // content when this is called.
 func (m *Model) setDocument(doc *restfile.Document) {
+	m.setDocumentState(doc, doc != nil)
+}
+
+func (m *Model) setDocumentState(doc *restfile.Document, parsed bool) {
 	m.doc = doc
 	m.docRev = m.editor.Revision()
+	m.docParsed = doc != nil && parsed
 }
 
 // Editing does not reparse, so anything describing the file has to ask this
 // first and stay quiet until the next parse.
 func (m *Model) docMatchesEditor() bool {
-	return m.doc != nil && m.docRev == m.editor.Revision()
+	return m.doc != nil && m.docParsed && m.docRev == m.editor.Revision()
 }
 
 func (m *Model) refreshCurrentDocument(content []byte) {
-	m.setDocument(parseEditableDocument(m.currentFile, content))
+	doc, parsed := parseEditableDocument(m.currentFile, content)
+	m.setDocumentState(doc, parsed)
 	m.syncRegistry(m.doc)
 	m.syncRequestList(m.doc)
 	entries := m.syncWorkspaceEntriesStatus()
@@ -336,9 +344,9 @@ func (m *Model) updateEditorStyler(path string) {
 	m.editor.setDiagnosticOverlay(m.visibleDiagnostics())
 }
 
-func parseEditableDocument(path string, data []byte) *restfile.Document {
+func parseEditableDocument(path string, data []byte) (*restfile.Document, bool) {
 	if path != "" && !files.IsRequest(path) {
-		return &restfile.Document{Path: path, Raw: append([]byte(nil), data...)}
+		return &restfile.Document{Path: path, Raw: append([]byte(nil), data...)}, false
 	}
-	return parser.Parse(path, data)
+	return parser.Parse(path, data), true
 }

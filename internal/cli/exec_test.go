@@ -325,3 +325,48 @@ func TestExecFlagsRejectEnvironmentModeConflicts(t *testing.T) {
 		})
 	}
 }
+
+func TestExecFlagsRejectUnknownEnvironmentWithoutEnvFile(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+
+	empty := filepath.Join(dir, "empty.json")
+	if err := os.WriteFile(empty, []byte(`{}`), 0o600); err != nil {
+		t.Fatalf("write empty env: %v", err)
+	}
+
+	tests := []struct {
+		name  string
+		flags ExecFlags
+		want  string
+	}{
+		{
+			name:  "unknown environment without env file",
+			flags: ExecFlags{EnvName: "nope"},
+			want:  `unknown environment "nope"`,
+		},
+		{
+			name:  "unknown environment with empty env file",
+			flags: ExecFlags{EnvFile: empty, EnvName: "nope"},
+			want:  `unknown environment "nope"`,
+		},
+		{
+			name:  "compare targets without env file",
+			flags: ExecFlags{CompareTargetsRaw: "dev,prod"},
+			want:  `unknown environment "dev"`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := tt.flags.Resolve(filepath.Join(dir, "api.http"))
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error = %v, want containing %q", err, tt.want)
+			}
+		})
+	}
+
+	if _, err := (ExecFlags{}).Resolve(filepath.Join(dir, "api.http")); err != nil {
+		t.Fatalf("Resolve without --env or env file: %v", err)
+	}
+}

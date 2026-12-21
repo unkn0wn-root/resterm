@@ -2,6 +2,7 @@ package collection
 
 import (
 	"bytes"
+	"errors"
 	"reflect"
 	"testing"
 	"time"
@@ -118,6 +119,26 @@ func TestManifestRejectsDuplicatePaths(t *testing.T) {
 
 	if _, err := m.Normalize(); err == nil {
 		t.Fatalf("expected duplicate path error")
+	}
+}
+
+func TestManifestRejectsReservedManifestPath(t *testing.T) {
+	digest := Digest{
+		Alg:   AlgSHA256,
+		Value: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	}
+	for _, path := range []string{"manifest.json", "./manifest.json", "MANIFEST.JSON"} {
+		t.Run(path, func(t *testing.T) {
+			m := Manifest{Files: []File{{Path: path, Role: RoleAsset, Size: 1, Digest: digest}}}
+			if _, err := m.Normalize(); !errors.Is(err, errManifestFile) {
+				t.Fatalf("Normalize(%q) error = %v, want %v", path, err, errManifestFile)
+			}
+		})
+	}
+	// Nested manifest.json does not collide with the root bundle manifest.
+	m := Manifest{Files: []File{{Path: "sub/manifest.json", Role: RoleAsset, Size: 1, Digest: digest}}}
+	if _, err := m.Normalize(); err != nil {
+		t.Fatalf("Normalize() rejected nested manifest.json: %v", err)
 	}
 }
 

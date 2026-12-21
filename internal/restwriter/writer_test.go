@@ -88,6 +88,7 @@ func TestRenderBodyOptions(t *testing.T) {
 				Options: restfile.BodyOptions{
 					ExpandTemplates: true,
 					ForceInline:     true,
+					TrailingNewline: restfile.OptOf(true),
 				},
 			},
 		}},
@@ -99,6 +100,23 @@ func TestRenderBodyOptions(t *testing.T) {
 	}
 	if !strings.Contains(out, "# @body inline") {
 		t.Fatalf("expected body inline directive in output: %q", out)
+	}
+	if !strings.Contains(out, "# @body trailing-newline\n") {
+		t.Fatalf("expected body trailing-newline directive in output: %q", out)
+	}
+	back := parser.Parse("body.http", []byte(out))
+	if err := CheckRequestContent(back.Requests[0], doc.Requests[0]); err != nil {
+		t.Fatalf("round-trip CheckRequestContent: %v\n%s", err, out)
+	}
+
+	doc.Requests[0].Body.Options.TrailingNewline = restfile.OptOf(false)
+	outFalse := mustRender(t, doc)
+	if !strings.Contains(outFalse, "# @body trailing-newline false\n") {
+		t.Fatalf("expected body trailing-newline false directive in output: %q", outFalse)
+	}
+	backFalse := parser.Parse("body-false.http", []byte(outFalse))
+	if err := CheckRequestContent(backFalse.Requests[0], doc.Requests[0]); err != nil {
+		t.Fatalf("round-trip false CheckRequestContent: %v\n%s", err, outFalse)
 	}
 }
 
@@ -408,9 +426,9 @@ func TestRenderKeepsLastBodyLineEndings(t *testing.T) {
 		text string
 	}{
 		{"x", "x\n"},
-		{"x\n", "x\n\n"},
-		{"x\n\n", "x\n\n\n"},
-		{"a\n\nb\n", "a\n\nb\n\n"},
+		{"x\n", "x\n\n\n"},
+		{"x\n\n", "x\n\n\n\n"},
+		{"a\n\nb\n", "a\n\nb\n\n\n"},
 	}
 	for _, tt := range tests {
 		t.Run("request "+tt.body, func(t *testing.T) {
@@ -428,7 +446,7 @@ func TestRenderKeepsLastBodyLineEndings(t *testing.T) {
 			m := testMock()
 			m.Responses[0].Body.Text = tt.body
 			out := mustRender(t, &restfile.Document{Mocks: []*restfile.Mock{m}})
-			if want := " OK\n\n" + tt.body + "\n"; !strings.HasSuffix(out, want) {
+			if want := " OK\n\n" + tt.text; !strings.HasSuffix(out, want) {
 				t.Fatalf("rendered %q, want suffix %q", out, want)
 			}
 			if got := parser.Parse("b.http", []byte(out)).Mocks[0].Responses[0].Body.Text; got != tt.body {

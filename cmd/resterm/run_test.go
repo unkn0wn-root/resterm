@@ -1636,3 +1636,38 @@ func TestRunCmdBodyKeepsResponseBytes(t *testing.T) {
 		t.Fatalf("--body changed the response: %q, want %q", got, body+"\n")
 	}
 }
+
+func TestRunCmdRejectsUnknownEnvironmentWithoutEnvFile(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+
+	file := filepath.Join(dir, "req.http")
+	if err := os.WriteFile(file, []byte("GET https://example.com\n"), 0o600); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+
+	ran := false
+	cmd := newRunCmd()
+	cmd.out = io.Discard
+	cmd.newClient = stubRunClient
+	cmd.runFn = func(context.Context, runner.Options) (*runner.Report, error) {
+		ran = true
+		return stubRunReport(true), nil
+	}
+	if err := cmd.fs.Parse([]string{"-e", "nope", file}); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	err := cmd.run()
+	if err == nil {
+		t.Fatal("expected unknown environment error")
+	}
+	if ran {
+		t.Fatal("request runner should not execute when environment is unknown")
+	}
+	if code := cli.ExitCode(err); code != cli.ExitUsage {
+		t.Fatalf("exit code = %d, want %d (err: %v)", code, cli.ExitUsage, err)
+	}
+	if !strings.Contains(err.Error(), `unknown environment "nope"`) {
+		t.Fatalf("error = %q, want unknown environment message", err.Error())
+	}
+}

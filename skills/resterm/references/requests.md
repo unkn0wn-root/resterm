@@ -19,7 +19,7 @@ A dotenv file works for a single environment. Pass it with `--env-file path/to/.
 
 | Declaration | Scope |
 | --- | --- |
-| `# @const name value` | The whole file. It cannot change at runtime. |
+| `# @const name value` | The whole file. Captures and scripts cannot override it, and a helper such as `{{$uuid}}` in it gets one value per file. |
 | `# @file name value` | Every request in this file. |
 | `# @request name value` | This request only. |
 | `# @global name value` | Every request in every file, for the selected environment. |

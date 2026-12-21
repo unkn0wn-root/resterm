@@ -77,7 +77,7 @@ func TestRecordHTTPHistoryRedactsRuntimeSecretInCustomHeader(t *testing.T) {
 }
 
 func TestLoadHistorySelectionComparePrefersFailure(t *testing.T) {
-	model := New(Config{})
+	model := New(Config{Env: vars.Config{Catalog: testEnvCatalog("dev", "stage")}})
 	entry := history.Entry{
 		ID:          "cmp-1",
 		Method:      restfile.HistoryMethodCompare,

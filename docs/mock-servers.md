@@ -24,7 +24,7 @@ Serve a file or a workspace with `resterm mock payments.http`, or press `g Shift
 - `latency` takes a non-negative duration such as `150ms` or `2s`, or a [distribution](#response-latency) that changes the delay from request to request. Waiting stops when the client cancels the request.
 - Response interpolation is enabled by default. Set `interpolate=false` to preserve `{{...}}` as literal response text.
 - The response status must be `200` through `599`. Repeated headers are preserved. Connection/framing headers such as `Content-Length`, `Transfer-Encoding`, and `Connection` are managed by the server and rejected in source files.
-- The body is literal text through the next `###`, or a single `< ./fixtures/body.json` file reference. Relative fixture paths resolve from the request file that declares them and are watched for hot reload. They must stay inside the selected request file's directory or workspace root. Absolute paths and paths or symlinks that escape that root are rejected.
+- The body is literal text through the next `###`, or a single `< ./fixtures/body.json` file reference. One blank line before the next `###`, a sequence `---` or the end of the file is left out of the body. Any more blank lines stay in it. Relative fixture paths resolve from the request file that declares them and are watched for hot reload. They must stay inside the selected request file's directory or workspace root. Absolute paths and paths or symlinks that escape that root are rejected.
 - `HEAD` returns the selected status and headers without a body. `204`, `205`, and `304` scenarios must not declare a body.
 
 ## Response latency

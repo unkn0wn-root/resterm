@@ -171,4 +171,7 @@ func TestSourceLoaderDiscoversDirectories(t *testing.T) {
 	if res.Kind != openapi.SourceKindDirectory || len(res.Discovered) != 1 || res.Source != dir {
 		t.Fatalf("unexpected directory result: %#v", res)
 	}
+	if res.Discovered[0].Title != "T" {
+		t.Fatalf("discovered title = %q, want T", res.Discovered[0].Title)
+	}
 }

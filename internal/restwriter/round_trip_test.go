@@ -1,6 +1,7 @@
 package restwriter
 
 import (
+	"fmt"
 	"maps"
 	"strings"
 	"testing"
@@ -402,6 +403,86 @@ func TestRenderRoundTripsSettingsOfUnnamedRequests(t *testing.T) {
 	for i, req := range back.Requests {
 		if want := doc.Requests[i].Settings; !maps.Equal(req.Settings, want) {
 			t.Fatalf("%s settings = %v, want %v\n%s", req.URL, req.Settings, want, out)
+		}
+	}
+}
+
+func TestRenderBodiesReadBackAtEveryPosition(t *testing.T) {
+	withBody := func(body string) *restfile.Request {
+		req := testRequest()
+		req.Body.Text = body
+		return req
+	}
+	sequence := func(bodies ...string) *restfile.Mock {
+		m := testMock()
+		m.Name, m.Sequence = "", "seq"
+		m.Responses = nil
+		for _, body := range bodies {
+			m.Responses = append(m.Responses, restfile.MockResponse{Status: 200, Body: restfile.BodySource{Text: body}})
+		}
+		return m
+	}
+	layouts := []struct {
+		name string
+		mock bool
+		doc  func(body string) *restfile.Document
+	}{
+		{"last request", false, func(b string) *restfile.Document {
+			return &restfile.Document{Requests: []*restfile.Request{withBody(b)}}
+		}},
+		{"request before request", false, func(b string) *restfile.Document {
+			return &restfile.Document{Requests: []*restfile.Request{withBody(b), testRequest()}}
+		}},
+		{"request before mock", false, func(b string) *restfile.Document {
+			return &restfile.Document{Requests: []*restfile.Request{withBody(b)}, Mocks: []*restfile.Mock{testMock()}}
+		}},
+		{"request before workflow", false, func(b string) *restfile.Document {
+			return &restfile.Document{
+				Requests:  []*restfile.Request{withBody(b)},
+				Workflows: []restfile.Workflow{testWorkflow("flow")},
+			}
+		}},
+		{"last sequence response", true, func(b string) *restfile.Document {
+			return &restfile.Document{Mocks: []*restfile.Mock{sequence("first", b)}}
+		}},
+		{"sequence response before delimiter", true, func(b string) *restfile.Document {
+			return &restfile.Document{Mocks: []*restfile.Mock{sequence(b, "last")}}
+		}},
+		{"mock before workflow", true, func(b string) *restfile.Document {
+			return &restfile.Document{
+				Mocks:     []*restfile.Mock{sequence(b, "last")},
+				Workflows: []restfile.Workflow{testWorkflow("flow")},
+			}
+		}},
+	}
+	for _, layout := range layouts {
+		for _, body := range []string{"a", "a\n", "a\n\n", "a\r\n"} {
+			if layout.mock && strings.Contains(body, "\r") {
+				continue
+			}
+			t.Run(fmt.Sprintf("%s %q", layout.name, body), func(t *testing.T) {
+				doc := layout.doc(body)
+				out, err := Render(doc, Options{})
+				if err != nil {
+					t.Fatalf("Render: %v", err)
+				}
+				back := parser.Parse("round-trip.http", []byte(out))
+				if len(back.Errors) != 0 {
+					t.Fatalf("rendered document does not parse: %v\n%s", back.Errors, out)
+				}
+				for i, req := range doc.Requests {
+					if got := back.Requests[i].Body.Text; got != req.Body.Text {
+						t.Fatalf("request %d body = %q, want %q\n%s", i, got, req.Body.Text, out)
+					}
+				}
+				for i, m := range doc.Mocks {
+					for j, res := range m.Responses {
+						if got := back.Mocks[i].Responses[j].Body.Text; got != res.Body.Text {
+							t.Fatalf("mock %d response %d body = %q, want %q\n%s", i, j, got, res.Body.Text, out)
+						}
+					}
+				}
+			})
 		}
 	}
 }

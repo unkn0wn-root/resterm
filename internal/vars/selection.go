@@ -87,9 +87,6 @@ func (c Catalog) Select(name string, profiles map[string]string) (Selection, err
 		}
 		env, ok := c.findEnv(name)
 		if !ok {
-			if len(c.envs) == 0 {
-				return Selection{name: name}, nil
-			}
 			return Selection{}, errUnknown("unknown environment %q", name)
 		}
 		return Selection{name: env.name}, nil

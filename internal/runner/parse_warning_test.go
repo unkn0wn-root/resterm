@@ -2,6 +2,9 @@ package runner
 
 import (
 	"bytes"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -164,4 +167,242 @@ func containsAny(items []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestRunPlanNDJSONTrailingNewlineAndWarning(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if len(body) == 0 || body[len(body)-1] != '\n' {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	tests := []struct {
+		name        string
+		contentType string
+		directive   string
+		wantStatus  int
+		wantWarn    bool
+	}{
+		{"x-ndjson auto-terminates without warning", "application/x-ndjson", "", http.StatusOK, false},
+		{"ndjson auto-terminates without warning", "application/ndjson", "", http.StatusOK, false},
+		{
+			"x-ndjson explicit false omits newline without warning",
+			"application/x-ndjson",
+			"# @body trailing-newline false\n",
+			http.StatusBadRequest,
+			false,
+		},
+		{"jsonl preserves and warns by default", "application/jsonl", "", http.StatusBadRequest, true},
+		{
+			"jsonl explicit true appends lf without warning",
+			"application/jsonl",
+			"# @body trailing-newline\n",
+			http.StatusOK,
+			false,
+		},
+		{
+			"jsonl explicit false silences warning",
+			"application/jsonl",
+			"# @body trailing-newline false\n",
+			http.StatusBadRequest,
+			false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			src := "### Bulk\n# @name Bulk\n" + tt.directive +
+				"POST " + srv.URL + "/_bulk\n" +
+				"Content-Type: " + tt.contentType + "\n\n" +
+				"{\"index\":{\"_index\":\"users\"}}\n{\"name\":\"David\"}\n"
+			pl, err := Build(Options{
+				FilePath:    filepath.Join(t.TempDir(), "bulk.http"),
+				FileContent: []byte(src),
+				Select:      Select{Request: "Bulk"},
+			})
+			if err != nil {
+				t.Fatalf("Build: %v", err)
+			}
+			rep, err := RunPlan(t.Context(), pl)
+			if err != nil {
+				t.Fatalf("RunPlan: %v", err)
+			}
+			if len(rep.Results) != 1 || rep.Results[0].Response == nil {
+				t.Fatalf("results = %+v, want 1 HTTP result", rep.Results)
+			}
+			if got := rep.Results[0].Response.StatusCode; got != tt.wantStatus {
+				t.Fatalf("status = %d, want %d", got, tt.wantStatus)
+			}
+			if hasWarn := containsAny(rep.Warnings, "@body trailing-newline"); hasWarn != tt.wantWarn {
+				t.Fatalf("warnings = %v, wantWarn = %v", rep.Warnings, tt.wantWarn)
+			}
+		})
+	}
+}
+
+func TestRunPlanSSETrailingNewlineAndWarning(t *testing.T) {
+	var gotBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		gotBody = string(body)
+		if len(body) == 0 || body[len(body)-1] != '\n' {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "data: ok\n\n")
+	}))
+	defer srv.Close()
+
+	tests := []struct {
+		name        string
+		contentType string
+		directive   string
+		wantBody    string
+		wantPass    bool
+		wantWarn    bool
+	}{
+		{
+			"sse x-ndjson auto-terminates without warning",
+			"application/x-ndjson",
+			"",
+			"{\"id\":1}\n",
+			true,
+			false,
+		},
+		{
+			"sse x-ndjson explicit false sends raw without warning",
+			"application/x-ndjson",
+			"# @body trailing-newline false\n",
+			`{"id":1}`,
+			false,
+			false,
+		},
+		{
+			"sse jsonl warns and sends raw by default",
+			"application/jsonl",
+			"",
+			`{"id":1}`,
+			false,
+			true,
+		},
+		{
+			"sse jsonl with trailing-newline appends lf cleanly",
+			"application/jsonl",
+			"# @body trailing-newline\n",
+			"{\"id\":1}\n",
+			true,
+			false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotBody = ""
+			src := "### Events\n# @name Events\n" + tt.directive +
+				"# @sse max-events=1\n" +
+				"POST " + srv.URL + "/events\n" +
+				"Content-Type: " + tt.contentType + "\n\n" +
+				"{\"id\":1}\n"
+			pl, err := Build(Options{
+				FilePath:    filepath.Join(t.TempDir(), "sse.http"),
+				FileContent: []byte(src),
+				Select:      Select{Request: "Events"},
+			})
+			if err != nil {
+				t.Fatalf("Build: %v", err)
+			}
+			rep, err := RunPlan(t.Context(), pl)
+			if err != nil {
+				t.Fatalf("RunPlan: %v", err)
+			}
+			if gotBody != tt.wantBody {
+				t.Fatalf("server received body = %q, want %q", gotBody, tt.wantBody)
+			}
+			if len(rep.Results) != 1 || rep.Results[0].Passed != tt.wantPass {
+				t.Fatalf("passed = %v, want %v (results=%+v)", rep.Results[0].Passed, tt.wantPass, rep.Results)
+			}
+			if hasWarn := containsAny(rep.Warnings, "@body trailing-newline"); hasWarn != tt.wantWarn {
+				t.Fatalf("warnings = %v, wantWarn = %v", rep.Warnings, tt.wantWarn)
+			}
+		})
+	}
+}
+
+func TestRunPlanNDJSONEffectiveContentType(t *testing.T) {
+	var gotCT, gotBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotCT = r.Header.Get("Content-Type")
+		body, _ := io.ReadAll(r.Body)
+		gotBody = string(body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	tests := []struct {
+		name     string
+		src      string
+		wantCT   string
+		wantBody string
+	}{
+		{
+			name: "templated content-type resolves before body termination",
+			src: "### Bulk\n# @name Bulk\n# @request ct application/x-ndjson\n" +
+				"POST " + srv.URL + "/_bulk\nContent-Type: {{ct}}\n\n{\"a\":1}\n",
+			wantCT:   "application/x-ndjson",
+			wantBody: "{\"a\":1}\n",
+		},
+		{
+			name: "removing content-type in pre-request script skips auto-termination",
+			src: "### Bulk\n# @name Bulk\n# @script pre-request\n> request.removeHeader(\"Content-Type\");\n" +
+				"POST " + srv.URL + "/test\nContent-Type: application/x-ndjson\n\n{\"a\":1}\n",
+			wantCT:   "",
+			wantBody: "{\"a\":1}",
+		},
+		{
+			name: "rewriting content-type from ndjson to json in pre-request script skips auto-termination",
+			src: "### Bulk\n# @name Bulk\n# @script pre-request\n" +
+				"> request.setHeader(\"Content-Type\", \"application/json\");\n" +
+				"POST " + srv.URL + "/test\nContent-Type: application/x-ndjson\n\n{\"a\":1}\n",
+			wantCT:   "application/json",
+			wantBody: "{\"a\":1}",
+		},
+		{
+			name: "rewriting content-type from json to ndjson in pre-request script auto-terminates",
+			src: "### Bulk\n# @name Bulk\n# @script pre-request\n" +
+				"> request.setHeader(\"Content-Type\", \"application/x-ndjson\");\n" +
+				"POST " + srv.URL + "/_bulk\nContent-Type: application/json\n\n{\"a\":1}\n",
+			wantCT:   "application/x-ndjson",
+			wantBody: "{\"a\":1}\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotCT, gotBody = "", ""
+			pl, err := Build(Options{
+				FilePath:    filepath.Join(t.TempDir(), "ct.http"),
+				FileContent: []byte(tt.src),
+				Select:      Select{Request: "Bulk"},
+			})
+			if err != nil {
+				t.Fatalf("Build: %v", err)
+			}
+			rep, err := RunPlan(t.Context(), pl)
+			if err != nil {
+				t.Fatalf("RunPlan: %v", err)
+			}
+			if len(rep.Warnings) != 0 {
+				t.Fatalf("warnings = %v, want none", rep.Warnings)
+			}
+			if gotCT != tt.wantCT || gotBody != tt.wantBody {
+				t.Fatalf("server got ct=%q body=%q, want ct=%q body=%q", gotCT, gotBody, tt.wantCT, tt.wantBody)
+			}
+		})
+	}
 }

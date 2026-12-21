@@ -3,11 +3,27 @@ package collection
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
 )
+
+type fsPathError struct {
+	msg string
+	err *fs.PathError
+}
+
+func (e *fsPathError) Error() string { return e.msg }
+func (e *fsPathError) Unwrap() error { return e.err }
+
+func newFSPathError(op, abs string, cause error, msg string) error {
+	return &fsPathError{
+		msg: msg,
+		err: &fs.PathError{Op: op, Path: abs, Err: cause},
+	}
+}
 
 func NormRelPath(p string) (string, error) {
 	p = strings.TrimSpace(p)
@@ -116,91 +132,127 @@ func resolveDir(path, label string) (abs, real string, err error) {
 		return "", "", fmt.Errorf("stat %s: %w", label, err)
 	}
 	if !info.IsDir() {
-		return "", "", fmt.Errorf("%s is not a directory: %s", label, abs)
+		return "", "", newFSPathError(
+			"stat",
+			abs,
+			errors.New("not a directory"),
+			fmt.Sprintf("%s is not a directory: %s", label, abs),
+		)
 	}
-	real = abs
-	if p, err := filepath.EvalSymlinks(abs); err == nil {
-		real = p
+	real, err = filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", "", fmt.Errorf("resolve %s: %w", label, err)
 	}
 	return abs, real, nil
 }
 
-func readWorkspaceFile(rootAbs, rootReal, baseDir, ref string) (string, string, []byte, error) {
+type workspaceFile struct {
+	abs  string
+	real string
+	info os.FileInfo
+}
+
+func resolveWorkspacePath(rootAbs, baseDir, ref string) (string, error) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
-		return "", "", nil, errors.New("dependency path is empty")
+		return "", errors.New("dependency path is empty")
 	}
 	abs := filepath.Clean(filepath.Join(baseDir, ref))
 	if filepath.IsAbs(ref) {
 		abs = filepath.Clean(ref)
 	}
 	if !withinBase(rootAbs, abs) {
-		return "", "", nil, fmt.Errorf("reference %q resolves outside workspace (%s)", ref, abs)
+		return "", fmt.Errorf("reference %q resolves outside workspace (%s)", ref, abs)
+	}
+	return abs, nil
+}
+
+func readWorkspaceFile(rootAbs, rootReal, baseDir, ref string, env *envGuard) (string, string, []byte, error) {
+	abs, err := resolveWorkspacePath(rootAbs, baseDir, ref)
+	if err != nil {
+		return "", "", nil, err
 	}
 
-	data, ok, err := readWorkspaceAbsFileIfExists(rootReal, abs, ref)
+	wf, ok, err := statWorkspaceAbsFileIfExists(rootReal, abs, ref)
 	if err != nil {
 		return "", "", nil, err
 	}
 	if !ok {
-		return "", "", nil, fmt.Errorf("referenced file not found: %s", abs)
+		return "", "", nil, newFSPathError("stat", abs, fs.ErrNotExist, "referenced file not found: "+abs)
+	}
+	// A symlink or hard link must not carry an environment file into a bundle under another name.
+	isEnv, err := env.isEnvFile(wf.abs, wf.real, wf.info)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if isEnv {
+		return "", "", nil, fmt.Errorf("reference %q %w", strings.TrimSpace(ref), errEnvironmentFile)
 	}
 
-	rel, err := filepath.Rel(rootAbs, abs)
+	rel, err := filepath.Rel(rootAbs, wf.abs)
 	if err != nil {
-		return "", "", nil, fmt.Errorf("make relative path for %s: %w", abs, err)
+		return "", "", nil, fmt.Errorf("make relative path for %s: %w", wf.abs, err)
 	}
 	rel, err = NormRelPath(filepath.ToSlash(rel))
 	if err != nil {
-		return "", "", nil, fmt.Errorf("normalize bundle path for %s: %w", abs, err)
+		return "", "", nil, fmt.Errorf("normalize bundle path for %s: %w", wf.abs, err)
+	}
+	if isManifestFile(rel) {
+		return "", "", nil, fmt.Errorf("reference %q %w", strings.TrimSpace(ref), errManifestFile)
 	}
 
-	return abs, rel, data, nil
+	data, err := os.ReadFile(wf.real)
+	if err != nil {
+		return "", "", nil, fmt.Errorf("read file %s: %w", wf.abs, err)
+	}
+	return wf.abs, rel, data, nil
 }
 
 func readWorkspaceFileIfExists(rootAbs, rootReal, rel string) ([]byte, bool, error) {
-	rel = strings.TrimSpace(rel)
-	if rel == "" {
-		return nil, false, errors.New("dependency path is empty")
-	}
-	abs := filepath.Clean(filepath.Join(rootAbs, rel))
-	if filepath.IsAbs(rel) {
-		abs = filepath.Clean(rel)
-	}
-	if !withinBase(rootAbs, abs) {
-		return nil, false, fmt.Errorf("reference %q resolves outside workspace (%s)", rel, abs)
+	abs, err := resolveWorkspacePath(rootAbs, rootAbs, rel)
+	if err != nil {
+		return nil, false, err
 	}
 
-	return readWorkspaceAbsFileIfExists(rootReal, abs, rel)
+	wf, ok, err := statWorkspaceAbsFileIfExists(rootReal, abs, rel)
+	if err != nil || !ok {
+		return nil, ok, err
+	}
+	data, err := os.ReadFile(wf.real)
+	if err != nil {
+		return nil, false, fmt.Errorf("read file %s: %w", wf.abs, err)
+	}
+	return data, true, nil
 }
 
-func readWorkspaceAbsFileIfExists(rootReal, abs, ref string) ([]byte, bool, error) {
+func statWorkspaceAbsFileIfExists(rootReal, abs, ref string) (workspaceFile, bool, error) {
 	info, err := os.Stat(abs)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, false, nil
+			return workspaceFile{}, false, nil
 		}
-		return nil, false, fmt.Errorf("stat referenced file %s: %w", abs, err)
+		return workspaceFile{}, false, fmt.Errorf("stat referenced file %s: %w", abs, err)
 	}
 	if info.IsDir() {
-		return nil, false, fmt.Errorf("referenced path is a directory: %s", abs)
+		return workspaceFile{}, false, newFSPathError(
+			"stat",
+			abs,
+			errors.New("is a directory"),
+			"referenced path is a directory: "+abs,
+		)
 	}
 
-	real := abs
-	if p, err := filepath.EvalSymlinks(abs); err == nil {
-		real = p
+	real, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return workspaceFile{}, false, fmt.Errorf("resolve referenced file %s: %w", abs, err)
 	}
 	if !withinBase(rootReal, real) {
-		return nil, false, fmt.Errorf(
+		return workspaceFile{}, false, fmt.Errorf(
 			"reference %q resolves outside workspace via symlink (%s)",
-			ref,
+			strings.TrimSpace(ref),
 			real,
 		)
 	}
 
-	data, err := os.ReadFile(abs)
-	if err != nil {
-		return nil, false, fmt.Errorf("read file %s: %w", abs, err)
-	}
-	return data, true, nil
+	return workspaceFile{abs: abs, real: real, info: info}, true, nil
 }

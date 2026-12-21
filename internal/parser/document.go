@@ -179,6 +179,7 @@ func (b *documentBuilder) processLine(no int, raw, term string) {
 			return
 		}
 	} else if b.handleScriptBlockStart(ln) {
+		b.markBodyBreak()
 		return
 	}
 
@@ -190,16 +191,9 @@ func (b *documentBuilder) processLine(no int, raw, term string) {
 	if b.handleMultipartBodyLine(ln) {
 		return
 	}
-	if b.handleBlockComment(ln) {
-		return
-	}
-	if b.handleCommentLine(ln) {
-		return
-	}
-	if b.handleScriptLine(ln) {
-		return
-	}
-	if b.handleVariableLine(ln) {
+	if b.handleBlockComment(ln) || b.handleCommentLine(ln) || b.handleScriptLine(ln) ||
+		b.handleVariableLine(ln) {
+		b.markBodyBreak()
 		return
 	}
 	if b.handleBlankLine(ln) {
@@ -230,6 +224,12 @@ func (b *documentBuilder) handleSeparator(ln line) bool {
 	b.pendingTitle = strings.TrimSpace(strings.TrimPrefix(ln.text, "###"))
 	b.separated = true
 	return true
+}
+
+func (b *documentBuilder) markBodyBreak() {
+	if b.inRequest {
+		b.request.http.MarkBodyBreak()
+	}
 }
 
 func (b *documentBuilder) ensureRequest(line int) {
@@ -284,6 +284,7 @@ func (b *documentBuilder) flushRequest(next directive.Name) {
 
 	b.request.flushPendingScript()
 	b.finalizeRetry()
+	b.request.http.DropTrailingSpacing()
 
 	req := b.request.build()
 	b.warnUnclosedBody(req)
@@ -291,6 +292,7 @@ func (b *documentBuilder) flushRequest(next directive.Name) {
 	b.lintRequestPolicies(req)
 	b.lintProfile(req)
 	if req.Method != "" && req.URL != "" {
+		b.warnJSONLinesTrailingNewline(req)
 		// Directives may come before the request line or @grpc-proto, so check here.
 		if b.request.isGRPC() {
 			for _, d := range b.request.protocols {

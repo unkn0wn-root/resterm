@@ -405,6 +405,7 @@ type Model struct {
 	// docRev is the editor revision doc was parsed from. Anything describing the
 	// buffer has to check it, because editing does not reparse.
 	docRev             uint64
+	docParsed          bool
 	currentFile        string
 	currentRequest     *restfile.Request
 	lastCursorSync     cursorSyncState
@@ -483,7 +484,7 @@ func New(cfg Config) Model {
 	}
 	ws := newWorkspace(root, cfg.Recursive, cfg.Env)
 
-	initialDoc := parseEditableDocument(cfg.FilePath, []byte(cfg.InitialContent))
+	initialDoc, initialParsed := parseEditableDocument(cfg.FilePath, []byte(cfg.InitialContent))
 	entries, err := listWorkspaceEntries(ws.root, ws.recursive, ws.envFile, cfg.FilePath, initialDoc)
 	if err != nil {
 		entries = nil
@@ -739,16 +740,13 @@ func New(cfg Config) Model {
 	model.diagnostics.disabled = !cfg.Settings.Editor.DiagnosticsEnabled()
 	_ = model.setInsertMode(false, false)
 
-	model.doc = initialDoc
+	model.setDocumentState(initialDoc, initialParsed)
 	model.syncRegistry(model.doc)
 	model.syncRequestList(model.doc)
 	model.rebuildNavigator(entries)
 	if hs := model.historyStore(); hs != nil {
 		_ = hs.Load()
 	}
-	// initialDoc came from the content the editor was just given, so stamp it the
-	// way setDocument would.
-	model.docRev = model.editor.Revision()
 	model.setHistoryScopeForFile(model.currentFile)
 	model.syncHistory()
 	model.watchFile(cfg.FilePath, []byte(cfg.InitialContent))

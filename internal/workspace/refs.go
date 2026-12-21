@@ -129,6 +129,12 @@ func (c *refCollector) collectMeta(meta restfile.RequestMetadata) {
 			c.expr(spec.Expression, spec.Line)
 		}
 	}
+	if meta.Poll != nil {
+		c.expr(meta.Poll.Until.Expression, meta.Poll.Until.Line)
+	}
+	if meta.Retry != nil && meta.Retry.When != nil {
+		c.expr(meta.Retry.When.Expression, meta.Retry.When.Line)
+	}
 }
 
 func (c *refCollector) collectWebSocket(ws *restfile.WebSocketRequest, line int) {

@@ -60,7 +60,7 @@ Some directives can span multiple comment lines. Resterm keeps reading while the
 | Directive | Syntax | Description |
 | --- | --- | --- |
 | `@name` | `# @name identifier` | Friendly name used in the navigator, history, and captures. |
-| `@const` | `# @const name value` | A constant resolved when the file is loaded. It cannot change and is available to every request in the document. |
+| `@const` | `# @const name value` | A constant available to every request in the document. Captures and scripts cannot override it, and a helper such as `{{$uuid}}` in it keeps one value until the file is edited, saved or reloaded. |
 | `@description` / `@desc` | `# @description ...` | Multi-line description. Lines are joined with newlines. |
 | `@tag` / `@tags` | `# @tag smoke billing` | Tags for grouping and filters, separated by spaces. |
 | `@trace` | `# @trace dns<=40ms total<=200ms tolerance=25ms` | Enable per-phase tracing and optional latency budgets. `@trace off` turns it off. See [Timeline & tracing](ui-tour.md#timeline--tracing). |
@@ -72,7 +72,8 @@ Some directives can span multiple comment lines. Resterm keeps reading while the
 
 ## Body content
 
-- **Inline**: everything after the blank line that separates headers and body.
+- **Inline**: everything after the blank line that separates headers and body, up to its last line of text. One blank line after the body is not sent, and each further one adds a line break.
+- **Trailing newline**: inline NDJSON bodies (`application/x-ndjson` and `application/ndjson`) automatically end with `\n` (set `# @body trailing-newline false` to send exact bytes without one). External files and other content types, including JSON Lines (`application/jsonl`), keep their bytes by default; add `# @body trailing-newline` to ensure a trailing `\n`. Resterm warns when an inline JSON Lines body has no trailing newline; `# @body trailing-newline false` hides the warning.
 - **External file**: `< ./payloads/create-user.json` loads the file relative to the request file and sends it as it is. Add `# @body expand` (or `# @body expand-templates`) to expand `{{...}}` templates and `@ path` include lines in the file first. To also search the workspace root and the current working directory, set `RESTERM_ENABLE_FALLBACK=1`.
 - **Inline includes**: lines in the body starting with `@ path/to/file` are replaced with the file contents (useful for multi-part templates). Only lines written in the body count. A value placed by a template never becomes an include, even when it contains a line that starts with `@`.
 - **XML/SOAP**: inline XML is sent exactly as written after template expansion. XML tags such as `<soap:Envelope>` are body text, not file references.

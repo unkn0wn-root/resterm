@@ -10,6 +10,14 @@ import (
 	"strings"
 )
 
+var errManifestFile = errors.New("conflicts with reserved bundle file " + ManifestFile)
+
+// isManifestFile reports whether a normalized bundle path collides with the
+// reserved root manifest file (case-insensitively for portable bundles).
+func isManifestFile(rel string) bool {
+	return strings.EqualFold(rel, ManifestFile)
+}
+
 func (m Manifest) Normalize() (Manifest, error) {
 	out := m
 
@@ -83,6 +91,9 @@ func normFile(f File) (File, error) {
 	p, err := NormRelPath(f.Path)
 	if err != nil {
 		return File{}, err
+	}
+	if isManifestFile(p) {
+		return File{}, fmt.Errorf("bundle path %q %w", p, errManifestFile)
 	}
 	f.Path = p
 
