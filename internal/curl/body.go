@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/unkn0wn-root/resterm/internal/http/header"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
@@ -39,11 +40,12 @@ type multipartPart struct {
 }
 
 type bodyBuilder struct {
-	kind  bodyKind
-	raw   []string
-	form  []formField
-	multi []multipartPart
-	file  string
+	kind   bodyKind
+	raw    []string
+	binary bool
+	form   []formField
+	multi  []multipartPart
+	file   string
 }
 
 func (k bodyKind) String() string {
@@ -94,7 +96,13 @@ func (b *bodyBuilder) addBinary(val string) error {
 	if after, ok := strings.CutPrefix(trim, "@"); ok {
 		return b.addFile(after)
 	}
-	return b.addRaw(val)
+	if err := b.addRaw(val); err != nil {
+		return err
+	}
+	if val != "" {
+		b.binary = true
+	}
+	return nil
 }
 
 func (b *bodyBuilder) addRaw(val string) error {
@@ -224,10 +232,23 @@ func (b *bodyBuilder) apply(req *restfile.Request, headers http.Header) error {
 		req.Body = restfile.BodySource{}
 	}
 
-	if ct := headers.Get(headerContentType); ct != "" {
+	ct := header.Value(headers, headerContentType)
+	if ct != "" {
 		req.Body.MimeType = ct
 	}
+	// Preserve exact bytes for --data-binary inline bodies when the default
+	// trailing-newline policy would (or after template expansion could) append LF.
+	if b.kind == bodyKindRaw && b.binary && req.Body.Text != "" &&
+		!strings.HasSuffix(req.Body.Text, "\n") &&
+		(req.Body.TrailingNewline(ct) || hasTemplatedMediaType(ct)) {
+		req.Body.Options.TrailingNewline = restfile.OptOf(false)
+	}
 	return nil
+}
+
+func hasTemplatedMediaType(ct string) bool {
+	before, after, ok := strings.Cut(ct, "{{")
+	return ok && !strings.Contains(before, ";") && strings.Contains(after, "}}")
 }
 
 func (f formField) encode() string {

@@ -292,7 +292,7 @@ func (b *documentBuilder) flushRequest(next directive.Name) {
 	b.lintRequestPolicies(req)
 	b.lintProfile(req)
 	if req.Method != "" && req.URL != "" {
-		b.warnNDJSONTrailingNewline(req)
+		b.warnJSONLinesTrailingNewline(req)
 		// Directives may come before the request line or @grpc-proto, so check here.
 		if b.request.isGRPC() {
 			for _, d := range b.request.protocols {

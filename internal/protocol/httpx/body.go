@@ -21,6 +21,7 @@ type bodyPlan struct {
 
 func (c *Client) prepareBody(
 	req *restfile.Request,
+	contentType string,
 	resolver *vars.Resolver,
 	opts Options,
 ) (bodyPlan, error) {
@@ -33,6 +34,8 @@ func (c *Client) prepareBody(
 	}
 
 	lookup := newFileLookup(opts.BaseDir, opts)
+	multipart := restfile.IsMultipartMime(contentType)
+	trailingLF := req.Body.TrailingNewline(contentType)
 
 	switch {
 	case req.Body.FilePath != "":
@@ -42,7 +45,7 @@ func (c *Client) prepareBody(
 		}
 
 		if resolver != nil && req.Body.Options.ExpandTemplates {
-			return c.textBodyPlan(string(data), func(text string, line int) (string, error) {
+			expand := func(text string, line int) (string, error) {
 				out, err := resolver.ExpandTemplatesAt(text, diag.Pos{Path: path, Line: line, Col: 1})
 				if err != nil {
 					// No source: renderers quote the failing line, and a body
@@ -50,16 +53,25 @@ func (c *Client) prepareBody(
 					return "", diag.WrapAs(diag.ClassProtocol, err, "expand body file templates")
 				}
 				return out, nil
-			}, lookup, req)
+			}
+			data, err = c.injectBodyIncludes(string(data), expand, lookup, multipart)
+			if err != nil {
+				return bodyPlan{}, err
+			}
 		}
-		data = ensureTrailingNewline(data, req.Body.Options.TrailingNewline.Val)
+		if trailingLF {
+			data = appendTrailingLF(data)
+		}
 		return bodyPlan{rd: bytes.NewReader(data)}, nil
 	case req.Body.Text != "" && req.Written.Body:
 		// A body written at run time is data. Expanding it, or reading an
 		// "@ path" line in it, could send variables or local files. Only
-		// multipart framing and explicit trailing-newline apply.
-		if !isMultipartRequest(req) {
-			text := ensureTrailingNewlineString(req.Body.Text, req.Body.Options.TrailingNewline.Val)
+		// multipart framing and trailing-newline termination apply.
+		if !multipart {
+			text := req.Body.Text
+			if trailingLF && text[len(text)-1] != '\n' {
+				text += "\n"
+			}
 			return bodyPlan{rd: strings.NewReader(text)}, nil
 		}
 		var b bytes.Buffer
@@ -77,49 +89,24 @@ func (c *Client) prepareBody(
 				return out, nil
 			}
 		}
-		return c.textBodyPlan(req.Body.Text, expand, lookup, req)
+		data, err := c.injectBodyIncludes(req.Body.Text, expand, lookup, multipart)
+		if err != nil {
+			return bodyPlan{}, err
+		}
+		if trailingLF {
+			data = appendTrailingLF(data)
+		}
+		return bodyPlan{rd: bytes.NewReader(data)}, nil
 	default:
 		return bodyPlan{}, nil
 	}
 }
 
-func (c *Client) textBodyPlan(
-	body string,
-	expand bodyExpand,
-	lookup filelookup.Lookup,
-	req *restfile.Request,
-) (bodyPlan, error) {
-	processed, err := c.injectBodyIncludes(body, expand, lookup, isMultipartRequest(req))
-	if err != nil {
-		return bodyPlan{}, err
-	}
-	processed = ensureTrailingNewline(processed, req.Body.Options.TrailingNewline.Val)
-	return bodyPlan{rd: bytes.NewReader(processed)}, nil
-}
-
-func ensureTrailingNewline(data []byte, enabled bool) []byte {
-	if !enabled || len(data) == 0 || data[len(data)-1] == '\n' {
+func appendTrailingLF(data []byte) []byte {
+	if len(data) == 0 || data[len(data)-1] == '\n' {
 		return data
 	}
 	return append(slices.Clip(data), '\n')
-}
-
-func ensureTrailingNewlineString(text string, enabled bool) string {
-	if !enabled || len(text) == 0 || text[len(text)-1] == '\n' {
-		return text
-	}
-	return text + "\n"
-}
-
-// Multipart bodies need CRLF framing on the wire. The Content-Type header is
-// what is actually sent (scripts may rewrite it after parse); Body.MimeType is
-// the parse-time fallback.
-func isMultipartRequest(req *restfile.Request) bool {
-	ct := req.Headers.Get("Content-Type")
-	if ct == "" {
-		ct = req.Body.MimeType
-	}
-	return restfile.IsMultipartMime(ct)
 }
 
 type graphQLOperation struct {

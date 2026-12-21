@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
 func TestParseCommandSimpleGET(t *testing.T) {
@@ -596,5 +598,81 @@ func TestParseCommandsNext(t *testing.T) {
 	}
 	if reqs[1].URL != "https://b.test" {
 		t.Fatalf("unexpected second url %q", reqs[1].URL)
+	}
+}
+
+func TestParseCommandDataBinaryNDJSONTrailingNewline(t *testing.T) {
+	tests := []struct {
+		name string
+		cmd  string
+		want restfile.Opt[bool]
+	}{
+		{
+			name: "inline x-ndjson --data-binary opts out of auto-termination",
+			cmd:  `curl -H 'Content-Type: application/x-ndjson' --data-binary '{"n":1}' http://localhost/_bulk`,
+			want: restfile.OptOf(false),
+		},
+		{
+			name: "inline ndjson --data-binary with header after body opts out",
+			cmd:  `curl --data-binary '{"n":1}' -H 'Content-Type: application/ndjson; charset=utf-8' http://localhost/_bulk`,
+			want: restfile.OptOf(false),
+		},
+		{
+			name: "inline x-ndjson --data-binary already ending with lf leaves option unset",
+			cmd:  `curl -H 'Content-Type: application/x-ndjson' --data-binary $'{"n":1}\n' http://localhost/_bulk`,
+			want: restfile.Opt[bool]{},
+		},
+		{
+			name: "file x-ndjson --data-binary leaves option unset",
+			cmd:  `curl -H 'Content-Type: application/x-ndjson' --data-binary @bulk.ndjson http://localhost/_bulk`,
+			want: restfile.Opt[bool]{},
+		},
+		{
+			name: "non-binary -d x-ndjson leaves option unset",
+			cmd:  `curl -H 'Content-Type: application/x-ndjson' -d '{"n":1}' http://localhost/_bulk`,
+			want: restfile.Opt[bool]{},
+		},
+		{
+			name: "empty --data-binary does not poison -d body",
+			cmd:  `curl -H 'Content-Type: application/x-ndjson' -d '{"n":1}' --data-binary '' http://localhost/_bulk`,
+			want: restfile.Opt[bool]{},
+		},
+		{
+			name: "non-ndjson --data-binary leaves option unset",
+			cmd:  `curl -H 'Content-Type: application/json' --data-binary '{"n":1}' http://localhost/items`,
+			want: restfile.Opt[bool]{},
+		},
+		{
+			name: "templated content-type --data-binary opts out",
+			cmd:  `curl -H 'Content-Type: {{ct}}' --data-binary '{"n":1}' http://localhost/_bulk`,
+			want: restfile.OptOf(false),
+		},
+		{
+			name: "templated subtype --data-binary opts out",
+			cmd:  `curl -H 'Content-Type: application/{{subtype}}' --data-binary '{"n":1}' http://localhost/_bulk`,
+			want: restfile.OptOf(false),
+		},
+		{
+			name: "templated expression with semicolon --data-binary opts out",
+			cmd:  `curl -H 'Content-Type: {{= "application/x-ndjson; charset=utf-8" }}' --data-binary '{"n":1}' http://localhost/_bulk`,
+			want: restfile.OptOf(false),
+		},
+		{
+			name: "concrete non-ndjson media type with templated parameter leaves option unset",
+			cmd:  `curl -H 'Content-Type: application/json; charset={{cs}}' --data-binary '{"n":1}' http://localhost/items`,
+			want: restfile.Opt[bool]{},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req, err := ParseCommand(tt.cmd)
+			if err != nil {
+				t.Fatalf("ParseCommand: %v", err)
+			}
+			if req.Body.Options.TrailingNewline != tt.want {
+				t.Fatalf("TrailingNewline = %+v, want %+v", req.Body.Options.TrailingNewline, tt.want)
+			}
+		})
 	}
 }

@@ -10,15 +10,30 @@ func IsMultipartMime(ct string) bool {
 	return len(ct) >= len(prefix) && strings.EqualFold(ct[:len(prefix)], prefix)
 }
 
-// IsNDJSONMime reports whether ct names a newline-delimited JSON media type.
-// ct may be a raw header value with parameters, e.g. "application/x-ndjson; charset=utf-8".
+// IsNDJSONMime reports whether ct names an NDJSON media type whose
+// specification requires a terminating LF ("application/x-ndjson" or
+// "application/ndjson"). ct may include parameters such as "; charset=utf-8".
 func IsNDJSONMime(ct string) bool {
-	mediaType, _, _ := strings.Cut(ct, ";")
-	switch strings.ToLower(strings.TrimSpace(mediaType)) {
-	case "application/x-ndjson", "application/ndjson", "application/jsonl", "application/json-lines",
-		"application/x-jsonlines", "application/jsonlines":
+	switch mimeMediaType(ct) {
+	case "application/x-ndjson", "application/ndjson":
 		return true
 	default:
 		return false
 	}
+}
+
+// IsJSONLinesMime reports whether ct names a JSON Lines media type whose
+// specification recommends, rather than requires, a terminating LF.
+func IsJSONLinesMime(ct string) bool {
+	switch mimeMediaType(ct) {
+	case "application/jsonl", "application/json-lines", "application/x-jsonlines", "application/jsonlines":
+		return true
+	default:
+		return false
+	}
+}
+
+func mimeMediaType(ct string) string {
+	mediaType, _, _ := strings.Cut(ct, ";")
+	return strings.ToLower(strings.TrimSpace(mediaType))
 }

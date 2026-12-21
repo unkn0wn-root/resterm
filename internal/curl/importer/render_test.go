@@ -10,7 +10,9 @@ import (
 	"testing"
 
 	"github.com/unkn0wn-root/resterm/internal/parser"
+	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restwriter"
+	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
 func TestRenderCurlOutput(t *testing.T) {
@@ -135,5 +137,58 @@ sudo -u root -p "prompt here" curl https://api.example.com/multi \
 
 	if strings.TrimSpace(got) != strings.TrimSpace(string(want)) {
 		t.Fatalf("output mismatch.\nGot:\n%s\nWant:\n%s", got, string(want))
+	}
+}
+
+func TestRenderCurlDataBinaryNDJSONPreservesExactBytes(t *testing.T) {
+	tests := []struct {
+		name     string
+		cmd      string
+		resolver *vars.Resolver
+	}{
+		{
+			name: "literal x-ndjson",
+			cmd:  `curl -H 'Content-Type: application/x-ndjson' --data-binary '{"n":1}' http://localhost/_bulk`,
+		},
+		{
+			name:     "templated content-type resolving to x-ndjson",
+			cmd:      `curl -H 'Content-Type: {{ct}}' --data-binary '{"n":1}' http://localhost/_bulk`,
+			resolver: vars.NewResolver(vars.NewMapProvider("env", map[string]string{"ct": "application/x-ndjson"})),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			doc, _, err := buildDoc(tt.cmd)
+			if err != nil {
+				t.Fatalf("build doc: %v", err)
+			}
+			out, err := restwriter.Render(doc, restwriter.Options{})
+			if err != nil {
+				t.Fatalf("render: %v", err)
+			}
+			if !strings.Contains(out, "# @body trailing-newline false\n") {
+				t.Fatalf("rendered file missing opt-out directive:\n%s", out)
+			}
+
+			back := parser.Parse("import.http", []byte(out))
+			if len(back.Errors) != 0 || len(back.Warnings) != 0 || len(back.Requests) != 1 {
+				t.Fatalf(
+					"parse back: errors=%v warnings=%v reqs=%d\n%s",
+					back.Errors,
+					back.Warnings,
+					len(back.Requests),
+					out,
+				)
+			}
+			_, _, body, err := httpx.NewClient(nil).
+				BuildHTTPRequest(t.Context(), back.Requests[0], tt.resolver, httpx.Options{})
+			if err != nil {
+				t.Fatalf("BuildHTTPRequest: %v", err)
+			}
+			if string(body) != `{"n":1}` {
+				t.Fatalf("prepared body = %q (%d bytes), want %q (7 bytes)", body, len(body), `{"n":1}`)
+			}
+		})
 	}
 }

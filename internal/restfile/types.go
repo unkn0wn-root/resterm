@@ -9,6 +9,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/delay"
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/directive"
+	"github.com/unkn0wn-root/resterm/internal/http/header"
 )
 
 type LineRange struct {
@@ -127,6 +128,14 @@ type BodySource struct {
 	Lines []int
 }
 
+// TrailingNewline reports whether b terminates with '\n' for the effective
+// outgoing contentType. Inline NDJSON bodies (application/x-ndjson,
+// application/ndjson) default to true; external files and other media types
+// keep their bytes unless explicitly opted in.
+func (b BodySource) TrailingNewline(contentType string) bool {
+	return b.Options.TrailingNewline.Or(b.FilePath == "" && IsNDJSONMime(contentType))
+}
+
 type HeaderLine struct {
 	Name  string
 	Value string
@@ -233,8 +242,10 @@ type MockResponse struct {
 type BodyOptions struct {
 	ExpandTemplates bool
 	ForceInline     bool
-	// TrailingNewline ensures a non-empty HTTP body ends with '\n'.
-	// Setting it to false explicitly opts out and silences missing-newline warnings.
+	// TrailingNewline controls whether a non-empty HTTP body ends with '\n'.
+	// When unset, inline NDJSON bodies (application/x-ndjson, application/ndjson)
+	// append '\n' automatically, while other types and external files keep their
+	// bytes. Setting false opts out and hides JSON Lines missing-newline warnings.
 	TrailingNewline Opt[bool]
 }
 
@@ -530,11 +541,17 @@ func (req *Request) SetWrittenHeader(name string, values ...string) {
 		req.Headers.Add(name, v)
 		req.Written.AddHeader(name, v)
 	}
+	if strings.EqualFold(name, "Content-Type") {
+		req.Body.MimeType = header.Value(req.Headers, "Content-Type")
+	}
 }
 
 func (req *Request) DelHeader(name string) {
 	req.Headers.Del(name)
 	req.Written.Headers.Del(name)
+	if strings.EqualFold(name, "Content-Type") {
+		req.Body.MimeType = ""
+	}
 }
 
 func (req *Request) Origin() string {
@@ -600,6 +617,14 @@ func (req *Request) InteractiveWebSocket() bool {
 // a structured protocol payload such as gRPC, GraphQL, or WebSocket.
 func (req *Request) UsesHTTPBody() bool {
 	return req != nil && req.GRPC == nil && req.Body.GraphQL == nil && req.WebSocket == nil
+}
+
+// ContentType returns the request's effective Content-Type header value.
+func (req *Request) ContentType() string {
+	if req == nil {
+		return ""
+	}
+	return header.Value(req.Headers, "Content-Type")
 }
 
 type SSERequest struct {

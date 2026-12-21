@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
+	"github.com/unkn0wn-root/resterm/internal/http/header"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
@@ -62,7 +63,13 @@ func (c *Client) prepareRequest(
 		)
 	}
 
-	plan, err := c.prepareBody(req, resolver, opts)
+	headers, err := expandRequestHeaders(req, resolver)
+	if err != nil {
+		return preparedHTTPRequest{}, err
+	}
+
+	contentType := header.Value(headers, "Content-Type")
+	plan, err := c.prepareBody(req, contentType, resolver, opts)
 	if err != nil {
 		return preparedHTTPRequest{}, err
 	}
@@ -75,6 +82,7 @@ func (c *Client) prepareRequest(
 	httpReq, effective, err := c.buildHTTPRequest(
 		ctx,
 		req,
+		headers,
 		resolver,
 		opts,
 		reader,
@@ -114,9 +122,40 @@ func requestBodyReader(plan bodyPlan, captureBody bool) ([]byte, io.Reader, erro
 	return body, bytes.NewReader(body), nil
 }
 
+func expandRequestHeaders(req *restfile.Request, resolver *vars.Resolver) (http.Header, error) {
+	if len(req.Headers) == 0 {
+		return nil, nil
+	}
+	out := make(http.Header, len(req.Headers))
+	for name, values := range req.Headers {
+		for _, value := range values {
+			finalValue := value
+			if resolver != nil && !req.Written.Header(name, value) {
+				expanded, err := resolver.ExpandTemplatesAt(value, req.HeaderPos(name, value))
+				if err != nil {
+					op := "expand header " + name
+					if at := req.Origin(); at != "" {
+						op += " (" + at + ")"
+					}
+					return nil, diag.WrapAs(
+						diag.ClassProtocol,
+						err,
+						op,
+						diag.WithComponent(diag.ComponentHTTP),
+					)
+				}
+				finalValue = expanded
+			}
+			out.Add(name, finalValue)
+		}
+	}
+	return out, nil
+}
+
 func (c *Client) buildHTTPRequest(
 	ctx context.Context,
 	req *restfile.Request,
+	headers http.Header,
 	resolver *vars.Resolver,
 	opts Options,
 	body io.Reader,
@@ -156,29 +195,8 @@ func (c *Client) buildHTTPRequest(
 		return nil, opts, verErr
 	}
 
-	if req.Headers != nil {
-		for name, values := range req.Headers {
-			for _, value := range values {
-				finalValue := value
-				if resolver != nil && !req.Written.Header(name, value) {
-					expanded, expandErr := resolver.ExpandTemplatesAt(value, req.HeaderPos(name, value))
-					if expandErr != nil {
-						op := "expand header " + name
-						if at := req.Origin(); at != "" {
-							op += " (" + at + ")"
-						}
-						return nil, opts, diag.WrapAs(
-							diag.ClassProtocol,
-							expandErr,
-							op,
-							diag.WithComponent(diag.ComponentHTTP),
-						)
-					}
-					finalValue = expanded
-				}
-				httpReq.Header.Add(name, finalValue)
-			}
-		}
+	if headers != nil {
+		httpReq.Header = headers
 	}
 	// net/http reads Host from Request.Host, not from Header.
 	// Connections and TLS still use the URL's host.

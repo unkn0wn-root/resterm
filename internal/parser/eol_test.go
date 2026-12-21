@@ -257,7 +257,7 @@ func TestParseBodyTrailingNewline(t *testing.T) {
 	}
 }
 
-func TestWarnNDJSONMissingTrailingNewline(t *testing.T) {
+func TestWarnJSONLinesMissingTrailingNewline(t *testing.T) {
 	tests := []struct {
 		name     string
 		src      string
@@ -265,65 +265,90 @@ func TestWarnNDJSONMissingTrailingNewline(t *testing.T) {
 		wantLine int
 	}{
 		{
-			name: "ndjson without trailing newline warns on last body line",
+			name: "x-ndjson does not warn because it auto-terminates",
 			src: "### Bulk\nPOST http://localhost:9200/_bulk\nContent-Type: application/x-ndjson\n\n" +
 				"{\"index\":{\"_index\":\"users\"}}\n{\"name\":\"David\"}\n",
+			wantWarn: false,
+		},
+		{
+			name: "ndjson with charset does not warn because it auto-terminates",
+			src: "POST http://localhost:9200/_bulk\nContent-Type: application/ndjson; charset=utf-8\n\n" +
+				"{\"a\":1}\n",
+			wantWarn: false,
+		},
+		{
+			name: "sse post with x-ndjson does not warn because it auto-terminates",
+			src: "# @sse max-events=1\nPOST http://localhost/events\n" +
+				"Content-Type: application/x-ndjson\n\n{\"id\":1}\n",
+			wantWarn: false,
+		},
+		{
+			name: "jsonl without trailing newline warns on last body line",
+			src: "### Bulk\nPOST http://localhost:9200/_bulk\nContent-Type: application/jsonl\n\n" +
+				"{\"index\":{\"_index\":\"users\"}}\n{\"name\":\"{{user}}\"}\n",
 			wantWarn: true,
 			wantLine: 6,
 		},
 		{
-			name: "ndjson with charset parameter warns",
-			src: "POST http://localhost:9200/_bulk\nContent-Type: application/ndjson; charset=utf-8\n\n" +
+			name: "json-lines with charset parameter warns",
+			src: "POST http://localhost:9200/_bulk\nContent-Type: application/json-lines; charset=utf-8\n\n" +
 				"{\"a\":1}\n",
 			wantWarn: true,
 			wantLine: 4,
 		},
 		{
-			name: "jsonl media type warns",
-			src: "POST http://localhost:9200/_bulk\nContent-Type: application/jsonl\n\n" +
-				"{\"name\":\"{{user}}\"}\n",
+			name: "x-jsonlines media type warns",
+			src: "POST http://localhost:9200/_bulk\nContent-Type: application/x-jsonlines\n\n" +
+				"{\"a\":1}\n",
 			wantWarn: true,
 			wantLine: 4,
 		},
 		{
-			name: "directive suppresses warning",
+			name: "jsonlines media type warns",
+			src: "POST http://localhost:9200/_bulk\nContent-Type: application/jsonlines\n\n" +
+				"{\"a\":1}\n",
+			wantWarn: true,
+			wantLine: 4,
+		},
+		{
+			name: "directive suppresses jsonl warning",
 			src: "# @body trailing-newline\nPOST http://localhost:9200/_bulk\n" +
-				"Content-Type: application/x-ndjson\n\n{\"a\":1}\n",
+				"Content-Type: application/jsonl\n\n{\"a\":1}\n",
 			wantWarn: false,
 		},
 		{
-			name: "explicit false suppresses warning for malformed tests",
+			name: "explicit false suppresses jsonl warning",
 			src: "# @body trailing-newline false\nPOST http://localhost:9200/_bulk\n" +
-				"Content-Type: application/x-ndjson\n\n{\"a\":1}\n",
+				"Content-Type: application/jsonl\n\n{\"a\":1}\n",
 			wantWarn: false,
 		},
 		{
 			name: "two blank lines already provide trailing newline",
-			src: "POST http://localhost:9200/_bulk\nContent-Type: application/x-ndjson\n\n" +
+			src: "POST http://localhost:9200/_bulk\nContent-Type: application/jsonl\n\n" +
 				"{\"a\":1}\n\n\n### Next\nGET http://localhost:9200/\n",
 			wantWarn: false,
 		},
 		{
 			name: "external file body does not warn",
-			src: "POST http://localhost:9200/_bulk\nContent-Type: application/x-ndjson\n\n" +
-				"< ./bulk.ndjson\n",
+			src: "POST http://localhost:9200/_bulk\nContent-Type: application/jsonl\n\n" +
+				"< ./bulk.jsonl\n",
 			wantWarn: false,
 		},
 		{
 			name: "inline include at end does not warn",
-			src: "POST http://localhost:9200/_bulk\nContent-Type: application/x-ndjson\n\n" +
-				"@ ./bulk.ndjson\n",
+			src: "POST http://localhost:9200/_bulk\nContent-Type: application/jsonl\n\n" +
+				"@ ./bulk.jsonl\n",
 			wantWarn: false,
 		},
 		{
 			name: "trailing placeholder does not warn",
-			src: "POST http://localhost:9200/_bulk\nContent-Type: application/x-ndjson\n\n" +
+			src: "POST http://localhost:9200/_bulk\nContent-Type: application/jsonl\n\n" +
 				"{{records}}\n",
 			wantWarn: false,
 		},
 		{
 			name:     "empty body does not warn",
-			src:      "POST http://localhost:9200/_bulk\nContent-Type: application/x-ndjson\n",
+			src:      "POST http://localhost:9200/_bulk\nContent-Type: application/jsonl\n",
 			wantWarn: false,
 		},
 		{
@@ -332,23 +357,23 @@ func TestWarnNDJSONMissingTrailingNewline(t *testing.T) {
 			wantWarn: false,
 		},
 		{
-			name: "sse post with ndjson warns without trailing newline",
+			name: "sse post with jsonl warns without trailing newline",
 			src: "# @sse max-events=1\nPOST http://localhost/events\n" +
-				"Content-Type: application/x-ndjson\n\n{\"id\":1}\n",
+				"Content-Type: application/jsonl\n\n{\"id\":1}\n",
 			wantWarn: true,
 			wantLine: 5,
 		},
 		{
-			name: "sse post with ndjson and trailing-newline does not warn",
+			name: "sse post with jsonl and trailing-newline does not warn",
 			src: "# @body trailing-newline\n# @sse max-events=1\nPOST http://localhost/events\n" +
-				"Content-Type: application/x-ndjson\n\n{\"id\":1}\n",
+				"Content-Type: application/jsonl\n\n{\"id\":1}\n",
 			wantWarn: false,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			doc := Parse("ndjson.http", []byte(tt.src))
+			doc := Parse("jsonl.http", []byte(tt.src))
 			if len(doc.Errors) != 0 {
 				t.Fatalf("errors = %v, want none", doc.Errors)
 			}
@@ -362,7 +387,7 @@ func TestWarnNDJSONMissingTrailingNewline(t *testing.T) {
 				t.Fatalf("warnings = %v, want 1", doc.Warnings)
 			}
 			w := doc.Warnings[0]
-			want := "NDJSON body has no trailing newline. Add # @body trailing-newline to end the last record, " +
+			want := "JSON Lines body has no trailing newline. Add # @body trailing-newline to end the last record, " +
 				"or # @body trailing-newline false to hide this warning"
 			if w.Message != want {
 				t.Fatalf("warning = %q, want %q", w.Message, want)

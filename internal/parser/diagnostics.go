@@ -33,18 +33,18 @@ func (b *documentBuilder) warnUnclosedBody(req *restfile.Request) {
 	}
 }
 
-func (b *documentBuilder) warnNDJSONTrailingNewline(req *restfile.Request) {
+// warnJSONLinesTrailingNewline warns when an inline JSON Lines body omits a
+// trailing newline. Strict NDJSON types (application/x-ndjson,
+// application/ndjson) are terminated automatically at send time, so they do
+// not need a warning.
+func (b *documentBuilder) warnJSONLinesTrailingNewline(req *restfile.Request) {
 	if !req.UsesHTTPBody() {
 		return
 	}
 	if req.Body.FilePath != "" || req.Body.Text == "" || req.Body.Options.TrailingNewline.Set {
 		return
 	}
-	ct := req.Headers.Get("Content-Type")
-	if ct == "" {
-		ct = req.Body.MimeType
-	}
-	if !restfile.IsNDJSONMime(ct) {
+	if !restfile.IsJSONLinesMime(req.ContentType()) {
 		return
 	}
 	body := req.Body.Text
@@ -65,7 +65,7 @@ func (b *documentBuilder) warnNDJSONTrailingNewline(req *restfile.Request) {
 	}
 	b.pushWarning(lineDiagnostic(
 		line,
-		"NDJSON body has no trailing newline. Add # @body trailing-newline to end the last record, "+
+		"JSON Lines body has no trailing newline. Add # @body trailing-newline to end the last record, "+
 			"or # @body trailing-newline false to hide this warning",
 	))
 }
