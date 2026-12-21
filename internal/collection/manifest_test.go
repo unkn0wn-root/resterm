@@ -2,6 +2,7 @@ package collection
 
 import (
 	"bytes"
+	"errors"
 	"reflect"
 	"testing"
 	"time"
@@ -129,8 +130,8 @@ func TestManifestRejectsReservedManifestPath(t *testing.T) {
 	for _, path := range []string{"manifest.json", "./manifest.json", "MANIFEST.JSON"} {
 		t.Run(path, func(t *testing.T) {
 			m := Manifest{Files: []File{{Path: path, Role: RoleAsset, Size: 1, Digest: digest}}}
-			if _, err := m.Normalize(); err == nil {
-				t.Fatalf("Normalize() accepted reserved path %q", path)
+			if _, err := m.Normalize(); !errors.Is(err, errManifestFile) {
+				t.Fatalf("Normalize(%q) error = %v, want %v", path, err, errManifestFile)
 			}
 		})
 	}

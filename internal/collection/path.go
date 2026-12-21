@@ -139,9 +139,9 @@ func resolveDir(path, label string) (abs, real string, err error) {
 			fmt.Sprintf("%s is not a directory: %s", label, abs),
 		)
 	}
-	real = abs
-	if p, err := filepath.EvalSymlinks(abs); err == nil {
-		real = p
+	real, err = filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", "", fmt.Errorf("resolve %s: %w", label, err)
 	}
 	return abs, real, nil
 }
@@ -181,7 +181,11 @@ func readWorkspaceFile(rootAbs, rootReal, baseDir, ref string, env *envGuard) (s
 		return "", "", nil, newFSPathError("stat", abs, fs.ErrNotExist, "referenced file not found: "+abs)
 	}
 	// A symlink or hard link must not carry an environment file into a bundle under another name.
-	if env.isEnvFile(wf.abs, wf.real, wf.info) {
+	isEnv, err := env.isEnvFile(wf.abs, wf.real, wf.info)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if isEnv {
 		return "", "", nil, fmt.Errorf("reference %q %w", strings.TrimSpace(ref), errEnvironmentFile)
 	}
 

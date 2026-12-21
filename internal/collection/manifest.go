@@ -93,7 +93,7 @@ func normFile(f File) (File, error) {
 		return File{}, err
 	}
 	if isManifestFile(p) {
-		return File{}, fmt.Errorf("reserved bundle path %q", p)
+		return File{}, fmt.Errorf("bundle path %q %w", p, errManifestFile)
 	}
 	f.Path = p
 

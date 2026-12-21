@@ -66,7 +66,10 @@ func ExportBundle(ctx context.Context, o ExportOptions) (ExportResult, error) {
 		return ExportResult{}, err
 	}
 
-	env := newEnvGuard(wsAbs, wsReal)
+	env, err := newEnvGuard(ctx, wsReal)
+	if err != nil {
+		return ExportResult{}, err
+	}
 	byPath := make(map[string]expFile)
 	warnings, err := collectRequests(byPath, wsAbs, wsReal, env, o)
 	if err != nil {
@@ -292,11 +295,6 @@ func collectRequests(
 	ents, err := files.ListRequests(rootAbs, files.ListOptions{Recursive: o.Recursive})
 	if err != nil {
 		return nil, fmt.Errorf("list request files: %w", err)
-	}
-	for _, ent := range ents {
-		if entPath := strings.TrimSpace(ent.Path); entPath != "" && files.IsRequest(entPath) {
-			env.scanAncestors(filepath.Dir(entPath), rootAbs)
-		}
 	}
 
 	col := exportCollector{

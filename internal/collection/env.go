@@ -1,138 +1,167 @@
 package collection
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
-const maxSymlinkHops = 40
+// Matches Go's filepath.EvalSymlinks symlink hop limit.
+const maxSymlinkHops = 255
 
-var errEnvironmentFile = errors.New(
-	"reads an environment file, which a bundle carries only as " + defaultEnvTemplateFile,
+var (
+	errEnvironmentFile = errors.New(
+		"reads an environment file, which a bundle carries only as " + defaultEnvTemplateFile,
+	)
+	errEnvTemplateLinksEnv = errors.New(
+		"links to an environment file, which must not be copied unredacted",
+	)
 )
 
 func isEnvironmentFile(path string) bool {
 	return vars.IsEnvFileName(path) || vars.LooksLikeEnvFile(path) || vars.IsDotEnvPath(path)
 }
 
-// envGuard identifies workspace environment files by both name (across symlink
-// hops) and filesystem identity (os.SameFile), preventing symlinked or
+// envGuard identifies workspace environment files by both name (across every
+// symlink hop) and filesystem identity (os.SameFile), preventing symlinked or
 // hard-linked environment files from being exported unredacted under another name.
 type envGuard struct {
-	rootAbs  string
-	rootReal string
-	scanned  map[string]struct{}
-	files    []os.FileInfo
+	files []os.FileInfo
 }
 
-func newEnvGuard(rootAbs, rootReal string) *envGuard {
-	g := &envGuard{
-		rootAbs:  rootAbs,
-		rootReal: rootReal,
-		scanned:  make(map[string]struct{}),
-	}
-	g.scanDir(rootAbs)
-	g.scanDir(rootReal)
-	return g
-}
-
-func (g *envGuard) scanAncestors(dir, base string) {
-	if g == nil || dir == "" || base == "" {
-		return
-	}
-	cur := filepath.Clean(dir)
-	base = filepath.Clean(base)
-	for withinBase(base, cur) {
-		g.scanDir(cur)
-		if cur == base {
-			return
+func newEnvGuard(ctx context.Context, rootReal string) (*envGuard, error) {
+	var files []os.FileInfo
+	err := filepath.WalkDir(rootReal, func(p string, d fs.DirEntry, walkErr error) error {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return
+		if walkErr != nil {
+			if p == rootReal {
+				return walkErr
+			}
+			return nil
 		}
-		cur = parent
-	}
-}
-
-func (g *envGuard) scanDir(dir string) {
-	if g == nil || dir == "" {
-		return
-	}
-	dir = filepath.Clean(dir)
-	key := dir
-	if realDir, err := filepath.EvalSymlinks(dir); err == nil {
-		key = realDir
-	}
-	if _, ok := g.scanned[key]; ok {
-		return
-	}
-	g.scanned[key] = struct{}{}
-
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	for _, ent := range entries {
-		if !isEnvironmentFile(ent.Name()) {
-			continue
+		if d.IsDir() {
+			if p != rootReal && (d.Name() == ".git" || d.Name() == "node_modules") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !isEnvironmentFile(d.Name()) {
+			return nil
 		}
 		// Stat follows symlinks so os.SameFile matches the target file too.
-		info, err := os.Stat(filepath.Join(dir, ent.Name()))
+		info, err := os.Stat(p)
 		if err != nil || info.IsDir() {
-			continue
+			return nil
 		}
-		g.files = append(g.files, info)
+		files = append(files, info)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("scan workspace environment files: %w", err)
 	}
+	return &envGuard{files: files}, nil
 }
 
-func (g *envGuard) isEnvFile(abs, real string, info os.FileInfo) bool {
-	if isEnvironmentFile(abs) || isEnvironmentFile(real) || hasEnvSymlinkHop(abs) {
-		return true
+func (g *envGuard) isEnvFile(abs, real string, info os.FileInfo) (bool, error) {
+	if isEnvironmentFile(abs) || isEnvironmentFile(real) {
+		return true, nil
+	}
+	hop, err := hasEnvSymlinkHop(abs)
+	if err != nil {
+		return false, err
+	}
+	if hop {
+		return true, nil
 	}
 	if g == nil || info == nil {
-		return false
+		return false, nil
 	}
-	g.scanAncestors(filepath.Dir(abs), g.rootAbs)
-	g.scanAncestors(filepath.Dir(real), g.rootReal)
 	for _, envInfo := range g.files {
 		if os.SameFile(info, envInfo) {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
-func hasEnvSymlinkHop(abs string) bool {
-	cur := filepath.Clean(abs)
-	for range maxSymlinkHops {
-		if isEnvironmentFile(cur) {
-			return true
+// hasEnvSymlinkHop walks abs segment-by-segment (resolving directory symlinks
+// before applying "..") and reports whether any terminal symlink hop names an
+// environment file. Fails closed on symlink loop/limit or inspection errors.
+func hasEnvSymlinkHop(abs string) (bool, error) {
+	resolved, pending := splitPathRoot(abs)
+	hops := 0
+
+	for len(pending) > 0 {
+		seg := pending[0]
+		pending = pending[1:]
+		switch seg {
+		case "", ".":
+			continue
+		case "..":
+			resolved = filepath.Dir(resolved)
+			continue
 		}
-		info, err := os.Lstat(cur)
-		if err != nil || info.Mode()&os.ModeSymlink == 0 {
-			return false
-		}
-		target, err := os.Readlink(cur)
+
+		next := filepath.Join(resolved, seg)
+		info, err := os.Lstat(next)
 		if err != nil {
-			return false
+			return false, fmt.Errorf("inspect path %s: %w", next, err)
 		}
-		if !filepath.IsAbs(target) {
-			dir := filepath.Dir(cur)
-			if realDir, err := filepath.EvalSymlinks(dir); err == nil {
-				dir = realDir
-			}
-			target = filepath.Join(dir, target)
+		if len(pending) == 0 && !info.IsDir() && isEnvironmentFile(next) {
+			return true, nil
 		}
-		cur = filepath.Clean(target)
+		if info.Mode()&os.ModeSymlink == 0 {
+			resolved = next
+			continue
+		}
+
+		hops++
+		if hops > maxSymlinkHops {
+			return false, fmt.Errorf("too many symlink hops resolving %s", abs)
+		}
+		target, err := os.Readlink(next)
+		if err != nil {
+			return false, fmt.Errorf("read symlink %s: %w", next, err)
+		}
+		var targetSegs []string
+		switch {
+		case filepath.IsAbs(target):
+			resolved, targetSegs = splitPathRoot(target)
+		case len(target) > 0 && os.IsPathSeparator(target[0]):
+			resolved = filepath.VolumeName(resolved) + string(filepath.Separator)
+			targetSegs = splitPathSegs(target)
+		default:
+			targetSegs = splitPathSegs(target)
+		}
+		pending = slices.Concat(targetSegs, pending)
 	}
-	return false
+	return false, nil
+}
+
+func splitPathRoot(p string) (string, []string) {
+	vol := filepath.VolumeName(p)
+	rest := p[len(vol):]
+	if len(rest) > 0 && os.IsPathSeparator(rest[0]) {
+		vol += string(filepath.Separator)
+		rest = rest[1:]
+	}
+	return vol, splitPathSegs(rest)
+}
+
+func splitPathSegs(p string) []string {
+	return strings.FieldsFunc(p, func(r rune) bool {
+		return r < 128 && os.IsPathSeparator(byte(r))
+	})
 }
 
 func buildEnvTemplate(rootAbs, rootReal string, env *envGuard) ([]byte, error) {
@@ -145,8 +174,12 @@ func buildEnvTemplate(rootAbs, rootReal string, env *envGuard) ([]byte, error) {
 		return nil, err
 	}
 	if ok {
-		if env.isEnvFile(wf.abs, wf.real, wf.info) {
-			return nil, fmt.Errorf("reference %q %w", defaultEnvTemplateFile, errEnvironmentFile)
+		isEnv, err := env.isEnvFile(wf.abs, wf.real, wf.info)
+		if err != nil {
+			return nil, err
+		}
+		if isEnv {
+			return nil, fmt.Errorf("%s %w", defaultEnvTemplateFile, errEnvTemplateLinksEnv)
 		}
 		data, err := os.ReadFile(wf.real)
 		if err != nil {
