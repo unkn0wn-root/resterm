@@ -372,6 +372,9 @@ func collectRequests(
 // addFileNormalized stores a file keyed by a pre-normalized bundle path.
 // Callers must validate rel with NormRelPath before calling.
 func addFileNormalized(byPath map[string]expFile, rel string, role FileRole, data []byte) error {
+	if isManifestFile(rel) {
+		return fmt.Errorf("bundle path %q %w", rel, errManifestFile)
+	}
 	next := expFile{Role: role, Data: data}
 	if cur, ok := byPath[rel]; ok {
 		if !slices.Equal(cur.Data, next.Data) {

@@ -1088,6 +1088,63 @@ func TestExportNeverExposesSymlinkedOrAliasedEnvironmentFiles(t *testing.T) {
 	})
 }
 
+func TestExportHandlesManifestFileCollision(t *testing.T) {
+	t.Run("json.file referencing root manifest.json warns and bundle still imports and packs", func(t *testing.T) {
+		ws := t.TempDir()
+		writeFile(t, ws, ManifestFile, `{"app":"demo"}`)
+		writeFile(t, ws, "sub/manifest.json", `{"nested":true}`)
+		writeFile(
+			t,
+			ws,
+			"api.http",
+			"### Check\n"+
+				"# @when json.file(\"manifest.json\").app == \"demo\" && json.file(\"sub/manifest.json\").nested\n"+
+				"GET https://example.com\n",
+		)
+
+		out := filepath.Join(t.TempDir(), "bundle")
+		res, err := ExportBundle(t.Context(), ExportOptions{Workspace: ws, OutDir: out})
+		if err != nil {
+			t.Fatalf("export failed: %v", err)
+		}
+		if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "conflicts with reserved bundle file") {
+			t.Fatalf("warnings = %q, want one reserved manifest.json warning", res.Warnings)
+		}
+
+		dst := t.TempDir()
+		if _, err := ImportBundle(t.Context(), ImportOptions{BundleDir: out, Workspace: dst}); err != nil {
+			t.Fatalf("import failed after manifest.json warning: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(dst, "sub", "manifest.json")); err != nil {
+			t.Fatalf("nested sub/manifest.json missing after import: %v", err)
+		}
+
+		archivePath := filepath.Join(t.TempDir(), "bundle.zip")
+		if _, err := PackBundle(t.Context(), PackOptions{BundleDir: out, OutFile: archivePath}); err != nil {
+			t.Fatalf("pack failed after manifest.json warning: %v", err)
+		}
+		unpacked := filepath.Join(t.TempDir(), "unpacked")
+		if _, err := UnpackBundle(t.Context(), UnpackOptions{InFile: archivePath, OutDir: unpacked}); err != nil {
+			t.Fatalf("unpack failed after manifest.json warning: %v", err)
+		}
+	})
+
+	t.Run("required reference to root manifest.json fails export", func(t *testing.T) {
+		ws := t.TempDir()
+		writeFile(t, ws, ManifestFile, `{"app":"demo"}`)
+		writeFile(t, ws, "api.http", "### Send\nPOST https://example.com\n\n< ./manifest.json\n")
+
+		_, err := ExportBundle(t.Context(), ExportOptions{
+			Workspace: ws,
+			OutDir:    filepath.Join(t.TempDir(), "bundle"),
+		})
+		if err == nil || !strings.Contains(err.Error(), "api.http:2:") ||
+			!strings.Contains(err.Error(), "conflicts with reserved bundle file") {
+			t.Fatalf("error = %v, want reserved manifest.json refusal with line", err)
+		}
+	})
+}
+
 func assertNoBundleFileContains(t *testing.T, dir, text string) {
 	t.Helper()
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {

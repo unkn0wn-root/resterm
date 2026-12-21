@@ -193,6 +193,9 @@ func readWorkspaceFile(rootAbs, rootReal, baseDir, ref string, env *envGuard) (s
 	if err != nil {
 		return "", "", nil, fmt.Errorf("normalize bundle path for %s: %w", wf.abs, err)
 	}
+	if isManifestFile(rel) {
+		return "", "", nil, fmt.Errorf("reference %q %w", strings.TrimSpace(ref), errManifestFile)
+	}
 
 	data, err := os.ReadFile(wf.real)
 	if err != nil {

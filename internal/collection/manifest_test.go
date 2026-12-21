@@ -121,6 +121,26 @@ func TestManifestRejectsDuplicatePaths(t *testing.T) {
 	}
 }
 
+func TestManifestRejectsReservedManifestPath(t *testing.T) {
+	digest := Digest{
+		Alg:   AlgSHA256,
+		Value: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	}
+	for _, path := range []string{"manifest.json", "./manifest.json", "MANIFEST.JSON"} {
+		t.Run(path, func(t *testing.T) {
+			m := Manifest{Files: []File{{Path: path, Role: RoleAsset, Size: 1, Digest: digest}}}
+			if _, err := m.Normalize(); err == nil {
+				t.Fatalf("Normalize() accepted reserved path %q", path)
+			}
+		})
+	}
+	// Nested manifest.json does not collide with the root bundle manifest.
+	m := Manifest{Files: []File{{Path: "sub/manifest.json", Role: RoleAsset, Size: 1, Digest: digest}}}
+	if _, err := m.Normalize(); err != nil {
+		t.Fatalf("Normalize() rejected nested manifest.json: %v", err)
+	}
+}
+
 func TestNewManifestSetsCreatedAt(t *testing.T) {
 	m := NewManifest("bundle", nil)
 	if m.CreatedAt.IsZero() {
