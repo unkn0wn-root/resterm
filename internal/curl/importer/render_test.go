@@ -140,19 +140,27 @@ sudo -u root -p "prompt here" curl https://api.example.com/multi \
 	}
 }
 
-func TestRenderCurlDataBinaryNDJSONPreservesExactBytes(t *testing.T) {
+func TestRenderCurlInlineNDJSONPreservesExactBytes(t *testing.T) {
 	tests := []struct {
 		name     string
 		cmd      string
 		resolver *vars.Resolver
 	}{
 		{
-			name: "literal x-ndjson",
+			name: "literal x-ndjson with --data-binary",
 			cmd:  `curl -H 'Content-Type: application/x-ndjson' --data-binary '{"n":1}' http://localhost/_bulk`,
 		},
 		{
+			name: "literal x-ndjson with -d",
+			cmd:  `curl -H 'Content-Type: application/x-ndjson' -d '{"n":1}' http://localhost/_bulk`,
+		},
+		{
+			name: "literal x-ndjson with --data-raw",
+			cmd:  `curl -H 'Content-Type: application/x-ndjson' --data-raw '{"n":1}' http://localhost/_bulk`,
+		},
+		{
 			name:     "templated content-type resolving to x-ndjson",
-			cmd:      `curl -H 'Content-Type: {{ct}}' --data-binary '{"n":1}' http://localhost/_bulk`,
+			cmd:      `curl -H 'Content-Type: {{ct}}' -d '{"n":1}' http://localhost/_bulk`,
 			resolver: vars.NewResolver(vars.NewMapProvider("env", map[string]string{"ct": "application/x-ndjson"})),
 		},
 	}

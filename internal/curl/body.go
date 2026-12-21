@@ -40,12 +40,11 @@ type multipartPart struct {
 }
 
 type bodyBuilder struct {
-	kind   bodyKind
-	raw    []string
-	binary bool
-	form   []formField
-	multi  []multipartPart
-	file   string
+	kind  bodyKind
+	raw   []string
+	form  []formField
+	multi []multipartPart
+	file  string
 }
 
 func (k bodyKind) String() string {
@@ -96,13 +95,7 @@ func (b *bodyBuilder) addBinary(val string) error {
 	if after, ok := strings.CutPrefix(trim, "@"); ok {
 		return b.addFile(after)
 	}
-	if err := b.addRaw(val); err != nil {
-		return err
-	}
-	if val != "" {
-		b.binary = true
-	}
-	return nil
+	return b.addRaw(val)
 }
 
 func (b *bodyBuilder) addRaw(val string) error {
@@ -236,9 +229,9 @@ func (b *bodyBuilder) apply(req *restfile.Request, headers http.Header) error {
 	if ct != "" {
 		req.Body.MimeType = ct
 	}
-	// Preserve exact bytes for --data-binary inline bodies when the default
-	// trailing-newline policy would (or after template expansion could) append LF.
-	if b.kind == bodyKindRaw && b.binary && req.Body.Text != "" &&
+	// curl never appends a trailing LF to inline data flags; opt out when the
+	// default trailing-newline policy would (or after template expansion could) append one.
+	if req.Body.FilePath == "" && req.Body.Text != "" &&
 		!strings.HasSuffix(req.Body.Text, "\n") &&
 		(req.Body.TrailingNewline(ct) || hasTemplatedMediaType(ct)) {
 		req.Body.Options.TrailingNewline = restfile.OptOf(false)
