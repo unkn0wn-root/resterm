@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/protocol/grpcx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
@@ -1021,36 +1022,54 @@ func TestExportRequiredReferenceErrorsNameTheLine(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, "out.proto", "syntax = \"proto3\";\npackage acme;\n")
 	tests := []struct {
-		name  string
-		files map[string]string
-		want  string
+		name         string
+		files        map[string]string
+		dirs         []string
+		want         string
+		wantClass    diag.Class
+		wantNotExist bool
 	}{
 		{
-			"include line in a body",
-			map[string]string{"api.http": "### Send\nPOST https://example.com\n\n{\n@ ./missing.json\n}\n"},
-			"api.http:5: referenced file not found",
+			name: "include line in a body",
+			files: map[string]string{
+				"api.http": "### Send\nPOST https://example.com\n\n{\n@ ./missing.json\n}\n",
+			},
+			want:         "api.http:5: referenced file not found",
+			wantClass:    diag.ClassFilesystem,
+			wantNotExist: true,
 		},
 		{
-			"include line in a template file",
-			map[string]string{
+			name: "include line in a template file",
+			files: map[string]string{
 				"api.http":      "### Send\n# @body expand\nPOST https://example.com\n\n< ./tpl/body.json\n",
 				"tpl/body.json": "{\n  \"a\": 1,\n@ ./missing.json\n}\n",
 			},
-			"tpl/body.json:3: referenced file not found",
+			want:         "tpl/body.json:3: referenced file not found",
+			wantClass:    diag.ClassFilesystem,
+			wantNotExist: true,
 		},
 		{
-			"missing proto file",
-			map[string]string{
+			name:      "directory referenced as body file",
+			files:     map[string]string{"api.http": "### Send\nPOST https://example.com\n\n< ./subdir\n"},
+			dirs:      []string{"subdir"},
+			want:      "api.http:2: referenced path is a directory",
+			wantClass: diag.ClassFilesystem,
+		},
+		{
+			name: "missing proto file",
+			files: map[string]string{
 				"api.http": "### Call\n# @grpc acme.Svc/Call\n# @grpc-proto ./missing.proto\nGRPC localhost:8080\n",
 			},
-			"collect proto files for api.http:2",
+			want:         "collect proto files for api.http:2",
+			wantClass:    diag.ClassFilesystem,
+			wantNotExist: true,
 		},
 		{
-			"proto file outside the workspace",
-			map[string]string{
+			name: "proto file outside the workspace",
+			files: map[string]string{
 				"api.http": "### Call\n# @grpc acme.Svc/Call\n# @grpc-proto ../out.proto\nGRPC localhost:8080\n",
 			},
-			"api.http:2: reference",
+			want: "api.http:2: reference",
 		},
 	}
 	for _, tt := range tests {
@@ -1058,6 +1077,11 @@ func TestExportRequiredReferenceErrorsNameTheLine(t *testing.T) {
 			ws, err := os.MkdirTemp(root, "ws")
 			if err != nil {
 				t.Fatal(err)
+			}
+			for _, dir := range tt.dirs {
+				if err := os.MkdirAll(filepath.Join(ws, dir), 0o755); err != nil {
+					t.Fatal(err)
+				}
 			}
 			for rel, data := range tt.files {
 				writeFile(t, ws, rel, data)
@@ -1069,6 +1093,22 @@ func TestExportRequiredReferenceErrorsNameTheLine(t *testing.T) {
 			})
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("error = %v, want it to contain %q", err, tt.want)
+			}
+			if got := errors.Is(err, fs.ErrNotExist); got != tt.wantNotExist {
+				t.Fatalf("errors.Is(err, fs.ErrNotExist) = %v, want %v", got, tt.wantNotExist)
+			}
+			rendered := diag.RenderReport(diag.ReportOf(err))
+			if !strings.Contains(rendered, tt.want) {
+				t.Fatalf("rendered diagnostic missing location %q:\n%s", tt.want, rendered)
+			}
+			if tt.wantClass != "" {
+				if diag.ClassOf(err) != tt.wantClass {
+					t.Fatalf("diag.ClassOf(%v) = %q, want %q", err, diag.ClassOf(err), tt.wantClass)
+				}
+				wantTag := fmt.Sprintf("error[%s]", tt.wantClass)
+				if !strings.Contains(rendered, wantTag) {
+					t.Fatalf("rendered diagnostic missing %q:\n%s", wantTag, rendered)
+				}
 			}
 		})
 	}

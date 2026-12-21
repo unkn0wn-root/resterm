@@ -3,6 +3,7 @@ package collection
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -10,6 +11,21 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
+
+type fsPathError struct {
+	msg string
+	err *fs.PathError
+}
+
+func (e *fsPathError) Error() string { return e.msg }
+func (e *fsPathError) Unwrap() error { return e.err }
+
+func newFSPathError(op, abs string, cause error, msg string) error {
+	return &fsPathError{
+		msg: msg,
+		err: &fs.PathError{Op: op, Path: abs, Err: cause},
+	}
+}
 
 func NormRelPath(p string) (string, error) {
 	p = strings.TrimSpace(p)
@@ -118,7 +134,12 @@ func resolveDir(path, label string) (abs, real string, err error) {
 		return "", "", fmt.Errorf("stat %s: %w", label, err)
 	}
 	if !info.IsDir() {
-		return "", "", fmt.Errorf("%s is not a directory: %s", label, abs)
+		return "", "", newFSPathError(
+			"stat",
+			abs,
+			errors.New("not a directory"),
+			fmt.Sprintf("%s is not a directory: %s", label, abs),
+		)
 	}
 	real = abs
 	if p, err := filepath.EvalSymlinks(abs); err == nil {
@@ -153,7 +174,7 @@ func readWorkspaceFile(rootAbs, rootReal, baseDir, ref string) (string, string, 
 		return "", "", nil, err
 	}
 	if !ok {
-		return "", "", nil, fmt.Errorf("referenced file not found: %s", abs)
+		return "", "", nil, newFSPathError("stat", abs, fs.ErrNotExist, "referenced file not found: "+abs)
 	}
 	// A link must not carry the environment file into a bundle under another name.
 	if isEnvironmentFile(abs) || isEnvironmentFile(real) {
@@ -198,7 +219,12 @@ func readWorkspaceAbsFileIfExists(rootReal, abs, ref string) (data []byte, real 
 		return nil, "", false, fmt.Errorf("stat referenced file %s: %w", abs, err)
 	}
 	if info.IsDir() {
-		return nil, "", false, fmt.Errorf("referenced path is a directory: %s", abs)
+		return nil, "", false, newFSPathError(
+			"stat",
+			abs,
+			errors.New("is a directory"),
+			"referenced path is a directory: "+abs,
+		)
 	}
 
 	real = abs

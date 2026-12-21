@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/unkn0wn-root/resterm/internal/cli"
+	"github.com/unkn0wn-root/resterm/internal/diag"
 )
 
 func TestHandleCollectionSubcommandNotMatched(t *testing.T) {
@@ -479,5 +480,25 @@ GET https://example.com/{{= item }}
 	}
 	if !strings.Contains(stderr, "Warning: requests.http:2: dynamic json.file()") {
 		t.Fatalf("expected dynamic json.file warning on stderr, got %q", stderr)
+	}
+}
+
+func TestRunCollectionExportMissingFilePreservesLocationAndClass(t *testing.T) {
+	src := t.TempDir()
+	writeCollectionFile(t, src, "api.http", "### Send\nPOST https://example.com\n\n{\n@ ./missing.json\n}\n")
+
+	err := runCollection(t.Context(), []string{
+		"export",
+		"--workspace", src,
+		"--out", filepath.Join(t.TempDir(), "bundle"),
+	})
+	if err == nil {
+		t.Fatal("expected error for missing referenced file")
+	}
+	rendered := diag.RenderReport(diag.ReportOf(err))
+	for _, want := range []string{"error[filesystem]", "collection export:", "api.http:5: referenced file not found"} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("rendered diagnostic missing %q:\n%s", want, rendered)
+		}
 	}
 }
