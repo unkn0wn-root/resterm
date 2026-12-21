@@ -15,7 +15,8 @@ func IsMultipartMime(ct string) bool {
 func IsNDJSONMime(ct string) bool {
 	mediaType, _, _ := strings.Cut(ct, ";")
 	switch strings.ToLower(strings.TrimSpace(mediaType)) {
-	case "application/x-ndjson", "application/ndjson", "application/jsonl", "application/json-lines":
+	case "application/x-ndjson", "application/ndjson", "application/jsonl", "application/json-lines",
+		"application/x-jsonlines", "application/jsonlines":
 		return true
 	default:
 		return false

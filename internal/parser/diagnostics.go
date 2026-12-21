@@ -65,8 +65,8 @@ func (b *documentBuilder) warnNDJSONTrailingNewline(req *restfile.Request) {
 	}
 	b.pushWarning(lineDiagnostic(
 		line,
-		"NDJSON body has no trailing newline; add # @body trailing-newline to terminate the last record "+
-			"(or # @body trailing-newline false to silence)",
+		"NDJSON body has no trailing newline. Add # @body trailing-newline to end the last record, "+
+			"or # @body trailing-newline false to hide this warning",
 	))
 }
 

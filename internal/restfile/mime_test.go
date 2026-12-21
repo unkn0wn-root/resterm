@@ -33,6 +33,8 @@ func TestIsNDJSONMime(t *testing.T) {
 		{"APPLICATION/NDJSON", true},
 		{"  application/jsonl ; charset={{enc}}", true},
 		{"application/json-lines", true},
+		{"application/x-jsonlines", true},
+		{"Application/JSONLines; charset=utf-8", true},
 		{"application/json", false},
 		{"application/json-seq", false},
 		{"application/x-ndjson extra", false},

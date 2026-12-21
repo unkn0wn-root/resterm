@@ -362,8 +362,10 @@ func TestWarnNDJSONMissingTrailingNewline(t *testing.T) {
 				t.Fatalf("warnings = %v, want 1", doc.Warnings)
 			}
 			w := doc.Warnings[0]
-			if !strings.Contains(w.Message, "@body trailing-newline") {
-				t.Fatalf("warning = %q, want mention of @body trailing-newline", w.Message)
+			want := "NDJSON body has no trailing newline. Add # @body trailing-newline to end the last record, " +
+				"or # @body trailing-newline false to hide this warning"
+			if w.Message != want {
+				t.Fatalf("warning = %q, want %q", w.Message, want)
 			}
 			if w.Span.Start.Line != tt.wantLine {
 				t.Fatalf("warning line = %d, want %d", w.Span.Start.Line, tt.wantLine)
