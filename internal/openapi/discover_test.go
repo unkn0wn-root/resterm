@@ -867,6 +867,26 @@ func TestDiscoverSpecsYAMLMetadataForms(t *testing.T) {
 			wantVersion: "3.1.0",
 			wantTitle:   "MixedInner",
 		},
+		{
+			name: "merge-key sequence precedence keeps first match",
+			file: "merge-precedence.yaml",
+			content: "openapi: 3.1.0\n" +
+				"x-base: &base {title: Base Title}\n" +
+				"x-first: &first {<<: *base}\n" +
+				"x-second: &second {title: Second Title}\n" +
+				"info: {<<: [*first, *second], version: '1'}\n",
+			wantFound:   true,
+			wantVersion: "3.1.0",
+			wantTitle:   "Base Title",
+		},
+		{
+			name:        "cyclic merge keys terminate safely",
+			file:        "merge-cycle.yaml",
+			content:     "openapi: 3.1.0\nx-a: &a {<<: *a}\ninfo: {<<: *a, version: '1'}\n",
+			wantFound:   true,
+			wantVersion: "3.1.0",
+			wantTitle:   "",
+		},
 	}
 
 	for _, tt := range tests {
@@ -893,6 +913,33 @@ func TestDiscoverSpecsYAMLMetadataForms(t *testing.T) {
 					got[0].SpecVersion, got[0].Title, tt.wantVersion, tt.wantTitle)
 			}
 		})
+	}
+}
+
+func TestDiscoverSpecsYAMLMergeAliasBomb(t *testing.T) {
+	t.Parallel()
+
+	var b strings.Builder
+	b.WriteString("openapi: 3.1.0\n")
+	b.WriteString("x0: &a0 {x: 1}\n")
+	const levels = 12
+	const fanout = 20
+	for i := 1; i <= levels; i++ {
+		prev := fmt.Sprintf("*a%d", i-1)
+		refs := strings.TrimSuffix(strings.Repeat(prev+", ", fanout), ", ")
+		fmt.Fprintf(&b, "x%d: &a%d {<<: [%s]}\n", i, i, refs)
+	}
+	fmt.Fprintf(&b, "info: {<<: *a%d, version: '1'}\n", levels)
+
+	root := t.TempDir()
+	writeFile(t, root, "bomb.yaml", b.String())
+
+	got, _, err := DiscoverSpecs(t.Context(), root, DiscoverOptions{})
+	if err != nil {
+		t.Fatalf("DiscoverSpecs: %v", err)
+	}
+	if len(got) != 1 || got[0].SpecVersion != "3.1.0" || got[0].Title != "" {
+		t.Fatalf("got %#v, want 1 untitled 3.1.0 spec", got)
 	}
 }
 

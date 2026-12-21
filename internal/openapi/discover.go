@@ -29,7 +29,6 @@ const (
 	yamlScanMaxLineBytes       = 1 << 20
 	maxLeadingWhitespaceToSkip = 4 << 10
 	maxHeaderDecodeBytes       = 64 << 10
-	maxYAMLNodeDepth           = 8
 	maxYAMLAliasHops           = 16
 
 	specExtYAML = ".yaml"
@@ -543,44 +542,75 @@ func yamlScalarString(n *yaml.Node) string {
 	return n.Value
 }
 
+// yamlMappingLookup searches n (and transitive "<<" merge targets in YAML
+// depth-first order) for key, visiting each AST node at most once so cyclic or
+// high-fanout merge DAGs stay O(V+E).
 func yamlMappingLookup(n *yaml.Node, key string) *yaml.Node {
-	return yamlMappingLookupDepth(n, key, 0)
-}
-
-func yamlMappingLookupDepth(n *yaml.Node, key string, depth int) *yaml.Node {
 	n = derefYAMLNode(n)
-	if n == nil || n.Kind != yaml.MappingNode || depth > maxYAMLNodeDepth {
+	if n == nil || n.Kind != yaml.MappingNode {
 		return nil
 	}
-	var merges []*yaml.Node
-	for i := 0; i+1 < len(n.Content); i += 2 {
-		k := derefYAMLNode(n.Content[i])
-		v := n.Content[i+1]
-		if k == nil || k.Kind != yaml.ScalarNode {
+
+	var buf [8]*yaml.Node
+	stack := append(buf[:0], n)
+	var seen map[*yaml.Node]struct{}
+
+	for len(stack) > 0 {
+		cur := derefYAMLNode(stack[len(stack)-1])
+		stack = stack[:len(stack)-1]
+		if cur == nil || cur.Kind != yaml.MappingNode {
 			continue
 		}
-		if k.Tag == "!!merge" {
-			merges = append(merges, v)
-			continue
-		}
-		if k.Value == key {
-			return derefYAMLNode(v)
-		}
-	}
-	for _, m := range merges {
-		m = derefYAMLNode(m)
-		if m == nil {
-			continue
-		}
-		switch m.Kind {
-		case yaml.MappingNode:
-			if found := yamlMappingLookupDepth(m, key, depth+1); found != nil {
-				return found
+		if seen != nil {
+			if _, ok := seen[cur]; ok {
+				continue
 			}
-		case yaml.SequenceNode:
-			for _, item := range m.Content {
-				if found := yamlMappingLookupDepth(item, key, depth+1); found != nil {
-					return found
+			seen[cur] = struct{}{}
+		}
+
+		var merges []*yaml.Node
+		for i := 0; i+1 < len(cur.Content); i += 2 {
+			k := derefYAMLNode(cur.Content[i])
+			v := cur.Content[i+1]
+			if k == nil || k.Kind != yaml.ScalarNode {
+				continue
+			}
+			if k.Tag == "!!merge" {
+				merges = append(merges, v)
+				continue
+			}
+			if k.Value == key {
+				return derefYAMLNode(v)
+			}
+		}
+		if len(merges) == 0 {
+			continue
+		}
+		if seen == nil {
+			seen = map[*yaml.Node]struct{}{cur: {}}
+		}
+		// Push in reverse so earlier merge entries are searched first.
+		for i := len(merges) - 1; i >= 0; i-- {
+			m := derefYAMLNode(merges[i])
+			if m == nil {
+				continue
+			}
+			switch m.Kind {
+			case yaml.MappingNode:
+				if _, ok := seen[m]; !ok {
+					stack = append(stack, m)
+				}
+			case yaml.SequenceNode:
+				if _, ok := seen[m]; ok {
+					continue
+				}
+				seen[m] = struct{}{}
+				for j := len(m.Content) - 1; j >= 0; j-- {
+					if item := derefYAMLNode(m.Content[j]); item != nil && item.Kind == yaml.MappingNode {
+						if _, ok := seen[item]; !ok {
+							stack = append(stack, item)
+						}
+					}
 				}
 			}
 		}
