@@ -1145,6 +1145,65 @@ func TestExportHandlesManifestFileCollision(t *testing.T) {
 	})
 }
 
+func TestExportWarnsOnDynamicBodyIncludes(t *testing.T) {
+	ws := t.TempDir()
+	writeFile(t, ws, "_data/static.txt", "static-part")
+	writeFile(t, ws, "_data/cfg.json", `{"part":"a.txt"}`)
+	writeFile(
+		t,
+		ws,
+		"tpl/body.txt",
+		"header\n@ {{name}}\n@ ./_data/static.txt\n@ {{= json.file('_data/cfg.json').part }}\n",
+	)
+	writeFile(t, ws, "api.http", `### Expanded template file with dynamic include
+# @body expand
+POST https://example.com/template
+
+< ./tpl/body.txt
+
+### Inline body with dynamic include and multiline placeholder
+POST https://example.com/inline
+
+@ {{inlinePath}}
+{{=
+@ not-an-include
+}}
+`)
+
+	out := filepath.Join(t.TempDir(), "bundle")
+	res, err := ExportBundle(t.Context(), ExportOptions{Workspace: ws, OutDir: out, Recursive: true})
+	if err != nil {
+		t.Fatalf("export failed on dynamic @ include: %v", err)
+	}
+
+	mfData, err := os.ReadFile(res.ManifestPath)
+	if err != nil {
+		t.Fatalf("read manifest: %v", err)
+	}
+	mf, err := DecodeManifest(mfData)
+	if err != nil {
+		t.Fatalf("decode manifest: %v", err)
+	}
+	paths := make(map[string]bool, len(mf.Files))
+	for _, f := range mf.Files {
+		paths[f.Path] = true
+	}
+	for _, want := range []string{"tpl/body.txt", "_data/static.txt", "_data/cfg.json"} {
+		if !paths[want] {
+			t.Errorf("expected %q in bundle manifest, got %v", want, paths)
+		}
+	}
+
+	wantWarnings := []string{
+		"api.http:10: dynamic @ include path cannot be bundled automatically",
+		"tpl/body.txt:2: dynamic @ include path cannot be bundled automatically",
+		"tpl/body.txt:4: dynamic @ include path cannot be bundled automatically",
+	}
+	if !slices.Equal(res.Warnings, wantWarnings) {
+		t.Fatalf("warnings = %q, want %q", res.Warnings, wantWarnings)
+	}
+}
+
 func assertNoBundleFileContains(t *testing.T, dir, text string) {
 	t.Helper()
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {

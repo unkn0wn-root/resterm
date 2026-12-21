@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/unkn0wn-root/resterm/internal/eol"
 	"github.com/unkn0wn-root/resterm/internal/parser/bodyref"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/rts"
@@ -24,8 +25,25 @@ type ref struct {
 	Shadows      []string
 }
 
+type dynamicKind uint8
+
+const (
+	dynamicJSONFile dynamicKind = iota
+	dynamicBodyInclude
+)
+
+func (k dynamicKind) warningText() string {
+	switch k {
+	case dynamicBodyInclude:
+		return "dynamic @ include path cannot be bundled automatically"
+	default:
+		return "dynamic json.file() path cannot be bundled automatically"
+	}
+}
+
 type dynamicRef struct {
 	Line int
+	Kind dynamicKind
 }
 
 type docRefs struct {
@@ -120,8 +138,13 @@ func (c *refCollector) collectReq(req *restfile.Request, docShadows []string) {
 		Line:         line,
 		Shadows:      loopShadows,
 	})
-	for i, p := range bodyIncludes(req.Body.Text) {
-		c.addFile(ref{Path: p, Role: RoleAsset, Line: cmp.Or(req.LocateBody(i+1, 1).Line, line)})
+	for inc := range bodyIncludes(req.Body.Text) {
+		incLine := cmp.Or(req.LocateBody(inc.Line, 1).Line, line)
+		if inc.Dynamic {
+			c.out.Dynamic = append(c.out.Dynamic, dynamicRef{Line: incLine, Kind: dynamicBodyInclude})
+			continue
+		}
+		c.addFile(ref{Path: inc.Path, Role: RoleAsset, Line: incLine})
 	}
 	c.templates(req.URL, cmp.Or(req.URLLine, line), loopShadows)
 	for _, hl := range req.HeaderLines {
@@ -322,7 +345,7 @@ func (c *refCollector) recordRTSRef(r rts.FileRef, line int) {
 		c.addFile(ref{Path: r.Path, Role: RoleAsset, Optional: true, Line: line})
 		return
 	}
-	c.out.Dynamic = append(c.out.Dynamic, dynamicRef{Line: line})
+	c.out.Dynamic = append(c.out.Dynamic, dynamicRef{Line: line, Kind: dynamicJSONFile})
 }
 
 func (c *refCollector) addFile(r ref) {
@@ -368,14 +391,37 @@ func scriptLine(s restfile.ScriptBlock, fallback int) int {
 	return fallback
 }
 
-func bodyIncludes(body string) iter.Seq2[int, string] {
-	return func(yield func(int, string) bool) {
-		i := 0
-		for ln := range strings.SplitSeq(body, "\n") {
-			if p, ok := bodyref.IncludeLine(ln); ok && !yield(i, p) {
-				return
+type bodyInclude struct {
+	Line    int
+	Path    string
+	Dynamic bool
+}
+
+// bodyIncludes yields "@path" include lines outside multiline template
+// placeholders, matching httpx's runtime include scanner.
+func bodyIncludes(body string) iter.Seq[bodyInclude] {
+	return func(yield func(bodyInclude) bool) {
+		phs := vars.Placeholders(body)
+		off, lineNum := 0, 1
+		for line, term := range eol.Lines(body) {
+			for len(phs) > 0 && phs[0][1] <= off {
+				phs = phs[1:]
 			}
-			i++
+			inside := len(phs) > 0 && phs[0][0] < off
+			if !inside {
+				if p, ok := bodyref.IncludeLine(line); ok {
+					inc := bodyInclude{
+						Line:    lineNum,
+						Path:    p,
+						Dynamic: len(vars.Placeholders(p)) > 0,
+					}
+					if !yield(inc) {
+						return
+					}
+				}
+			}
+			off += len(line) + len(term)
+			lineNum++
 		}
 	}
 }

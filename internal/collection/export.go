@@ -141,8 +141,8 @@ type exportWarning struct {
 	text string
 }
 
-func (c *exportCollector) warnDynamic(sourceRel string, line int) {
-	c.warnings[exportWarning{sourceRel, line, "dynamic json.file() path cannot be bundled automatically"}] = struct{}{}
+func (c *exportCollector) warnDynamic(sourceRel string, line int, kind dynamicKind) {
+	c.warnings[exportWarning{sourceRel, line, kind.warningText()}] = struct{}{}
 }
 
 func (c *exportCollector) warnSkipped(sourceRel string, line int, refPath string, err error) {
@@ -208,7 +208,7 @@ func (c *exportCollector) scanRTSFile(modRel string, data []byte, baseDir string
 
 	for _, r := range rts.FileRefsInModule(rts.NewFile(modRel, data), shadows...) {
 		if !r.Static {
-			c.warnDynamic(modRel, r.Pos.Line)
+			c.warnDynamic(modRel, r.Pos.Line, dynamicJSONFile)
 			continue
 		}
 		if err := c.addDep(modRel, baseDir, ref{
@@ -244,8 +244,12 @@ func (c *exportCollector) scanTemplateFile(
 
 	text := string(data)
 	if scanIncludes {
-		for i, p := range bodyIncludes(text) {
-			if err := c.addDep(fileRel, baseDir, ref{Path: p, Role: RoleAsset, Line: i + 1}); err != nil {
+		for inc := range bodyIncludes(text) {
+			if inc.Dynamic {
+				c.warnDynamic(fileRel, inc.Line, dynamicBodyInclude)
+				continue
+			}
+			if err := c.addDep(fileRel, baseDir, ref{Path: inc.Path, Role: RoleAsset, Line: inc.Line}); err != nil {
 				return err
 			}
 		}
@@ -255,7 +259,7 @@ func (c *exportCollector) scanTemplateFile(
 		for _, r := range rts.FileRefsInExpr(expr, rts.Pos{Line: line}, shadows...) {
 			refLine := cmp.Or(r.Pos.Line, line)
 			if !r.Static {
-				c.warnDynamic(fileRel, refLine)
+				c.warnDynamic(fileRel, refLine, dynamicJSONFile)
 				continue
 			}
 			if err := c.addDep(fileRel, baseDir, ref{
@@ -331,7 +335,7 @@ func collectRequests(
 			return col.resolveUseAlias(baseDir, p)
 		})
 		for _, dyn := range collected.Dynamic {
-			col.warnDynamic(rel, dyn.Line)
+			col.warnDynamic(rel, dyn.Line, dyn.Kind)
 		}
 
 		refs := collected.Files
