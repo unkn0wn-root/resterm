@@ -430,9 +430,13 @@ func setValue(out map[string]string, name string, value any) {
 // numberText keeps an integer as written. Any other number loses trailing
 // zeros and its exponent, so 1.50 is 1.5 and 1e3 is 1000.
 func numberText(n json.Number) string {
+	s := n.String()
+	if !strings.ContainsAny(s, ".eE") {
+		return s
+	}
 	f, err := n.Float64()
-	if err != nil || !strings.ContainsAny(n.String(), ".eE") {
-		return n.String()
+	if err != nil {
+		return s
 	}
 	return strconv.FormatFloat(f, 'f', -1, 64)
 }

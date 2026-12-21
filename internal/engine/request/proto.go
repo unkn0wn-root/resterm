@@ -10,6 +10,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/protocol/grpcx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
+	"github.com/unkn0wn-root/resterm/internal/rts"
 	"github.com/unkn0wn-root/resterm/internal/scripts"
 	"github.com/unkn0wn-root/resterm/internal/stream"
 	"github.com/unkn0wn-root/resterm/internal/vars"
@@ -336,8 +337,7 @@ func grpcStreamInfoFromSession(sess *stream.Session) (*scripts.StreamInfo, []byt
 			item["size"] = len(ev.Payload)
 			item["text"] = txt
 			if len(ev.Payload) > 0 {
-				var payload any
-				if json.Unmarshal(ev.Payload, &payload) == nil {
+				if payload, decErr := rts.DecodeJSON(ev.Payload); decErr == nil {
 					item["json"] = payload
 				}
 			}

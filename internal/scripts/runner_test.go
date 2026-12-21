@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -1079,6 +1080,43 @@ func TestMembersMatchScriptAPI(t *testing.T) {
 		slices.Sort(want)
 		if got := slices.Sorted(maps.Keys(tt.api)); !slices.Equal(got, want) {
 			t.Errorf("%s members = %q, scriptapi lists %q", tt.object, got, want)
+		}
+	}
+}
+
+func TestStreamEventsExposeJSONNumbersAsJSNumbers(t *testing.T) {
+	runner := NewRunner(nil)
+	results, _, err := runner.RunTests(t.Context(), []restfile.ScriptBlock{{
+		Kind: "test",
+		Body: `
+client.test("stream events json number", function () {
+  var ev = stream.events()[0];
+  tests.assert(typeof ev.json.count === "number" && ev.json.count === 42, "events()");
+  var respEv = response.stream().events[0];
+  tests.assert(typeof respEv.json.count === "number" && respEv.json.count === 42, "response.stream()");
+});
+stream.onEvent(function (ev) {
+  tests.assert(typeof ev.json.count === "number" && ev.json.count === 42, "onEvent");
+});
+`,
+	}}, TestInput{
+		Response: &Response{Kind: ResponseKindGRPC, Code: 0},
+		Stream: &StreamInfo{
+			Kind: "grpc",
+			Events: []map[string]any{
+				{"json": map[string]any{"count": json.Number("42")}},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunTests: %v", err)
+	}
+	if len(results) < 2 {
+		t.Fatalf("expected at least 2 test results, got %+v", results)
+	}
+	for _, r := range results {
+		if !r.Passed {
+			t.Fatalf("test %q failed: %s", r.Name, r.Message)
 		}
 	}
 }

@@ -584,7 +584,7 @@ func (c *captureContext) lookupJSON(path string) (string, error) {
 		val, err := rts.FromIface(nil, rts.Pos{}, v)
 		if err != nil {
 			if c.strict {
-				return "", fmt.Errorf("json unavailable: %w", err)
+				return "", err
 			}
 			return "", nil
 		}

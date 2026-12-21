@@ -576,19 +576,7 @@ func (api *streamAPI) object() map[string]any {
 			return clone
 		},
 		"events": func() []map[string]any {
-			if api.info == nil || len(api.info.Events) == 0 {
-				return []map[string]any{}
-			}
-			out := make([]map[string]any, len(api.info.Events))
-			for i, evt := range api.info.Events {
-				if evt == nil {
-					continue
-				}
-				copyEvt := make(map[string]any, len(evt))
-				maps.Copy(copyEvt, evt)
-				out[i] = copyEvt
-			}
-			return out
+			return jsStreamEvents(api.info)
 		},
 		"onEvent": api.registerEventHandler,
 		"onClose": api.registerCloseHandler,
@@ -623,7 +611,7 @@ func (api *streamAPI) replay() error {
 	if api.info == nil {
 		return nil
 	}
-	for _, evt := range api.info.Events {
+	for _, evt := range jsStreamEvents(api.info) {
 		val := api.vm.ToValue(evt)
 		for _, handler := range api.eventHandlers {
 			if _, err := handler(goja.Undefined(), val); err != nil {
@@ -810,14 +798,11 @@ func (api *testAPI) responseAPI() map[string]any {
 			if clone.Summary == nil {
 				clone.Summary = make(map[string]any)
 			}
-			if clone.Events == nil {
-				clone.Events = []map[string]any{}
-			}
 			return map[string]any{
 				"enabled": true,
 				"kind":    clone.Kind,
 				"summary": clone.Summary,
-				"events":  clone.Events,
+				"events":  jsStreamEvents(clone),
 			}
 		},
 	}
@@ -923,4 +908,46 @@ func (api *testAPI) namedTest(name string, callable goja.Callable) {
 
 func (api *testAPI) results() []scriptapi.TestResult {
 	return append([]scriptapi.TestResult(nil), api.cases...)
+}
+
+func jsStreamEvents(info *StreamInfo) []map[string]any {
+	if info == nil || len(info.Events) == 0 {
+		return []map[string]any{}
+	}
+	out := make([]map[string]any, len(info.Events))
+	for i, evt := range info.Events {
+		if evt == nil {
+			continue
+		}
+		out[i] = jsStreamMap(evt)
+	}
+	return out
+}
+
+func jsStreamMap(m map[string]any) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = jsStreamValue(v)
+	}
+	return out
+}
+
+func jsStreamValue(v any) any {
+	switch x := v.(type) {
+	case json.Number:
+		if f, err := x.Float64(); err == nil {
+			return f
+		}
+		return x.String()
+	case map[string]any:
+		return jsStreamMap(x)
+	case []any:
+		out := make([]any, len(x))
+		for i, item := range x {
+			out[i] = jsStreamValue(item)
+		}
+		return out
+	default:
+		return v
+	}
 }
