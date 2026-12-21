@@ -943,6 +943,64 @@ func TestDiscoverSpecsYAMLMergeAliasBomb(t *testing.T) {
 	}
 }
 
+func TestYAMLSnifferStopsEarlyOnNonMappingRoots(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		content string
+	}{
+		{name: "flow list", content: "[1, 2, 3,\n4, 5]\n"},
+		{name: "json array", content: "[{\"openapi\": \"3.1.0\"},\n{\"b\": 2}]\n"},
+		{name: "plain list", content: "- item1\n- item2\n"},
+		{name: "list of mappings", content: "- name: first\n  openapi: 3.1.0\n"},
+		{name: "marker flow list", content: "--- [1, 2]\nopenapi: 3.1.0\n"},
+		{name: "marker scalar", content: "--- hello\nopenapi: 3.1.0\n"},
+		{name: "anchored flow list", content: "&items [1, 2]\n3\n"},
+		{name: "plain scalar", content: "just text\nopenapi: 3.1.0\n"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s := yamlSniffer{infoIndent: -1}
+			lines := strings.Split(strings.TrimSuffix(tt.content, "\n"), "\n")
+			if s.feed(lines[0]) {
+				t.Fatalf("feed(%q) = true, want false (early exit on non-mapping root)", lines[0])
+			}
+			if s.flow || s.mapped {
+				t.Fatalf("sniffer state flow=%v mapped=%v, want both false", s.flow, s.mapped)
+			}
+			if ver, title, ok := s.result(); ok || ver != "" || title != "" {
+				t.Fatalf("result() = (%q, %q, %v), want empty/false", ver, title, ok)
+			}
+		})
+	}
+}
+
+func TestYAMLSnifferStopsWhenLargeFlowBufferFills(t *testing.T) {
+	t.Parallel()
+
+	s := yamlSniffer{infoIndent: -1}
+	if !s.feed("# generated") {
+		t.Fatal("comment line should continue scanning")
+	}
+	if !s.feed("{") {
+		t.Fatal("flow mapping start should continue scanning")
+	}
+	chunk := strings.Repeat("a", 4096)
+	stopped := false
+	for range 32 {
+		if !s.feed(chunk) {
+			stopped = true
+			break
+		}
+	}
+	if !stopped || !s.headFull {
+		t.Fatalf("expected flow scan to stop once headFull (stopped=%v, headFull=%v)", stopped, s.headFull)
+	}
+}
+
 func BenchmarkDiscoverSpecs(b *testing.B) {
 	const specs = 20
 	paths := strings.Repeat(
@@ -957,6 +1015,9 @@ func BenchmarkDiscoverSpecs(b *testing.B) {
 		{"info first", "openapi: 3.1.0\ninfo:\n  title: Bench\n  version: '1'\npaths:\n" + paths, specs},
 		{"info last", "openapi: 3.1.0\npaths:\n" + paths + "info:\n  title: Bench\n  version: '1'\n", specs},
 		{"not a spec", "services:\n" + strings.Repeat("  web:\n    image: nginx\n    ports: ['80:80']\n", 1500), 0},
+		{"plain list 60KB", strings.Repeat("- item-value-for-bench\n", 2500), 0},
+		{"flow list 60KB", "[\n" + strings.Repeat("  \"item-value-for-bench\",\n", 2200) + "  \"end\"\n]\n", 0},
+		{"json array 60KB", "[\n" + strings.Repeat("  {\"k\": \"item-value-for-bench\"},\n", 1700) + "  {\"k\": \"end\"}\n]\n", 0},
 	} {
 		b.Run(layout.name, func(b *testing.B) {
 			root := b.TempDir()

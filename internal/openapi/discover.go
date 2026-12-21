@@ -353,22 +353,32 @@ func (s *yamlSniffer) feed(line string) bool {
 		}
 		rest := strings.TrimSpace(line[3:])
 		if rest != "" && rest[0] != '#' {
-			s.flow = isFlowStart(rest)
-			s.started = s.flow || stripYAMLNodeProps(rest) != ""
+			if isFlowMappingStart(rest) {
+				s.flow = true
+				s.started = true
+			} else if stripYAMLNodeProps(rest) != "" {
+				return false // root node is not a mapping (e.g. "--- [1]" or "--- scalar")
+			}
 		}
 	case trimmed == "" || trimmed[0] == '#' || line[0] == '%':
 	case s.flow:
 		// A document in flow style is decoded whole, not read line by line.
-	case !s.started && isFlowStart(trimmed):
+	case !s.started && isFlowMappingStart(trimmed):
 		s.started, s.flow = true, true
 	case !s.started && stripYAMLNodeProps(trimmed) == "":
 		// An anchor or tag line comes before the root node, so wait for the node.
 	case !s.started || indent == s.rootIndent:
-		s.started, s.rootIndent = true, indent
+		if !s.started && isYAMLSequenceStart(trimmed) {
+			return false
+		}
 		key, val, isKey := splitYAMLKeyValue(trimmed)
 		if !isKey {
+			if !s.started {
+				return false
+			}
 			break
 		}
+		s.started, s.rootIndent = true, indent
 		s.mapped = true
 		if s.inInfo {
 			s.inInfo, s.infoDone = false, true
@@ -402,6 +412,9 @@ func (s *yamlSniffer) feed(line string) bool {
 	if s.captureInfo && s.inInfo {
 		appendBoundedLine(&s.infoBuf, &s.infoFull, line)
 	}
+	if s.flow && s.headFull {
+		return false
+	}
 	if s.version == "" {
 		return true
 	}
@@ -415,7 +428,7 @@ func (s *yamlSniffer) feed(line string) bool {
 func (s *yamlSniffer) result() (version, title string, ok bool) {
 	switch {
 	case !s.mapped:
-		if s.headFull {
+		if !s.flow || s.headFull {
 			return "", "", false
 		}
 		h, parsed := decodeSpecHead(s.head.Bytes())
@@ -476,9 +489,17 @@ func stripYAMLNodeProps(s string) string {
 	}
 }
 
-func isFlowStart(s string) bool {
+func isFlowMappingStart(s string) bool {
 	s = stripYAMLNodeProps(s)
-	return s != "" && (s[0] == '{' || s[0] == '[')
+	return s != "" && s[0] == '{'
+}
+
+func isYAMLSequenceStart(s string) bool {
+	s = stripYAMLNodeProps(s)
+	if s == "" {
+		return false
+	}
+	return s[0] == '[' || s == "-" || strings.HasPrefix(s, "- ") || strings.HasPrefix(s, "-\t")
 }
 
 func sniffFlowYAML(r io.Reader) (version, title string, ok bool) {
