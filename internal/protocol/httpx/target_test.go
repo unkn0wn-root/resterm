@@ -228,7 +228,9 @@ func TestResolveRequestTargetPreservesAbsoluteURLs(t *testing.T) {
 		"https://x/p?a=1&b=2&b=3&c=&d#frag",
 		"https://x/a%2Fb/c?q=%2F&r=a+b&s=a%20b#f%2Fg",
 		"http://x/p?next=https://y/z?deep=1#anchor",
-		"https://x/" + "über/päth?q=ü#ünicode",
+		"https://x/" + "über/päth?q=%C3%BC#ünicode",
+		`https://x/p?q={"a":[1,2],"b":"<x|y>"}`,
+		"https://x/p?bad=%zz&pct=100%25&b&a=1&",
 		"https://user:pass@x:8443/p?q=1#f",
 		"https://x/p;matrix=1/q?a[]=1&a[]=2",
 		"https://x?onlyquery#onlyfrag",
@@ -267,6 +269,29 @@ func TestResolveRequestTargetPreservesAbsoluteURLs(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestResolveRequestTargetEncodesQuery(t *testing.T) {
+	r := vars.NewResolver(vars.NewMapProvider("test", map[string]string{"name": "Ada Lovelace"}))
+	tests := []struct {
+		target string
+		scheme requestScheme
+		want   string
+	}{
+		{"https://x/p?q={{name}}", schemeHTTP, "https://x/p?q=Ada%20Lovelace"},
+		{"https://x/p?q=Malmö&r=a b", schemeHTTP, "https://x/p?q=Malm%C3%B6&r=a%20b"},
+		{"https://x/p?q=a%20b c+d", schemeHTTP, "https://x/p?q=a%20b%20c+d"},
+		{"https://x/p?q=\x7e\x80\xff", schemeHTTP, "https://x/p?q=~%80%FF"},
+		{"/p?q=a b", schemeHTTP, "https://base/p?q=a%20b"},
+		{"localhost:8080?q=a b", schemeHTTP, "http://localhost:8080?q=a%20b"},
+		{"wss://x/p?q=a ö", schemeWebSocket, "wss://x/p?q=a%20%C3%B6"},
+	}
+	for _, tt := range tests {
+		got, err := resolveRequestTarget(tt.target, "https://base", r, tt.scheme, diag.Pos{})
+		if err != nil || got != tt.want {
+			t.Errorf("resolveRequestTarget(%q) = %q, %v, want %q", tt.target, got, err, tt.want)
+		}
 	}
 }
 

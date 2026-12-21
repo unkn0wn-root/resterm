@@ -110,6 +110,12 @@ func TestTextForms(t *testing.T) {
 		{"s ü", "k=s+%FC&n=1", "k=•••&n=1"},
 		{"üñï12", "<p>\xfc\xf1\xef12</p>", "<p>•••</p>"},
 		{"ab\xffcd", "k=ab%FFcd", "k=•••"},
+		{"a%41b c9", "k=a%41b%20c9&n=1", "k=•••&n=1"},
+		{"a%41b c9", "/p/aAb%20c9/x", "/p/•••/x"},
+		{"a%41b c9", "k=a%2541b+c9", "k=•••"},
+		{"a%25 c9ö", "k=a%25%20c9%C3%B6", "k=•••"},
+		{"a%C3%B6 ö9", `Get "https://h/?k=a%C3%B6%20%C3%B69": refused`, `Get "https://h/?k=•••": refused`},
+		{"a%41%zz c9", "k=a%41%zz%20c9", "k=•••"},
 	}
 	for _, tt := range tests {
 		if got := New(tt.sec).Text(tt.in); got != tt.want {
@@ -131,6 +137,8 @@ func TestTextKeepsOtherText(t *testing.T) {
 		{"escaped other value", New("plain/value2"), in},
 		{"base64 without the secret", New("binsec77"), "YmluLXNlbmQ="},
 		{"short word", New("binsec77"), "abcd"},
+		{"decoded form inside a word", New("%41%42%43%44%45%46"), "xABCDEFx"},
+		{"half of a decoded form", New("a%41b c9"), "k=aAb&n=c9"},
 		{"other query value", New("s3 cr+t/v=l;x"), "https://h/x?k=other"},
 		{"words", New("s3cr3tpw77"), "plain log line with words and numbers 12345\nnext line"},
 		{"query", New("s3cr3tpw77"), "GET https://api.example.test/v1/users/42?key=abc%2Fdef"},
