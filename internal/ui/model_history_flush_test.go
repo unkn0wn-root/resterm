@@ -131,7 +131,7 @@ func newFlushModel(t *testing.T, src string, hs history.Store) *Model {
 		FilePath:       "flush.http",
 		InitialContent: src,
 		History:        hs,
-		Env:            vars.Config{Selection: testSelection("dev")},
+		Env:            vars.Config{Catalog: testEnvCatalog("dev", "stage"), Selection: testSelection("dev")},
 	})
 	m.historyScope = historyScopeGlobal
 	return &m

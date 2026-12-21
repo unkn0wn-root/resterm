@@ -61,7 +61,7 @@ func TestEngineExecuteCompareProfileAndWorkflow(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	eng := New(engine.Config{})
+	eng := New(engine.Config{Catalog: testCatalog("one", "two")})
 
 	doc, compareReq := testDocumentRequest(srv.URL)
 	compare, err := eng.ExecuteCompare(doc, compareReq, &restfile.CompareSpec{
@@ -119,7 +119,7 @@ func TestEngineExecuteRequestIsolatesCookiesPerEnvironment(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	eng := New(engine.Config{})
+	eng := New(engine.Config{Catalog: testCatalog("dev", "prod")})
 
 	doc := &restfile.Document{Path: "cookies.http"}
 	setDev := &restfile.Request{Method: http.MethodGet, URL: srv.URL + "/set/dev"}

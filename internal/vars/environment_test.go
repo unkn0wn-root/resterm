@@ -207,12 +207,23 @@ func TestCatalogSelect(t *testing.T) {
 	}
 
 	empty := Catalog{}
-	sel, err = empty.Select("adhoc", nil)
+	sel, err = empty.Select("", nil)
 	if err != nil {
-		t.Fatalf("select on empty catalog: %v", err)
+		t.Fatalf("select empty name on empty catalog: %v", err)
 	}
-	if got := sel.Name(); got != "adhoc" {
-		t.Fatalf("empty catalog selection name = %q, want adhoc", got)
+	if !sel.Empty() {
+		t.Fatalf("empty catalog default selection = %+v, want empty", sel)
+	}
+	if _, err := empty.Select("adhoc", nil); !errors.Is(err, ErrUnknownSelection) {
+		t.Fatalf("select on empty catalog error = %v, want ErrUnknownSelection", err)
+	}
+
+	emptyFlat, err := NewCatalog(EnvironmentSet{})
+	if err != nil {
+		t.Fatalf("new empty catalog: %v", err)
+	}
+	if _, err := emptyFlat.Select("nope", nil); !errors.Is(err, ErrUnknownSelection) {
+		t.Fatalf("select on empty flat catalog error = %v, want ErrUnknownSelection", err)
 	}
 }
 

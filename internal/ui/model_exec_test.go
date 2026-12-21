@@ -862,7 +862,10 @@ func TestExecuteRequestRTSGlobalMutationPreservesRequestVarPrecedenceForJS(t *te
 		return &http.Client{Transport: transport}, nil
 	})
 
-	model := New(Config{Env: vars.Config{Selection: testSelection("dev")}, Client: fakeClient})
+	model := New(Config{
+		Env:    vars.Config{Catalog: testEnvCatalog("dev"), Selection: testSelection("dev")},
+		Client: fakeClient,
+	})
 	model.globalsStore().Set(testEnv("dev").Scope(), "token", "global-token", false)
 
 	req := &restfile.Request{
@@ -899,7 +902,7 @@ func TestExecuteRequestRTSGlobalMutationPreservesRequestVarPrecedenceForJS(t *te
 }
 
 func TestExecuteExplainRTSGlobalMutationPreservesRequestVarPrecedenceForJS(t *testing.T) {
-	model := New(Config{Env: vars.Config{Selection: testSelection("dev")}})
+	model := New(Config{Env: vars.Config{Catalog: testEnvCatalog("dev"), Selection: testSelection("dev")}})
 	model.globalsStore().Set(testEnv("dev").Scope(), "token", "global-token", false)
 
 	req := &restfile.Request{
@@ -1641,7 +1644,7 @@ func TestPrepareExplainAuthPreviewCommandSkipsWithoutCache(t *testing.T) {
 
 func TestExecuteRequestCancelsBeforePreRequest(t *testing.T) {
 	model := Model{
-		ws: workspace{sel: testSelection("dev")},
+		ws: workspace{cat: testEnvCatalog("dev"), sel: testSelection("dev")},
 	}
 
 	req := &restfile.Request{
@@ -1798,7 +1801,7 @@ func applyQueuedStreamAttach(t *testing.T, model *Model) {
 
 func TestExecuteRequestRejectsNilRequest(t *testing.T) {
 	model := Model{
-		ws: workspace{sel: testSelection("dev")},
+		ws: workspace{cat: testEnvCatalog("dev"), sel: testSelection("dev")},
 	}
 
 	cmd, _ := model.startRun(runSpec{doc: nil, req: nil, opts: httpx.Options{}, sel: testSelection("")})
@@ -1818,7 +1821,7 @@ func TestExecuteRequestRejectsNilRequest(t *testing.T) {
 
 func TestExecuteRequestRejectsSSHAndK8sBeforeResolve(t *testing.T) {
 	model := Model{
-		ws: workspace{sel: testSelection("dev")},
+		ws: workspace{cat: testEnvCatalog("dev"), sel: testSelection("dev")},
 	}
 
 	req := &restfile.Request{
@@ -2010,7 +2013,7 @@ func TestExecuteRequestIsolatesCookiesPerEnvironment(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	model := New(Config{Env: vars.Config{Selection: testSelection("dev")}})
+	model := New(Config{Env: vars.Config{Catalog: testEnvCatalog("dev", "prod"), Selection: testSelection("dev")}})
 
 	setReq := &restfile.Request{Method: http.MethodGet, URL: srv.URL + "/set"}
 	echoReq := &restfile.Request{Method: http.MethodGet, URL: srv.URL + "/echo"}
@@ -2048,7 +2051,7 @@ func TestExecuteRequestNoCookiesSettingDisablesJar(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	model := New(Config{Env: vars.Config{Selection: testSelection("dev")}})
+	model := New(Config{Env: vars.Config{Catalog: testEnvCatalog("dev"), Selection: testSelection("dev")}})
 	u, err := url.Parse(srv.URL)
 	if err != nil {
 		t.Fatalf("parse url: %v", err)
@@ -2154,7 +2157,7 @@ func TestApplyNoCookiesSetting(t *testing.T) {
 	defer srv.Close()
 
 	model := Model{
-		ws: workspace{sel: testSelection("dev")},
+		ws: workspace{cat: testEnvCatalog("dev"), sel: testSelection("dev")},
 	}
 
 	u, _ := url.Parse(srv.URL)
@@ -2603,7 +2606,11 @@ func TestSendWaitsForCanceledAggregate(t *testing.T) {
 		for _, phase := range []string{"in flight", "between"} {
 			for _, press := range presses {
 				t.Run(run.name+"/"+phase+"/"+press.name, func(t *testing.T) {
-					m := New(Config{FilePath: "a.http", InitialContent: aggregateSrc})
+					m := New(Config{
+						FilePath:       "a.http",
+						InitialContent: aggregateSrc,
+						Env:            vars.Config{Catalog: testEnvCatalog("dev", "stage")},
+					})
 					m.editor.SetCursor(0)
 					run.start(&m)
 					if live, _ := aggregateState(&m); !live {
@@ -2667,7 +2674,11 @@ func TestRunWorkerDoneClearsOwnCancel(t *testing.T) {
 func TestCancelRunKeepsAggregate(t *testing.T) {
 	for _, run := range aggregateRuns() {
 		t.Run(run.name, func(t *testing.T) {
-			m := New(Config{FilePath: "a.http", InitialContent: aggregateSrc})
+			m := New(Config{
+				FilePath:       "a.http",
+				InitialContent: aggregateSrc,
+				Env:            vars.Config{Catalog: testEnvCatalog("dev", "stage")},
+			})
 			run.start(&m)
 			seq := m.sendSeq
 			meta := core.NewMeta(core.RunMeta{Mode: run.mode}, time.Unix(1, 0))

@@ -190,3 +190,24 @@ func TestBuildFailsForInvalidEnvironmentFile(t *testing.T) {
 		t.Fatalf("error = %v, want usage collision error", err)
 	}
 }
+
+func TestBuildRejectsUnknownEnvironmentWithoutEnvFile(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(dir, "api.http")
+	if err := os.WriteFile(source, []byte("GET https://example.com\n"), 0o600); err != nil {
+		t.Fatalf("write source: %v", err)
+	}
+
+	_, err := Build(Options{
+		Source: Source{Path: source},
+		Environment: EnvironmentOptions{
+			Name: "nope",
+		},
+	})
+	if err == nil {
+		t.Fatal("expected unknown environment without env file to fail Build")
+	}
+	if !IsUsageError(err) || !strings.Contains(err.Error(), `unknown environment "nope"`) {
+		t.Fatalf("error = %v, want usage unknown environment error", err)
+	}
+}

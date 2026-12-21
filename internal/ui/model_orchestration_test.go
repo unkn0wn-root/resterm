@@ -14,10 +14,11 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/history"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
+	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
 func TestCompareRunProgressionPinsReferenceAndBuildsBundle(t *testing.T) {
-	m := newOrchTestModel(t, Config{})
+	m := newOrchTestModel(t, Config{Env: vars.Config{Catalog: testEnvCatalog("dev", "stage")}})
 	doc := &restfile.Document{}
 	req := &restfile.Request{
 		Method: "GET",
@@ -172,7 +173,7 @@ func TestCompareRunProgressionPinsReferenceAndBuildsBundle(t *testing.T) {
 }
 
 func TestCompareRunCancelAfterFirstRowPreservesCanceledState(t *testing.T) {
-	m := newOrchTestModel(t, Config{})
+	m := newOrchTestModel(t, Config{Env: vars.Config{Catalog: testEnvCatalog("dev", "stage")}})
 	doc := &restfile.Document{}
 	req := &restfile.Request{
 		Method: "GET",
@@ -1049,7 +1050,7 @@ func TestWorkflowRunInteractiveWebSocketUsesCorePath(t *testing.T) {
 }
 
 func TestCompareRunInteractiveWebSocketUsesCorePath(t *testing.T) {
-	m := newOrchTestModel(t, Config{})
+	m := newOrchTestModel(t, Config{Env: vars.Config{Catalog: testEnvCatalog("dev", "stage")}})
 	doc := &restfile.Document{}
 	req := &restfile.Request{
 		Method:    "GET",
@@ -1167,7 +1168,7 @@ func applyRunEvt(t *testing.T, m *Model, evt core.Evt) {
 }
 
 func TestCompareCoreRunRecordsLatency(t *testing.T) {
-	m := newOrchTestModel(t, Config{})
+	m := newOrchTestModel(t, Config{Env: vars.Config{Catalog: testEnvCatalog("dev", "stage")}})
 	doc := &restfile.Document{}
 	req := &restfile.Request{
 		Method: "GET",

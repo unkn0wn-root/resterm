@@ -7,14 +7,29 @@ func testCatalog(set vars.EnvironmentSet) vars.Catalog {
 	return cat
 }
 
+func testEnvCatalog(names ...string) vars.Catalog {
+	set := make(vars.EnvironmentSet, len(names))
+	for _, name := range names {
+		set[name] = map[string]string{}
+	}
+	return testCatalog(set)
+}
+
 func testSelection(name string) vars.Selection {
-	cat := vars.Catalog{}
+	if name == "" {
+		return vars.Selection{}
+	}
+	cat := testEnvCatalog(name)
 	sel, _ := cat.Select(name, nil)
 	return sel
 }
 
 func testEnv(name string) vars.Environment {
-	cat := vars.Catalog{}
+	if name == "" {
+		env, _ := (vars.Catalog{}).Resolve(vars.Selection{})
+		return env
+	}
+	cat := testEnvCatalog(name)
 	sel, _ := cat.Select(name, nil)
 	env, _ := cat.Resolve(sel)
 	return env

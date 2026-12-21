@@ -58,7 +58,7 @@ func newRemaskModel(t *testing.T, src string) (*Model, *histdb.Store) {
 		FilePath:       "remask.http",
 		InitialContent: src,
 		History:        store,
-		Env:            vars.Config{Selection: testSelection("dev")},
+		Env:            vars.Config{Catalog: testEnvCatalog("dev", "stage"), Selection: testSelection("dev")},
 	})
 	return &m, store
 }
@@ -194,7 +194,7 @@ func TestHistoryRemasksSessionEntries(t *testing.T) {
 		FilePath:       "remask.http",
 		InitialContent: strings.ReplaceAll(remaskSrc, "BASE", srv.URL),
 		History:        store,
-		Env:            vars.Config{Selection: testSelection("dev")},
+		Env:            vars.Config{Catalog: testEnvCatalog("dev", "stage"), Selection: testSelection("dev")},
 	})
 	m := &mv
 	opts := m.runOptions()
