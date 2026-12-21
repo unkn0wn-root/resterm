@@ -178,10 +178,6 @@ func (b *builder) addMock(e Entry) (string, bool) {
 func (b *builder) render(doc *restfile.Document, dst *restfile.BodySource, data []byte, fixture string) error {
 	if len(data) > 0 && inlinable(data) {
 		dst.Text = string(data)
-		if len(doc.Requests) == 1 && !strings.HasSuffix(dst.Text, "\n") &&
-			dst.TrailingNewline(doc.Requests[0].ContentType()) {
-			dst.Options.TrailingNewline = restfile.OptOf(false)
-		}
 		switch text, err := renderBlock(doc); {
 		case err == nil:
 			b.blocks = append(b.blocks, text)
@@ -190,7 +186,6 @@ func (b *builder) render(doc *restfile.Document, dst *restfile.BodySource, data 
 			return err
 		}
 		dst.Text = ""
-		dst.Options.TrailingNewline = restfile.Opt[bool]{}
 	}
 	if len(data) > 0 {
 		dst.FilePath = filepath.ToSlash(fixture)
