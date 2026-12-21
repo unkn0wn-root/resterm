@@ -15,12 +15,16 @@ import (
 
 const maxBodyLineLen = 1 << 20
 
-// A body that is only a file reference would be read back as one, so it has to
-// be rejected rather than written as an inline body that changes meaning.
+// A body that is only a file reference would be read back as one, and a body of
+// only line breaks as an empty one, so both have to be rejected rather than
+// written as an inline body that changes meaning.
 func CheckMockBody(body string) (string, error) {
 	body, err := CheckInlineBody(body)
 	if err != nil || body == "" {
 		return body, err
+	}
+	if strings.Trim(body, "\n") == "" {
+		return "", errors.New("mock body has only blank lines")
 	}
 	lines := strings.Split(body, "\n")
 	_, isFile := bodyref.Parse(lines[0], bodyref.Options{Location: bodyref.Line})

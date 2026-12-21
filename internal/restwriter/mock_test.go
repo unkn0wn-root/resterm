@@ -200,6 +200,19 @@ func TestRenderRejectsUnsafeMockBodies(t *testing.T) {
 	}
 }
 
+func TestCheckMockBody(t *testing.T) {
+	for _, body := range []string{"", " ", "\n a", "a\n\n", "\n\nhi"} {
+		if got, err := CheckMockBody(body); err != nil || got != body {
+			t.Errorf("CheckMockBody(%q) = %q, %v", body, got, err)
+		}
+	}
+	for _, body := range []string{"\n", "\n\n", "\r\n", "< ./x", "### x"} {
+		if got, err := CheckMockBody(body); err == nil {
+			t.Errorf("CheckMockBody(%q) = %q, want an error", body, got)
+		}
+	}
+}
+
 func TestRenderMockSequenceRoundTrip(t *testing.T) {
 	doc := &restfile.Document{Mocks: []*restfile.Mock{{
 		Title:                "Polling",

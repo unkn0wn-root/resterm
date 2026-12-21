@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -136,6 +137,33 @@ func TestGenerateOpenAPIMockPreservesLiteralTemplates(t *testing.T) {
 	}
 	if !strings.Contains(rendered, "interpolate=false") || !strings.Contains(rendered, "{{literal}}") {
 		t.Fatalf("rendered mock:\n%s", rendered)
+	}
+}
+
+func TestGenerateMockLeavesOutBlankExample(t *testing.T) {
+	op := func(path, body string) model.Operation {
+		return model.Operation{Method: model.MethodGet, Path: path, Responses: []model.Response{{
+			StatusCode: "200",
+			MediaTypes: []model.MediaType{{
+				ContentType: "text/plain",
+				Examples:    []model.Example{{Value: body, HasValue: true}},
+			}},
+		}}}
+	}
+	spec := &model.Spec{Operations: []model.Operation{op("/blank", "\n"), op("/text", "\n\nhi")}}
+	res, err := Generate(t.Context(), spec, Options{Mode: ModeMocks})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "/blank") {
+		t.Errorf("warnings = %q, want one for /blank", res.Warnings)
+	}
+	var bodies []string
+	for _, m := range res.Document.Mocks {
+		bodies = append(bodies, m.Responses[0].Body.Text)
+	}
+	if want := []string{"", "\n\nhi"}; !slices.Equal(bodies, want) {
+		t.Errorf("mock bodies = %q, want %q", bodies, want)
 	}
 }
 
