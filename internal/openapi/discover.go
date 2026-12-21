@@ -608,8 +608,8 @@ func yamlMappingLookup(n *yaml.Node, key string) *yaml.Node {
 
 		switch cur.Kind {
 		case yaml.SequenceNode:
-			for i := len(cur.Content) - 1; i >= 0; i-- {
-				if item := derefYAMLNode(cur.Content[i]); item != nil && item.Kind == yaml.MappingNode {
+			for _, v := range slices.Backward(cur.Content) {
+				if item := derefYAMLNode(v); item != nil && item.Kind == yaml.MappingNode {
 					if _, ok := seen[item]; !ok {
 						stack = append(stack, item)
 					}
@@ -638,8 +638,8 @@ func yamlMappingLookup(n *yaml.Node, key string) *yaml.Node {
 				seen = map[*yaml.Node]struct{}{cur: {}}
 			}
 			// Push in reverse so earlier merge entries are searched first.
-			for i := len(merges) - 1; i >= 0; i-- {
-				m := derefYAMLNode(merges[i])
+			for _, merge := range slices.Backward(merges) {
+				m := derefYAMLNode(merge)
 				if m == nil || (m.Kind != yaml.MappingNode && m.Kind != yaml.SequenceNode) {
 					continue
 				}

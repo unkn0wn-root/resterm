@@ -145,7 +145,7 @@ func TestSourceLoaderConcurrentLoads(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	for _, entry := range strings.Split(log.take(), " | ") {
+	for entry := range strings.SplitSeq(log.take(), " | ") {
 		name, rest, _ := strings.Cut(entry, " ")
 		want := a.URL
 		if name == "B" {

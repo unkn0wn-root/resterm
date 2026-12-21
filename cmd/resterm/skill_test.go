@@ -425,7 +425,7 @@ func checkCommandFlags(name string, data []byte) error {
 			continue
 		}
 		args, _, _ := strings.Cut(m[2], " #")
-		for _, arg := range strings.Fields(args) {
+		for arg := range strings.FieldsSeq(args) {
 			check(m[1], arg)
 		}
 	}

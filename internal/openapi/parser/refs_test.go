@@ -3,6 +3,7 @@ package parser
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -291,9 +292,7 @@ components:
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			files := map[string]string{"/api/spec.yaml": head + tc.body}
-			for k, v := range tc.files {
-				files[k] = v
-			}
+			maps.Copy(files, tc.files)
 			h := newSpecHost(t, files)
 			res, err := h.parse(t, "/api/spec.yaml")
 			if err != nil {
