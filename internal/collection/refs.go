@@ -134,17 +134,19 @@ func (c *refCollector) collectReq(req *restfile.Request, docShadows []string) {
 		Path:         req.Body.FilePath,
 		Role:         RoleAsset,
 		ScanTPL:      req.Body.Options.ExpandTemplates,
-		ScanIncludes: req.Body.Options.ExpandTemplates,
+		ScanIncludes: req.Body.Options.ExpandTemplates && req.Body.IncludeFiles(),
 		Line:         line,
 		Shadows:      loopShadows,
 	})
-	for inc := range bodyIncludes(req.Body.Text) {
-		incLine := cmp.Or(req.LocateBody(inc.Line, 1).Line, line)
-		if inc.Dynamic {
-			c.out.Dynamic = append(c.out.Dynamic, dynamicRef{Line: incLine, Kind: dynamicBodyInclude})
-			continue
+	if req.Body.IncludeFiles() {
+		for inc := range bodyIncludes(req.Body.Text) {
+			incLine := cmp.Or(req.LocateBody(inc.Line, 1).Line, line)
+			if inc.Dynamic {
+				c.out.Dynamic = append(c.out.Dynamic, dynamicRef{Line: incLine, Kind: dynamicBodyInclude})
+				continue
+			}
+			c.addFile(ref{Path: inc.Path, Role: RoleAsset, Line: incLine})
 		}
-		c.addFile(ref{Path: inc.Path, Role: RoleAsset, Line: incLine})
 	}
 	c.templates(req.URL, cmp.Or(req.URLLine, line), loopShadows)
 	for _, hl := range req.HeaderLines {

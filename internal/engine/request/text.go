@@ -51,6 +51,12 @@ func (w *requestTextWriter) writeBodyOptions(opts restfile.BodyOptions) {
 	if opts.ForceInline {
 		w.writeLine(directive.Body.Comment() + " inline")
 	}
+	switch opts.Includes {
+	case restfile.BodyIncludesDisabled:
+		w.writeLine(directive.Body.Comment() + " includes false")
+	case restfile.BodyIncludesEscaped:
+		w.writeLine(directive.Body.Comment() + " includes escaped")
+	}
 	if trailing, ok := opts.TrailingNewline.Get(); ok {
 		if trailing {
 			w.writeLine(directive.Body.Comment() + " trailing-newline")

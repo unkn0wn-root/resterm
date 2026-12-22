@@ -55,8 +55,10 @@ func (b *documentBuilder) warnJSONLinesTrailingNewline(req *restfile.Request) {
 	if idx := strings.LastIndexByte(body, '\n'); idx >= 0 {
 		lastLine = body[idx+1:]
 	}
-	if _, ok := bodyref.IncludeLine(lastLine); ok {
-		return
+	if req.Body.IncludeFiles() {
+		if _, ok := bodyref.IncludeLine(lastLine); ok {
+			return
+		}
 	}
 
 	line := req.LineRange.End

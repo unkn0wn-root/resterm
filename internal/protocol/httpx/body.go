@@ -54,7 +54,7 @@ func (c *Client) prepareBody(
 				}
 				return out, nil
 			}
-			data, err = c.injectBodyIncludes(string(data), expand, lookup, multipart)
+			data, err = c.injectBodyIncludes(string(data), expand, lookup, multipart, req.Body.Options.Includes)
 			if err != nil {
 				return bodyPlan{}, err
 			}
@@ -89,7 +89,7 @@ func (c *Client) prepareBody(
 				return out, nil
 			}
 		}
-		data, err := c.injectBodyIncludes(req.Body.Text, expand, lookup, multipart)
+		data, err := c.injectBodyIncludes(req.Body.Text, expand, lookup, multipart, req.Body.Options.Includes)
 		if err != nil {
 			return bodyPlan{}, err
 		}

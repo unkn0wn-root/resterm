@@ -148,7 +148,12 @@ func flag(key, summary string) argument {
 
 // toggle uses "key true" or "key false" instead of "key=value".
 func toggle(key, summary string) argument {
-	a := flag(key, summary)
+	return spaceChoice(key, summary, "true", "false")
+}
+
+// spaceChoice uses "key value" instead of "key=value".
+func spaceChoice(key, summary string, choices ...string) argument {
+	a := choice(key, summary, choices...)
 	a.op = directive.OpNone
 	return a
 }

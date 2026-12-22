@@ -122,3 +122,34 @@ func TestIncludeLine(t *testing.T) {
 		})
 	}
 }
+
+func TestEscapeUnescapeIncludeLineBijection(t *testing.T) {
+	tests := []struct {
+		in      string
+		escaped string
+		changed bool
+	}{
+		{in: "@/etc/hosts", escaped: `\@/etc/hosts`, changed: true},
+		{in: "  @/etc/hosts", escaped: `  \@/etc/hosts`, changed: true},
+		{in: `\@/etc/hosts`, escaped: `\\@/etc/hosts`, changed: true},
+		{in: `  \\@ foo.txt`, escaped: `  \\\@ foo.txt`, changed: true},
+		{in: "@{var}", escaped: "@{var}", changed: false},
+		{in: "plain text", escaped: "plain text", changed: false},
+		{in: `\plain`, escaped: `\plain`, changed: false},
+		{in: "@", escaped: "@", changed: false},
+	}
+
+	for _, tt := range tests {
+		got, changed := EscapeIncludeLine(tt.in)
+		if got != tt.escaped || changed != tt.changed {
+			t.Errorf("EscapeIncludeLine(%q) = (%q, %v), want (%q, %v)", tt.in, got, changed, tt.escaped, tt.changed)
+		}
+		if _, isInc := IncludeLine(got); isInc {
+			t.Errorf("EscapeIncludeLine(%q) = %q still parses as IncludeLine", tt.in, got)
+		}
+		back, unescaped := UnescapeIncludeLine(got)
+		if back != tt.in || unescaped != tt.changed {
+			t.Errorf("UnescapeIncludeLine(%q) = (%q, %v), want (%q, %v)", got, back, unescaped, tt.in, tt.changed)
+		}
+	}
+}

@@ -225,6 +225,12 @@ func renderBodyOptions(w directiveWriter, req *restfile.Request) {
 	if req.Body.Options.ForceInline || bodyTextNeedsInlineDirective(req) {
 		w.line(directive.Body, "inline")
 	}
+	switch req.Body.Options.Includes {
+	case restfile.BodyIncludesDisabled:
+		w.line(directive.Body, "includes false")
+	case restfile.BodyIncludesEscaped:
+		w.line(directive.Body, "includes escaped")
+	}
 	if trailing, ok := req.Body.Options.TrailingNewline.Get(); ok {
 		if trailing {
 			w.line(directive.Body, "trailing-newline")

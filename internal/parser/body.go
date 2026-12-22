@@ -198,6 +198,15 @@ func (r *requestBuilder) handleBodyDirective(rest string) bool {
 		return false
 	}
 
+	if k == "includes" {
+		mode, ok := parseBodyIncludeMode(v)
+		if !ok {
+			return false
+		}
+		r.bodyOptions.Includes = mode
+		return true
+	}
+
 	enabled := true
 	if strings.TrimSpace(v) != "" {
 		b, ok := directive.ParseBool(v)
@@ -218,6 +227,24 @@ func (r *requestBuilder) handleBodyDirective(rest string) bool {
 		return false
 	}
 	return true
+}
+
+func parseBodyIncludeMode(raw string) (restfile.BodyIncludeMode, bool) {
+	val := strings.TrimSpace(raw)
+	if val == "" {
+		return restfile.BodyIncludesDefault, true
+	}
+	if strings.EqualFold(val, "escaped") {
+		return restfile.BodyIncludesEscaped, true
+	}
+	enabled, ok := directive.ParseBool(val)
+	if !ok {
+		return restfile.BodyIncludesDefault, false
+	}
+	if enabled {
+		return restfile.BodyIncludesDefault, true
+	}
+	return restfile.BodyIncludesDisabled, true
 }
 
 func (r *requestBuilder) markHeadersDone() {

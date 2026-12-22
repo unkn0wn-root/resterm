@@ -128,6 +128,12 @@ type BodySource struct {
 	Lines []int
 }
 
+// IncludeFiles reports whether standalone "@path" lines in b are expanded as
+// file includes at send time.
+func (b BodySource) IncludeFiles() bool {
+	return b.Options.Includes != BodyIncludesDisabled
+}
+
 // TrailingNewline reports whether b terminates with '\n' for the effective
 // outgoing contentType. Inline NDJSON bodies (application/x-ndjson,
 // application/ndjson) default to true; external files and other media types
@@ -239,9 +245,23 @@ type MockResponse struct {
 	Body    BodySource
 }
 
+// BodyIncludeMode controls how standalone "@path" lines in a request body are handled.
+type BodyIncludeMode uint8
+
+const (
+	// BodyIncludesDefault expands standalone "@path" lines as file includes.
+	BodyIncludesDefault BodyIncludeMode = iota
+	// BodyIncludesDisabled treats every "@path" line as literal body text.
+	BodyIncludesDisabled
+	// BodyIncludesEscaped expands "@path" lines as file includes and strips one
+	// leading "\" from escaped lines such as "\@path" to emit literal text.
+	BodyIncludesEscaped
+)
+
 type BodyOptions struct {
 	ExpandTemplates bool
 	ForceInline     bool
+	Includes        BodyIncludeMode
 	// TrailingNewline controls whether a non-empty HTTP body ends with '\n'.
 	// When unset, inline NDJSON bodies (application/x-ndjson, application/ndjson)
 	// append '\n' automatically, while other types and external files keep their
