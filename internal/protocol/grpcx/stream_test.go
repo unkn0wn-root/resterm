@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -147,6 +148,33 @@ func TestExecuteUnaryRejectsJSONArrayBody(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "expects a single message") {
 		t.Fatalf("err = %v, want the single message guidance", err)
+	}
+}
+
+func TestStreamReportsTheStatusOfAnEarlyEnd(t *testing.T) {
+	refused := status.Error(codes.Unauthenticated, "no token")
+	for _, tt := range []struct {
+		name    string
+		sendErr error
+		recvErr error
+		want    error
+	}{
+		{name: "the server refuses", sendErr: io.EOF, recvErr: refused, want: refused},
+		{name: "the server is done", sendErr: io.EOF},
+		{name: "the message cannot be sent", sendErr: refused, want: refused},
+	} {
+		for _, method := range []string{"ClientStream", "BidiStream"} {
+			t.Run(tt.name+"/"+method, func(t *testing.T) {
+				gr, opt := descriptorRequest(t)
+				gr.FullMethod = "/pkg.Svc/" + method
+				gr.Message = `[{}, {}]`
+				conn := &stubConn{stream: &stubStream{recvCount: 1, sendErr: tt.sendErr, recvErr: tt.recvErr}}
+				_, err := stubClient(conn).Execute(t.Context(), &restfile.Request{GRPC: gr}, opt, nil)
+				if !errors.Is(err, tt.want) {
+					t.Fatalf("Execute = %v, want %v", err, tt.want)
+				}
+			})
+		}
 	}
 }
 

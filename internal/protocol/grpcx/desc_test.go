@@ -207,6 +207,13 @@ func testSvcDescriptorSet() *descriptorpb.FileDescriptorSet {
 								OutputType:      proto.String(".pkg.Msg"),
 								ClientStreaming: proto.Bool(true),
 							},
+							{
+								Name:            proto.String("BidiStream"),
+								InputType:       proto.String(".pkg.Msg"),
+								OutputType:      proto.String(".pkg.Msg"),
+								ClientStreaming: proto.Bool(true),
+								ServerStreaming: proto.Bool(true),
+							},
 						},
 					},
 				},
