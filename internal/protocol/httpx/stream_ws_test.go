@@ -2001,6 +2001,23 @@ func TestWebSocketReportsAResetAfterItsOwnClose(t *testing.T) {
 	}
 }
 
+func TestWebSocketKeepsTheFirstWriteError(t *testing.T) {
+	broken := errors.New("broken pipe")
+	for name, last := range map[string]error{"the last write succeeds": nil, "the last write finds it closed": net.ErrClosed} {
+		t.Run(name, func(t *testing.T) {
+			session := stream.NewSession(t.Context(), stream.KindWebSocket, stream.Config{})
+			session.MarkOpen()
+			rt := &wsRuntime{session: session, end: true, endErr: net.ErrClosed}
+			a, b := rt.beginOutbound(), rt.beginOutbound()
+			rt.finishOutbound(a, nil, broken)
+			rt.finishOutbound(b, nil, last)
+			if _, err := session.State(); !errors.Is(err, broken) {
+				t.Fatalf("session error = %v, want %v", err, broken)
+			}
+		})
+	}
+}
+
 func TestWebSocketBoundsWhatItQueuesDuringASend(t *testing.T) {
 	for _, tt := range []struct {
 		name   string

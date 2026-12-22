@@ -322,7 +322,7 @@ func (rt *wsRuntime) finishOutbound(w *wsQueued, evt *stream.Event, err error) {
 		rt.q, rt.qBytes = nil, 0
 		if rt.end {
 			close = true
-			cause = rt.endWith(endCause(rt.endErr, err))
+			cause = rt.endWith(endCause(rt.endErr, rt.writeErr))
 			rt.done = true
 		}
 	}
