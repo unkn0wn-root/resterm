@@ -70,6 +70,7 @@ func (c *stubConn) record(opts []grpc.CallOption) {
 type stubStream struct {
 	ctx       context.Context
 	sent      []proto.Message
+	sendErr   error
 	recvCount int
 	fill      func(idx int, msg proto.Message)
 	recvErr   error
@@ -89,6 +90,9 @@ func (s *stubStream) CloseSend() error {
 }
 
 func (s *stubStream) SendMsg(m any) error {
+	if s.sendErr != nil {
+		return s.sendErr
+	}
 	msg, ok := m.(proto.Message)
 	if !ok {
 		return nil

@@ -51,6 +51,7 @@ type TestInput struct {
 	Stream    *StreamInfo
 	Trace     *TraceInput
 	Secrets   *vars.Secrets
+	Reread    vars.RereadFunc
 }
 
 func (r *Runner) RunPreRequest(
@@ -124,13 +125,13 @@ func (r *Runner) RunTests(
 			continue
 		}
 
-		results, globals, err := r.executeTestScript(ctx, src, input)
+		results, globals, err := r.executeTestScript(ctx, src, input, changes)
 		if err != nil {
 			return aggregated, changes, diag.WrapAsf(diag.ClassScript, err, "test script %d", idx+1)
 		}
 
 		aggregated = append(aggregated, results...)
-		changes.Merge(globals)
+		changes = globals
 	}
 
 	return aggregated, changes, nil
@@ -155,7 +156,7 @@ func (r *Runner) executePreRequestScript(
 		return diag.WrapAs(diag.ClassScript, err, "bind request api")
 	}
 
-	if err := vm.Set("vars", api.varsAPI()); err != nil {
+	if err := vm.Set("vars", jsVarsAPI(api.vars)); err != nil {
 		return diag.WrapAs(diag.ClassScript, err, "bind vars api")
 	}
 
@@ -168,17 +169,20 @@ func (r *Runner) executePreRequestScript(
 	return nil
 }
 
+// executeTestScript runs one test script on top of the global changes of the
+// scripts before it, and returns those changes with its own.
 func (r *Runner) executeTestScript(
 	ctx context.Context,
 	src source,
 	input TestInput,
+	changes vars.Globals,
 ) ([]scriptapi.TestResult, vars.Globals, error) {
 	vm := goja.New()
 	stopGuard := guardVM(ctx, vm, r.scriptTimeout())
 	defer stopGuard()
 
 	streamInfo := input.Stream.Clone()
-	tester := newTestAPI(input, streamInfo)
+	tester := newTestAPI(input, streamInfo, changes)
 	tester.vm = vm
 	streamBinding := newStreamAPI(vm, streamInfo)
 
@@ -202,7 +206,7 @@ func (r *Runner) executeTestScript(
 		return nil, vars.Globals{}, diag.WrapAs(diag.ClassScript, err, "bind response api")
 	}
 
-	if err := vm.Set("vars", tester.varsAPI()); err != nil {
+	if err := vm.Set("vars", jsVarsAPI(tester.vars)); err != nil {
 		return nil, vars.Globals{}, diag.WrapAs(diag.ClassScript, err, "bind vars api")
 	}
 
@@ -227,7 +231,7 @@ func (r *Runner) executeTestScript(
 		}
 		return nil, vars.Globals{}, diag.WrapAs(diag.ClassScript, src.exception(err), "execute stream callbacks")
 	}
-	return tester.results(), tester.globalChanges(), nil
+	return tester.results(), tester.writes.Globals, nil
 }
 
 func bindCommon(vm *goja.Runtime) error {
@@ -306,34 +310,20 @@ func (r *Runner) loadScript(block restfile.ScriptBlock, baseDir string) (source,
 }
 
 // jsVarsAPI builds the vars object shared by pre-request and test scripts.
-// When non-nil, record receives writes that propagate beyond the script.
-func jsVarsAPI(
-	view map[string]string,
-	record func(name, value string),
-	global map[string]any,
-) map[string]any {
+func jsVarsAPI(sc *vars.ScriptScope) map[string]any {
 	return map[string]any{
 		"get": func(name string) string {
-			return view[vars.NameKey(name)]
+			v, _ := sc.Var(name)
+			return v
 		},
 		"has": func(name string) bool {
-			_, ok := view[vars.NameKey(name)]
+			_, ok := sc.Var(name)
 			return ok
 		},
-		// Blank writes must not appear in the script view when recorded output drops them.
-		"set": func(name, value string) {
-			key := vars.NameKey(name)
-			if key == "" {
-				return
-			}
-			view[key] = value
-			if record != nil {
-				record(name, value)
-			}
-		},
+		"set": sc.SetVar,
 		"interpolate": func(text string) (string, error) {
 			out, err := vars.Interpolate(text, func(name string) (string, bool, error) {
-				v, ok := view[vars.NameKey(name)]
+				v, ok := sc.Var(name)
 				return v, ok, nil
 			}, vars.InterpolateOptions{})
 			if err != nil {
@@ -341,25 +331,40 @@ func jsVarsAPI(
 			}
 			return out, nil
 		},
-		"global": global,
+		"global": jsGlobalAPI(sc),
 	}
 }
 
-func jsVarsView(src map[string]string) map[string]string {
-	out := make(map[string]string, len(src))
-	for name, value := range src {
-		out[vars.NameKey(name)] = value
+func jsGlobalAPI(sc *vars.ScriptScope) map[string]any {
+	return map[string]any{
+		"get": func(name string) string {
+			v, _ := sc.Global(name)
+			return v
+		},
+		"set": func(call goja.FunctionCall) goja.Value {
+			if len(call.Arguments) < 2 {
+				return goja.Undefined()
+			}
+			secret := false
+			if len(call.Arguments) >= 3 {
+				secret = parseGlobalSecret(call.Arguments[2])
+			}
+			sc.SetGlobal(call.Arguments[0].String(), call.Arguments[1].String(), secret)
+			return goja.Undefined()
+		},
+		"has": func(name string) bool {
+			_, ok := sc.Global(name)
+			return ok
+		},
+		"delete": sc.DelGlobal,
 	}
-	return out
 }
 
 type preRequestAPI struct {
-	request   requestView
-	output    *prerequest.Output
-	variables map[string]string
-	globals   vars.Globals
-	secrets   *vars.Secrets
-	expand    func(string) (string, error)
+	request requestView
+	output  *prerequest.Output
+	vars    *vars.ScriptScope
+	expand  func(string) (string, error)
 }
 
 // Scripts read from a copy that is updated after each mutation. Query parameters
@@ -375,12 +380,15 @@ type requestView struct {
 
 func newPreRequestAPI(output *prerequest.Output, input prerequest.Input) *preRequestAPI {
 	return &preRequestAPI{
-		request:   newRequestView(input.Request),
-		output:    output,
-		variables: jsVarsView(input.Variables),
-		globals:   input.Globals.Clone(),
-		secrets:   input.Secrets,
-		expand:    input.Expand.Bind(&output.Variables),
+		request: newRequestView(input.Request),
+		output:  output,
+		vars: vars.NewScriptScope(vars.ScriptInput{
+			Variables: input.Variables,
+			Globals:   input.Globals,
+			Secrets:   input.Secrets,
+			Reread:    input.Reread,
+		}, &output.Writes),
+		expand: input.Expand.Bind(&output.Writes),
 	}
 }
 
@@ -458,59 +466,6 @@ func (api *preRequestAPI) requestAPI(at func() diag.Pos) map[string]any {
 	}
 }
 
-func (api *preRequestAPI) varsAPI() map[string]any {
-	return jsVarsAPI(api.variables, api.recordVar, api.globalAPI())
-}
-
-func (api *preRequestAPI) recordVar(name, value string) {
-	api.output.Variables.Set(name, value)
-}
-
-func (api *preRequestAPI) globalAPI() map[string]any {
-	return map[string]any{
-		"get": func(name string) string {
-			entry, _ := api.globals.Get(name)
-			return entry.Value
-		},
-		"set": func(call goja.FunctionCall) goja.Value {
-			if len(call.Arguments) < 2 {
-				return goja.Undefined()
-			}
-			name := call.Arguments[0].String()
-			value := call.Arguments[1].String()
-			secret := false
-			if len(call.Arguments) >= 3 {
-				secret = parseGlobalSecret(call.Arguments[2])
-			}
-			api.setGlobal(name, value, secret)
-			return goja.Undefined()
-		},
-		"has": func(name string) bool {
-			return api.globals.Has(name)
-		},
-		"delete": func(name string) {
-			api.deleteGlobal(name)
-		},
-	}
-}
-
-func (api *preRequestAPI) setGlobal(name, value string, secret bool) {
-	entry := vars.GlobalMutation{Name: name, Value: value, Secret: secret}
-	if !api.output.Globals.Set(name, entry) {
-		return
-	}
-	if secret {
-		api.secrets.Add(value)
-	}
-	api.globals.Set(name, entry)
-}
-
-func (api *preRequestAPI) deleteGlobal(name string) {
-	if api.output.Globals.Set(name, vars.GlobalMutation{Name: name, Delete: true}) {
-		api.globals.Delete(name)
-	}
-}
-
 func parseGlobalSecret(value goja.Value) bool {
 	switch exported := value.Export().(type) {
 	case bool:
@@ -524,26 +479,29 @@ func parseGlobalSecret(value goja.Value) bool {
 }
 
 type testAPI struct {
-	response  *Response
-	variables map[string]string
-	globals   vars.Globals
-	changes   vars.Globals
-	secrets   *vars.Secrets
-	cases     []scriptapi.TestResult
-	stream    *StreamInfo
-	trace     *traceBinding
-	vm        *goja.Runtime
+	response *Response
+	vars     *vars.ScriptScope
+	writes   vars.Writes
+	cases    []scriptapi.TestResult
+	stream   *StreamInfo
+	trace    *traceBinding
+	vm       *goja.Runtime
 }
 
-func newTestAPI(in TestInput, stream *StreamInfo) *testAPI {
-	return &testAPI{
-		response:  in.Response,
-		variables: jsVarsView(in.Variables),
-		globals:   in.Globals.Clone(),
-		secrets:   in.Secrets,
-		stream:    stream,
-		trace:     newTraceBinding(in.Trace),
+func newTestAPI(in TestInput, stream *StreamInfo, changes vars.Globals) *testAPI {
+	api := &testAPI{
+		response: in.Response,
+		writes:   vars.Writes{Globals: changes.Clone()},
+		stream:   stream,
+		trace:    newTraceBinding(in.Trace),
 	}
+	api.vars = vars.NewScriptScope(vars.ScriptInput{
+		Variables: in.Variables,
+		Globals:   in.Globals,
+		Secrets:   in.Secrets,
+		Reread:    in.Reread,
+	}, &api.writes)
+	return api
 }
 
 type streamAPI struct {
@@ -802,62 +760,6 @@ func (api *testAPI) responseAPI() map[string]any {
 			}
 		},
 	}
-}
-
-// Test-script variable writes are local to the script.
-func (api *testAPI) varsAPI() map[string]any {
-	return jsVarsAPI(api.variables, nil, api.globalAPI())
-}
-
-func (api *testAPI) globalAPI() map[string]any {
-	return map[string]any{
-		"get": func(name string) string {
-			entry, _ := api.globals.Get(name)
-			return entry.Value
-		},
-		"set": func(call goja.FunctionCall) goja.Value {
-			if len(call.Arguments) < 2 {
-				return goja.Undefined()
-			}
-
-			name := call.Arguments[0].String()
-			value := call.Arguments[1].String()
-			secret := false
-			if len(call.Arguments) >= 3 {
-				secret = parseGlobalSecret(call.Arguments[2])
-			}
-
-			api.setGlobal(name, value, secret)
-			return goja.Undefined()
-		},
-		"has": func(name string) bool {
-			return api.globals.Has(name)
-		},
-		"delete": func(name string) {
-			api.deleteGlobal(name)
-		},
-	}
-}
-
-func (api *testAPI) setGlobal(name, value string, secret bool) {
-	entry := vars.GlobalMutation{Name: name, Value: value, Secret: secret}
-	if !api.changes.Set(name, entry) {
-		return
-	}
-	if secret {
-		api.secrets.Add(value)
-	}
-	api.globals.Set(name, entry)
-}
-
-func (api *testAPI) deleteGlobal(name string) {
-	if api.changes.Set(name, vars.GlobalMutation{Name: name, Delete: true}) {
-		api.globals.Delete(name)
-	}
-}
-
-func (api *testAPI) globalChanges() vars.Globals {
-	return api.changes.Clone()
 }
 
 func (api *testAPI) assert(condition bool, message string) {

@@ -537,6 +537,20 @@ func TestSSEKeepsAnEventTheLimitsAllow(t *testing.T) {
 	}
 }
 
+func TestSSEKeepsItsEventLimit(t *testing.T) {
+	// The summary event at the end takes one of the 1024 places.
+	for sent, dropped := range map[int]int64{1023: 0, 1024: 1, 1025: 2, 3000: 1977} {
+		srv := sseServer(t, func(w http.ResponseWriter, _ func()) {
+			_, _ = io.WriteString(w, strings.Repeat("data: x\n\n", sent))
+		})
+		tr := readSSE(t, srv.URL, restfile.SSEOptions{})
+		if tr.Summary.EventCount != sent || tr.Summary.Dropped != dropped || len(tr.Events) != sent-int(dropped) {
+			t.Errorf("%d events: count %d, kept %d, dropped %d, want %d dropped",
+				sent, tr.Summary.EventCount, len(tr.Events), tr.Summary.Dropped, dropped)
+		}
+	}
+}
+
 func TestSSEReportsEventsTheBufferDiscarded(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")

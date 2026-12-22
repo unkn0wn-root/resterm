@@ -68,9 +68,6 @@ vars.global.delete("old")`,
 	if got, _ := out.Variables.Get("token"); got != "abc" {
 		t.Fatalf("expected output vars token=abc, got %q", got)
 	}
-	if got := variables["token"]; got != "abc" {
-		t.Fatalf("expected variables map token=abc, got %q", got)
-	}
 	if gv, ok := out.Globals.Get("newglobal"); !ok || gv.Value != "ng" || gv.Secret {
 		t.Fatalf("expected newglobal=ng (non-secret), got %#v", gv)
 	}

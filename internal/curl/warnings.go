@@ -10,6 +10,7 @@ const (
 	warnFlagFormat       = "unsupported flag %s (ignored)"
 	warnSettingFormat    = "unsupported setting %s (ignored)"
 	warnCookieFileFormat = "unsupported cookie file %s (ignored)"
+	warnShellTextFormat  = "unsupported shell text %s (ignored)"
 )
 
 type WarningCollector struct {

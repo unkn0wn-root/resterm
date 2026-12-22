@@ -24,7 +24,6 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/http/coding"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
-	"github.com/unkn0wn-root/resterm/internal/stream"
 )
 
 func gzipBytes(t *testing.T, data []byte) []byte {
@@ -695,33 +694,5 @@ func TestSSETranscriptReportsDiscardedEvents(t *testing.T) {
 	}
 	if len(transcript.Events) >= sent {
 		t.Fatalf("kept %d events, want the buffer to have discarded some", len(transcript.Events))
-	}
-}
-
-func TestWebSocketAccumulatorStopsKeepingPayloadAtItsBudget(t *testing.T) {
-	message := func() *stream.Event {
-		return &stream.Event{
-			Kind:      stream.KindWebSocket,
-			Direction: stream.DirReceive,
-			Payload:   []byte(strings.Repeat("A", 256)),
-			WS:        stream.WSMetadata{Type: stream.WSText},
-		}
-	}
-
-	acc := newWSAccumulator()
-	acc.limit = 4 * message().Size()
-
-	for range 8 {
-		acc.consume(message())
-	}
-
-	if acc.summary.ReceivedCount != 8 {
-		t.Fatalf("ReceivedCount = %d, want every message counted", acc.summary.ReceivedCount)
-	}
-	if len(acc.events) != 4 {
-		t.Fatalf("kept %d events, want 4 within the budget", len(acc.events))
-	}
-	if acc.summary.Dropped != 4 {
-		t.Fatalf("Dropped = %d, want 4", acc.summary.Dropped)
 	}
 }

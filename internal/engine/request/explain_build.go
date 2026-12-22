@@ -1187,11 +1187,8 @@ func (e *Engine) prepareExplainAuthPreview(
 				notes:   []string{authPresentNote(req, hdr)},
 			}, nil
 		}
-		if cfg.TokenURL == "" {
-			return explainAuthPreviewResult{}, diag.New(
-				diag.ClassAuth,
-				errOAuthTokenURLRequired,
-			)
+		if err := cfg.Validate(); err != nil {
+			return explainAuthPreviewResult{}, err
 		}
 		tok, ok := oa.CachedToken(env.Scope(), cfg)
 		if !ok {

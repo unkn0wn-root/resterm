@@ -21,16 +21,29 @@ import (
 
 var testPos = rts.NewFile("test", nil).Pos(1, 1)
 
+func newScope(in ScopeInput, values map[string]string) (Scope, error) {
+	p, err := PrepareScope(in)
+	if err != nil {
+		return Scope{}, err
+	}
+	return p.BindVars(values)
+}
+
+var scriptInput = vars.ScriptInput{
+	Variables: map[string]string{"token": "abc"},
+	Globals:   vars.CollectNames(map[string]vars.GlobalMutation{"shared": {Name: "shared", Value: "yes"}}),
+}
+
 func testRuntime(t *testing.T) Runtime {
 	t.Helper()
-	scope, err := NewScope(ScopeInput{
+	scope, err := newScope(ScopeInput{
 		EnvName: "dev",
 		Env:     map[string]string{"NAME": "service", "meta": "value"},
 		Groups:  map[string]string{"region": "eu"},
 		Globals: map[string]string{"shared": "yes"},
 	}, map[string]string{"token": "abc"})
 	if err != nil {
-		t.Fatalf("NewScope: %v", err)
+		t.Fatalf("newScope: %v", err)
 	}
 	req, err := NewRequest(
 		"POST",
@@ -125,9 +138,9 @@ func TestEnvironmentMetadataGroupsAndRequire(t *testing.T) {
 func TestScopeResolveSuppliesVarsValues(t *testing.T) {
 	eng := NewEngine(stdlib.New())
 	rt := testRuntime(t)
-	scope, err := NewScope(ScopeInput{}, map[string]string{"id": "{{$uuid}}", "token": "abc", "boom": "{{x}}"})
+	scope, err := newScope(ScopeInput{}, map[string]string{"id": "{{$uuid}}", "token": "abc", "boom": "{{x}}"})
 	if err != nil {
-		t.Fatalf("NewScope: %v", err)
+		t.Fatalf("newScope: %v", err)
 	}
 	scope.Resolve = func(name string) (string, bool, error) {
 		switch name {
@@ -237,7 +250,7 @@ func TestRuntimeResponseJSONPath(t *testing.T) {
 }
 
 func TestRuntimeRejectsAmbiguousNamesAtConstruction(t *testing.T) {
-	_, err := NewScope(ScopeInput{}, map[string]string{"Token": "a", " token ": "b"})
+	_, err := newScope(ScopeInput{}, map[string]string{"Token": "a", " token ": "b"})
 	if err == nil || !strings.Contains(err.Error(), "same name") {
 		t.Fatalf("NewScope error = %v, want a collision", err)
 	}
@@ -487,7 +500,7 @@ func preRequest(eng *Engine, rt Runtime, bodies ...string) error {
 	return RunPreRequest(context.Background(), eng, PreRequest{
 		Scripts: blocks,
 		BaseDir: rt.BaseDir,
-		Runtime: func() (Runtime, error) { return rt, nil },
+		Runtime: rt,
 	})
 }
 
@@ -560,7 +573,7 @@ func TestKeptVarsStopWhenTheirEvaluationEnds(t *testing.T) {
 			rt := keepRuntime(t, keepVars)
 			pre := rt
 			var out prerequest.Output
-			pre.Mutator = NewMutator(&out, rt.Request, nil, nil, nil)
+			pre.Mutator = NewMutator(&out, rt.Request, scriptInput)
 			err := preRequest(eng, pre, "keep.hold(vars)\nkeep.write()", call)
 			if err == nil || !strings.Contains(err.Error(), ended) {
 				t.Fatalf("next pre-request block: error = %v, want %q", err, ended)
@@ -579,7 +592,7 @@ func TestKeptVarsStopWhenTheirEvaluationEnds(t *testing.T) {
 				t.Errorf("@rts test: error = %v, want %q", err, ended)
 			}
 			var next prerequest.Output
-			pre.Mutator = NewMutator(&next, rt.Request, nil, nil, nil)
+			pre.Mutator = NewMutator(&next, rt.Request, scriptInput)
 			if err := preRequest(eng, pre, call); err == nil || !strings.Contains(err.Error(), ended) {
 				t.Errorf("next request: error = %v, want %q", err, ended)
 			}
@@ -616,7 +629,7 @@ func TestKeptVarsAreReadOnlyInANestedEvaluation(t *testing.T) {
 		return v, true, err
 	}
 	var out prerequest.Output
-	rt.Mutator = NewMutator(&out, rt.Request, nil, nil, nil)
+	rt.Mutator = NewMutator(&out, rt.Request, scriptInput)
 	err := preRequest(eng, rt, `keep.hold(vars)
 vars.set("read", vars.get("read"))
 vars.get("write")`)
@@ -779,7 +792,7 @@ func TestPreparedScopeValidatesLayersAndRebindsVars(t *testing.T) {
 
 	// Prepared layers are validated before vars, so the global error wins when
 	// both inputs are invalid.
-	_, err := NewScope(
+	_, err := newScope(
 		ScopeInput{Globals: map[string]string{"G": "1", "g": "2"}},
 		map[string]string{"V": "1", "v": "2"},
 	)
@@ -848,14 +861,14 @@ func TestAssertionShorthandBindsStatusTextAsGiven(t *testing.T) {
 func TestVarsInterpolate(t *testing.T) {
 	eng := NewEngine(stdlib.New())
 	rt := testRuntime(t)
-	scope, err := NewScope(ScopeInput{Env: map[string]string{"host": "env.test"}}, map[string]string{
+	scope, err := newScope(ScopeInput{Env: map[string]string{"host": "env.test"}}, map[string]string{
 		"base":        "https://api.test",
 		"data":        "{{base}}",
 		"pending":     "{{= 1 + 1}}",
 		"interpolate": "a variable",
 	})
 	if err != nil {
-		t.Fatalf("NewScope: %v", err)
+		t.Fatalf("newScope: %v", err)
 	}
 	scope.Resolve = func(name string) (string, bool, error) {
 		if name == "pending" {
@@ -896,7 +909,7 @@ func TestVarsInterpolateSeesScriptWrites(t *testing.T) {
 	eng := NewEngine(stdlib.New())
 	rt := testRuntime(t)
 	var out prerequest.Output
-	rt.Mutator = NewMutator(&out, rt.Request, map[string]string{}, nil, nil)
+	rt.Mutator = NewMutator(&out, rt.Request, scriptInput)
 	rt.Request = rt.Mutator.Request()
 
 	src := "vars.set(\"id\", \"42\")\nrequest.setURL(vars.interpolate(\"/users/{{id}}?t={{token}}\"))"
@@ -915,12 +928,12 @@ func TestVarsInterpolateStopsAtStringLimit(t *testing.T) {
 	eng := NewEngine(stdlib.New())
 	eng.Core().Lim.MaxStr = 1024
 	rt := testRuntime(t)
-	scope, err := NewScope(ScopeInput{}, map[string]string{
+	scope, err := newScope(ScopeInput{}, map[string]string{
 		"v":   strings.Repeat("x", 64),
 		"tpl": strings.Repeat("{{v}}", 128),
 	})
 	if err != nil {
-		t.Fatalf("NewScope: %v", err)
+		t.Fatalf("newScope: %v", err)
 	}
 	var calls int
 	scope.Resolve = func(string) (string, bool, error) {
@@ -942,9 +955,9 @@ func TestVarsInterpolateStopsAtStringLimit(t *testing.T) {
 func TestVarsInterpolateStopsWhenCanceled(t *testing.T) {
 	eng := NewEngine(stdlib.New())
 	rt := testRuntime(t)
-	scope, err := NewScope(ScopeInput{}, map[string]string{"v": "x", "tpl": strings.Repeat("{{v}}", 128)})
+	scope, err := newScope(ScopeInput{}, map[string]string{"v": "x", "tpl": strings.Repeat("{{v}}", 128)})
 	if err != nil {
-		t.Fatalf("NewScope: %v", err)
+		t.Fatalf("newScope: %v", err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	var calls int

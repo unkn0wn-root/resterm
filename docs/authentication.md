@@ -267,7 +267,7 @@ Scopes:
 | --- | --- | --- | --- |
 | `token_url` | Yes | - | Token endpoint URL. Must be provided at least once per `cache_key`. |
 | `auth_url` | For auth code | - | Authorization endpoint. Required when `grant=authorization_code`. |
-| `client_id` | Yes | - | Your application's client ID. |
+| `client_id` | Yes | - | Your application's client ID. Optional for `grant=password`, and for `grant=client_credentials` with a `client_assertion`. |
 | `client_secret` | No | - | Client secret (omit for public clients using PKCE). |
 | `grant` | No | `client_credentials` | Grant type: `client_credentials`, `password`, or `authorization_code`. |
 | `scope` | No | - | Space-separated scopes to request. |

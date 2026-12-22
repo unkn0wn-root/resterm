@@ -12,26 +12,19 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
-// Mutator records script mutations into a prerequest.Output and mirrors them
-// onto the runtime views so later statements read what earlier ones wrote.
+// Mutator records script mutations into a prerequest.Output. Later statements
+// read what earlier ones wrote.
 type Mutator struct {
-	out  *prerequest.Output
-	req  *Request
-	vars map[string]string
-	glob map[string]string
-	sec  *vars.Secrets
+	*vars.ScriptScope
+	out *prerequest.Output
+	req *Request
 }
 
-func NewMutator(
-	out *prerequest.Output,
-	req *Request,
-	vals, globals map[string]string,
-	sec *vars.Secrets,
-) *Mutator {
+func NewMutator(out *prerequest.Output, req *Request, in vars.ScriptInput) *Mutator {
 	if req == nil {
 		req = &Request{}
 	}
-	return &Mutator{out: out, req: req, vars: vals, glob: globals, sec: sec}
+	return &Mutator{ScriptScope: vars.NewScriptScope(in, &out.Writes), out: out, req: req}
 }
 
 func (m *Mutator) Request() *Request { return m.req }
@@ -77,36 +70,6 @@ func (m *Mutator) SetQuery(at diag.Pos, name, value string) {
 
 func (m *Mutator) SetBody(at diag.Pos, value string) {
 	m.out.SetBody(at, value)
-}
-
-// SetVar records the write and updates the host's plain-map view without
-// leaving duplicate name forms.
-func (m *Mutator) SetVar(name, value string) {
-	if !m.out.Variables.Set(name, value) {
-		return
-	}
-	if m.vars != nil {
-		vars.Upsert(m.vars, name, value)
-	}
-}
-
-func (m *Mutator) SetGlobal(name, value string, secret bool) {
-	if !m.out.Globals.Set(name, vars.GlobalMutation{Name: name, Value: value, Secret: secret}) {
-		return
-	}
-	if secret {
-		m.sec.Add(value)
-	}
-	if m.glob != nil {
-		m.glob[vars.NameKey(name)] = value
-	}
-}
-
-func (m *Mutator) DelGlobal(name string) {
-	if !m.out.Globals.Set(name, vars.GlobalMutation{Name: name, Delete: true}) {
-		return
-	}
-	delete(m.glob, vars.NameKey(name))
 }
 
 // setReqQuery mirrors the parameter onto the request view. A URL that cannot be

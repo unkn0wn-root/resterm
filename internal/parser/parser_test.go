@@ -4905,6 +4905,68 @@ func TestParseTraceQuotedValues(t *testing.T) {
 	}
 }
 
+func TestTraceRejectsInvalidValues(t *testing.T) {
+	budget := func(key, val string) string {
+		return fmt.Sprintf("@trace %s must be a positive duration, got %q", key, val)
+	}
+	tolerance := func(key, val string) string {
+		return fmt.Sprintf("@trace %s must be a non-negative duration, got %q", key, val)
+	}
+	for rest, want := range map[string]string{
+		"total<=100x":          budget("total", "100x"),
+		"total=100":            budget("total", "100"),
+		"total<=":              budget("total", ""),
+		`total=""`:             budget("total", ""),
+		"dns<=0":               budget("dns", "0"),
+		"ttfb=-5ms":            budget("ttfb", "-5ms"),
+		"handshake<=fast":      budget("handshake", "fast"),
+		"tolerance=abc":        tolerance("tolerance", "abc"),
+		"tolerance=":           tolerance("tolerance", ""),
+		"grace=-1s":            tolerance("grace", "-1s"),
+		"enabled=maybe":        `invalid @trace enabled "maybe": expected true or false`,
+		"enabled=":             `invalid @trace enabled "": expected true or false`,
+		"dns<=5ms total<=100x": budget("total", "100x"),
+	} {
+		doc := Parse("trace.http", []byte("# @trace "+rest+"\nGET https://example.com\n"))
+		if len(doc.Errors) != 1 || doc.Errors[0].Message != want {
+			t.Errorf("%s: errors = %v, want %q", rest, doc.Errors, want)
+		}
+		if tr := doc.Requests[0].Metadata.Trace; tr != nil {
+			t.Errorf("%s: trace = %+v, want none", rest, tr)
+		}
+	}
+}
+
+func TestTraceAcceptsValidValues(t *testing.T) {
+	total := func(d time.Duration) restfile.TraceSpec {
+		return restfile.TraceSpec{Enabled: true, Budgets: restfile.TraceBudget{Total: d}}
+	}
+	tolerance := func(d time.Duration) restfile.TraceSpec {
+		return restfile.TraceSpec{Enabled: true, Budgets: restfile.TraceBudget{Tolerance: d}}
+	}
+	for rest, want := range map[string]restfile.TraceSpec{
+		"total<=100ms":     total(100 * time.Millisecond),
+		"total=1.5s":       total(1500 * time.Millisecond),
+		`total<="400ms"`:   total(400 * time.Millisecond),
+		"tolerance=0":      tolerance(0),
+		"tolerance=25ms":   tolerance(25 * time.Millisecond),
+		"enabled=true":     {Enabled: true},
+		"enabled=false":    {},
+		"enabled=off":      {},
+		"off":              {},
+		"off enabled=true": {Enabled: true},
+	} {
+		doc := Parse("trace.http", []byte("# @trace "+rest+"\nGET https://example.com\n"))
+		if len(doc.Errors)+len(doc.Warnings) != 0 {
+			t.Errorf("%s: diagnostics = %v %v", rest, doc.Errors, doc.Warnings)
+			continue
+		}
+		if got := *doc.Requests[0].Metadata.Trace; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: trace = %+v, want %+v", rest, got, want)
+		}
+	}
+}
+
 func TestParseTraceDiagnosticPointsAtTheSetting(t *testing.T) {
 	for rest, at := range map[string]string{
 		"dns<= 50ms":      "dns",
@@ -5596,6 +5658,16 @@ func TestParseBrokenDirectiveLeavesTheSlotFree(t *testing.T) {
 			check: func(req *restfile.Request) error {
 				if req.Metadata.Profile == nil || req.Metadata.Profile.Count != 5 {
 					return fmt.Errorf("profile = %+v, want the second declaration", req.Metadata.Profile)
+				}
+				return nil
+			},
+		},
+		{
+			name: "trace has an invalid budget", first: "@trace dns<=5ms total<=100x", then: "@trace total<=1s",
+			want: `@trace total must be a positive duration, got "100x"`,
+			check: func(req *restfile.Request) error {
+				if req.Metadata.Trace == nil || req.Metadata.Trace.Budgets.Total != time.Second {
+					return fmt.Errorf("trace = %+v, want the second declaration", req.Metadata.Trace)
 				}
 				return nil
 			},

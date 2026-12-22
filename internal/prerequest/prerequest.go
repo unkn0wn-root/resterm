@@ -24,27 +24,27 @@ type Input struct {
 	BaseDir   string
 	Context   context.Context
 	Secrets   *vars.Secrets
+	Reread    vars.RereadFunc
 	// Expand renders the authored values the script reads. A nil Expand shows
 	// them as written.
 	Expand ExpandFunc
 }
 
 // ExpandFunc renders an authored request value as a script reads it.
-// Variables and expressions see the script's own writes in set.
-type ExpandFunc func(text string, set vars.NameMap[string]) (string, error)
+// Variables and expressions see the script's own writes in w.
+type ExpandFunc func(text string, w vars.Writes) (string, error)
 
-// Bind returns f for a host that keeps its writes in set. set is read on each
+// Bind returns f for a host that keeps its writes in w. w is read on each
 // call, so later writes are seen. A nil f binds to nil.
-func (f ExpandFunc) Bind(set *vars.NameMap[string]) func(string) (string, error) {
+func (f ExpandFunc) Bind(w *vars.Writes) func(string) (string, error) {
 	if f == nil {
 		return nil
 	}
 	return func(text string) (string, error) {
-		var s vars.NameMap[string]
-		if set != nil {
-			s = *set
+		if w == nil {
+			return f(text, vars.Writes{})
 		}
-		return f(text, s)
+		return f(text, *w)
 	}
 }
 
@@ -59,9 +59,7 @@ type Output struct {
 	Body   *string
 	URL    *string
 	Method *string
-	// Variables contains script writes, normalized to one entry per name.
-	Variables vars.NameMap[string]
-	Globals   vars.Globals
+	vars.Writes
 
 	notes []note
 }

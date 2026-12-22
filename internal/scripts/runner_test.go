@@ -1069,9 +1069,8 @@ func TestMembersMatchScriptAPI(t *testing.T) {
 		object string
 		api    map[string]any
 	}{
-		{"vars", jsVarsAPI(nil, nil, nil)},
-		{"vars.global", (&preRequestAPI{}).globalAPI()},
-		{"vars.global", (&testAPI{}).globalAPI()},
+		{"vars", jsVarsAPI(&vars.ScriptScope{})},
+		{"vars.global", jsGlobalAPI(&vars.ScriptScope{})},
 	} {
 		var want []string
 		for _, m := range scriptapi.Members(tt.object, restfile.ScriptLangJS) {

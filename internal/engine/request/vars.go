@@ -362,20 +362,7 @@ func effectiveGlobalValues(
 	globs vars.Globals,
 	refs *vars.EnvRefs,
 ) vars.Globals {
-	return mergeGlobalValues(collectDocumentGlobalValues(doc, refs), globs)
-}
-
-func mergeGlobalValues(base, changes vars.Globals) vars.Globals {
-	out := base.Clone()
-	for name, ch := range changes.All() {
-		if ch.Delete {
-			out.Delete(name)
-			continue
-		}
-		ch.Name = name
-		out.Set(name, ch)
-	}
-	return out
+	return vars.ApplyGlobals(collectDocumentGlobalValues(doc, refs), globs)
 }
 
 // storedName prefers the recorded name and falls back to the storage key.

@@ -14,23 +14,19 @@ func ParseCommand(command string) (*restfile.Request, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(reqs) == 0 {
-		return nil, fmt.Errorf("curl command missing URL")
-	}
 	return reqs[0], nil
 }
 
 func ParseCommands(command string) ([]*restfile.Request, error) {
-	tok, err := splitTokens(command)
+	res, err := ParseCommandsInfo(command)
 	if err != nil {
 		return nil, err
 	}
-
-	cmd, err := parseCmd(tok)
-	if err != nil {
-		return nil, err
+	reqs := make([]*restfile.Request, len(res))
+	for i, r := range res {
+		reqs[i] = r.Req
 	}
-	return normCmd(cmd)
+	return reqs, nil
 }
 
 func ensureJSONHeader(h http.Header) {
@@ -52,26 +48,6 @@ func consumeNext(tokens []string, idx *int, flag string) (string, error) {
 		return "", fmt.Errorf("missing argument for %s", flag)
 	}
 	return tokens[*idx], nil
-}
-
-func findCurlIndex(tokens []string) (int, bool) {
-	for i, tok := range tokens {
-		trimmed := strings.TrimSpace(stripPromptPrefix(tok))
-		if trimmed == "" {
-			continue
-		}
-
-		lower := strings.ToLower(trimmed)
-		if lower == cmdCurl {
-			return i, true
-		}
-
-		switch lower {
-		case cmdSudo, cmdEnv, cmdCommand, cmdTime, cmdNoGlob:
-			continue
-		}
-	}
-	return 0, false
 }
 
 func buildBasicAuthHeader(creds string) string {

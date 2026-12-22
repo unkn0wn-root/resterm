@@ -27,12 +27,15 @@ const (
 // WSCloseCode is a close status code from RFC 6455 section 7.4.
 type WSCloseCode int
 
-const WSCloseNormal WSCloseCode = 1000
+const (
+	WSCloseNormal         WSCloseCode = 1000
+	WSCloseInvalidPayload WSCloseCode = 1007
+)
 
 type WSMetadata struct {
 	Type WSType
-	// Step labels what sent the frame: a @ws step, the console, or the close
-	// resterm sends after the last step.
+	// Step labels what sent the frame: a @ws step, the console, or a close
+	// resterm sends itself.
 	Step string
 	// ClosedBy, Code and Reason describe how the session ended. Code is set
 	// only on a close frame.

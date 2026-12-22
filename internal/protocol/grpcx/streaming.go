@@ -172,7 +172,12 @@ func runBidiStream(
 func (sc streamCall) send(msgs []proto.Message) error {
 	msgType := string(sc.desc.Input().FullName())
 	for i, msg := range msgs {
-		if err := sc.cs.SendMsg(msg); err != nil {
+		err := sc.cs.SendMsg(msg)
+		if errors.Is(err, io.EOF) {
+			// The call has ended. RecvMsg returns its status.
+			return nil
+		}
+		if err != nil {
 			return err
 		}
 		payload, err := sc.cd.marshal(msg)

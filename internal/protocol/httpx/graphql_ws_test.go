@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -181,7 +182,8 @@ func TestGraphQLWebSocketKeepsUpWithAFlood(t *testing.T) {
 		closed <- gqlDrain(ctx, conn)
 	})
 	ws := restfile.WebSocketRequest{Options: restfile.WebSocketOptions{IdleTimeout: 2 * time.Second}}
-	sum := gqlRun(t, gqlRequest(url, ws)).Summary
+	tr := gqlRun(t, gqlRequest(url, ws))
+	sum := tr.Summary
 	var ce websocket.CloseError
 	if err := <-closed; !errors.As(err, &ce) || ce.Code != websocket.StatusNormalClosure ||
 		ce.Reason != "operation complete" {
@@ -191,6 +193,10 @@ func TestGraphQLWebSocketKeepsUpWithAFlood(t *testing.T) {
 			sum.ClosedBy,
 			sum.CloseReason,
 		)
+	}
+	next := slices.DeleteFunc(gqlFrames(tr), func(f string) bool { return f != "receive next" })
+	if len(next) != 1000 || sum.Dropped != 0 {
+		t.Fatalf("kept %d of 1000 results, summary = %+v", len(next), sum)
 	}
 }
 
@@ -1217,6 +1223,54 @@ func TestGraphQLWebSocketCompletesWhenThePeerDrops(t *testing.T) {
 	}
 }
 
+func TestGraphQLWebSocketBreaksAfterRestermsClose(t *testing.T) {
+	reset := func(p *rawPeer) { _ = p.conn.(*net.TCPConn).SetLinger(0) }
+	complete := []string{gqlNext, gqlComplete}
+	for _, tt := range []struct {
+		name string
+		msgs []string
+		end  func(*rawPeer)
+		want diag.Class
+	}{
+		{name: "reset with the result complete", msgs: complete, end: reset},
+		{name: "reset with the operation running", msgs: []string{gqlNext}, end: reset, want: diag.ClassNetwork},
+		{
+			name: "bad frame with the result complete",
+			msgs: complete,
+			end:  func(p *rawPeer) { p.frame(0xa1, []byte("a")) },
+			want: diag.ClassProtocol,
+		},
+		{
+			name: "bad close code with the result complete",
+			msgs: complete,
+			end:  func(p *rawPeer) { p.close(1005, "") },
+			want: diag.ClassProtocol,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			url := startRawPeer(t, "graphql-transport-ws", func(p *rawPeer) {
+				gqlRawOpen(p)
+				for _, msg := range tt.msgs {
+					p.write(0x1, []byte(msg))
+				}
+				p.readClose()
+				tt.end(p)
+			})
+			ws := restfile.WebSocketRequest{
+				Steps: []restfile.WebSocketStep{{Type: restfile.WebSocketStepWait, Duration: 100 * time.Millisecond}},
+			}
+			sum := gqlRun(t, gqlRequest(url, ws)).Summary
+			var got diag.Class
+			if err := sum.Err(); err != nil {
+				got = diag.ClassOf(err)
+			}
+			if got != tt.want {
+				t.Fatalf("summary = %+v, want error class %q", sum, tt.want)
+			}
+		})
+	}
+}
+
 func TestGraphQLWebSocketViolationInTheTranscriptFails(t *testing.T) {
 	bad := `{"id":"1","type":"next","payload":42,"pad":"` + strings.Repeat("a", 3<<20) + `"}`
 	for _, tt := range []struct {
@@ -1459,7 +1513,7 @@ func TestGraphQLWebSocketIdleAgreesWithTheAckItRead(t *testing.T) {
 	}
 }
 
-func TestGraphQLWebSocketFailsWhenTheListenerFallsBehind(t *testing.T) {
+func TestGraphQLWebSocketFailsOnAViolationAfterABurst(t *testing.T) {
 	url := startRawPeer(t, "graphql-transport-ws", func(p *rawPeer) {
 		gqlRawOpen(p)
 		p.readClose()

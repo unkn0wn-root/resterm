@@ -190,10 +190,10 @@ func isTLSError(err error) bool {
 	if errors.As(err, &verify) {
 		return true
 	}
-	// crypto/tls reports an alert sent by the peer, such as "certificate
-	// required", as an OpError with this Op.
+	// crypto/tls reports an alert, such as "certificate required" from the peer
+	// or "bad record MAC" from this side, as an OpError with one of these Ops.
 	var op *net.OpError
-	if errors.As(err, &op) && op.Op == "remote error" {
+	if errors.As(err, &op) && (op.Op == "remote error" || op.Op == "local error") {
 		return true
 	}
 	var recordHeader tls.RecordHeaderError

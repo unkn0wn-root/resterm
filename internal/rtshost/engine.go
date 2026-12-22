@@ -110,7 +110,7 @@ func evalConfig(st *evalState) rts.EvalConfig {
 	rt := st.rt
 	bindings := map[string]rts.Value{
 		"env":    rts.Obj(newEnvObj(st, rt.Scope)),
-		"vars":   rts.Obj(newVarsObj(st, rt.Scope)),
+		"vars":   rts.Obj(newVarsObj(st, rt)),
 		"last":   rts.Obj(newResponseObj(st, "last", rt.Last)),
 		"trace":  rts.Obj(newTraceObj(st, rt.Trace)),
 		"stream": rts.Obj(newStreamObj(st, rt.Stream)),

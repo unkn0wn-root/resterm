@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/unkn0wn-root/resterm/internal/directive"
-	"github.com/unkn0wn-root/resterm/internal/duration"
 	"github.com/unkn0wn-root/resterm/internal/nettrace"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/rts"
@@ -555,7 +554,6 @@ func parseTraceSpec(rest string) (*restfile.TraceSpec, error) {
 }
 
 // applyTraceToken returns the normalized setting name used for duplicate checks.
-// An invalid duration or bool leaves the setting as it was.
 func applyTraceToken(spec *restfile.TraceSpec, f directive.Field) (string, error) {
 	if f.Op == directive.OpNone {
 		key := strings.TrimSpace(f.Value)
@@ -575,11 +573,12 @@ func applyTraceToken(spec *restfile.TraceSpec, f directive.Field) (string, error
 		if f.Op != directive.OpEq && f.Op != directive.OpLe {
 			return "", &directive.OpOptionError{Directive: directive.Trace, Key: key, Value: val, Op: f.Op}
 		}
-		if dur := parseDuration(val); dur > 0 {
-			setTracePhaseBudget(spec, kind, dur)
-			return string(kind), nil
+		dur, err := positiveDuration("@trace "+key, val)
+		if err != nil {
+			return "", err
 		}
-		return "", nil
+		setTracePhaseBudget(spec, kind, dur)
+		return string(kind), nil
 	}
 
 	var target string
@@ -594,19 +593,20 @@ func applyTraceToken(spec *restfile.TraceSpec, f directive.Field) (string, error
 	if f.Op != directive.OpEq {
 		return "", &directive.OpOptionError{Directive: directive.Trace, Key: key, Value: val, Op: f.Op}
 	}
-	switch target {
-	case "enabled":
-		if b, ok := directive.ParseBool(val); ok {
-			spec.Enabled = b
-			return target, nil
+	if target == "enabled" {
+		on, ok := directive.ParseBool(val)
+		if !ok {
+			return "", fmt.Errorf("invalid @trace enabled %q: expected true or false", val)
 		}
-	case "tolerance":
-		if dur := parseDuration(val); dur >= 0 {
-			spec.Budgets.Tolerance = dur
-			return target, nil
-		}
+		spec.Enabled = on
+		return target, nil
 	}
-	return "", nil
+	dur, err := nonNegativeDuration("@trace "+key, val)
+	if err != nil {
+		return "", err
+	}
+	spec.Budgets.Tolerance = dur
+	return target, nil
 }
 
 func setTracePhaseBudget(spec *restfile.TraceSpec, kind nettrace.PhaseKind, dur time.Duration) {
@@ -697,12 +697,4 @@ func compareEnvironments(fields []directive.Field) ([]string, error) {
 		return nil, fmt.Errorf("@compare requires at least two environments")
 	}
 	return envs, nil
-}
-
-func parseDuration(value string) time.Duration {
-	dur, ok := duration.Parse(value)
-	if !ok {
-		return 0
-	}
-	return dur
 }

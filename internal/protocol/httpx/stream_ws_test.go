@@ -14,11 +14,13 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -28,6 +30,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/k8s"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/stream"
+	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
 type echoStore struct {
@@ -1620,7 +1623,13 @@ func (p *rawPeer) readClose() {
 }
 
 func (p *rawPeer) write(op byte, payload []byte) {
-	h := []byte{0x80 | op}
+	p.frame(0x80|op, payload)
+}
+
+// frame writes an unmasked frame that starts with first, which holds FIN, the
+// reserved bits and the opcode.
+func (p *rawPeer) frame(first byte, payload []byte) {
+	h := []byte{first}
 	switch n := len(payload); {
 	case n < 126:
 		h = append(h, byte(n))
@@ -1712,34 +1721,374 @@ func TestWebSocketReadsTheAnswerPastAPing(t *testing.T) {
 	}
 }
 
-func TestWebSocketSummaryOutlivesDroppedEvents(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			return
+// wsBurst runs a session whose server sends n messages at once and closes.
+func wsBurst(t *testing.T, n int, msg []byte, opts restfile.WebSocketOptions) WebSocketTranscript {
+	t.Helper()
+	url := startRawPeer(t, "", func(p *rawPeer) {
+		p.read()
+		for range n {
+			p.write(0x1, msg)
 		}
-		if _, _, err := conn.Read(r.Context()); err != nil {
-			return
+		p.close(4000, "done")
+		p.read()
+	})
+	opts.Compression = restfile.OptOf(false)
+	return wsExec(t, t.Context(), url, restfile.WebSocketRequest{
+		Options: opts,
+		Steps: []restfile.WebSocketStep{
+			{Type: restfile.WebSocketStepSendText, Value: "go"},
+			{Type: restfile.WebSocketStepWait, Duration: 5 * time.Second},
+		},
+	})
+}
+
+func TestWebSocketKeepsEveryMessageOfABurst(t *testing.T) {
+	for _, n := range []int{1, 64, 65, 1025, 20_000} {
+		tr := wsBurst(t, n, []byte("burst"), restfile.WebSocketOptions{})
+		sum := tr.Summary
+		if sum.SentCount != 1 || sum.ReceivedCount != n+1 || sum.Dropped != 0 || len(tr.Events) != n+2 {
+			t.Errorf("%d messages: kept %d events, summary = %+v", n, len(tr.Events), sum)
 		}
-		for range 5000 {
-			if conn.Write(r.Context(), websocket.MessageText, []byte("burst")) != nil {
+		if sum.ClosedBy != stream.WSClosedByServer || sum.CloseCode != 4000 || sum.CloseReason != "done" {
+			t.Errorf("%d messages: summary = %+v, want the server's close 4000 done", n, sum)
+		}
+	}
+}
+
+func TestWebSocketCountsWhatItNoLongerKeeps(t *testing.T) {
+	msg := bytes.Repeat([]byte("x"), 20_000)
+	tr := wsBurst(t, 1000, msg, restfile.WebSocketOptions{})
+	sum := tr.Summary
+	if sum.SentCount != 1 || sum.ReceivedCount != 1001 {
+		t.Errorf("summary = %+v, want 1 sent and 1001 received", sum)
+	}
+	if missing := int64(1002 - len(tr.Events)); sum.Dropped != missing || missing == 0 {
+		t.Errorf("dropped = %d with %d events missing", sum.Dropped, missing)
+	}
+	if kept := (len(tr.Events) - 1) * len(msg); kept > DefaultWebSocketTranscriptBytes {
+		t.Errorf("kept %d bytes, want at most %d", kept, DefaultWebSocketTranscriptBytes)
+	}
+	if last := tr.Events[len(tr.Events)-1]; last.Type != stream.WSClose || last.Code != 4000 {
+		t.Errorf("last event = %+v, want the newest events kept", last)
+	}
+}
+
+func TestWebSocketKeepsAMessageLargerThanTheHistory(t *testing.T) {
+	const size = 10 << 20
+	msg := bytes.Repeat([]byte("x"), size)
+	tr := wsBurst(t, 1, msg, restfile.WebSocketOptions{MaxMessageBytes: 12 << 20})
+	if tr.Summary.Dropped != 0 || len(tr.Events) != 3 || tr.Events[1].Size != size || len(tr.Events[1].Text) != size {
+		t.Fatalf("kept %d events, summary = %+v, want the whole message", len(tr.Events), tr.Summary)
+	}
+}
+
+func TestWebSocketConsoleKeepsTheLastEvents(t *testing.T) {
+	url := startRawPeer(t, "", func(p *rawPeer) {
+		for range 3000 {
+			p.write(0x1, nil)
+		}
+		p.close(1000, "")
+		p.read()
+	})
+	req := &restfile.Request{Method: http.MethodGet, URL: url, WebSocket: &restfile.WebSocketRequest{}}
+	handle, _, err := NewClient(nil).StartWebSocket(t.Context(), req, nil, Options{})
+	if err != nil {
+		t.Fatalf("StartWebSocket: %v", err)
+	}
+	<-handle.Session.Done()
+	kept, stats := len(handle.Session.EventsSnapshot()), handle.Session.StatsSnapshot()
+	if kept != 1024 || stats.Received != 3001 || stats.Evicted != 1977 {
+		t.Fatalf("kept %d events, stats = %+v, want the last 1024 of 3001", kept, stats)
+	}
+}
+
+func TestWebSocketRefusesInvalidText(t *testing.T) {
+	const badText = "server sent a text message that is not valid UTF-8"
+	any256 := make([]byte, 256)
+	for i := range any256 {
+		any256[i] = byte(i)
+	}
+	normalClose := func(p *rawPeer) { p.close(1000, ""); p.read() }
+	for _, tt := range []struct {
+		name  string
+		serve func(*rawPeer)
+		want  string
+	}{
+		{"a bad byte", func(p *rawPeer) { p.write(0x1, []byte("a\xffb")); p.readClose(); normalClose(p) }, badText},
+		{"a close right behind it", func(p *rawPeer) { p.write(0x1, []byte("\xff")); normalClose(p) }, badText},
+		{"no answer to resterm's close", func(p *rawPeer) { p.write(0x1, []byte("\xff")) }, badText},
+		{"a bad byte across fragments", func(p *rawPeer) {
+			p.frame(0x01, []byte("a\xe2"))
+			p.frame(0x80, []byte("b"))
+			normalClose(p)
+		}, badText},
+		{"after resterm's close", func(p *rawPeer) { p.readClose(); p.write(0x1, []byte("\xff")); normalClose(p) }, badText},
+		{"a character across fragments", func(p *rawPeer) {
+			p.frame(0x01, []byte("\xe2"))
+			p.frame(0x80, []byte("\x82\xac"))
+			normalClose(p)
+		}, ""},
+		{"any bytes in other frames", func(p *rawPeer) {
+			p.frame(0x82, any256)
+			p.frame(0x89, any256[128:253])
+			p.frame(0x8a, any256[128:253])
+			normalClose(p)
+		}, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tr := wsExec(t, t.Context(), startRawPeer(t, "", tt.serve), restfile.WebSocketRequest{
+				Steps: []restfile.WebSocketStep{{Type: restfile.WebSocketStepWait, Duration: 100 * time.Millisecond}},
+			})
+			checkWebSocketFailure(t, tr.Summary, tt.want)
+		})
+	}
+
+	t.Run("sends close 1007", func(t *testing.T) {
+		got := make(chan []byte, 1)
+		url := startRawPeer(t, "", func(p *rawPeer) {
+			p.write(0x1, []byte("\xff"))
+			_, payload := p.read()
+			got <- payload
+		})
+		wsExec(t, t.Context(), url, restfile.WebSocketRequest{
+			Steps: []restfile.WebSocketStep{{Type: restfile.WebSocketStepWait, Duration: time.Second}},
+		})
+		if payload := <-got; string(payload) != "\x03\xefinvalid UTF-8" {
+			t.Fatalf("close payload = %q, want code 1007", payload)
+		}
+	})
+
+	t.Run("in a compressed frame", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			opts := &websocket.AcceptOptions{
+				CompressionMode:      websocket.CompressionNoContextTakeover,
+				CompressionThreshold: 1,
+			}
+			conn, err := websocket.Accept(w, r, opts)
+			if err != nil {
 				return
 			}
+			_ = conn.Write(r.Context(), websocket.MessageText, []byte(strings.Repeat("a", 100)+"\xff"))
+			_, _, _ = conn.Read(r.Context())
+		}))
+		t.Cleanup(srv.Close)
+		tr := wsExec(t, t.Context(), "ws"+strings.TrimPrefix(srv.URL, "http"), restfile.WebSocketRequest{
+			Steps: []restfile.WebSocketStep{{Type: restfile.WebSocketStepWait, Duration: time.Second}},
+		})
+		checkWebSocketFailure(t, tr.Summary, badText)
+	})
+
+	t.Run("in a GraphQL message", func(t *testing.T) {
+		url := startRawPeer(t, restfile.GraphQLWSProtocol, func(p *rawPeer) {
+			gqlRawOpen(p)
+			p.write(0x1, []byte("{\"id\":\"1\",\"type\":\"next\",\"payload\":{\"data\":\"\xff\"}}"))
+			p.write(0x1, []byte(gqlComplete))
+			normalClose(p)
+		})
+		checkWebSocketFailure(t, gqlRun(t, gqlRequest(url, restfile.WebSocketRequest{})).Summary, badText)
+	})
+}
+
+func TestWebSocketRefusesAnInvalidCloseReason(t *testing.T) {
+	for reason, want := range map[string]string{
+		"\xff\xfe":    "server sent a close reason that is not valid UTF-8",
+		"done \u20ac": "",
+		"":            "",
+	} {
+		url := startRawPeer(t, "", func(p *rawPeer) { p.close(1000, reason); p.read() })
+		tr := wsExec(t, t.Context(), url, restfile.WebSocketRequest{
+			Steps: []restfile.WebSocketStep{{Type: restfile.WebSocketStepWait, Duration: time.Second}},
+		})
+		checkWebSocketFailure(t, tr.Summary, want)
+	}
+
+	t.Run("in the answer to resterm's close", func(t *testing.T) {
+		url := startRawPeer(t, "", func(p *rawPeer) { p.readClose(); p.close(1000, "\xff\xfe") })
+		tr := wsExec(t, t.Context(), url, restfile.WebSocketRequest{})
+		checkWebSocketFailure(t, tr.Summary, "server sent a close reason that is not valid UTF-8")
+	})
+}
+
+func checkWebSocketFailure(t *testing.T, sum WebSocketSummary, want string) {
+	t.Helper()
+	if want == "" {
+		if err := sum.Err(); err != nil {
+			t.Errorf("Err() = %v, want none", err)
 		}
-		_ = conn.Close(4000, "done")
-	}))
-	t.Cleanup(srv.Close)
-	steps := []restfile.WebSocketStep{
-		{Type: restfile.WebSocketStepSendText, Value: "go"},
-		{Type: restfile.WebSocketStepWait, Duration: 2 * time.Second},
+		return
 	}
-	ws := restfile.WebSocketRequest{
-		Steps:   steps,
-		Options: restfile.WebSocketOptions{Compression: restfile.OptOf(false)},
+	if sum.CloseReason != want || sum.ErrorClass != diag.ClassProtocol || sum.ClosedBy != stream.WSClosedByError {
+		t.Errorf("summary = %+v, want the protocol error %q", sum, want)
 	}
-	sum := wsExec(t, t.Context(), "ws"+strings.TrimPrefix(srv.URL, "http"), ws).Summary
-	if sum.ClosedBy != stream.WSClosedByServer || sum.CloseCode != 4000 || sum.CloseReason != "done" {
-		t.Fatalf("summary = %+v, want the server's close 4000 done", sum)
+}
+
+func TestWebSocketFrameRules(t *testing.T) {
+	closeWith := func(code uint16) func(*rawPeer) { return func(p *rawPeer) { p.close(code, "") } }
+	then := func(serve func(*rawPeer)) func(*rawPeer) {
+		return func(p *rawPeer) { serve(p); p.close(1000, ""); p.read() }
+	}
+	accept := map[string]func(*rawPeer){
+		"control frame of 125 bytes": then(func(p *rawPeer) { p.frame(0x89, make([]byte, 125)) }),
+		"ping between fragments": then(func(p *rawPeer) {
+			p.frame(0x01, []byte("a"))
+			p.frame(0x89, nil)
+			p.frame(0x80, []byte("b"))
+		}),
+	}
+	refuse := map[string]func(*rawPeer){
+		"control frame of 126 bytes": then(func(p *rawPeer) { p.frame(0x89, make([]byte, 126)) }),
+		"fragmented ping":            then(func(p *rawPeer) { p.frame(0x09, nil) }),
+		"reserved bit 1":             then(func(p *rawPeer) { p.frame(0xc1, []byte("a")) }),
+		"reserved bit 2":             then(func(p *rawPeer) { p.frame(0xa1, []byte("a")) }),
+		"reserved bit 3":             then(func(p *rawPeer) { p.frame(0x91, []byte("a")) }),
+		"reserved opcode":            then(func(p *rawPeer) { p.frame(0x83, []byte("a")) }),
+		"message inside a message": then(func(p *rawPeer) {
+			p.frame(0x01, []byte("a"))
+			p.frame(0x81, []byte("b"))
+		}),
+		"continuation without a start": then(func(p *rawPeer) { p.frame(0x80, []byte("a")) }),
+		"message over the limit":       then(func(p *rawPeer) { p.write(0x1, make([]byte, 40_000)) }),
+		"close payload of one byte":    func(p *rawPeer) { p.frame(0x88, []byte{3}) },
+	}
+	// The server hangs up. That is fine once resterm has sent its close.
+	cut := map[string]func(*rawPeer){
+		"cut in the header":         func(p *rawPeer) { _, _ = p.conn.Write([]byte{0x81}) },
+		"cut in the payload":        func(p *rawPeer) { _, _ = p.conn.Write([]byte{0x81, 5, 'a'}) },
+		"cut without a close frame": func(p *rawPeer) { p.write(0x1, []byte("a")) },
+	}
+	for _, code := range []uint16{1000, 1001, 1002, 1003, 1007, 1010, 1014, 3000, 4999} {
+		accept[fmt.Sprintf("close code %d", code)] = closeWith(code)
+	}
+	for _, code := range []uint16{0, 999, 1004, 1005, 1006, 1015, 5000} {
+		refuse[fmt.Sprintf("close code %d", code)] = closeWith(code)
+	}
+	run := func(name string, serve func(*rawPeer), fails, failsAfterClose bool) {
+		t.Run(name, func(t *testing.T) {
+			sum := wsExec(t, t.Context(), startRawPeer(t, "", serve), restfile.WebSocketRequest{
+				Steps: []restfile.WebSocketStep{{Type: restfile.WebSocketStepWait, Duration: time.Second}},
+			}).Summary
+			if err := sum.Err(); (err != nil) != fails {
+				t.Errorf("Err() = %v, summary = %+v, want a failure: %v", err, sum, fails)
+			}
+			url := startRawPeer(t, "", func(p *rawPeer) { p.readClose(); serve(p) })
+			sum = wsExec(t, t.Context(), url, restfile.WebSocketRequest{}).Summary
+			if err := sum.Err(); (err != nil) != failsAfterClose {
+				t.Errorf(
+					"after resterm's close: Err() = %v, summary = %+v, want a failure: %v",
+					err,
+					sum,
+					failsAfterClose,
+				)
+			}
+		})
+	}
+	for name, serve := range accept {
+		run(name, serve, false, false)
+	}
+	for name, serve := range refuse {
+		run(name, serve, true, true)
+	}
+	for name, serve := range cut {
+		run(name, serve, true, false)
+	}
+}
+
+func TestWebSocketReportsAResetAfterItsOwnClose(t *testing.T) {
+	url := startRawPeer(t, "", func(p *rawPeer) {
+		p.readClose()
+		_ = p.conn.(*net.TCPConn).SetLinger(0)
+	})
+	sum := wsExec(t, t.Context(), url, restfile.WebSocketRequest{}).Summary
+	if sum.ClosedBy != stream.WSClosedByError || sum.ErrorClass != diag.ClassNetwork {
+		t.Fatalf("summary = %+v, want a network failure", sum)
+	}
+}
+
+// brokenClose is a connection that fails to write a close frame.
+type brokenClose struct {
+	io.ReadWriteCloser
+	err error
+}
+
+func (c brokenClose) Write(p []byte) (int, error) {
+	if p[0] == 0x88 {
+		return 0, &net.OpError{Op: "write", Net: "tcp", Err: c.err}
+	}
+	return c.ReadWriteCloser.Write(p)
+}
+
+func TestWebSocketCannotWriteItsClose(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		err  error
+		msgs []string // from a GraphQL server
+		want diag.Class
+	}{
+		{name: "reset", err: syscall.ECONNRESET, want: diag.ClassNetwork},
+		{name: "timeout", err: os.ErrDeadlineExceeded},
+		{name: "reset in a GraphQL operation", err: syscall.ECONNRESET, msgs: []string{gqlNext}, want: diag.ClassNetwork},
+		{name: "reset after a GraphQL operation", err: syscall.ECONNRESET, msgs: []string{gqlNext, gqlComplete}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ws := restfile.WebSocketRequest{
+				Steps: []restfile.WebSocketStep{{Type: restfile.WebSocketStepWait, Duration: 100 * time.Millisecond}},
+			}
+			var req *restfile.Request
+			if tt.msgs == nil {
+				url := startRawPeer(t, "", func(p *rawPeer) { p.readClose() })
+				req = &restfile.Request{Method: http.MethodGet, URL: url, WebSocket: &ws}
+			} else {
+				req = gqlRequest(startRawPeer(t, "graphql-transport-ws", func(p *rawPeer) {
+					gqlRawOpen(p)
+					for _, msg := range tt.msgs {
+						p.write(0x1, []byte(msg))
+					}
+					p.readClose()
+				}), ws)
+			}
+			client := NewClient(nil)
+			client.wsDial = func(ctx context.Context, url string, opts *websocket.DialOptions) (*websocket.Conn, *http.Response, error) {
+				opts.HTTPClient = &http.Client{
+					Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+						resp, err := http.DefaultTransport.RoundTrip(req)
+						if err == nil {
+							resp.Body = brokenClose{ReadWriteCloser: resp.Body.(io.ReadWriteCloser), err: tt.err}
+						}
+						return resp, err
+					}),
+				}
+				return websocket.Dial(ctx, url, opts)
+			}
+			resp, err := client.ExecuteWebSocket(t.Context(), req, vars.NewResolver(), Options{})
+			if err != nil {
+				t.Fatalf("ExecuteWebSocket: %v", err)
+			}
+			sum := wsTranscript(t, resp).Summary
+			if failed := sum.Err() != nil; failed != (tt.want != "") || sum.ErrorClass != tt.want {
+				t.Fatalf("summary = %+v, want error class %q", sum, tt.want)
+			}
+		})
+	}
+}
+
+func TestWebSocketKeepsTheFirstWriteError(t *testing.T) {
+	broken := errors.New("broken pipe")
+	for name, last := range map[string]error{
+		"the last write succeeds":        nil,
+		"the last write finds it closed": net.ErrClosed,
+		"the last write times out":       context.DeadlineExceeded,
+	} {
+		t.Run(name, func(t *testing.T) {
+			session := stream.NewSession(t.Context(), stream.KindWebSocket, stream.Config{})
+			session.MarkOpen()
+			rt := &wsRuntime{session: session, end: true, endErr: net.ErrClosed}
+			a, b := rt.beginOutbound(), rt.beginOutbound()
+			rt.finishOutbound(a, nil, broken)
+			rt.finishOutbound(b, nil, last)
+			if _, err := session.State(); !errors.Is(err, broken) {
+				t.Fatalf("session error = %v, want %v", err, broken)
+			}
+		})
 	}
 }
 

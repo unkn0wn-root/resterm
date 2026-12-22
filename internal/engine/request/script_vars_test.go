@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/unkn0wn-root/resterm/internal/directive"
 	engcfg "github.com/unkn0wn-root/resterm/internal/engine"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
@@ -512,6 +513,204 @@ func TestDisplayResolverOmitsEnvironmentRefFromEveryPath(t *testing.T) {
 	} {
 		if got, err := res.ExpandTemplates("{{= " + expr + " }}"); err != nil || got != "withheld" {
 			t.Fatalf("{{= %s }} = %q, %v, want %q", expr, got, err, "withheld")
+		}
+	}
+}
+
+func TestPreRequestVarsFollowScriptWrites(t *testing.T) {
+	doc := &restfile.Document{
+		Path: "writes.http",
+		Variables: []restfile.Variable{
+			{Name: "g", Value: "file", Authored: true},
+			{Name: "link", Value: "/{{g}}/{{host}}", Authored: true},
+		},
+	}
+	env := map[string]string{"host": "env", "only.env": "env"}
+	tests := []struct {
+		name  string
+		write string
+		read  string
+		want  string
+	}{
+		{"global over a file value", `vars.global.set("g", "new")`, `vars.get("g")`, "new"},
+		{"global in another case", `vars.global.set("G", "new")`, `vars.get("g")`, "new"},
+		{"global over an environment value", `vars.global.set("only.env", "new")`, `vars.get("only.env")`, "new"},
+		{"global nothing else sets", `vars.global.set("fresh", "new")`, `vars.interpolate("<{{fresh}}>")`, "<new>"},
+		{"has", `vars.global.set("fresh", "yes")`, `vars.has("fresh") ? vars.get("fresh") : "no"`, "yes"},
+		{"global inside another value", `vars.global.set("g", "new")`, `vars.get("link")`, "/new/env"},
+		{"variable inside another value", `vars.set("host", "new")`, `vars.get("link")`, "/file/new"},
+		{"request value wins", `vars.global.set("mine", "new")`, `vars.get("mine")`, "request"},
+		{
+			"script value wins",
+			"vars.set(\"g\", \"script\")\nvars.global.set(\"g\", \"new\")",
+			`vars.get("g")`,
+			"script",
+		},
+		{
+			"deleted global",
+			"vars.global.set(\"g\", \"new\")\nvars.global.delete(\"g\")",
+			`vars.get("g")`,
+			"file",
+		},
+		{"deleted stored global", `vars.global.delete("stored")`, `vars.has("stored") ? "stored" : "gone"`, "gone"},
+	}
+	langs := map[string]func(string) restfile.ScriptBlock{"js": jsPre, "rts": rtsPre}
+	for _, tt := range tests {
+		read := `request.setHeader("X-Read", ` + tt.read + `)`
+		for lang, block := range langs {
+			for name, blocks := range map[string][]restfile.ScriptBlock{
+				"same block": {block(tt.write + "\n" + read)},
+				"next block": {block(tt.write), block(read)},
+			} {
+				t.Run(tt.name+"/"+lang+"/"+name, func(t *testing.T) {
+					req := &restfile.Request{
+						Method:    http.MethodGet,
+						URL:       "http://example.test",
+						Variables: []restfile.Variable{{Name: "mine", Value: "request", Authored: true}},
+						Metadata:  restfile.RequestMetadata{Scripts: blocks},
+					}
+					eng, st := newStubEngine(t)
+					env := envWith(t, "dev", env)
+					eng.rt.Globals().Set(env.Scope(), "stored", "old", false)
+					sent := sendWith(t, eng, st, doc, req, env, ExecOptions{})
+					if got := sent.wire.Header.Get("X-Read"); got != tt.want {
+						t.Fatalf("read %q, want %q", got, tt.want)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestPreRequestVarsKeepTheirOrderAfterApply(t *testing.T) {
+	doc := &restfile.Document{Variables: []restfile.Variable{{Name: "token", Value: "file", Authored: true}}}
+	read := `vars.get("token")`
+	other := `vars.global.set("other", "1")`
+	langs := map[string]restfile.ScriptBlock{
+		"js": jsPre("var a = " + read + ";\n" + other + ";\n" +
+			`request.setHeader("X-Read", a + " " + ` + read + `);`),
+		"rts": rtsPre("let a = " + read + "\n" + other + "\n" +
+			`request.setHeader("X-Read", a + " " + ` + read + `)`),
+	}
+	for name, tt := range map[string]struct {
+		workflow map[string]string
+		want     string
+	}{
+		"apply sets the value":  {want: "applied"},
+		"a workflow value wins": {workflow: map[string]string{"token": "workflow"}, want: "workflow"},
+	} {
+		for lang, block := range langs {
+			t.Run(name+"/"+lang, func(t *testing.T) {
+				req := &restfile.Request{
+					Method:  http.MethodGet,
+					URL:     "http://example.test",
+					Headers: http.Header{"X-Sent": {"{{token}}"}},
+					Metadata: restfile.RequestMetadata{
+						Applies: []restfile.ApplySpec{{Expression: `{vars: {token: "applied"}}`}},
+						Scripts: []restfile.ScriptBlock{block},
+					},
+				}
+				opts := ExecOptions{Run: &RunScope{Overlay: vars.CollectNames(tt.workflow)}}
+				sent := sendRequest(t, doc, req, testEnv(""), opts)
+				if got := sent.wire.Header.Get("X-Read"); got != tt.want+" "+tt.want {
+					t.Errorf("read %q, want %q both times", got, tt.want)
+				}
+				if got := sent.wire.Header.Get("X-Sent"); got != tt.want {
+					t.Errorf("sent %q, want %q", got, tt.want)
+				}
+			})
+		}
+	}
+}
+
+func TestPreRequestGettersFollowGlobalWrites(t *testing.T) {
+	for name, block := range map[string]restfile.ScriptBlock{
+		"js": jsPre(`vars.global.set("g", "new");
+request.setHeader("X-Read", request.getURL() + " " + request.getHeader("X-Authored"));`),
+		"rts": rtsPre(`vars.global.set("g", "new")
+request.setHeader("X-Read", request.url + " " + request.header("X-Authored"))`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := &restfile.Request{
+				Method:   http.MethodGet,
+				URL:      "http://example.test/{{g}}",
+				Headers:  http.Header{"X-Authored": {"{{g}}"}},
+				Metadata: restfile.RequestMetadata{Scripts: []restfile.ScriptBlock{block}},
+			}
+			doc := &restfile.Document{Variables: []restfile.Variable{{Name: "g", Value: "file", Authored: true}}}
+			sent := sendRequest(t, doc, req, testEnv(""), ExecOptions{})
+			if got, want := sent.wire.Header.Get("X-Read"), "http://example.test/new new"; got != want {
+				t.Fatalf("read %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestTestScriptVarsFollowScriptWrites(t *testing.T) {
+	doc := &restfile.Document{Variables: []restfile.Variable{
+		{Name: "g", Value: "file", Authored: true},
+		{Name: "link", Value: "/{{g}}", Authored: true},
+	}}
+	req := &restfile.Request{
+		Method: http.MethodGet,
+		URL:    "http://example.test",
+		Metadata: restfile.RequestMetadata{
+			Captures: []restfile.CaptureSpec{{
+				Scope:      directive.ScopeGlobal,
+				Name:       "captured",
+				Expression: "response.statusCode",
+				Mode:       restfile.CaptureExprModeRTS,
+			}},
+			Scripts: []restfile.ScriptBlock{jsTest(`vars.global.set("g", "new");
+tests.assert(vars.get("g") === "new", "g " + vars.get("g"));
+tests.assert(vars.get("link") === "/new", "link " + vars.get("link"));
+tests.assert(vars.get("captured") === "200", "captured " + vars.get("captured"));
+vars.global.delete("g");
+tests.assert(vars.get("g") === "file", "deleted " + vars.get("g"));`)},
+		},
+	}
+	eng, _ := newStubEngine(t)
+	res, err := eng.ExecuteWith(doc, req, testEnv(""), ExecOptions{})
+	if err != nil || res.Err != nil || res.ScriptErr != nil {
+		t.Fatalf("ExecuteWith() = %v, %v, %v", err, res.Err, res.ScriptErr)
+	}
+	if len(res.Tests) != 4 {
+		t.Fatalf("tests = %+v, want four", res.Tests)
+	}
+	for _, r := range res.Tests {
+		if !r.Passed {
+			t.Errorf("failed: %s", r.Name)
+		}
+	}
+}
+
+func TestTestScriptBlocksShareGlobalsOnly(t *testing.T) {
+	req := &restfile.Request{
+		Method: http.MethodGet,
+		URL:    "http://example.test",
+		Metadata: restfile.RequestMetadata{Scripts: []restfile.ScriptBlock{
+			jsTest(`vars.global.set("g", "new");
+vars.global.set("gone", "new");
+vars.set("local", "new");`),
+			jsTest(`vars.global.delete("gone");`),
+			jsTest(`tests.assert(vars.get("g") === "new", "get " + vars.get("g"));
+tests.assert(vars.global.get("g") === "new", "global.get " + vars.global.get("g"));
+tests.assert(!vars.has("gone") && !vars.global.has("gone"), "deleted");
+tests.assert(!vars.has("local"), "local " + vars.get("local"));`),
+		}},
+	}
+	eng, _ := newStubEngine(t)
+	env := testEnv("")
+	res, err := eng.ExecuteWith(nil, req, env, ExecOptions{})
+	if err != nil || res.Err != nil || res.ScriptErr != nil {
+		t.Fatalf("ExecuteWith() = %v, %v, %v", err, res.Err, res.ScriptErr)
+	}
+	if len(res.Tests) != 4 {
+		t.Fatalf("tests = %+v, want four", res.Tests)
+	}
+	for _, r := range res.Tests {
+		if !r.Passed {
+			t.Errorf("failed: %s", r.Name)
 		}
 	}
 }

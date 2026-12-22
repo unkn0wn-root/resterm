@@ -9,13 +9,12 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/rts/native"
 	"github.com/unkn0wn-root/resterm/internal/scriptapi"
-	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
 func TestMembersMatchScriptAPI(t *testing.T) {
 	st := &evalState{}
-	v := newVarsObj(st, Scope{})
-	g := newGlobalObj(st, vars.NameView[string]{})
+	v := newVarsObj(st, Runtime{})
+	g := newGlobalObj(st, nil)
 	for _, tt := range []struct {
 		obj  *mapObj
 		defs []native.Def

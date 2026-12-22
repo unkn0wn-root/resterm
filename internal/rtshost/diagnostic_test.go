@@ -276,7 +276,7 @@ func TestErrorsShowTheLineOfTheFileTheyPointAt(t *testing.T) {
 			Doc:     doc,
 			Scripts: []restfile.ScriptBlock{b},
 			BaseDir: dir,
-			Runtime: func() (Runtime, error) { return rt, nil },
+			Runtime: rt,
 		})
 	}
 	file := func(rt Runtime, b restfile.ScriptBlock) error {
@@ -429,7 +429,7 @@ func TestErrorsQuoteTheModuleTextTheCodeCameFrom(t *testing.T) {
 						SourcePath: testDoc,
 						Lines:      []restfile.ScriptLine{{Line: 3, Col: 3}, {Line: 4, Col: 3}},
 					}},
-					Runtime: func() (Runtime, error) { return Runtime{BaseDir: dir}, nil },
+					Runtime: Runtime{BaseDir: dir},
 				})
 				return errors.Join(eval("keep.first()", "keep.rts"), block)
 			},
@@ -467,7 +467,7 @@ func TestFileBlockQuotesTheTextItRead(t *testing.T) {
 			FilePath: "x.rts",
 		}},
 		BaseDir: dir,
-		Runtime: func() (Runtime, error) { return Runtime{BaseDir: dir}, nil },
+		Runtime: Runtime{BaseDir: dir},
 	})
 	want := "   4 | let c = b.name\n     |          ^"
 	if got := excerpt(err); got != want {
@@ -499,9 +499,7 @@ func TestBlockFunctionQuotesTheDocumentItCameFrom(t *testing.T) {
 			Doc:     &restfile.Document{Path: testDoc, Raw: []byte(strings.Join(doc, "\n"))},
 			Scripts: []restfile.ScriptBlock{block},
 			BaseDir: dir,
-			Runtime: func() (Runtime, error) {
-				return Runtime{BaseDir: dir, Uses: []rts.Use{{Path: "keep.rts"}}}, nil
-			},
+			Runtime: Runtime{BaseDir: dir, Uses: []rts.Use{{Path: "keep.rts"}}},
 		})
 	}
 	if err := run("fn boom() {", "  let gone = null", "  return gone.away", "}", "keep.put(boom)"); err != nil {

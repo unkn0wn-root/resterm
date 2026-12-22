@@ -26,7 +26,9 @@ Most curl flags have a direct equivalent:
 
 `-A ''` becomes an empty `User-Agent:` header, so the request sends no User-Agent, as curl does. Several `-b` values are joined into one `Cookie` header, as curl does. A `-b` value without `=` names a cookie file, as in curl, and the file is not read.
 
-Other flags, such as `--retry`, `--connect-timeout`, `--max-redirs`, `-v`, `-o`, and `--http2`, are ignored. The generated file starts with a comment that names the Resterm version, then the original command under `Source:`, then a warning for each ignored flag and each cookie file.
+Other flags, such as `--retry`, `--connect-timeout`, `--max-redirs`, `-v`, `-o`, and `--http2`, are ignored. The generated file starts with a comment that names the Resterm version, then the original command under `Source:`, then a warning for each ignored flag, each cookie file, and shell text that is not part of the request.
+
+Such text is a redirect like `> out.json`, or anything after the command, like `| jq .`, `&& echo done`, or a `# comment`. A command with two URLs is an error, so use one curl command per URL.
 
 Generate a collection from OpenAPI 3.0/3.1/3.2 or Swagger 2.0:
 

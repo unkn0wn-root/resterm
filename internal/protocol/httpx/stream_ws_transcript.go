@@ -5,44 +5,31 @@ import (
 	"encoding/base64"
 	"errors"
 
+	"github.com/unkn0wn-root/resterm/internal/bytesize"
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/stream"
 )
 
 const DefaultWebSocketTranscriptBytes = 8 << 20
 
-type wsAccumulator struct {
-	events  []WebSocketEvent
-	summary WebSocketSummary
-	bytes   int64
-	limit   int64
+// webSocketConsoleEvents limits what a console session keeps. It can stay open
+// for hours and has no transcript to build.
+const webSocketConsoleEvents = 1024
+
+// webSocketSessionBytes leaves room for two messages of the largest size.
+func webSocketSessionBytes(limit int64) bytesize.Budget {
+	return bytesize.Of(max(int64(DefaultWebSocketTranscriptBytes), bytesize.Add(limit, limit)))
 }
 
-func newWSAccumulator() *wsAccumulator {
-	return &wsAccumulator{
-		events: make([]WebSocketEvent, 0, 16),
-		limit:  DefaultWebSocketTranscriptBytes,
-	}
-}
-
-func (a *wsAccumulator) keep(evt *stream.Event) bool {
-	size := evt.Size()
-	if a.limit > 0 && a.bytes+size > a.limit {
-		a.summary.Dropped++
-		return false
-	}
-	a.bytes += size
-	return true
-}
-
-func (a *wsAccumulator) consume(evt *stream.Event) {
-	if evt == nil {
-		return
-	}
-	ws := evt.WS
-	switch evt.Direction {
-	case stream.DirSend, stream.DirReceive:
-		jsonEvt := WebSocketEvent{
+// webSocketEvents returns the frames in evts as the transcript shows them.
+func webSocketEvents(evts []*stream.Event) []WebSocketEvent {
+	out := make([]WebSocketEvent, 0, len(evts))
+	for _, evt := range evts {
+		if evt.Direction == stream.DirNA {
+			continue
+		}
+		ws := evt.WS
+		frame := WebSocketEvent{
 			Step:      ws.Step,
 			Direction: directionToString(evt.Direction),
 			Type:      ws.Type,
@@ -53,19 +40,13 @@ func (a *wsAccumulator) consume(evt *stream.Event) {
 		}
 		switch ws.Type {
 		case stream.WSText, stream.WSJSON, stream.WSPing, stream.WSPong:
-			jsonEvt.Text = string(evt.Payload)
+			frame.Text = string(evt.Payload)
 		case stream.WSBinary:
-			jsonEvt.Base64 = base64.StdEncoding.EncodeToString(evt.Payload)
+			frame.Base64 = base64.StdEncoding.EncodeToString(evt.Payload)
 		}
-		if a.keep(evt) {
-			a.events = append(a.events, jsonEvt)
-		}
-		if evt.Direction == stream.DirSend {
-			a.summary.SentCount++
-		} else {
-			a.summary.ReceivedCount++
-		}
+		out = append(out, frame)
 	}
+	return out
 }
 
 func directionToString(dir stream.Direction) string {

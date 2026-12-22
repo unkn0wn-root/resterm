@@ -5,10 +5,12 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 
@@ -33,6 +35,8 @@ type wsRuntime struct {
 	// pending returns why a session fails when evt, a close from the peer or
 	// an idle timeout, ends it before its subprotocol has opened.
 	pending func(evt *stream.Event) error
+	// over reports whether the subprotocol has finished.
+	over func() bool
 	// q keeps the transcript in the order things happened without holding mu
 	// during network I/O. A write holds its place in q while it is in flight,
 	// so whatever comes after it waits for its send event.
@@ -127,6 +131,8 @@ func (rt *wsRuntime) finish(err error) {
 
 	rt.mu.Lock()
 	asked := rt.ending.ClosedBy != "" || rt.stopErr != nil
+	// A write that finds the connection broken closes it under Read.
+	broken := errors.Is(err, net.ErrClosed) && diag.ClassOf(rt.writeErr) == diag.ClassNetwork
 	switch {
 	case peer && !asked:
 		rt.ending = events[0].WS
@@ -144,8 +150,14 @@ func (rt *wsRuntime) finish(err error) {
 		if rt.cause != nil {
 			err = rt.cause
 		}
-	case asked:
-		// Resterm's close or idle closed the connection under Read.
+	case rt.over != nil && rt.over() && (broken || diag.ClassOf(err) == diag.ClassNetwork):
+		// A hangup that crosses resterm's close reads as a reset.
+		err = nil
+	case broken:
+		err = rt.writeErr
+	case asked && (errors.Is(err, net.ErrClosed) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)):
+		// Resterm's close or idle closed the connection under Read, or the
+		// server hung up instead of answering.
 		err = nil
 	case errors.Is(err, websocket.ErrMessageTooBig):
 		err = diag.Newf(
@@ -155,6 +167,9 @@ func (rt *wsRuntime) finish(err error) {
 		)
 	default:
 		err = diag.Wrap(err, "read websocket message")
+	}
+	if peer && rt.failure == nil && !utf8.ValidString(ce.Reason) {
+		rt.failure = diag.New(diag.ClassProtocol, "server sent a close reason that is not valid UTF-8")
 	}
 	if rt.idle != nil {
 		events = append(events, rt.idle)
@@ -297,7 +312,7 @@ func (rt *wsRuntime) finishOutbound(w *wsQueued, evt *stream.Event, err error) {
 			rt.ending.Code, rt.ending.Reason = evt.WS.Code, evt.WS.Reason
 		}
 	}
-	if err != nil && !errors.Is(err, net.ErrClosed) {
+	if rt.writeErr == nil && err != nil && !errors.Is(err, net.ErrClosed) {
 		rt.writeErr = err
 	}
 	i := 0
@@ -311,7 +326,7 @@ func (rt *wsRuntime) finishOutbound(w *wsQueued, evt *stream.Event, err error) {
 		rt.q, rt.qBytes = nil, 0
 		if rt.end {
 			close = true
-			cause = rt.endWith(endCause(rt.endErr, err))
+			cause = rt.endWith(endCause(rt.endErr, rt.writeErr))
 			rt.done = true
 		}
 	}
@@ -353,6 +368,12 @@ func (rt *wsRuntime) readLoop() {
 		typ := stream.WSBinary
 		if msgType == websocket.MessageText {
 			typ = stream.WSText
+		}
+		// The library leaves this check to the caller (RFC 6455, section 8.1).
+		if msgType == websocket.MessageText && !utf8.Valid(data) {
+			rt.receive(typ, data, diag.New(diag.ClassProtocol, "server sent a text message that is not valid UTF-8"))
+			_ = rt.sendClose(ctx, stream.WSCloseInvalidPayload, "invalid UTF-8", "protocol-error")
+			continue
 		}
 		var t string
 		var verdict error

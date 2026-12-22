@@ -9,7 +9,7 @@ import (
 
 func TestManagerRegisterAndList(t *testing.T) {
 	mgr := NewManager()
-	session := NewSession(context.Background(), KindSSE, Config{BufferSize: 8})
+	session := NewSession(context.Background(), KindSSE, Config{MaxEvents: 8})
 	session.MarkOpen()
 
 	summary := mgr.Register(session)
@@ -32,7 +32,7 @@ func TestManagerRegisterAndList(t *testing.T) {
 
 func TestManagerCompletionHook(t *testing.T) {
 	mgr := NewManager()
-	session := NewSession(context.Background(), KindSSE, Config{BufferSize: 8})
+	session := NewSession(context.Background(), KindSSE, Config{MaxEvents: 8})
 	session.MarkOpen()
 
 	summary := mgr.Register(session)
