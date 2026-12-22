@@ -1,11 +1,14 @@
 package httpx
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
+	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
@@ -283,6 +286,9 @@ func TestResolveRequestTargetEncodesQuery(t *testing.T) {
 		{"https://x/p?q=Malmö&r=a b", schemeHTTP, "https://x/p?q=Malm%C3%B6&r=a%20b"},
 		{"https://x/p?q=a%20b c+d", schemeHTTP, "https://x/p?q=a%20b%20c+d"},
 		{"https://x/p?q=\x7e\x80\xff", schemeHTTP, "https://x/p?q=~%80%FF"},
+		{"https://x/p?", schemeHTTP, "https://x/p?"},
+		{"https://x/p?a=1?b=2 c", schemeHTTP, "https://x/p?a=1?b=2%20c"},
+		{"https://x/p?q=a b#c d", schemeHTTP, "https://x/p?q=a%20b#c%20d"},
 		{"/p?q=a b", schemeHTTP, "https://base/p?q=a%20b"},
 		{"localhost:8080?q=a b", schemeHTTP, "http://localhost:8080?q=a%20b"},
 		{"wss://x/p?q=a ö", schemeWebSocket, "wss://x/p?q=a%20%C3%B6"},
@@ -292,6 +298,53 @@ func TestResolveRequestTargetEncodesQuery(t *testing.T) {
 		if err != nil || got != tt.want {
 			t.Errorf("resolveRequestTarget(%q) = %q, %v, want %q", tt.target, got, err, tt.want)
 		}
+	}
+	for _, bad := range []string{
+		"https://x/p?q=a\tb",
+		"https://x/p?q=a\nb",
+		"https://x/p?q=a\rb",
+		"https://x/p?q=a\x7fb",
+	} {
+		if got, err := resolveRequestTarget(bad, "", nil, schemeHTTP, diag.Pos{}); err == nil {
+			t.Errorf("resolveRequestTarget(%q) = %q, want error for control byte", bad, got)
+		}
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		if got := escapeQuery("a=1&b=foo%20bar"); got != "a=1&b=foo%20bar" {
+			t.Fatalf("escapeQuery changed clean ASCII query to %q", got)
+		}
+	}); allocs != 0 {
+		t.Errorf("escapeQuery clean ASCII allocs = %v, want 0", allocs)
+	}
+}
+
+func TestExecuteEncodesQueryForHTTPServer(t *testing.T) {
+	var gotRawQuery string
+	var gotValues url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotRawQuery = r.URL.RawQuery
+		gotValues = r.URL.Query()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	req := &restfile.Request{
+		Method: http.MethodGet,
+		URL:    srv.URL + "/search?q={{name}}&city=Malmö",
+	}
+	resolver := vars.NewResolver(vars.NewMapProvider("test", map[string]string{"name": "Ada Lovelace"}))
+	resp, err := NewClient(nil).Execute(t.Context(), req, resolver, Options{})
+	if err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	if gotRawQuery != "q=Ada%20Lovelace&city=Malm%C3%B6" {
+		t.Errorf("server RawQuery = %q, want %q", gotRawQuery, "q=Ada%20Lovelace&city=Malm%C3%B6")
+	}
+	if gotValues.Get("q") != "Ada Lovelace" || gotValues.Get("city") != "Malmö" {
+		t.Errorf("server Query() = %v", gotValues)
 	}
 }
 

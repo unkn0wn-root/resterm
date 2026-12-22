@@ -1,7 +1,6 @@
 package httpx
 
 import (
-	"fmt"
 	"net/url"
 	"strings"
 	"unicode/utf8"
@@ -85,16 +84,31 @@ func resolveTarget(target, rawBase string, resolver *vars.Resolver, scheme reque
 	return ref.String(), nil
 }
 
+const upperhex = "0123456789ABCDEF"
+
 // escapeQuery percent-encodes spaces and non-ASCII bytes, which url.URL writes
 // as they are in a query. Servers answer 400 to them on the request line.
+// Control bytes (0x00-0x1F, 0x7F) are already rejected upstream by url.Parse.
 func escapeQuery(q string) string {
 	var b strings.Builder
 	for i := range len(q) {
-		if c := q[i]; c == ' ' || c >= utf8.RuneSelf {
-			fmt.Fprintf(&b, "%%%02X", c)
-		} else {
-			b.WriteByte(c)
+		c := q[i]
+		if c != ' ' && c < utf8.RuneSelf {
+			if b.Len() > 0 {
+				b.WriteByte(c)
+			}
+			continue
 		}
+		if b.Len() == 0 {
+			b.Grow(len(q) + 2)
+			b.WriteString(q[:i])
+		}
+		b.WriteByte('%')
+		b.WriteByte(upperhex[c>>4])
+		b.WriteByte(upperhex[c&0x0f])
+	}
+	if b.Len() == 0 {
+		return q
 	}
 	return b.String()
 }

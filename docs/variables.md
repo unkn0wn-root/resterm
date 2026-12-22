@@ -232,7 +232,7 @@ Scripts receive declared values with ordinary variable references already expand
 
 Expressions such as `{{= ... }}` stay as text until the request runs. Inside a `{{= ... }}` template expression, `vars` returns the same value as `{{name}}`, with helpers already evaluated. After sending, `@capture`, `@assert`, `@poll until=`, and `@retry-when` read the value the request used.
 
-Spaces and non-ASCII characters in a URL are percent-encoded when the request is sent. Encode a query value yourself when it may contain `&`, `=`, `#`, `+`, or `%`, as in `?q={{= url.encode(vars.get("search")) }}`.
+Spaces and non-ASCII characters in a URL path, query, or fragment are percent-encoded when the request is sent. Encode a query value yourself when it may contain special characters such as `&`, `=`, `#`, `+`, `%`, `;`, `"`, `<`, or `>`, as in `?q={{= url.encode(vars.get("search")) }}`.
 
 Captured values and values written by scripts are data and are not expanded again. Request getters, such as `request.getURL()` in JavaScript and `request.url` in RestermScript, also evaluate `{{= ... }}` expressions using the current variables.
 
