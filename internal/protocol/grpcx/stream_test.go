@@ -1,11 +1,21 @@
 package grpcx
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"encoding/binary"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/stream"
@@ -137,5 +147,84 @@ func TestExecuteUnaryRejectsJSONArrayBody(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "expects a single message") {
 		t.Fatalf("err = %v, want the single message guidance", err)
+	}
+}
+
+func TestStreamRefusesATruncatedMessage(t *testing.T) {
+	var zipped bytes.Buffer
+	zw := gzip.NewWriter(&zipped)
+	_ = zw.Close()
+	frame := func(flag byte, data []byte) []byte {
+		return append(binary.BigEndian.AppendUint32([]byte{flag}, uint32(len(data))), data...)
+	}
+	empty := frame(0, nil)
+	unknown := frame(0, []byte{0x7a, 3, 'a', 'b', 'c'})
+
+	for _, tt := range []struct {
+		name     string
+		encoding string
+		body     []byte
+		status   string
+		want     codes.Code
+		messages int
+	}{
+		{name: "no message", status: "0"},
+		{name: "empty messages", body: slices.Concat(empty, empty), status: "0", messages: 2},
+		{name: "message with data", body: unknown, status: "0", messages: 1},
+		{name: "gzip", encoding: "gzip", body: frame(1, zipped.Bytes()), status: "0", messages: 1},
+		{name: "cut in the prefix", body: empty[:3], status: "0", want: codes.Internal},
+		{
+			name:     "cut in the second prefix",
+			body:     slices.Concat(empty, empty[:4]),
+			status:   "0",
+			want:     codes.Internal,
+			messages: 1,
+		},
+		{name: "cut in the message", body: unknown[:7], status: "0", want: codes.Internal},
+		{name: "broken gzip", encoding: "gzip", body: frame(1, []byte("nope")), status: "0", want: codes.Internal},
+		{name: "compressed without an encoding", body: frame(1, zipped.Bytes()), status: "0", want: codes.Internal},
+		{
+			name:     "unknown encoding",
+			encoding: "br",
+			body:     frame(1, zipped.Bytes()),
+			status:   "0",
+			want:     codes.Internal,
+		},
+		{name: "unknown flag", body: frame(2, nil), status: "0", want: codes.Internal},
+		{name: "over the size limit", body: []byte{0, 0xff, 0xff, 0xff, 0xff}, status: "0", want: codes.ResourceExhausted},
+		{name: "no status", body: empty, want: codes.Internal, messages: 1},
+		{name: "bad status", body: empty, status: "x", want: codes.Unknown, messages: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				w.Header().Set("Content-Type", "application/grpc")
+				if tt.encoding != "" {
+					w.Header().Set("Grpc-Encoding", tt.encoding)
+				}
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write(tt.body)
+				if tt.status != "" {
+					w.Header().Set(http.TrailerPrefix+"Grpc-Status", tt.status)
+				}
+			}))
+			srv.Config.Protocols = new(http.Protocols)
+			srv.Config.Protocols.SetUnencryptedHTTP2(true)
+			srv.Start()
+			t.Cleanup(srv.Close)
+
+			gr, opt := streamingRequest(t)
+			gr.Target = srv.Listener.Addr().String()
+			gr.Plaintext = restfile.OptOf(true)
+			var session *stream.Session
+			hook := func(s *stream.Session) { session = s }
+			_, err := NewClient().Execute(t.Context(), &restfile.Request{GRPC: gr}, opt, hook)
+			if got := status.Code(err); got != tt.want {
+				t.Fatalf("Execute = %v, want code %v", err, tt.want)
+			}
+			if got := session.StatsSnapshot().Received; got != uint64(tt.messages) {
+				t.Fatalf("received %d messages, want %d", got, tt.messages)
+			}
+		})
 	}
 }
