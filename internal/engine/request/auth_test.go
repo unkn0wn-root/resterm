@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/unkn0wn-root/resterm/internal/authcmd"
+	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/engine"
 	rtrun "github.com/unkn0wn-root/resterm/internal/engine/runtime"
 	"github.com/unkn0wn-root/resterm/internal/oauth"
@@ -632,6 +633,116 @@ func TestEnsureOAuthWithoutOverrideStillRequiresTokenURL(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "token_url") {
 		t.Fatalf("expected token_url error, got %v", err)
+	}
+}
+
+func oauthTokenEngine(t *testing.T) (eng *Engine, calls *int) {
+	t.Helper()
+	eng = New(engine.Config{}, rtrun.New(rtrun.Config{}))
+	calls = new(int)
+	eng.rt.OAuth().SetRequestFunc(func(context.Context, *restfile.Request, httpx.Options) (*httpx.Response, error) {
+		*calls++
+		return &httpx.Response{
+			Status:     "200 OK",
+			StatusCode: http.StatusOK,
+			Body:       []byte(`{"access_token":"tok","token_type":"Bearer","expires_in":3600}`),
+		}, nil
+	})
+	return eng, calls
+}
+
+func TestEnsureOAuthRequiresClientID(t *testing.T) {
+	const want = "@auth oauth2 requires client_id"
+	res := vars.NewResolver(vars.NewMapProvider("env", map[string]string{"empty": ""}))
+	env := testEnv("").Resolve()
+	for name, params := range map[string]map[string]string{
+		"default grant":                 {},
+		"client credentials":            {"grant": "client_credentials"},
+		"authorization code":            {"grant": "authorization_code", "auth_url": "https://auth.local/login"},
+		"authorization code, assertion": {"grant": "authorization_code", "client_assertion": "jwt"},
+		"empty variable":                {"client_id": "{{empty}}"},
+		"empty assertion":               {"client_assertion": "{{empty}}"},
+		"secret without an id":          {"client_secret": "s3cret"},
+		"unseeded cache key":            {"cache_key": "ci"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			params["token_url"] = "https://auth.local/token"
+			req := &restfile.Request{Metadata: restfile.RequestMetadata{Auth: oauthSpec(params)}}
+			eng, calls := oauthTokenEngine(t)
+			_, err := eng.EnsureOAuth(t.Context(), req, res, httpx.Options{}, env, time.Second)
+			if err == nil || err.Error() != want || diag.ClassOf(err) != diag.ClassAuth {
+				t.Errorf("EnsureOAuth() = %v, want the auth error %q", err, want)
+			}
+			if _, err := eng.PrepareExplainAuthPreview(nil, req, res, env); err == nil || err.Error() != want {
+				t.Errorf("explain = %v, want %q", err, want)
+			}
+			if *calls != 0 {
+				t.Errorf("%d token requests, want none", *calls)
+			}
+		})
+	}
+}
+
+func TestEnsureOAuthWithoutClientID(t *testing.T) {
+	env := testEnv("").Resolve()
+	send := func(eng *Engine, params map[string]string, h http.Header) (string, error) {
+		req := &restfile.Request{Headers: h, Metadata: restfile.RequestMetadata{Auth: oauthSpec(params)}}
+		if _, err := eng.PrepareExplainAuthPreview(nil, req, vars.NewResolver(), env); err != nil {
+			return "", fmt.Errorf("explain: %w", err)
+		}
+		_, err := eng.EnsureOAuth(t.Context(), req, vars.NewResolver(), httpx.Options{}, env, time.Second)
+		return req.Headers.Get("Authorization"), err
+	}
+	const tokenURL = "https://auth.local/token"
+	seed := map[string]string{"token_url": tokenURL, "client_id": "ci", "cache_key": "ci"}
+	for name, tt := range map[string]struct {
+		seed   map[string]string
+		params map[string]string
+		header http.Header
+		want   string
+		calls  int
+	}{
+		"client assertion": {
+			params: map[string]string{"token_url": tokenURL, "client_assertion": "jwt"},
+			want:   "Bearer tok",
+			calls:  1,
+		},
+		"password grant": {
+			params: map[string]string{"token_url": tokenURL, "grant": "password", "username": "u", "password": "p"},
+			want:   "Bearer tok",
+			calls:  1,
+		},
+		"seeded cache key": {
+			seed:   seed,
+			params: map[string]string{"cache_key": "ci"},
+			want:   "Bearer tok",
+			calls:  1,
+		},
+		"own header": {
+			params: map[string]string{"token_url": tokenURL},
+			header: http.Header{"Authorization": {"Bearer mine"}},
+			want:   "Bearer mine",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eng, calls := oauthTokenEngine(t)
+			if tt.seed != nil {
+				if _, err := send(eng, tt.seed, nil); err != nil {
+					t.Fatalf("seed: %v", err)
+				}
+			}
+			got, err := send(eng, tt.params, tt.header)
+			if err != nil || got != tt.want || *calls != tt.calls {
+				t.Fatalf(
+					"Authorization = %q after %d token requests, err %v, want %q after %d",
+					got,
+					*calls,
+					err,
+					tt.want,
+					tt.calls,
+				)
+			}
+		})
 	}
 }
 

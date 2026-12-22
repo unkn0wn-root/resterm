@@ -29,7 +29,6 @@ const (
 	errMissingCommandAuthSpec    = "missing command auth spec"
 	errMissingOAuthSpec          = "missing oauth spec"
 	errAuthRejected              = "@auth line was rejected"
-	errOAuthTokenURLRequired     = "@auth oauth2 requires token_url (include it once per cache_key to seed the cache)"
 	errOAuthHeadlessSeedRequired = "headless oauth authorization_code requires a cached or refreshable token. Seed it outside CI or use a non-interactive grant"
 
 	minOAuthAuthorizationCodeTimeout = 2 * time.Minute
@@ -390,8 +389,8 @@ func (e *Engine) EnsureOAuth(
 	if requestHeaderPresent(req, hdr) {
 		return hdr, nil
 	}
-	if cfg.TokenURL == "" {
-		return "", diag.New(diag.ClassAuth, errOAuthTokenURLRequired)
+	if err := cfg.Validate(); err != nil {
+		return "", err
 	}
 	if e.oauthNeedsHeadlessSeed(oa, env.Scope(), cfg) {
 		return "", diag.New(diag.ClassAuth, errOAuthHeadlessSeedRequired)

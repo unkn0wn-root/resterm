@@ -1318,6 +1318,7 @@ func TestEnsureOAuthCancelsWithContext(t *testing.T) {
 
 	auth := &restfile.AuthSpec{Type: "oauth2", Params: map[string]string{
 		"token_url": "https://auth.local/token",
+		"client_id": "ci",
 	}}
 	req := &restfile.Request{Metadata: restfile.RequestMetadata{Auth: auth}}
 	resolver := vars.NewResolver()

@@ -1,6 +1,10 @@
 package oauth
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/unkn0wn-root/resterm/internal/diag"
+)
 
 const (
 	GrantClientCredentials = "client_credentials"
@@ -57,6 +61,24 @@ func (cfg Config) Resolved() Config {
 		cfg.Header = DefaultHeader
 	}
 	return cfg
+}
+
+// Validate reports a missing setting that every token request of the grant needs.
+// Call it on a resolved config.
+func (cfg Config) Validate() error {
+	if cfg.TokenURL == "" {
+		return diag.New(
+			diag.ClassAuth,
+			"@auth oauth2 requires token_url (include it once per cache_key to seed the cache)",
+		)
+	}
+	// A client assertion identifies the client by itself (RFC 7521, section 4.2).
+	needsID := cfg.GrantType == GrantAuthorizationCode ||
+		cfg.GrantType == GrantClientCredentials && cfg.Extra["client_assertion"] == ""
+	if needsID && cfg.ClientID == "" {
+		return diag.New(diag.ClassAuth, "@auth oauth2 requires client_id")
+	}
+	return nil
 }
 
 func normalizeFields(fn func(string) string, fields ...*string) {
