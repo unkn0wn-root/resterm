@@ -131,6 +131,8 @@ func (rt *wsRuntime) finish(err error) {
 
 	rt.mu.Lock()
 	asked := rt.ending.ClosedBy != "" || rt.stopErr != nil
+	// A write that finds the connection broken closes it under Read.
+	broken := errors.Is(err, net.ErrClosed) && diag.ClassOf(rt.writeErr) == diag.ClassNetwork
 	switch {
 	case peer && !asked:
 		rt.ending = events[0].WS
@@ -148,12 +150,14 @@ func (rt *wsRuntime) finish(err error) {
 		if rt.cause != nil {
 			err = rt.cause
 		}
+	case rt.over != nil && rt.over() && (broken || diag.ClassOf(err) == diag.ClassNetwork):
+		// A hangup that crosses resterm's close reads as a reset.
+		err = nil
+	case broken:
+		err = rt.writeErr
 	case asked && (errors.Is(err, net.ErrClosed) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)):
 		// Resterm's close or idle closed the connection under Read, or the
 		// server hung up instead of answering.
-		err = nil
-	case rt.over != nil && rt.over() && diag.ClassOf(err) == diag.ClassNetwork:
-		// A hangup that crosses resterm's close reads as a reset.
 		err = nil
 	case errors.Is(err, websocket.ErrMessageTooBig):
 		err = diag.Newf(
@@ -308,7 +312,7 @@ func (rt *wsRuntime) finishOutbound(w *wsQueued, evt *stream.Event, err error) {
 			rt.ending.Code, rt.ending.Reason = evt.WS.Code, evt.WS.Reason
 		}
 	}
-	if err != nil && !errors.Is(err, net.ErrClosed) {
+	if rt.writeErr == nil && err != nil && !errors.Is(err, net.ErrClosed) {
 		rt.writeErr = err
 	}
 	i := 0

@@ -14,11 +14,13 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -28,6 +30,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/k8s"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/stream"
+	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
 type echoStore struct {
@@ -2001,9 +2004,80 @@ func TestWebSocketReportsAResetAfterItsOwnClose(t *testing.T) {
 	}
 }
 
+// brokenClose is a connection that fails to write a close frame.
+type brokenClose struct {
+	io.ReadWriteCloser
+	err error
+}
+
+func (c brokenClose) Write(p []byte) (int, error) {
+	if p[0] == 0x88 {
+		return 0, &net.OpError{Op: "write", Net: "tcp", Err: c.err}
+	}
+	return c.ReadWriteCloser.Write(p)
+}
+
+func TestWebSocketCannotWriteItsClose(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		err  error
+		msgs []string // from a GraphQL server
+		want diag.Class
+	}{
+		{name: "reset", err: syscall.ECONNRESET, want: diag.ClassNetwork},
+		{name: "timeout", err: os.ErrDeadlineExceeded},
+		{name: "reset in a GraphQL operation", err: syscall.ECONNRESET, msgs: []string{gqlNext}, want: diag.ClassNetwork},
+		{name: "reset after a GraphQL operation", err: syscall.ECONNRESET, msgs: []string{gqlNext, gqlComplete}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ws := restfile.WebSocketRequest{
+				Steps: []restfile.WebSocketStep{{Type: restfile.WebSocketStepWait, Duration: 100 * time.Millisecond}},
+			}
+			var req *restfile.Request
+			if tt.msgs == nil {
+				url := startRawPeer(t, "", func(p *rawPeer) { p.readClose() })
+				req = &restfile.Request{Method: http.MethodGet, URL: url, WebSocket: &ws}
+			} else {
+				req = gqlRequest(startRawPeer(t, "graphql-transport-ws", func(p *rawPeer) {
+					gqlRawOpen(p)
+					for _, msg := range tt.msgs {
+						p.write(0x1, []byte(msg))
+					}
+					p.readClose()
+				}), ws)
+			}
+			client := NewClient(nil)
+			client.wsDial = func(ctx context.Context, url string, opts *websocket.DialOptions) (*websocket.Conn, *http.Response, error) {
+				opts.HTTPClient = &http.Client{
+					Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+						resp, err := http.DefaultTransport.RoundTrip(req)
+						if err == nil {
+							resp.Body = brokenClose{ReadWriteCloser: resp.Body.(io.ReadWriteCloser), err: tt.err}
+						}
+						return resp, err
+					}),
+				}
+				return websocket.Dial(ctx, url, opts)
+			}
+			resp, err := client.ExecuteWebSocket(t.Context(), req, vars.NewResolver(), Options{})
+			if err != nil {
+				t.Fatalf("ExecuteWebSocket: %v", err)
+			}
+			sum := wsTranscript(t, resp).Summary
+			if failed := sum.Err() != nil; failed != (tt.want != "") || sum.ErrorClass != tt.want {
+				t.Fatalf("summary = %+v, want error class %q", sum, tt.want)
+			}
+		})
+	}
+}
+
 func TestWebSocketKeepsTheFirstWriteError(t *testing.T) {
 	broken := errors.New("broken pipe")
-	for name, last := range map[string]error{"the last write succeeds": nil, "the last write finds it closed": net.ErrClosed} {
+	for name, last := range map[string]error{
+		"the last write succeeds":        nil,
+		"the last write finds it closed": net.ErrClosed,
+		"the last write times out":       context.DeadlineExceeded,
+	} {
 		t.Run(name, func(t *testing.T) {
 			session := stream.NewSession(t.Context(), stream.KindWebSocket, stream.Config{})
 			session.MarkOpen()

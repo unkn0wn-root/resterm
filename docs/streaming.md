@@ -102,7 +102,7 @@ During a successful session, events appear in the UI and history together with t
 | Value | Meaning |
 | --- | --- |
 | `server` | The server closed the connection. |
-| `client` | Resterm closed the connection through `@ws close`, after the last step, or after a GraphQL operation ended. Resterm records what the server sends until it answers, for up to 5 seconds after the close is sent. A server that stays silent or hangs up instead of answering does not fail the request. A frame that breaks the protocol still does, and so does a connection reset unless the GraphQL operation has already ended. |
+| `client` | Resterm closed the connection through `@ws close`, after the last step, or after a GraphQL operation ended. Resterm records what the server sends until it answers, for up to 5 seconds after the close is sent. A server that stays silent or hangs up instead of answering does not fail the request. A frame that breaks the protocol still does, and so does a connection reset unless the GraphQL operation has already ended. A server that closes the connection without reading Resterm's close can count as a reset. |
 | `timeout` | The idle limit was reached, or the run's deadline expired. An idle timeout is a normal ending. An expired run deadline is a failure and sets `errorClass` to `timeout`. |
 | `canceled` | The run was canceled. |
 | `error` | The session failed. `closeReason` contains the error message and `errorClass` names what kind of failure it was. |
