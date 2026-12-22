@@ -48,22 +48,6 @@ func (st *lexState) flush(i, next int) {
 	st.start = next
 }
 
-// redirects reports whether rest starts a redirect. A placeholder such as <id>
-// is text, because copied examples leave it unquoted.
-func (st *lexState) redirects(rest []rune) bool {
-	switch rest[0] {
-	case '&':
-		return len(rest) > 1 && rest[1] == '>'
-	case '>':
-		return !strings.Contains(st.buf.String(), "<")
-	case '<':
-		end := slices.IndexFunc(rest, func(r rune) bool { return r == '>' || isWhitespace(r) })
-		return end < 2 || rest[end] != '>'
-	default:
-		return false
-	}
-}
-
 // redirect reads the operator at i, with the descriptor in front of it, and
 // returns the position after it.
 func (st *lexState) redirect(i int) int {
@@ -80,8 +64,8 @@ func (st *lexState) redirect(i int) int {
 	return end
 }
 
-// endsCommand reports whether the shell command ends at rest. Inside a word &
-// and ; are text, because a pasted URL such as /a?b=1&c=2 may lack quotes.
+// endsCommand reports whether the shell command ends at rest. Inside a word
+// without quotes & and ; are text, as in a pasted URL such as /a?b=1&c=2.
 func (st *lexState) endsCommand(rest []rune) bool {
 	switch rest[0] {
 	case '|':
@@ -90,7 +74,7 @@ func (st *lexState) endsCommand(rest []rune) bool {
 		return st.empty()
 	case '&', ';':
 		next := slices.IndexFunc(rest, func(r rune) bool { return r != '&' && r != ';' })
-		return st.empty() || next < 0 || isWhitespace(rest[next])
+		return st.empty() || st.quoted || next < 0 || isWhitespace(rest[next])
 	default:
 		return false
 	}
@@ -132,7 +116,12 @@ func splitTokens(rs []rune) ([]token, error) {
 			st.add(r)
 		case isWhitespace(r):
 			st.flush(i, i+1)
-		case st.redirects(rs[i:]):
+		case startsPlaceholder(rs[i:]):
+			for ; rs[i] != '>'; i++ {
+				st.add(rs[i])
+			}
+			st.add('>')
+		case startsRedirect(rs[i:]):
 			i = st.redirect(i) - 1
 		case st.endsCommand(rs[i:]):
 			st.flush(i, i+1)
@@ -152,6 +141,20 @@ func splitTokens(rs []rune) ([]token, error) {
 
 	st.flush(len(rs), len(rs))
 	return st.out, nil
+}
+
+// startsPlaceholder reports whether rest starts a placeholder such as <id>. It
+// is text, because copied examples leave it unquoted.
+func startsPlaceholder(rest []rune) bool {
+	if rest[0] != '<' {
+		return false
+	}
+	end := slices.IndexFunc(rest, func(r rune) bool { return r == '>' || isWhitespace(r) })
+	return end > 1 && rest[end] == '>'
+}
+
+func startsRedirect(rest []rune) bool {
+	return rest[0] == '<' || rest[0] == '>' || rest[0] == '&' && len(rest) > 1 && rest[1] == '>'
 }
 
 func isDigits(s string) bool {

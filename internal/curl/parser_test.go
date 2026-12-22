@@ -659,10 +659,17 @@ func TestCurlArgsShellText(t *testing.T) {
 		{"curl -d ''2>f u", []string{"-d", "2", "u"}, ">f"},
 		{"curl -d \\2>f u", []string{"-d", "2", "u"}, ">f"},
 		{"curl u >", []string{"u"}, ">"},
+		{"curl u -d '<xml/>'>f", []string{"u", "-d", "<xml/>"}, ">f"},
+		{"curl u -d 'a=1'&&true", []string{"u", "-d", "a=1"}, "&&true"},
+		{"curl u -d 'a=1'b;true", []string{"u", "-d", "a=1b"}, ";true"},
+		{"curl u -d 'a=1&b=2;c'", []string{"u", "-d", "a=1&b=2;c"}, ""},
+		{"curl 'u?a=1'&b=2", []string{"u?a=1"}, "&b=2"},
 		{"curl u > o.json 2>&1 | jq .", []string{"u"}, "> o.json 2>&1 | jq ."},
 
 		{"curl u/<id>", []string{"u/<id>"}, ""},
 		{"curl -u <user>:<pass> <url>", []string{"-u", "<user>:<pass>", "<url>"}, ""},
+		{"curl u/<id>>f", []string{"u/<id>"}, ">f"},
+		{"curl u -H 'X: '<token>", []string{"u", "-H", "X: <token>"}, ""},
 
 		{"cd /tmp && curl u", []string{"u"}, ""},
 		{"cat b.json | curl -d @- u", []string{"-d", "@-", "u"}, ""},
