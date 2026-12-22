@@ -64,8 +64,8 @@ func (cfg Config) Resolved() Config {
 }
 
 // Validate reports a missing setting that every token request of the grant needs.
-// Call it on a resolved config.
 func (cfg Config) Validate() error {
+	cfg = cfg.Resolved()
 	if cfg.TokenURL == "" {
 		return diag.New(
 			diag.ClassAuth,
