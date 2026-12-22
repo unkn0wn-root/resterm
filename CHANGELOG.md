@@ -2,6 +2,77 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [1.20.0](https://github.com/unkn0wn-root/resterm/compare/v1.19.0...v1.20.0) (2026-12-22)
+
+
+### Features
+
+* **body:** add [@body](https://github.com/body) includes directive to control [@path](https://github.com/path) file includes ([b433735](https://github.com/unkn0wn-root/resterm/commit/b433735cea9666500c67514871f5f997c84fb3b4))
+* **http:** add [@body](https://github.com/body) trailing-newline option and warn on unterminated NDJSON ([6a46bcd](https://github.com/unkn0wn-root/resterm/commit/6a46bcd44f1b5c79c0a8b9f1b3000c0687172d3a))
+* **http:** auto-terminate inline NDJSON bodies with trailing LF ([4497494](https://github.com/unkn0wn-root/resterm/commit/4497494cc75104ffc3efffc163daa0a406e6f92d))
+* **parser:** support key=value and multi-option [@body](https://github.com/body) directives ([fe74fe3](https://github.com/unkn0wn-root/resterm/commit/fe74fe3d60dc1429976699e3f5c3678bc5ea0bd0))
+
+
+### Bug Fixes
+
+* **auth,directive:** support empty and quoted credentials in [@auth](https://github.com/auth) basic/digest ([302f810](https://github.com/unkn0wn-root/resterm/commit/302f81084ff131a67e40d859f9f5bbd28e0ca932))
+* **cli:** write raw binary response bytes for run --body ([fd46e9c](https://github.com/unkn0wn-root/resterm/commit/fd46e9cc0afbe4e6e859b1e4b6792f6ea9fb4c99))
+* **collection:** block symlinked and aliased environment files during export ([495121d](https://github.com/unkn0wn-root/resterm/commit/495121d5885e5df3682be8fd2f0b071571ef3642))
+* **collection:** bundle json.file() data and never copy env files ([33510a2](https://github.com/unkn0wn-root/resterm/commit/33510a2ebcfc2c2a56694511c62319bd55b71318))
+* **collection:** classify missing and invalid file paths as filesystem errors ([2af8b65](https://github.com/unkn0wn-root/resterm/commit/2af8b6509680fa6482c93f4dd03bf7029ef0d4fe))
+* **collection:** preserve context error when env scan is canceled ([1363ad9](https://github.com/unkn0wn-root/resterm/commit/1363ad9572d30035e955c71ca051a9c05bc83152))
+* **collection:** reserve manifest.json from collection payloads ([4ef0234](https://github.com/unkn0wn-root/resterm/commit/4ef02347d9fe90e786cd08e788b4bc1daf7d3328))
+* **collection:** walk workspace for env aliases and harden symlink resolution ([8e0ee48](https://github.com/unkn0wn-root/resterm/commit/8e0ee48c78243000da8d9a04abaf1d4cd064e67e))
+* **collection:** warn instead of failing on dynamic body includes ([dc56c9f](https://github.com/unkn0wn-root/resterm/commit/dc56c9f6bd888f22287add5849ea3d16bfed1548))
+* **curl,body,directive:** close multipart header injection, urlencode, and lexer edge cases ([93e5af2](https://github.com/unkn0wn-root/resterm/commit/93e5af23dac8d63341690461d208084d009c477c))
+* **curl:** end a quoted argument at shell syntax ([c498b67](https://github.com/unkn0wn-root/resterm/commit/c498b6714e90011aa1f1478459c879acbdcee361))
+* **curl:** fix -F, --form-string, --data-urlencode, -u, and double-quote escapes ([6b43d24](https://github.com/unkn0wn-root/resterm/commit/6b43d243044d6968cb7b5dc0c3806b2148b41dca))
+* **curl:** keep shell text out of the imported request ([71db650](https://github.com/unkn0wn-root/resterm/commit/71db650860d84a2cf8b56472bc4db023f7409ec7))
+* **curl:** preserve exact inline NDJSON payloads across all data flags ([c390cbd](https://github.com/unkn0wn-root/resterm/commit/c390cbd299c5d82461118370b6a63906a0d45011))
+* **curl:** read a redirect after a line continuation ([5ad61ad](https://github.com/unkn0wn-root/resterm/commit/5ad61ad4b4d6213bfafbc6cd0e198d79db77ba40))
+* **diag,run:** track active cycle ancestors and harden save-failure handling ([b9cb024](https://github.com/unkn0wn-root/resterm/commit/b9cb024ff4cf95ef92cdf61f8198de929340fcbd))
+* **diag:** report local TLS errors as tls ([a1d663a](https://github.com/unkn0wn-root/resterm/commit/a1d663a1ab466554066d29c5c2d535b9ec3f1042))
+* **diag:** show the cause of every joined error ([f9f8dda](https://github.com/unkn0wn-root/resterm/commit/f9f8dda10e3a36313528554b46a0c3e0f0eb4aa0))
+* **diag:** stop a crash on errors that cannot be compared ([ffd1df9](https://github.com/unkn0wn-root/resterm/commit/ffd1df93f5d965a7833435381bc8847a3df8d89d))
+* **engine,scripts:** normalize stream JSON numbers across captures, gRPC, and JS ([5742554](https://github.com/unkn0wn-root/resterm/commit/574255488c173ee649ae4b30577d82505c27c597))
+* **engine:** report interactive websocket errors per request instead of aborting runs ([1f734cd](https://github.com/unkn0wn-root/resterm/commit/1f734cdf1c3b70a7827d8e9811308485e946d1d9))
+* **grpc:** count every message of a stream ([ce80638](https://github.com/unkn0wn-root/resterm/commit/ce806389aa84ca7760ae6edbd07faf529f3ceb1d))
+* **grpc:** show the status when the server ends a call early ([526d8df](https://github.com/unkn0wn-root/resterm/commit/526d8df302b24f098af7db18e5521f28ec3d8977))
+* **grpc:** update the library to refuse a message cut in its prefix ([058adcf](https://github.com/unkn0wn-root/resterm/commit/058adcf2cdc076725118ac3d2d2a22ecf75dec97))
+* **history/sqlite:** avoid write lock in MigrateJSON when legacy file is absent ([45a6fcf](https://github.com/unkn0wn-root/resterm/commit/45a6fcfb7537077e04ee6c948ecccbeb04187753))
+* **history/sqlite:** serialize schema migrations and WAL cold start ([0f1e4a3](https://github.com/unkn0wn-root/resterm/commit/0f1e4a3d66b90e86075295cbfa69cbce9d6e9382))
+* **http:** percent-encode spaces and non-ASCII characters in queries ([757c357](https://github.com/unkn0wn-root/resterm/commit/757c357c772b63ae4d346e78b01f8275e359f8f7))
+* **oauth:** require client_id before asking for a token ([b5a85ae](https://github.com/unkn0wn-root/resterm/commit/b5a85ae5bf5bba7260e49cb252025300116fcb33))
+* **openapi:** handle explicit YAML mapping keys during discovery ([f140058](https://github.com/unkn0wn-root/resterm/commit/f140058908a5d8cd65c6b38cbf7b4318130515d9))
+* **openapi:** memoize visited nodes in YAML merge-key lookup ([7113085](https://github.com/unkn0wn-root/resterm/commit/71130856ae0e0feaa4a82852013df4d257a35b55))
+* **openapi:** preserve shared merge sequence precedence and handle commented root props and quoted keys ([b9cf58f](https://github.com/unkn0wn-root/resterm/commit/b9cf58f954e4fec461764657ca4423c2b932672d))
+* **openapi:** read spec titles in any YAML form during discovery ([19a38c6](https://github.com/unkn0wn-root/resterm/commit/19a38c6b052a2bd9aaa06c2b80a22871173d36db))
+* **openapi:** skip full YAML decode for non-mapping files during discovery ([7605aef](https://github.com/unkn0wn-root/resterm/commit/7605aef1c7b19bdd0394cecd03a46ccbf486d7f9))
+* **openapi:** skip mock examples that hold only line breaks ([59ab2d2](https://github.com/unkn0wn-root/resterm/commit/59ab2d228d7ce33baec299a298cf7b130d765d6a))
+* **parser:** refuse invalid [@trace](https://github.com/trace) values ([eb842c7](https://github.com/unkn0wn-root/resterm/commit/eb842c737b176eb0916c2b0998ff9f73f890381b))
+* **parser:** reject [@trace](https://github.com/trace) with an invalid value ([04ecf60](https://github.com/unkn0wn-root/resterm/commit/04ecf60b7d892315c76c2bfcf028cf43e7b82278))
+* **parser:** treat one blank line before ### or end of file as spacing ([db68ecb](https://github.com/unkn0wn-root/resterm/commit/db68ecb5b9cb23b1474ffff27fef24317fe26964))
+* **parser:** warn on JSON Lines types and reword the NDJSON warning ([c20043e](https://github.com/unkn0wn-root/resterm/commit/c20043e607cfaa7937c63137ad20ed9671470a03))
+* **recorder:** stop cutting off responses while the upload is still open ([0fd5eb9](https://github.com/unkn0wn-root/resterm/commit/0fd5eb91ca3e26274830b51376080b95b384fd9a))
+* **redact:** bound percent-decoded needles to percent-escaped spans ([223a69f](https://github.com/unkn0wn-root/resterm/commit/223a69fa7123c19dbe0238bd3410b7cb4384e94d))
+* **redact:** mask the decoded form of long URL-encoded secrets ([62c408c](https://github.com/unkn0wn-root/resterm/commit/62c408ca916f779a4b642ca04019b81897c3196b))
+* **restwriter:** clarify line-break-only mock body error and expand tests ([239646d](https://github.com/unkn0wn-root/resterm/commit/239646dd6271faff577eccd009c77bb714ca27a5))
+* **rts:** enforce exact large-integer invariants across equality, ordering, stdlib, and JSON decode ([96fa6aa](https://github.com/unkn0wn-root/resterm/commit/96fa6aa464431ff718bdf0613a4b906ebe53e8f7))
+* **rtshost:** preserve exact large integers in stream events, host ints, and catalog ([a2fe1a7](https://github.com/unkn0wn-root/resterm/commit/a2fe1a7c3eaebd961948231af81a9e7174d3cb9d))
+* **rts:** keep every digit of large integers ([8a74f07](https://github.com/unkn0wn-root/resterm/commit/8a74f07c105196afb8c0afed97058a25963e9593))
+* **rts:** preserve math.Min/Max Inf/NaN semantics and exact int bounds ([ddf4d2d](https://github.com/unkn0wn-root/resterm/commit/ddf4d2da822d563bf761ceff0cafa58362c58e3f))
+* **run:** keep the report when saving fails ([5033385](https://github.com/unkn0wn-root/resterm/commit/50333853011c7c9a1703b12008bbc5d37a1c3bbe))
+* **runner:** return history persistence errors so run --history exits 25 ([684459a](https://github.com/unkn0wn-root/resterm/commit/684459afb3dd854c8b5c3975adfce487c02d7842))
+* **runview:** preserve binary MIME types and whitespace-only bodies in --body ([9d9ba73](https://github.com/unkn0wn-root/resterm/commit/9d9ba730c4881a4f096a91285cf552363d42a13b))
+* **vars:** generate [@const](https://github.com/const) dynamic helpers once per document ([b6b706d](https://github.com/unkn0wn-root/resterm/commit/b6b706db9013bdfdd0a2be5ee2f96df408dea8a4))
+* **vars:** reject unknown environment names when no environments are defined ([b178e3d](https://github.com/unkn0wn-root/resterm/commit/b178e3d5a1a326c6bd8ef895913a198a39b9c48c))
+* **vars:** show global writes to later reads in the same request ([57677a9](https://github.com/unkn0wn-root/resterm/commit/57677a995ae2c6a6a975245ca3e6092ac4e84898))
+* **websocket:** keep every message of a fast burst ([0bf315a](https://github.com/unkn0wn-root/resterm/commit/0bf315a7a1ee31d1ea5ef84660ec70854a36d88c))
+* **websocket:** keep the first write error ([ff71ab9](https://github.com/unkn0wn-root/resterm/commit/ff71ab978b2a147d985878fd09f4a41655deac99))
+* **websocket:** refuse text that is not valid UTF-8 ([a346929](https://github.com/unkn0wn-root/resterm/commit/a346929ff74a67dbd3d685862d04395afa3efa47))
+* **websocket:** report a broken answer to our own close ([cce9894](https://github.com/unkn0wn-root/resterm/commit/cce98948cdee6628431d65fbab25f286325e9ece))
+* **websocket:** report a connection lost while closing ([91aa8ca](https://github.com/unkn0wn-root/resterm/commit/91aa8ca4015259eafd25c4e1b030fa1927adb7c2))
+
 ## [1.19.0](https://github.com/unkn0wn-root/resterm/compare/v1.18.4...v1.19.0) (2026-12-19)
 
 
