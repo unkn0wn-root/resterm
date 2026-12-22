@@ -37,11 +37,29 @@ func TestNewKeepsEachSecretOnce(t *testing.T) {
 	}{
 		{nil, nil},
 		{[]string{""}, nil},
-		{[]string{"tok", "tok"}, []needle{{"tok", 3}}},
-		{[]string{"a b"}, []needle{{"a b", 3}}},
-		{[]string{"ü b"}, []needle{{"\xfc b", 3}, {"ü b", 3}}},
-		{[]string{"bcd", "abc"}, []needle{{"abc", 3}, {"bcd", 3}}},
-		{[]string{"©" + tail, "Â©" + tail}, []needle{{"\xa9" + tail, 15}, {"©" + tail, 16}, {"Â©" + tail, 16}}},
+		{[]string{"tok", "tok"}, []needle{{v: "tok", chars: 3}}},
+		{[]string{"a b"}, []needle{{v: "a b", chars: 3}}},
+		{[]string{"ü b"}, []needle{{v: "\xfc b", chars: 3}, {v: "ü b", chars: 3}}},
+		{[]string{"bcd", "abc"}, []needle{{v: "abc", chars: 3}, {v: "bcd", chars: 3}}},
+		{
+			[]string{"©" + tail, "Â©" + tail},
+			[]needle{{v: "\xa9" + tail, chars: 15}, {v: "©" + tail, chars: 16}, {v: "Â©" + tail, chars: 16}},
+		},
+		{
+			[]string{"%41%42", "AB"},
+			[]needle{
+				{v: "AB", chars: 2},
+				{v: "AB", chars: 6, escapedOnly: true},
+				{v: "%41%42", chars: 6},
+			},
+		},
+		{
+			[]string{"%41%42", "%41%42"},
+			[]needle{
+				{v: "AB", chars: 6, escapedOnly: true},
+				{v: "%41%42", chars: 6},
+			},
+		},
 	}
 	for _, tt := range tests {
 		if got := New(tt.secs...).needles; !slices.Equal(got, tt.want) {
@@ -116,6 +134,10 @@ func TestTextForms(t *testing.T) {
 		{"a%25 c9ö", "k=a%25%20c9%C3%B6", "k=•••"},
 		{"a%C3%B6 ö9", `Get "https://h/?k=a%C3%B6%20%C3%B69": refused`, `Get "https://h/?k=•••": refused`},
 		{"a%41%zz c9", "k=a%41%zz%20c9", "k=•••"},
+		{"%41%42%43%44%45%46 c9", "k=prefix%41%42%43%44%45%46%20c9", "k=prefix•••"},
+		{"%41%42%43%44%45%46 c9", "k=prefix%41%42%43%44%45%46%20c9suffix", "k=prefix•••suffix"},
+		{"%41b c9", "k=x%41b%20c9", "k=x•••"},
+		{"a%41b c9", `{"url":"https://h/?k=a\u002541b\u002520c9"}`, `{"url":"https://h/?k=•••"}`},
 	}
 	for _, tt := range tests {
 		if got := New(tt.sec).Text(tt.in); got != tt.want {
@@ -138,6 +160,12 @@ func TestTextKeepsOtherText(t *testing.T) {
 		{"base64 without the secret", New("binsec77"), "YmluLXNlbmQ="},
 		{"short word", New("binsec77"), "abcd"},
 		{"decoded form inside a word", New("%41%42%43%44%45%46"), "xABCDEFx"},
+		{"decoded form next to unrelated escape", New("%41%42%43%44%45%46"), "x%20ABCDEFx"},
+		{"partially escaped form inside word", New("%41%42%43%44%45%46"), "x%41BCDEFx"},
+		{"percent-escaped secret does not mask plain prose", New("100%25"), "100% ok"},
+		{"percent-escaped secret ignores json escape", New("100%25"), `{"msg":"100\u0025 ok"}`},
+		{"space-escaped secret does not mask plain prose", New("a%20"), "this is a test"},
+		{"space-escaped secret ignores form plus", New("a%20"), "x%20 a+b"},
 		{"half of a decoded form", New("a%41b c9"), "k=aAb&n=c9"},
 		{"other query value", New("s3 cr+t/v=l;x"), "https://h/x?k=other"},
 		{"words", New("s3cr3tpw77"), "plain log line with words and numbers 12345\nnext line"},
