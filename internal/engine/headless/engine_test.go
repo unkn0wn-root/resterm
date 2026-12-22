@@ -2,7 +2,6 @@ package headless
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -451,7 +450,11 @@ func TestEngineExecuteRequestCapturesScriptedWebSocketTranscript(t *testing.T) {
 }
 
 func TestEngineExecuteRequestRejectsInteractiveWebSocket(t *testing.T) {
-	srv := httptest.NewServer(http.NotFoundHandler())
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		http.NotFound(w, r)
+	}))
 	defer srv.Close()
 
 	steps := []restfile.WebSocketStep{{Type: restfile.WebSocketStepSendText, Value: "hi"}}
@@ -466,6 +469,7 @@ func TestEngineExecuteRequestRejectsInteractiveWebSocket(t *testing.T) {
 		{name: "graphql", ws: &restfile.WebSocketRequest{}, gql: &restfile.GraphQLBody{Query: "subscription { n }"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			hits.Store(0)
 			req := &restfile.Request{
 				Method:    "GET",
 				URL:       "ws" + strings.TrimPrefix(srv.URL, "http"),
@@ -474,10 +478,19 @@ func TestEngineExecuteRequestRejectsInteractiveWebSocket(t *testing.T) {
 			}
 			doc := &restfile.Document{Path: "ws.http", Requests: []*restfile.Request{req}}
 			res, err := New(engine.Config{}).ExecuteRequest(doc, req, testSelection(""))
-			if got := errors.Is(err, errInteractiveWebSocket); got != tt.rejected {
-				t.Fatalf("err = %v, want rejected %v", err, tt.rejected)
+			if err != nil {
+				t.Fatalf("ExecuteRequest returned fatal error %v, want per-request result", err)
 			}
-			if !tt.rejected && (res.Response == nil || res.Response.StatusCode != http.StatusNotFound) {
+			if tt.rejected {
+				if res.Err == nil || !slices.Contains(diag.Classes(res.Err), diag.ClassProtocol) {
+					t.Fatalf("res.Err = %v, want protocol error", res.Err)
+				}
+				if res.Response != nil || hits.Load() != 0 {
+					t.Fatalf("interactive websocket dialed server (hits=%d, resp=%+v)", hits.Load(), res.Response)
+				}
+				return
+			}
+			if res.Response == nil || res.Response.StatusCode != http.StatusNotFound {
 				t.Fatalf("response = %+v, want the 404 handshake reply", res.Response)
 			}
 		})

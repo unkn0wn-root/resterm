@@ -94,9 +94,6 @@ func (e *Engine) ExecuteRequestContext(
 	if req == nil {
 		return engine.RequestResult{}, errNilRequest
 	}
-	if req.InteractiveWebSocket() {
-		return engine.RequestResult{}, errInteractiveWebSocket
-	}
 	env, err := e.environment(sel)
 	if err != nil {
 		return engine.RequestResult{}, err

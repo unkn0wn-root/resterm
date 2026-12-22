@@ -415,10 +415,11 @@ func TestRunHistoryOnEngineError(t *testing.T) {
 		"# @capture file-secret tok {{response.json.token}}",
 		"GET " + srv.URL + "/cap?v=later-cap-77aa-bbcc",
 		"",
-		"### Socket",
-		"# @name Socket",
-		"# @websocket",
-		"GET ws" + strings.TrimPrefix(srv.URL, "http") + "/ws",
+		"### Bad",
+		"# @name Bad",
+		"# @profile count=2",
+		"# @for-each [1, 2] as item",
+		"GET " + srv.URL + "/ok",
 		"",
 	}, "\n")
 	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {

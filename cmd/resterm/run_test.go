@@ -1737,3 +1737,53 @@ func TestRunCmdHistorySaveFailureExits25(t *testing.T) {
 		})
 	}
 }
+
+func TestRunCmdInteractiveWebSocketWritesReportAndExits26(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "ws.http")
+	src := strings.Join([]string{
+		"### Socket",
+		"# @name socket",
+		"# @websocket",
+		"GET ws://127.0.0.1:1/ws",
+		"",
+	}, "\n")
+	if err := os.WriteFile(file, []byte(src), 0o600); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+
+	for _, tt := range []struct {
+		name string
+		args []string
+		want int
+	}{
+		{name: "json detailed", args: []string{"--format", "json", file}, want: runfail.ExitProtocol},
+		{name: "json summary", args: []string{"--format", "json", "--exit-code-mode", "summary", file}, want: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			cmd := newRunCmd()
+			cmd.out = &out
+			if err := cmd.fs.Parse(tt.args); err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			err := cmd.run()
+			if err == nil {
+				t.Fatal("expected non-zero exit for failed interactive websocket report")
+			}
+			if !cli.IsExitCodeOnly(err) {
+				t.Fatalf("expected exit-code-only after writing report, got %v", err)
+			}
+			if code := cli.ExitCode(err); code != tt.want {
+				t.Fatalf("exit code = %d, want %d", code, tt.want)
+			}
+			var payload map[string]any
+			if jErr := json.Unmarshal(out.Bytes(), &payload); jErr != nil {
+				t.Fatalf("expected valid JSON report on stdout, got %q (%v)", out.String(), jErr)
+			}
+			if !strings.Contains(out.String(), "interactive websocket") {
+				t.Fatalf("JSON report missing failure message:\n%s", out.String())
+			}
+		})
+	}
+}

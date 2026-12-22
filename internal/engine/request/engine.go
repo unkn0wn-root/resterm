@@ -662,6 +662,9 @@ func (f flow) RunPreRequest() *xexec.RequestResult {
 		return nil
 	}
 	x := f.ctx
+	if !x.preview() && x.req.InteractiveWebSocket() && x.onWS == nil {
+		return x.rejectInteractiveWebSocket()
+	}
 	x.eng.ResolveInheritedAuth(x.doc, x.req)
 
 	vv := cloneStringMap(x.baseVars)
@@ -1085,6 +1088,26 @@ func (f flow) UseGRPC() bool { return f.ctx != nil && f.ctx.useGRPC }
 
 func (f flow) IsInteractiveWebSocket() bool {
 	return f.ctx.req.InteractiveWebSocket() && f.ctx.onWS != nil
+}
+
+func (x *execCtx) rejectInteractiveWebSocket() *xrunResult {
+	err := diag.New(
+		diag.ClassProtocol,
+		"interactive websocket requests are not supported in headless mode",
+		diag.WithHelp("Add @ws steps (for example, `# @ws wait 1s`) or run this request in the TUI."),
+	)
+	x.exp.stage(
+		xplain.StageWebSocketPrepare,
+		xplain.StageError,
+		xplain.SummaryWebSocketPrepareFailed,
+		nil,
+		nil,
+		err.Error(),
+	)
+	x.exp.setPrepared(x.req)
+	res := x.fail(err, "WebSocket request failed")
+	res.RequestText = x.reqText()
+	return res
 }
 
 func (f flow) ExecuteInteractiveWebSocket() xexec.RequestResult {

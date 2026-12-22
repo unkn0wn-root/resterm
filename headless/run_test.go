@@ -1430,3 +1430,26 @@ func TestRunMasksReport(t *testing.T) {
 		t.Errorf("RunPlan error shows the secret:\n%s", text)
 	}
 }
+
+func TestRunInteractiveWebSocketReturnsReport(t *testing.T) {
+	dir := t.TempDir()
+	src := "### Socket\n# @name socket\n# @websocket\nGET ws://127.0.0.1:1/ws\n"
+	rep, err := Run(t.Context(), Options{
+		Source: Source{
+			Path:    filepath.Join(dir, "ws.http"),
+			Content: []byte(src),
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run returned fatal error %v, want report", err)
+	}
+	if !rep.HasFailures() || rep.Failed != 1 {
+		t.Fatalf("report = %+v, want 1 failure", rep)
+	}
+	if got := rep.Results[0].Failure.Code; got != FailureProtocol {
+		t.Fatalf("failure code = %q, want %q", got, FailureProtocol)
+	}
+	if got := rep.ExitCode(ExitCodeDetailed); got != runfail.ExitProtocol {
+		t.Fatalf("exit code = %d, want %d", got, runfail.ExitProtocol)
+	}
+}
