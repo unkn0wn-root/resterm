@@ -2,6 +2,7 @@ package rts
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -643,15 +644,14 @@ func (vm *VM) listIndex(pos Pos, idx Value) (int, error) {
 	if idx.K != VNum {
 		return 0, Errf(vm.ctx, pos, "list index must be number")
 	}
-	const maxInt64Bound = float64(uint64(1) << 63)
-	n := idx.N
+	n, err := idx.ToInt()
 	switch {
-	case math.IsNaN(n), math.IsInf(n, 0), math.Trunc(n) != n:
+	case errors.Is(err, ErrNotInteger):
 		return 0, Errf(vm.ctx, pos, "list index must be integer")
-	case n >= maxInt64Bound, n < -maxInt64Bound:
+	case errors.Is(err, ErrIntRange):
 		return 0, Errf(vm.ctx, pos, "list index out of range")
 	}
-	return int(n), nil
+	return n, nil
 }
 
 func (vm *VM) evalCall(env *Env, c *Call) (Value, error) {

@@ -237,3 +237,67 @@ func TestToStrWritesNumbersAsJSONDoes(t *testing.T) {
 		}
 	}
 }
+
+func TestMinMaxNumMatchMathInfNaN(t *testing.T) {
+	posInf := Num(math.Inf(1))
+	negInf := Num(math.Inf(-1))
+	nan := Num(math.NaN())
+	zero := Num(0)
+	negZero := Num(math.Copysign(0, -1))
+
+	if got := MinNum(negInf, nan); !math.IsInf(got.N, -1) {
+		t.Errorf("MinNum(-Inf, NaN) = %v, want -Inf", got.N)
+	}
+	if got := MinNum(nan, negInf); !math.IsInf(got.N, -1) {
+		t.Errorf("MinNum(NaN, -Inf) = %v, want -Inf", got.N)
+	}
+	if got := MinNum(posInf, nan); !math.IsNaN(got.N) {
+		t.Errorf("MinNum(+Inf, NaN) = %v, want NaN", got.N)
+	}
+	if got := MaxNum(posInf, nan); !math.IsInf(got.N, 1) {
+		t.Errorf("MaxNum(+Inf, NaN) = %v, want +Inf", got.N)
+	}
+	if got := MaxNum(nan, posInf); !math.IsInf(got.N, 1) {
+		t.Errorf("MaxNum(NaN, +Inf) = %v, want +Inf", got.N)
+	}
+	if got := MaxNum(negInf, nan); !math.IsNaN(got.N) {
+		t.Errorf("MaxNum(-Inf, NaN) = %v, want NaN", got.N)
+	}
+	if got := MinNum(zero, negZero); !math.Signbit(got.N) {
+		t.Errorf("MinNum(0, -0) signbit = false, want true")
+	}
+	if got := MaxNum(negZero, zero); math.Signbit(got.N) {
+		t.Errorf("MaxNum(-0, 0) signbit = true, want false")
+	}
+}
+
+func TestValueToInt64ExactBoundaries(t *testing.T) {
+	maxI64, err := ParseNum("9223372036854775807")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := maxI64.ToInt64(); err != nil || got != math.MaxInt64 {
+		t.Errorf("ToInt64(MaxInt64) = %d, %v, want %d", got, err, int64(math.MaxInt64))
+	}
+
+	minI64, err := ParseNum("-9223372036854775808")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := minI64.ToInt64(); err != nil || got != math.MinInt64 {
+		t.Errorf("ToInt64(MinInt64) = %d, %v, want %d", got, err, int64(math.MinInt64))
+	}
+
+	for _, raw := range []string{"9223372036854775808", "-9223372036854775809"} {
+		v, err := ParseNum(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := v.ToInt64(); !errors.Is(err, ErrIntRange) {
+			t.Errorf("ToInt64(%s) = %d, %v, want ErrIntRange", raw, got, err)
+		}
+	}
+	if _, err := Num(1.5).ToInt64(); !errors.Is(err, ErrNotInteger) {
+		t.Errorf("ToInt64(1.5) = %v, want ErrNotInteger", err)
+	}
+}

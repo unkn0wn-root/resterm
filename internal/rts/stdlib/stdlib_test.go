@@ -411,11 +411,34 @@ func TestMinMaxMatchSort(t *testing.T) {
 
 func TestMinMaxMatchMath(t *testing.T) {
 	ctx := testCtx()
-	for _, ab := range []string{`2, 1`, `1, num("NaN")`, `num("NaN"), 1`, `0, -0`, `-0, 0`, `num("Inf"), num("NaN")`} {
-		for _, fn := range []string{"min", "max"} {
-			src := "str(" + fn + "(" + ab + ")) == str(math." + fn + "(" + ab + "))"
-			if v := evalExprCtx(t, ctx, src); v.K != rts.VBool || !v.B {
-				t.Errorf("%s is false", src)
+	tests := []struct {
+		args    string
+		wantMin string
+		wantMax string
+	}{
+		{`2, 1`, "1", "2"},
+		{`1, num("NaN")`, "NaN", "NaN"},
+		{`num("NaN"), 1`, "NaN", "NaN"},
+		{`0, -0`, "-0", "0"},
+		{`-0, 0`, "-0", "0"},
+		{`num("Inf"), num("NaN")`, "NaN", "+Inf"},
+		{`num("NaN"), num("Inf")`, "NaN", "+Inf"},
+		{`num("-Inf"), num("NaN")`, "-Inf", "NaN"},
+		{`num("NaN"), num("-Inf")`, "-Inf", "NaN"},
+	}
+	for _, tt := range tests {
+		for _, tc := range []struct {
+			fn   string
+			want string
+		}{
+			{"min", tt.wantMin},
+			{"math.min", tt.wantMin},
+			{"max", tt.wantMax},
+			{"math.max", tt.wantMax},
+		} {
+			src := "str(" + tc.fn + "(" + tt.args + "))"
+			if v := evalExprCtx(t, ctx, src); v.K != rts.VStr || v.S != tc.want {
+				t.Errorf("%s = %q, want %q", src, v.S, tc.want)
 			}
 		}
 	}

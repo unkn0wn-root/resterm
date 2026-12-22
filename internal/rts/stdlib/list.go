@@ -2,8 +2,8 @@ package stdlib
 
 import (
 	"cmp"
+	"errors"
 	"math"
-	"math/bits"
 	"slices"
 
 	"github.com/unkn0wn-root/resterm/internal/rts"
@@ -32,8 +32,6 @@ var listSpec = nsSpec{name: "list", fns: map[string]rts.NativeFunc{
 	"slice":  listSlice,
 	"unique": listUnique,
 }}
-
-const maxNativeIntBound = float64(uint(1) << (bits.UintSize - 1))
 
 func listAppend(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) {
 	return appendList(ctx, pos, args, sigListAppend)
@@ -339,18 +337,20 @@ func listUnique(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) 
 }
 
 func intNum(ctx *rts.Ctx, pos rts.Pos, v rts.Value, sig string) (int, error) {
-	n, err := numF(ctx, pos, v, sig)
-	if err != nil {
-		return 0, err
+	if v.K != rts.VNum {
+		return 0, rts.Errf(ctx, pos, "%s expects number", sig)
 	}
-	if math.Trunc(n) != n {
+	n, err := v.ToInt()
+	switch {
+	case errors.Is(err, rts.ErrNotInteger):
+		if math.IsNaN(v.N) || math.IsInf(v.N, 0) {
+			return 0, rts.Errf(ctx, pos, "%s expects finite number", sig)
+		}
 		return 0, rts.Errf(ctx, pos, "%s expects integer", sig)
-	}
-
-	if n >= maxNativeIntBound || n < -maxNativeIntBound {
+	case errors.Is(err, rts.ErrIntRange):
 		return 0, rts.Errf(ctx, pos, "%s out of range", sig)
 	}
-	return int(n), nil
+	return n, nil
 }
 
 func sliceIdx(n, st, en int) (int, int) {

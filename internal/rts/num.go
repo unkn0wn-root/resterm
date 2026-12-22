@@ -2,9 +2,17 @@ package rts
 
 import (
 	"cmp"
+	"errors"
 	"math"
 	"strconv"
 	"strings"
+)
+
+var (
+	// ErrNotInteger reports a value that is not a finite integer.
+	ErrNotInteger = errors.New("not an integer")
+	// ErrIntRange reports an integer outside the target Go integer range.
+	ErrIntRange = errors.New("integer out of range")
 )
 
 // Above maxExactInt, float64 skips integers.
@@ -115,10 +123,14 @@ func CompareNum(a, b Value) int {
 	return compareIntDigits(as, bs)
 }
 
-// MinNum returns the smaller of two VNum values with math.Min's NaN and -0
-// semantics while preserving exact large-integer digits.
+// MinNum returns the smaller of two VNum values with math.Min's Inf, NaN, and
+// -0 semantics while preserving exact large-integer digits.
 func MinNum(a, b Value) Value {
 	switch {
+	case math.IsInf(a.N, -1):
+		return a
+	case math.IsInf(b.N, -1):
+		return b
 	case math.IsNaN(a.N):
 		return a
 	case math.IsNaN(b.N):
@@ -135,10 +147,14 @@ func MinNum(a, b Value) Value {
 	}
 }
 
-// MaxNum returns the larger of two VNum values with math.Max's NaN and -0
-// semantics while preserving exact large-integer digits.
+// MaxNum returns the larger of two VNum values with math.Max's Inf, NaN, and
+// -0 semantics while preserving exact large-integer digits.
 func MaxNum(a, b Value) Value {
 	switch {
+	case math.IsInf(a.N, 1):
+		return a
+	case math.IsInf(b.N, 1):
+		return b
 	case math.IsNaN(a.N):
 		return a
 	case math.IsNaN(b.N):
@@ -153,6 +169,43 @@ func MaxNum(a, b Value) Value {
 	default:
 		return b
 	}
+}
+
+// ToInt64 converts an integral VNum into an int64, preserving exact large
+// integer digits near ±2^63. It returns ErrNotInteger for non-integers and
+// ErrIntRange when the integer overflows int64.
+func (v Value) ToInt64() (int64, error) {
+	if v.K != VNum {
+		return 0, ErrNotInteger
+	}
+	if v.S != "" {
+		n, err := strconv.ParseInt(v.S, 10, 64)
+		if err != nil {
+			return 0, ErrIntRange
+		}
+		return n, nil
+	}
+	const maxInt64Bound = float64(uint64(1) << 63)
+	switch {
+	case math.IsNaN(v.N), math.IsInf(v.N, 0), math.Trunc(v.N) != v.N:
+		return 0, ErrNotInteger
+	case v.N >= maxInt64Bound, v.N < -maxInt64Bound:
+		return 0, ErrIntRange
+	}
+	return int64(v.N), nil
+}
+
+// ToInt converts an integral VNum into a native int, returning ErrNotInteger
+// for non-integers and ErrIntRange when the integer overflows int.
+func (v Value) ToInt() (int, error) {
+	n, err := v.ToInt64()
+	if err != nil {
+		return 0, err
+	}
+	if n < math.MinInt || n > math.MaxInt {
+		return 0, ErrIntRange
+	}
+	return int(n), nil
 }
 
 // NumKey returns a canonical equality key for a finite VNum. Equal finite
