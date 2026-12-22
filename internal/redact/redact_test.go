@@ -137,6 +137,9 @@ func TestTextForms(t *testing.T) {
 		{"%41%42%43%44%45%46 c9", "k=prefix%41%42%43%44%45%46%20c9", "k=prefix•••"},
 		{"%41%42%43%44%45%46 c9", "k=prefix%41%42%43%44%45%46%20c9suffix", "k=prefix•••suffix"},
 		{"%41b c9", "k=x%41b%20c9", "k=x•••"},
+		{"kXq9TokenAb%2Bcd7f%3D", "https://h/p/kXq9TokenAb+cd7f=/my%20file", "https://h/p/•••/my%20file"},
+		{"kXq9TokenAb%2Bcd7f%3D", `{"sig":"kXq9TokenAb+cd7f="}`, `{"sig":"•••"}`},
+		{"abcdefghijklmn%41%42", "abcdefghijklmnAB", "•••"},
 		{"a%41b c9", `{"url":"https://h/?k=a\u002541b\u002520c9"}`, `{"url":"https://h/?k=•••"}`},
 	}
 	for _, tt := range tests {
@@ -166,6 +169,7 @@ func TestTextKeepsOtherText(t *testing.T) {
 		{"percent-escaped secret ignores json escape", New("100%25"), `{"msg":"100\u0025 ok"}`},
 		{"space-escaped secret does not mask plain prose", New("a%20"), "this is a test"},
 		{"space-escaped secret ignores form plus", New("a%20"), "x%20 a+b"},
+		{"short decoded form of a long secret", New("abcdefghijklm%41%42"), "abcdefghijklmAB"},
 		{"half of a decoded form", New("a%41b c9"), "k=aAb&n=c9"},
 		{"other query value", New("s3 cr+t/v=l;x"), "https://h/x?k=other"},
 		{"words", New("s3cr3tpw77"), "plain log line with words and numbers 12345\nnext line"},

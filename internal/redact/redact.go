@@ -68,7 +68,8 @@ func New(secrets ...string) Set {
 		out = append(out, needle{v: s, chars: chars})
 		// A URL keeps the escapes a secret already has and escapes the rest, and Text decodes both.
 		if form, l := unescape(s, percent); l != nil {
-			out = append(out, needle{v: form, chars: chars, escapedOnly: true})
+			// A short decoded form can be ordinary text, so it counts only where the text had an escape.
+			out = append(out, needle{v: form, chars: chars, escapedOnly: utf8.RuneCountInString(form) < wordLen})
 		}
 		// Latin-1 forms, such as JavaScript's escape(), write U+0080 to U+00FF as one byte.
 		if strings.ContainsFunc(s, func(r rune) bool { return utf8.RuneSelf <= r && r <= unicode.MaxLatin1 }) {
