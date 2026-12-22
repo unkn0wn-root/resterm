@@ -174,3 +174,30 @@ func writeLegacyJSON(t *testing.T, path string, es []history.Entry) {
 		t.Fatalf("write legacy: %v", err)
 	}
 }
+
+func TestMigrateJSONReadOnlyDBWithoutLegacyFile(t *testing.T) {
+	skipOnWindows(t)
+	if os.Geteuid() == 0 {
+		t.Skip("POSIX non-root chmod enforcement only")
+	}
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "history.db")
+	setup := New(dbPath)
+	if err := setup.Load(); err != nil {
+		t.Fatalf("setup load: %v", err)
+	}
+	if err := setup.Close(); err != nil {
+		t.Fatalf("setup close: %v", err)
+	}
+	if err := os.Chmod(dbPath, 0o400); err != nil {
+		t.Fatalf("chmod db: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dbPath, 0o600) })
+
+	s := New(dbPath)
+	defer func() { _ = s.Close() }()
+	n, err := s.MigrateJSON(filepath.Join(dir, "missing.json"))
+	if err != nil || n != 0 {
+		t.Fatalf("MigrateJSON on read-only db without legacy file = (%d, %v), want (0, nil)", n, err)
+	}
+}

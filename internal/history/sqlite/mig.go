@@ -38,6 +38,17 @@ func (s *Store) MigrateJSON(path string) (int, error) {
 		return 0, err
 	}
 
+	// Read the legacy file before opening an IMMEDIATE write transaction so
+	// fresh installs and read-only databases do not take a write lock when no
+	// history.json exists.
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, nil
+		}
+		return 0, diag.WrapAs(diag.ClassHistory, err, "read legacy history")
+	}
+
 	tx, err := db.Begin()
 	if err != nil {
 		return 0, diag.WrapAs(diag.ClassHistory, err, "begin history migration tx")
@@ -52,14 +63,6 @@ func (s *Store) MigrateJSON(path string) (int, error) {
 	}
 	if done {
 		return 0, nil
-	}
-
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return 0, nil
-		}
-		return 0, diag.WrapAs(diag.ClassHistory, err, "read legacy history")
 	}
 
 	n := 0

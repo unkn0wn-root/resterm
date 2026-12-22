@@ -131,7 +131,7 @@ func connColumnExists(ctx context.Context, conn *sql.Conn, table, name string) (
 		if err := rows.Scan(&cid, &col, &kind, &notNull, &def, &pk); err != nil {
 			return false, err
 		}
-		if col == name {
+		if strings.EqualFold(col, name) {
 			return true, nil
 		}
 	}
