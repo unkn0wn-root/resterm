@@ -143,7 +143,7 @@ func TestParseCommandDataUrlencode(t *testing.T) {
 	if req.Headers.Get("Content-Type") != "application/x-www-form-urlencoded" {
 		t.Fatalf("expected form urlencoded header, got %q", req.Headers.Get("Content-Type"))
 	}
-	if req.Body.Text != "note=hello+world" {
+	if req.Body.Text != "note=hello%20world" {
 		t.Fatalf("unexpected urlencode body %q", req.Body.Text)
 	}
 }
@@ -725,4 +725,250 @@ func TestParseCommandInlineNDJSONTrailingNewline(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestParseCommandMultipartFormsAndFormString(t *testing.T) {
+	t.Run("quoted value unquotes and unescapes", func(t *testing.T) {
+		req, err := ParseCommand(`curl -F 'title="hello"' -F 'quoted="say \"hi\" \\ end"' https://example.com`)
+		if err != nil {
+			t.Fatalf("ParseCommand: %v", err)
+		}
+		if strings.Contains(req.Body.Text, `"hello"`) || !strings.Contains(req.Body.Text, "\r\n\r\nhello\r\n") {
+			t.Fatalf("title not unquoted:\n%q", req.Body.Text)
+		}
+		if !strings.Contains(req.Body.Text, "\r\n\r\nsay \"hi\" \\ end\r\n") {
+			t.Fatalf("escaped quotes not decoded:\n%q", req.Body.Text)
+		}
+	})
+
+	t.Run("semicolons inside quotes and mime parameters", func(t *testing.T) {
+		cmd := `curl -F 'colors="red; green; blue";type=text/x-myapp' ` +
+			`-F 'data=x;type=text/plain; charset=utf-8' ` +
+			`-F 'file=@"local;file.txt";filename="name;in;post";type="text/csv; charset=utf-8"' ` +
+			`-F 'submit=OK;headers="X-Submit: yes"' https://example.com`
+		req, err := ParseCommand(cmd)
+		if err != nil {
+			t.Fatalf("ParseCommand: %v", err)
+		}
+		for _, want := range []string{
+			"Content-Type: text/x-myapp\r\n\r\nred; green; blue\r\n",
+			"Content-Type: text/plain; charset=utf-8\r\n\r\nx\r\n",
+			`filename="name;in;post"`,
+			"Content-Type: text/csv; charset=utf-8\r\n\r\n@local;file.txt\r\n",
+			"X-Submit: yes\r\n\r\nOK\r\n",
+		} {
+			if !strings.Contains(req.Body.Text, want) {
+				t.Fatalf("body missing %q:\n%q", want, req.Body.Text)
+			}
+		}
+	})
+
+	t.Run("less-than file content omits default filename and content type", func(t *testing.T) {
+		req, err := ParseCommand(
+			`curl -F 'notes=<notes.txt' -F 'f=@a.bin;filename=' -F 'txt=hi;filename=hi.txt' https://example.com`,
+		)
+		if err != nil {
+			t.Fatalf("ParseCommand: %v", err)
+		}
+		if !strings.Contains(req.Body.Text, "name=\"notes\"\r\n\r\n@notes.txt\r\n") {
+			t.Fatalf("expected < file part without filename or content-type:\n%q", req.Body.Text)
+		}
+		if strings.Contains(req.Body.Text, `name="f"; filename=`) {
+			t.Fatalf("explicit empty filename= should suppress filename:\n%q", req.Body.Text)
+		}
+		if !strings.Contains(req.Body.Text, `name="txt"; filename="hi.txt"`) {
+			t.Fatalf("explicit filename on text part dropped:\n%q", req.Body.Text)
+		}
+	})
+
+	t.Run("form-string is completely literal and disables includes", func(t *testing.T) {
+		req, err := ParseCommand(
+			`curl --form-string 'a=@/etc/hosts' --form-string 'b=foo;type=text/plain' --form-string 'c=  hi  ' https://example.com`,
+		)
+		if err != nil {
+			t.Fatalf("ParseCommand: %v", err)
+		}
+		if req.Body.Options.Includes != restfile.BodyIncludesDisabled {
+			t.Fatalf("Includes = %v, want BodyIncludesDisabled", req.Body.Options.Includes)
+		}
+		for _, want := range []string{
+			"name=\"a\"\r\n\r\n@/etc/hosts\r\n",
+			"name=\"b\"\r\n\r\nfoo;type=text/plain\r\n",
+			"name=\"c\"\r\n\r\n  hi  \r\n",
+		} {
+			if !strings.Contains(req.Body.Text, want) {
+				t.Fatalf("body missing %q:\n%q", want, req.Body.Text)
+			}
+		}
+	})
+
+	t.Run("mixed file upload and literal @ part uses escaped includes", func(t *testing.T) {
+		req, err := ParseCommand(`curl -F 'file=@real.txt' --form-string 'a=@/etc/hosts' https://example.com`)
+		if err != nil {
+			t.Fatalf("ParseCommand: %v", err)
+		}
+		if req.Body.Options.Includes != restfile.BodyIncludesEscaped {
+			t.Fatalf("Includes = %v, want BodyIncludesEscaped", req.Body.Options.Includes)
+		}
+		if !strings.Contains(req.Body.Text, "\r\n\r\n@real.txt\r\n") {
+			t.Fatalf("real file include missing:\n%q", req.Body.Text)
+		}
+		if !strings.Contains(req.Body.Text, "\r\n\r\n\\@/etc/hosts\r\n") {
+			t.Fatalf("literal @ part not escaped:\n%q", req.Body.Text)
+		}
+	})
+
+	t.Run("unterminated quoted multipart value errors", func(t *testing.T) {
+		if _, err := ParseCommand(`curl -F 'title="unterminated' https://example.com`); err == nil {
+			t.Fatal("expected error for unterminated quote")
+		}
+	})
+
+	t.Run("unsupported header file and encoder warn", func(t *testing.T) {
+		out, err := ParseCommandsInfo(`curl -F 'a=1;headers=@h.txt;encoder=base64' https://example.com`)
+		if err != nil {
+			t.Fatalf("ParseCommandsInfo: %v", err)
+		}
+		if len(out) != 1 || len(out[0].Warn) != 2 {
+			t.Fatalf("warnings = %+v, want 2", out)
+		}
+	})
+}
+
+func TestParseCommandDataURLEncodeAndMixedData(t *testing.T) {
+	tests := []struct {
+		name  string
+		cmd   string
+		want  string
+		ctype string
+	}{
+		{
+			name:  "preserves ampersand and equals inside value",
+			cmd:   `curl --data-urlencode 'msg=a&b=c' https://example.com`,
+			want:  "msg=a%26b%3Dc",
+			ctype: "application/x-www-form-urlencoded",
+		},
+		{
+			name:  "leading equals omits name",
+			cmd:   `curl --data-urlencode '=a&b=c' https://example.com`,
+			want:  "a%26b%3Dc",
+			ctype: "application/x-www-form-urlencoded",
+		},
+		{
+			name:  "bare content encodes everything",
+			cmd:   `curl --data-urlencode 'rock & roll~' https://example.com`,
+			want:  "rock%20%26%20roll~",
+			ctype: "application/x-www-form-urlencoded",
+		},
+		{
+			name:  "equals takes precedence over at-sign",
+			cmd:   `curl --data-urlencode 'email=a@b.com' https://example.com`,
+			want:  "email=a%40b.com",
+			ctype: "application/x-www-form-urlencoded",
+		},
+		{
+			name:  "combines --data-raw with --data-urlencode",
+			cmd:   `curl --data-raw 'a=1' --data-urlencode 'b=hello world' https://example.com`,
+			want:  "a=1&b=hello%20world",
+			ctype: "application/x-www-form-urlencoded",
+		},
+		{
+			name:  "combines bare -d with --data-urlencode",
+			cmd:   `curl -d 'token' --data-urlencode 'b=a&b' https://example.com`,
+			want:  "token&b=a%26b",
+			ctype: "application/x-www-form-urlencoded",
+		},
+		{
+			name: "json with ampersand is not corrupted as form data",
+			cmd:  `curl -d '{"a":"x&y","b":"1 = 2"}' https://example.com`,
+			want: `{"a":"x&y","b":"1 = 2"}`,
+		},
+		{
+			name:  "bare flag in -d is not given trailing equals",
+			cmd:   `curl -d 'flag&a=1' https://example.com`,
+			want:  "flag&a=1",
+			ctype: "application/x-www-form-urlencoded",
+		},
+		{
+			name:  "explicit empty Content-Type is not overwritten",
+			cmd:   `curl -H 'Content-Type:' --data-urlencode 'a=b c' https://example.com`,
+			want:  "a=b%20c",
+			ctype: "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req, err := ParseCommand(tt.cmd)
+			if err != nil {
+				t.Fatalf("ParseCommand: %v", err)
+			}
+			if req.Body.Text != tt.want {
+				t.Errorf("body = %q, want %q", req.Body.Text, tt.want)
+			}
+			if got := req.Headers.Get("Content-Type"); got != tt.ctype {
+				t.Errorf("Content-Type = %q, want %q", got, tt.ctype)
+			}
+		})
+	}
+
+	for _, bad := range []string{
+		`curl --data-urlencode '@file.txt' https://example.com`,
+		`curl --data-urlencode 'note@file.txt' https://example.com`,
+	} {
+		if _, err := ParseCommand(bad); err == nil {
+			t.Errorf("%s: expected error for unsupported file urlencoding", bad)
+		}
+	}
+}
+
+func TestParseCommandUserEdgeCasesAndDoubleQuoteEscapes(t *testing.T) {
+	t.Run("empty password and username", func(t *testing.T) {
+		for _, tt := range []struct {
+			cmd  string
+			user string
+			pass string
+		}{
+			{`curl -u 'key:' https://example.com`, "key", ""},
+			{`curl -u ':secret' https://example.com`, "", "secret"},
+			{`curl -u ':' https://example.com`, "", ""},
+			{`curl -u 'key' https://example.com`, "key", ""},
+			{`curl -u 'user:a:b:c' https://example.com`, "user", "a:b:c"},
+		} {
+			req, err := ParseCommand(tt.cmd)
+			if err != nil {
+				t.Fatalf("%s: %v", tt.cmd, err)
+			}
+			if req.Metadata.Auth == nil || req.Metadata.Auth.Type != restfile.AuthBasic {
+				t.Fatalf("%s: auth = %+v, want basic", tt.cmd, req.Metadata.Auth)
+			}
+			if req.Metadata.Auth.Params["username"] != tt.user || req.Metadata.Auth.Params["password"] != tt.pass {
+				t.Fatalf("%s: params = %+v, want user=%q pass=%q", tt.cmd, req.Metadata.Auth.Params, tt.user, tt.pass)
+			}
+		}
+	})
+
+	t.Run("unrepresentable basic auth falls back to Authorization header with colon", func(t *testing.T) {
+		req, err := ParseCommand(`curl -u "user:a 'b' \"c\"" https://example.com`)
+		if err != nil {
+			t.Fatalf("ParseCommand: %v", err)
+		}
+		if req.Metadata.Auth != nil {
+			t.Fatalf("expected header fallback, got auth %+v", req.Metadata.Auth)
+		}
+		want := buildBasicAuthHeader(`user:a 'b' "c"`)
+		if got := req.Headers.Get("Authorization"); got != want {
+			t.Fatalf("Authorization = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("double quotes keep non-POSIX backslashes", func(t *testing.T) {
+		req, err := ParseCommand(`curl -d "{\"msg\":\"a\nb\"}" https://example.com`)
+		if err != nil {
+			t.Fatalf("ParseCommand: %v", err)
+		}
+		if req.Body.Text != `{"msg":"a\nb"}` {
+			t.Fatalf("body = %q, want %q", req.Body.Text, `{"msg":"a\nb"}`)
+		}
+	})
 }

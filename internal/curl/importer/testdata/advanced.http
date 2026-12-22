@@ -40,7 +40,7 @@
 # Warning: unsupported flag -s (ignored)
 # Warning: unsupported flag -v (ignored)
 
-### GET https://api.example.com/search?existing=1&q=hello&note=hello+world
+### GET https://api.example.com/search?existing=1&q=hello&note=hello%20world
 # @auth basic user pass
 # @setting followredirects true
 # @setting http-client-cert /tmp/client.pem
@@ -49,7 +49,7 @@
 # @setting http-root-cas /tmp/ca.pem
 # @setting proxy http://proxy.local
 # @setting timeout 2.5s
-GET https://api.example.com/search?existing=1&q=hello&note=hello+world
+GET https://api.example.com/search?existing=1&q=hello&note=hello%20world
 Accept-Encoding: gzip
 Cookie: a=b
 Referer: https://ref.example.com

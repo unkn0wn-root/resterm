@@ -41,6 +41,9 @@ func splitTokens(input string) ([]string, error) {
 		}
 		if step.handled {
 			if step.emit {
+				if step.prefix != 0 {
+					st.add(step.prefix)
+				}
 				st.add(step.r)
 			}
 			// A quote makes a word even when it stays empty, as in -A ''.

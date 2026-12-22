@@ -271,11 +271,11 @@ func optDataURL(st *segState, val string) error {
 }
 
 func optForm(st *segState, val string) error {
-	return st.body.addFormPart(val, false)
+	return st.body.addFormPart(val, false, st.warn)
 }
 
 func optFormStr(st *segState, val string) error {
-	return st.body.addFormPart(val, true)
+	return st.body.addFormPart(val, true, st.warn)
 }
 
 func optUp(st *segState, val string) error {

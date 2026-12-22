@@ -187,6 +187,9 @@ func nextTok(line string) (string, string) {
 		step, _ := st.advance(rs, &i, tokenOptions{})
 		if step.handled {
 			if step.emit {
+				if step.prefix != 0 {
+					b.WriteRune(step.prefix)
+				}
 				b.WriteRune(step.r)
 			}
 			i++
