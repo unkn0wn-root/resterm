@@ -1,8 +1,10 @@
 package recorder
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -95,6 +97,48 @@ func TestCaptureSaturationStillForwards(t *testing.T) {
 	if s.Stats().Excluded != 1 {
 		t.Fatalf("stats: %+v", s.Stats())
 	}
+}
+
+func TestResponseStartsDuringUpload(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c := http.NewResponseController(w)
+		_ = c.EnableFullDuplex()
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = io.CopyN(w, r.Body, int64(len("first ")))
+		_ = c.Flush()
+		_, _ = io.Copy(w, r.Body)
+	}))
+	defer up.Close()
+	s := startTest(t, up.URL, func(c *Config) { c.Skip = []string{"/skipped"} })
+	for _, path := range []string{"/recorded", "/skipped"} {
+		body, err := postInTwoParts(s.Addr(), path, "first ", "second")
+		if err != nil || body != "first second" {
+			t.Errorf("%s: body = %q, %v", path, body, err)
+		}
+	}
+	e := entriesAfter(t, s, 1)[0]
+	if string(e.Request.Body) != "first second" || string(e.Response.Body) != "first second" {
+		t.Errorf("recorded %q and %q", e.Request.Body, e.Response.Body)
+	}
+}
+
+// postInTwoParts sends the second part once the response has started.
+func postInTwoParts(addr, path, first, second string) (string, error) {
+	conn, err := net.Dial("tcp", addr)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+	_, _ = fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: %s\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n\r\n%s",
+		path, addr, len(first)+len(second), first)
+	res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		return "", err
+	}
+	_, _ = io.WriteString(conn, second)
+	body, err := io.ReadAll(res.Body)
+	return string(body), err
 }
 
 func TestForcedShutdownPublishesBeforeDone(t *testing.T) {

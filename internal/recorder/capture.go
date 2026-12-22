@@ -158,6 +158,9 @@ func (s *Session) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "recorder: tunnels and protocol upgrades are unsupported", http.StatusNotImplemented)
 		return
 	}
+	// Go's server closes the request body when the response starts. The proxy may
+	// still be reading it then, which cuts the response off.
+	_ = http.NewResponseController(w).EnableFullDuplex()
 	if !s.filter.captures(r) {
 		s.store.pass()
 		s.proxy.ServeHTTP(w, r)
