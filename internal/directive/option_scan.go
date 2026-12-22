@@ -36,7 +36,7 @@ func (s *OptionsScanner) FeedOpen(src string) int {
 }
 
 func (s *OptionsScanner) Closer() rune {
-	if !s.field.written && !s.field.escaped && s.tail == "" {
+	if !s.field.written && !s.field.quoted && !s.field.escaped && s.tail == "" {
 		return 0
 	}
 	return s.field.closer()

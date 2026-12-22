@@ -220,6 +220,8 @@ func parseRTSScriptSpec(rest string) (restfile.ScriptKind, string, error) {
 		}
 		next, known := restfile.ParseScriptKind(f.Value)
 		switch {
+		case kind == "" && f.Value == "":
+			return "", "", errRTSModeRequired
 		case kind == "" && !known:
 			return "", "", errRTSModeUnsupported
 		case kind == "":

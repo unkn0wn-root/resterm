@@ -79,6 +79,9 @@ func TestFields(t *testing.T) {
 			want:  []string{"latency=random(100ms name=slow"},
 		},
 		{name: "empty"},
+		{name: "empty double quoted token", input: `basic key ""`, want: []string{"basic", "key", ""}},
+		{name: "empty single quoted token", input: `basic '' pass`, want: []string{"basic", "", "pass"}},
+		{name: "two empty quoted tokens", input: `basic "" ""`, want: []string{"basic", "", ""}},
 	}
 
 	for _, tt := range tests {
@@ -187,6 +190,39 @@ func TestFieldOption(t *testing.T) {
 			}
 			if fields := Fields(got); len(fields) != 1 || fields[0] != tt.key+"="+tt.value {
 				t.Fatalf("Fields(%q) = %q, want the value back", got, fields)
+			}
+		})
+	}
+}
+
+func TestFieldValue(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+		want  string
+	}{
+		{name: "empty", value: "", want: `""`},
+		{name: "bare", value: "key", want: "key"},
+		{name: "spaces", value: "my user", want: "'my user'"},
+		{name: "surrounding spaces", value: " pass ", want: "' pass '"},
+		{name: "double quotes", value: `"secret"`, want: `'"secret"'`},
+		{name: "single quotes", value: `'secret'`, want: `"'secret'"`},
+		{name: "spaces and single quote", value: "it's secret", want: `"it's secret"`},
+		{name: "spaces and both quotes", value: `a 'b' "c"`},
+		{name: "newline", value: "a\nb"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, ok := FieldValue(tt.value)
+			if got != tt.want || ok != (tt.want != "") {
+				t.Fatalf("FieldValue(%q) = %q, %v, want %q", tt.value, got, ok, tt.want)
+			}
+			if !ok {
+				return
+			}
+			if fields := Fields(got); len(fields) != 1 || fields[0] != tt.value {
+				t.Fatalf("Fields(%q) = %#v, want [%q]", got, fields, tt.value)
 			}
 		})
 	}

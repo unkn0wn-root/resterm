@@ -432,7 +432,9 @@ func parseAuthSpec(fields []directive.Field) (*restfile.AuthSpec, error) {
 		}
 	case restfile.AuthBearer:
 		if len(fields) >= 2 {
-			params["token"] = joinValues(fields[1:])
+			if tok := joinValues(fields[1:]); tok != "" {
+				params["token"] = tok
+			}
 		}
 	case restfile.AuthAPIKey:
 		if len(fields) >= 4 {
@@ -440,9 +442,13 @@ func parseAuthSpec(fields []directive.Field) (*restfile.AuthSpec, error) {
 			if _, ok := restfile.ParseAPIKeyPlacement(place); !ok && !vars.HasPlaceholder(place) {
 				return nil, fmt.Errorf("@auth apikey placement %q is not supported. Use header or query", place)
 			}
-			params["placement"] = strings.ToLower(place)
-			params["name"] = fields[2].Value
-			params["value"] = joinValues(fields[3:])
+			if fields[2].Value != "" {
+				if val := joinValues(fields[3:]); val != "" {
+					params["placement"] = strings.ToLower(place)
+					params["name"] = fields[2].Value
+					params["value"] = val
+				}
+			}
 		}
 	case restfile.AuthOAuth2:
 		if len(fields) < 2 {
@@ -471,10 +477,12 @@ func parseAuthSpec(fields []directive.Field) (*restfile.AuthSpec, error) {
 			return nil, nil
 		}
 	default:
-		if len(fields) >= 2 {
-			params["header"] = fields[0].Value
-			params["value"] = joinValues(fields[1:])
-			authType = restfile.AuthHeader
+		if len(fields) >= 2 && fields[0].Value != "" {
+			if val := joinValues(fields[1:]); val != "" {
+				params["header"] = fields[0].Value
+				params["value"] = val
+				authType = restfile.AuthHeader
+			}
 		}
 	}
 	if len(params) == 0 {

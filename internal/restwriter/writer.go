@@ -343,7 +343,15 @@ func authArgs(auth restfile.AuthSpec) ([]string, error) {
 	}
 	switch kind := auth.Kind(); kind {
 	case restfile.AuthBasic, restfile.AuthDigest:
-		return []string{string(kind), strings.TrimSpace(p["username"]), strings.TrimSpace(p["password"])}, nil
+		user, ok := directive.FieldValue(p["username"])
+		if !ok {
+			return nil, fmt.Errorf("writer: @auth %s username cannot be written", kind)
+		}
+		pass, ok := directive.FieldValue(p["password"])
+		if !ok {
+			return nil, fmt.Errorf("writer: @auth %s password cannot be written", kind)
+		}
+		return []string{string(kind), user, pass}, nil
 	case restfile.AuthBearer:
 		return []string{"bearer", strings.TrimSpace(p["token"])}, nil
 	case restfile.AuthAPIKey:
