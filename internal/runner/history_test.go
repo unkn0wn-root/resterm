@@ -499,6 +499,9 @@ func TestRunHistorySaveFailureReturnsFilesystemError(t *testing.T) {
 		if err == nil {
 			t.Fatalf("expected history save error, got report %+v", rep)
 		}
+		if rep == nil || rep.Passed != 2 {
+			t.Fatalf("report = %+v, want both results", rep)
+		}
 		if f := runfail.FromError(err); f.Code != runfail.CodeFilesystem || f.ExitCode != runfail.ExitFilesystem {
 			t.Fatalf("failure = %+v, want filesystem exit %d (err: %v)", f, runfail.ExitFilesystem, err)
 		}
@@ -583,20 +586,180 @@ func TestRunHistorySaveFailureReturnsFilesystemError(t *testing.T) {
 		if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		_, err := RunContext(t.Context(), Options{
+		rep, err := RunContext(t.Context(), Options{
 			FilePath:      file,
 			WorkspaceRoot: dir,
 			StateDir:      stateDir,
 			History:       true,
+			Response:      true,
 		})
 		if err == nil {
 			t.Fatal("expected history save error")
+		}
+		var out strings.Builder
+		if err := rep.WriteJSON(&out); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out.String(), secret) || !strings.Contains(out.String(), redact.Mask) {
+			t.Fatalf("report does not mask the secret:\n%s", out.String())
 		}
 		if strings.Contains(err.Error(), secret) || strings.Contains(diag.Render(err), secret) {
 			t.Fatalf("history error leaked secret:\n%s", diag.Render(err))
 		}
 		if f := runfail.FromError(err); f.ExitCode != runfail.ExitFilesystem {
 			t.Fatalf("exit code = %d, want %d (err: %v)", f.ExitCode, runfail.ExitFilesystem, err)
+		}
+	})
+}
+
+func TestRunTriesEverySaveAndKeepsTheReport(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		broken []string
+		saved  []string
+		errs   []string
+		cancel bool
+	}{
+		{
+			name:  "nothing broken",
+			saved: []string{"history.db", "runtime.json", "auth.json", "art/traces"},
+		},
+		{
+			name:   "history",
+			broken: []string{"history.db"},
+			saved:  []string{"runtime.json", "auth.json", "art/traces"},
+			errs:   []string{"save runner history"},
+		},
+		{
+			name:   "globals",
+			broken: []string{"runtime.json"},
+			saved:  []string{"history.db", "auth.json", "art/traces"},
+			errs:   []string{"save runner state"},
+		},
+		{
+			name:   "auth",
+			broken: []string{"auth.json"},
+			saved:  []string{"history.db", "runtime.json", "art/traces"},
+			errs:   []string{"save runner state"},
+		},
+		{
+			name:   "artifacts",
+			broken: []string{"art"},
+			saved:  []string{"history.db", "runtime.json", "auth.json"},
+			errs:   []string{"not a directory"},
+		},
+		{
+			name:   "all of them",
+			broken: []string{"history.db", "runtime.json", "auth.json", "art"},
+			errs:   []string{"save runner history", "runtime.json", "auth.json", "not a directory"},
+		},
+		{
+			name:   "canceled run",
+			broken: []string{"history.db"},
+			saved:  []string{"runtime.json", "auth.json"},
+			errs:   []string{"save runner history"},
+			cancel: true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if runtime.GOOS == "windows" {
+				t.Skip("POSIX error text only")
+			}
+			dir := t.TempDir()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				for _, name := range tt.broken {
+					path := filepath.Join(dir, name)
+					var err error
+					if name == "art" {
+						err = os.WriteFile(path, nil, 0o600)
+					} else {
+						err = os.Mkdir(path, 0o700)
+					}
+					if err != nil {
+						t.Error(err)
+					}
+				}
+				if tt.cancel {
+					cancel()
+				}
+			}))
+			defer srv.Close()
+			file := filepath.Join(dir, "one.http")
+			if err := os.WriteFile(file, []byte("# @trace total<=5s\nGET "+srv.URL+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			rep, err := RunContext(ctx, Options{
+				FilePath:       file,
+				WorkspaceRoot:  dir,
+				StateDir:       dir,
+				ArtifactDir:    filepath.Join(dir, "art"),
+				History:        true,
+				PersistGlobals: true,
+				PersistAuth:    true,
+			})
+			if rep == nil || rep.Total != 1 || rep.EndedAt.IsZero() {
+				t.Fatalf("report = %+v, want the finished run (err: %v)", rep, err)
+			}
+			if canceled := rep.StopReason == stopReasonCanceled; canceled != tt.cancel {
+				t.Fatalf("stop reason = %q, want canceled %t", rep.StopReason, tt.cancel)
+			}
+			if (err != nil) != (len(tt.errs) > 0) {
+				t.Fatalf("error = %v, want %q", err, tt.errs)
+			}
+			rendered := diag.Render(err)
+			for _, want := range tt.errs {
+				if !strings.Contains(rendered, want) {
+					t.Errorf("printed error = %q, want %q", rendered, want)
+				}
+			}
+			if err != nil {
+				if f := runfail.FromError(err); f.ExitCode != runfail.ExitFilesystem {
+					t.Errorf("exit code = %d, want %d (err: %v)", f.ExitCode, runfail.ExitFilesystem, err)
+				}
+			}
+			for _, name := range tt.saved {
+				if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+					t.Errorf("%s was not saved: %v", name, err)
+				}
+			}
+		})
+	}
+
+	t.Run("history only with broken state dir skips runner state error", func(t *testing.T) {
+		dir := t.TempDir()
+		srv := httptest.NewServer(http.NotFoundHandler())
+		defer srv.Close()
+
+		stateFile := filepath.Join(dir, "state-as-file")
+		if err := os.WriteFile(stateFile, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(dir, "one.http")
+		if err := os.WriteFile(file, []byte("GET "+srv.URL+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		rep, err := RunContext(t.Context(), Options{
+			FilePath:      file,
+			WorkspaceRoot: dir,
+			StateDir:      stateFile,
+			History:       true,
+		})
+		if rep == nil || rep.Total != 1 {
+			t.Fatalf("report = %+v, want finished run (err: %v)", rep, err)
+		}
+		if err == nil {
+			t.Fatal("expected history save error")
+		}
+		rendered := diag.Render(err)
+		if !strings.Contains(rendered, "save runner history") {
+			t.Fatalf("rendered = %q, want save runner history", rendered)
+		}
+		if strings.Contains(rendered, "save runner state") {
+			t.Fatalf("rendered = %q, unexpected save runner state error", rendered)
 		}
 	})
 }

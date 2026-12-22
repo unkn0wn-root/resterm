@@ -15,6 +15,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/unkn0wn-root/resterm/internal/cli"
+	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/runner"
@@ -214,19 +215,31 @@ func (c *runCmd) run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	rep, err := c.execRun(ctx, src, cfg, client)
-	if err != nil {
-		if runner.IsUsageError(err) {
-			return runExit(err, runExitCodeUsage)
+	rep, runErr := c.execRun(ctx, src, cfg, client)
+	if runErr != nil && rep == nil {
+		if runner.IsUsageError(runErr) {
+			return runExit(runErr, runExitCodeUsage)
 		}
-		return runExit(err, c.failureExitCode(err))
+		return runExit(runErr, c.failureExitCode(runErr))
 	}
 	if err := c.writeReport(rep); err != nil {
-		if isRunUsageError(err) {
-			return runExit(err, runExitCodeUsage)
+		usage := isRunUsageError(err)
+		if !usage {
+			err = diag.Wrap(err, "write report")
+		} else if runErr != nil {
+			err = diag.Wrap(err, "print report")
 		}
-		err = fmt.Errorf("write report: %w", err)
-		return runExit(err, c.failureExitCode(err))
+		if runErr != nil {
+			err = errors.Join(err, runErr)
+		}
+		code := runExitCodeUsage
+		if !usage {
+			code = c.failureExitCode(err)
+		}
+		return runExit(err, code)
+	}
+	if runErr != nil {
+		return runExit(runErr, c.failureExitCode(runErr))
 	}
 	if rep.Success() {
 		return nil

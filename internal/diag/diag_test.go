@@ -1,10 +1,12 @@
 package diag_test
 
 import (
+	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/textproto"
 	"net/url"
@@ -541,6 +543,39 @@ func TestRenderJoinedErrorHeaderOnOneLine(t *testing.T) {
 			[]string{"error[unknown]: alpha failed; beta failed", "├─> alpha failed", "╰─> beta failed"},
 		},
 		{"other prefix", fmt.Errorf("skill - %w", join), []string{"error[unknown]: skill - alpha failed; beta failed"}},
+		{
+			"same cause twice",
+			errors.Join(fmt.Errorf("a: %w", context.DeadlineExceeded), fmt.Errorf("b: %w", context.DeadlineExceeded)),
+			[]string{
+				"error[timeout]: a: context deadline exceeded; b: context deadline exceeded",
+				"├─> a",
+				"│   ╰─> context deadline exceeded",
+				"╰─> b",
+				"    ╰─> context deadline exceeded",
+			},
+		},
+		{
+			"same pointer sentinel twice",
+			errors.Join(fmt.Errorf("a: %w", fs.ErrPermission), fmt.Errorf("b: %w", fs.ErrPermission)),
+			[]string{
+				"error[filesystem]: a: permission denied; b: permission denied",
+				"├─> a",
+				"│   ╰─> permission denied",
+				"╰─> b",
+				"    ╰─> permission denied",
+			},
+		},
+		{
+			"same canceled sentinel twice",
+			errors.Join(fmt.Errorf("a: %w", context.Canceled), fmt.Errorf("b: %w", context.Canceled)),
+			[]string{
+				"error[canceled]: a: context canceled; b: context canceled",
+				"├─> a",
+				"│   ╰─> context canceled",
+				"╰─> b",
+				"    ╰─> context canceled",
+			},
+		},
 		{
 			"nested join",
 			errors.Join(a, errors.Join(b, c)),

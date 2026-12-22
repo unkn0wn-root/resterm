@@ -8,6 +8,7 @@ import (
 
 // Run executes a request or workflow file and returns a stable public report.
 // Use Run for one-shot execution when you do not need to reuse a prepared plan.
+// If only saving fails, Run returns the report together with the error.
 func Run(ctx context.Context, opt Options) (*Report, error) {
 	if ctx == nil {
 		return nil, UsageError{err: ErrNilContext}
@@ -22,6 +23,7 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 // RunPlan executes a prepared plan and returns a stable public report.
 // Use RunPlan with Build when you want to prepare once and execute the same
 // validated plan multiple times.
+// If only saving fails, RunPlan returns the report together with the error.
 func RunPlan(ctx context.Context, pl Plan) (*Report, error) {
 	if ctx == nil {
 		return nil, UsageError{err: ErrNilContext}
@@ -30,8 +32,8 @@ func RunPlan(ctx context.Context, pl Plan) (*Report, error) {
 		return nil, UsageError{err: ErrInvalidPlan}
 	}
 	rep, err := runner.RunPlan(ctx, pl.pl)
-	if err != nil {
+	if rep == nil {
 		return nil, wrapUsage(err)
 	}
-	return reportFromRunner(rep), nil
+	return reportFromRunner(rep), wrapUsage(err)
 }

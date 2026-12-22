@@ -1431,6 +1431,39 @@ func TestRunMasksReport(t *testing.T) {
 	}
 }
 
+func TestRunReturnsTheReportWhenASaveFails(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+
+	for _, tt := range []struct {
+		name   string
+		broken string
+		state  StateOptions
+		report bool
+	}{
+		{"after the run", "history.db", StateOptions{History: true}, true},
+		{"before the run", "runtime.json", StateOptions{PersistGlobals: true}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.Mkdir(filepath.Join(dir, tt.broken), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			tt.state.StateDir = dir
+			rep, err := Run(t.Context(), Options{
+				Source: Source{Path: "one.http", Content: []byte("GET " + srv.URL + "\n")},
+				State:  tt.state,
+			})
+			if err == nil || IsUsageError(err) {
+				t.Fatalf("error = %v, want a save or load error", err)
+			}
+			if (rep != nil) != tt.report || rep != nil && rep.Passed != 1 {
+				t.Fatalf("report = %+v, want one: %t", rep, tt.report)
+			}
+		})
+	}
+}
+
 func TestRunInteractiveWebSocketReturnsReport(t *testing.T) {
 	dir := t.TempDir()
 	src := "### Socket\n# @name socket\n# @websocket\nGET ws://127.0.0.1:1/ws\n"

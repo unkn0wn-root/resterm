@@ -160,7 +160,7 @@ With `Response.Enabled`, `res.Response` holds the response `Headers`, the `Body`
 
 `ParseFormat` turns a name like `"junit"` into a `Format`, which helps when the format comes from a flag or a config file. `json.Marshal(rep)` gives the same JSON as `Encode`, without indentation. Each part of a report, such as a `Test`, `Trace` or `Failure`, marshals the way it appears in that JSON, so durations are in milliseconds. `json.Unmarshal` reads that JSON back into a `Report`, including JSON from `resterm run --format json`. Durations come back in whole milliseconds, and `ErrorDetail` and `ScriptErrorDetail` stay empty because the JSON does not include them. In JSON, a body that is not valid UTF-8 is base64-encoded, and a nil `Body` has no `body`, so it reads back as nil.
 
-`rep.ExitCode(headless.ExitCodeDetailed)` returns the code `resterm run` would exit with. The [exit code table](cli/run.md#exit-codes) lists them, and each one has a constant such as `headless.ExitTimeout`. Pass `headless.ExitCodeSummary` to get only `0` or `1`. Both modes return `0` for the same reports. `rep.HasFailures()` is true when they return anything else.
+`rep.ExitCode(headless.ExitCodeDetailed)` returns the code `resterm run` would exit with when everything is saved. The [exit code table](cli/run.md#exit-codes) lists them, and each one has a constant such as `headless.ExitTimeout`. Pass `headless.ExitCodeSummary` to get only `0` or `1`. Both modes return `0` for the same reports. `rep.HasFailures()` is true when they return anything else.
 
 Errors returned by `Run` never reach the report, so decide on their exit code yourself:
 
@@ -176,5 +176,7 @@ case err != nil:
 }
 os.Exit(rep.ExitCode(headless.ExitCodeDetailed))
 ```
+
+If history, state, or artifacts cannot be saved after the run, `Run` returns the report together with the error. Check that `rep` is not nil before you exit if you want to write it. `resterm run` exits `25` in that case.
 
 Invalid options and selections return a `UsageError`. So does a request file that cannot be read or has parse errors, so the example exits `2` for it, as `resterm run` does. A nil context, report or writer and an unknown format are usage errors too. Use `errors.Is` to check for a specific one, such as `headless.ErrNoSourcePath` when `Source.Path` is empty, `headless.ErrTooFewTargets` when `Compare.Targets` names fewer than two environments, or `headless.ErrUnknownFormat` when `ParseFormat` gets a name it does not know.

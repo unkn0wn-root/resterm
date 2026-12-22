@@ -122,21 +122,21 @@ func loadRunnerState(h engine.Executor, paths statePaths, opts Options) error {
 }
 
 func saveRunnerState(h engine.Executor, paths statePaths, opts Options) error {
-	if !usesStateDir(opts) {
+	if !opts.PersistGlobals && !opts.PersistAuth {
 		return nil
 	}
 	if err := os.MkdirAll(paths.Root, 0o700); err != nil {
-		return err
+		return fmt.Errorf("save runner state: %w", err)
 	}
+	var runtimeErr, authErr error
 	if opts.PersistGlobals {
-		if err := writeRuntimeState(paths.Runtime, h.RuntimeState()); err != nil {
-			return err
-		}
+		runtimeErr = writeRuntimeState(paths.Runtime, h.RuntimeState())
 	}
 	if opts.PersistAuth {
-		if err := writeAuthState(paths.Auth, h.AuthState()); err != nil {
-			return err
-		}
+		authErr = writeAuthState(paths.Auth, h.AuthState())
+	}
+	if err := errors.Join(runtimeErr, authErr); err != nil {
+		return fmt.Errorf("save runner state: %w", err)
 	}
 	return nil
 }
