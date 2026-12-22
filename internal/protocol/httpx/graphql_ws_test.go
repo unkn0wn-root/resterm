@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -1219,6 +1220,35 @@ func TestGraphQLWebSocketCompletesWhenThePeerDrops(t *testing.T) {
 	sum := gqlRun(t, gqlRequest(url, restfile.WebSocketRequest{})).Summary
 	if sum.ClosedBy != stream.WSClosedByClient || sum.Err() != nil {
 		t.Fatalf("summary = %s %q, want the completed operation without a failure", sum.ClosedBy, sum.CloseReason)
+	}
+}
+
+func TestGraphQLWebSocketResetAfterRestermsClose(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		msgs []string
+		want diag.Class
+	}{
+		{name: "with the result complete", msgs: []string{gqlNext, gqlComplete}},
+		{name: "with the operation running", msgs: []string{gqlNext}, want: diag.ClassNetwork},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			url := startRawPeer(t, "graphql-transport-ws", func(p *rawPeer) {
+				gqlRawOpen(p)
+				for _, msg := range tt.msgs {
+					p.write(0x1, []byte(msg))
+				}
+				p.readClose()
+				_ = p.conn.(*net.TCPConn).SetLinger(0)
+			})
+			ws := restfile.WebSocketRequest{
+				Steps: []restfile.WebSocketStep{{Type: restfile.WebSocketStepWait, Duration: 100 * time.Millisecond}},
+			}
+			sum := gqlRun(t, gqlRequest(url, ws)).Summary
+			if failed := sum.Err() != nil; failed != (tt.want != "") || sum.ErrorClass != tt.want {
+				t.Fatalf("summary = %+v, want error class %q", sum, tt.want)
+			}
+		})
 	}
 }
 

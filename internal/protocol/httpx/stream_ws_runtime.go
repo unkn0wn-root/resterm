@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -34,6 +35,8 @@ type wsRuntime struct {
 	// pending returns why a session fails when evt, a close from the peer or
 	// an idle timeout, ends it before its subprotocol has opened.
 	pending func(evt *stream.Event) error
+	// over reports whether the subprotocol has finished.
+	over func() bool
 	// q keeps the transcript in the order things happened without holding mu
 	// during network I/O. A write holds its place in q while it is in flight,
 	// so whatever comes after it waits for its send event.
@@ -145,8 +148,12 @@ func (rt *wsRuntime) finish(err error) {
 		if rt.cause != nil {
 			err = rt.cause
 		}
-	case asked:
-		// Resterm's close or idle closed the connection under Read.
+	case asked && (errors.Is(err, net.ErrClosed) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)):
+		// Resterm's close or idle closed the connection under Read, or the
+		// server hung up instead of answering.
+		err = nil
+	case rt.over != nil && rt.over() && diag.ClassOf(err) == diag.ClassNetwork:
+		// A hangup that crosses resterm's close reads as a reset.
 		err = nil
 	case errors.Is(err, websocket.ErrMessageTooBig):
 		err = diag.Newf(

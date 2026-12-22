@@ -240,6 +240,7 @@ func (c *Client) StartWebSocket(
 			wake:       make(chan struct{}, 1),
 		}
 		runtime.check, runtime.observe, runtime.pending = gql.check, gql.receive, gql.pending
+		runtime.over = func() bool { return gql.over }
 	}
 
 	if wsOpts.IdleTimeout > 0 {

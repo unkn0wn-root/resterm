@@ -1944,10 +1944,14 @@ func TestWebSocketFrameRules(t *testing.T) {
 			p.frame(0x81, []byte("b"))
 		}),
 		"continuation without a start": then(func(p *rawPeer) { p.frame(0x80, []byte("a")) }),
-		"cut in the header":            func(p *rawPeer) { _, _ = p.conn.Write([]byte{0x81}) },
-		"cut in the payload":           func(p *rawPeer) { _, _ = p.conn.Write([]byte{0x81, 5, 'a'}) },
-		"cut without a close frame":    func(p *rawPeer) { p.write(0x1, []byte("a")) },
+		"message over the limit":       then(func(p *rawPeer) { p.write(0x1, make([]byte, 40_000)) }),
 		"close payload of one byte":    func(p *rawPeer) { p.frame(0x88, []byte{3}) },
+	}
+	// The server hangs up. That is fine once resterm has sent its close.
+	cut := map[string]func(*rawPeer){
+		"cut in the header":         func(p *rawPeer) { _, _ = p.conn.Write([]byte{0x81}) },
+		"cut in the payload":        func(p *rawPeer) { _, _ = p.conn.Write([]byte{0x81, 5, 'a'}) },
+		"cut without a close frame": func(p *rawPeer) { p.write(0x1, []byte("a")) },
 	}
 	for _, code := range []uint16{1000, 1001, 1002, 1003, 1007, 1010, 1014, 3000, 4999} {
 		accept[fmt.Sprintf("close code %d", code)] = closeWith(code)
@@ -1955,21 +1959,45 @@ func TestWebSocketFrameRules(t *testing.T) {
 	for _, code := range []uint16{0, 999, 1004, 1005, 1006, 1015, 5000} {
 		refuse[fmt.Sprintf("close code %d", code)] = closeWith(code)
 	}
-	run := func(name string, serve func(*rawPeer), fails bool) {
+	run := func(name string, serve func(*rawPeer), fails, failsAfterClose bool) {
 		t.Run(name, func(t *testing.T) {
 			sum := wsExec(t, t.Context(), startRawPeer(t, "", serve), restfile.WebSocketRequest{
 				Steps: []restfile.WebSocketStep{{Type: restfile.WebSocketStepWait, Duration: time.Second}},
 			}).Summary
 			if err := sum.Err(); (err != nil) != fails {
-				t.Fatalf("Err() = %v, summary = %+v, want a failure: %v", err, sum, fails)
+				t.Errorf("Err() = %v, summary = %+v, want a failure: %v", err, sum, fails)
+			}
+			url := startRawPeer(t, "", func(p *rawPeer) { p.readClose(); serve(p) })
+			sum = wsExec(t, t.Context(), url, restfile.WebSocketRequest{}).Summary
+			if err := sum.Err(); (err != nil) != failsAfterClose {
+				t.Errorf(
+					"after resterm's close: Err() = %v, summary = %+v, want a failure: %v",
+					err,
+					sum,
+					failsAfterClose,
+				)
 			}
 		})
 	}
 	for name, serve := range accept {
-		run(name, serve, false)
+		run(name, serve, false, false)
 	}
 	for name, serve := range refuse {
-		run(name, serve, true)
+		run(name, serve, true, true)
+	}
+	for name, serve := range cut {
+		run(name, serve, true, false)
+	}
+}
+
+func TestWebSocketReportsAResetAfterItsOwnClose(t *testing.T) {
+	url := startRawPeer(t, "", func(p *rawPeer) {
+		p.readClose()
+		_ = p.conn.(*net.TCPConn).SetLinger(0)
+	})
+	sum := wsExec(t, t.Context(), url, restfile.WebSocketRequest{}).Summary
+	if sum.ClosedBy != stream.WSClosedByError || sum.ErrorClass != diag.ClassNetwork {
+		t.Fatalf("summary = %+v, want a network failure", sum)
 	}
 }
 
