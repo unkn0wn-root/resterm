@@ -9,7 +9,10 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/stream"
 )
 
-const DefaultWebSocketTranscriptBytes = 8 << 20
+const (
+	DefaultWebSocketTranscriptBytes = 8 << 20
+	DefaultWebSocketSessionEvents   = 1024
+)
 
 type wsAccumulator struct {
 	events  []WebSocketEvent

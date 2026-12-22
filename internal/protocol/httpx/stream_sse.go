@@ -49,6 +49,7 @@ const (
 	DefaultSSEMaxLineBytes  = 4 << 20
 	DefaultSSEMaxEventBytes = 8 << 20
 	DefaultSSESessionBytes  = 16 << 20
+	DefaultSSESessionEvents = 1024
 )
 
 type sseLimits struct {
@@ -240,7 +241,8 @@ func (c *Client) StartSSE(
 	}
 	limits := sseLimitsFor(streamOpts, effectiveOpts)
 	session := stream.NewSession(streamCtx, stream.KindSSE, stream.Config{
-		MaxBytes: limits.sessionBytes(),
+		MaxEvents: DefaultSSESessionEvents,
+		MaxBytes:  limits.sessionBytes(),
 	})
 	session.MarkOpen()
 

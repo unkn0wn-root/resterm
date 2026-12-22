@@ -219,7 +219,9 @@ func (c *Client) StartWebSocket(
 		meta.EffectiveURL = u.String()
 	}
 
-	session := stream.NewSession(sessionCtx, stream.KindWebSocket, stream.Config{})
+	session := stream.NewSession(sessionCtx, stream.KindWebSocket, stream.Config{
+		MaxEvents: DefaultWebSocketSessionEvents,
+	})
 	session.MarkOpen()
 
 	runtime.conn, runtime.session, runtime.cancel = conn, session, sessionCancel

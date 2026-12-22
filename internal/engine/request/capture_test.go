@@ -12,6 +12,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/directive"
 	engcfg "github.com/unkn0wn-root/resterm/internal/engine"
 	rtrun "github.com/unkn0wn-root/resterm/internal/engine/runtime"
+	"github.com/unkn0wn-root/resterm/internal/protocol/grpcx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/rts"
 	"github.com/unkn0wn-root/resterm/internal/scripts"
@@ -284,6 +285,45 @@ func TestApplyCapturesWritesNumbersAsJSONDoes(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestGRPCStreamSummaryCountsTheWholeStream(t *testing.T) {
+	big := []byte(`"` + strings.Repeat("x", 20_000) + `"`)
+	for _, tt := range []struct {
+		messages int
+		payload  []byte
+		dropped  bool
+	}{
+		{messages: 1022, payload: []byte(`{}`)},
+		{messages: 1023, payload: []byte(`{}`)},
+		{messages: 1024, payload: []byte(`{}`)},
+		{messages: 5000, payload: []byte(`{}`)},
+		{messages: 1000, payload: big, dropped: true},
+	} {
+		sess := stream.NewSession(t.Context(), stream.KindGRPC, stream.Config{})
+		sess.Publish(&stream.Event{Direction: stream.DirSend, Payload: []byte(`{}`)})
+		for range tt.messages {
+			sess.Publish(&stream.Event{Direction: stream.DirReceive, Payload: tt.payload})
+		}
+		sess.Publish(&stream.Event{Metadata: map[string]string{grpcx.MetaStatus: "OK"}})
+		sess.Close(nil)
+
+		info, _, err := grpcStreamInfoFromSession(sess)
+		if err != nil {
+			t.Fatalf("grpcStreamInfoFromSession: %v", err)
+		}
+		sum := info.Summary
+		if sum["sentCount"] != 1 || sum["receivedCount"] != tt.messages || sum["eventCount"] != tt.messages+2 {
+			t.Errorf("%d messages: summary = %v", tt.messages, sum)
+		}
+		missing := int64(tt.messages + 2 - len(info.Events))
+		if sum["dropped"] != missing || missing > 0 != tt.dropped {
+			t.Errorf("%d messages: dropped = %v with %d events missing", tt.messages, sum["dropped"], missing)
+		}
+		if sum["status"] != "OK" {
+			t.Errorf("%d messages: status = %v, want OK", tt.messages, sum["status"])
+		}
 	}
 }
 

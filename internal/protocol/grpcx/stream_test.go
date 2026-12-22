@@ -64,6 +64,20 @@ func TestStreamSessionCancelStopsRPC(t *testing.T) {
 	}
 }
 
+func TestStreamSessionKeepsEveryMessage(t *testing.T) {
+	gr, opt := streamingRequest(t)
+	conn := &stubConn{stream: &stubStream{recvCount: 1500}}
+	var session *stream.Session
+	hook := func(s *stream.Session) { session = s }
+	if _, err := stubClient(conn).Execute(t.Context(), &restfile.Request{GRPC: gr}, opt, hook); err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	stats := session.StatsSnapshot()
+	if stats.Sent != 1 || stats.Received != 1500 || stats.Evicted != 0 {
+		t.Fatalf("stats = %+v, want 1 sent, 1500 received and none evicted", stats)
+	}
+}
+
 func TestStreamHookPublishesEvents(t *testing.T) {
 	gr, opt := streamingRequest(t)
 	conn := &stubConn{stream: &stubStream{recvCount: 2}}

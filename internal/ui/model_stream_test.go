@@ -387,7 +387,7 @@ func newStreamFilterPromptModel(t *testing.T) Model {
 
 func TestStreamPaneReportsEveryLossSource(t *testing.T) {
 	model := New(Config{})
-	sess := stream.NewSession(context.Background(), stream.KindSSE, stream.Config{BufferSize: 1})
+	sess := stream.NewSession(context.Background(), stream.KindSSE, stream.Config{MaxEvents: 1})
 	sess.MarkOpen()
 	sess.Publish(&stream.Event{Kind: stream.KindSSE, Payload: []byte("evicted")})
 	sess.Publish(&stream.Event{Kind: stream.KindSSE, Payload: []byte("kept")})

@@ -20,16 +20,14 @@ const (
 const DefaultMaxBytes = 8 << 20
 
 type Config struct {
-	BufferSize     int
+	// MaxEvents limits how many events the session keeps. 0 leaves only MaxBytes.
+	MaxEvents      int
+	MaxBytes       bytesize.Budget
 	ListenerBuffer int
 	DropPolicy     DropPolicy
-	MaxBytes       bytesize.Budget
 }
 
 func defaultConfig(cfg Config) Config {
-	if cfg.BufferSize <= 0 {
-		cfg.BufferSize = 1024
-	}
 	if cfg.ListenerBuffer <= 0 {
 		cfg.ListenerBuffer = 64
 	}
@@ -53,7 +51,7 @@ type Session struct {
 	mu        sync.RWMutex
 	state     State
 	err       error
-	events    *ringBuffer
+	events    history
 	listeners map[int]*listener
 	nextLID   int
 
@@ -68,6 +66,8 @@ type Stats struct {
 	StartedAt   time.Time
 	EndedAt     time.Time
 	EventsTotal uint64
+	Sent        uint64
+	Received    uint64
 	BytesTotal  uint64
 	Dropped     uint64
 	Evicted     uint64
@@ -123,7 +123,7 @@ func NewSession(parent context.Context, kind Kind, cfg Config) *Session {
 		cancel:    cancel,
 		cfg:       cfg,
 		state:     StateConnecting,
-		events:    newRingBuffer(cfg.BufferSize, cfg.MaxBytes.Or(DefaultMaxBytes)),
+		events:    history{maxEvents: cfg.MaxEvents, maxBytes: cfg.MaxBytes.Or(DefaultMaxBytes)},
 		listeners: make(map[int]*listener),
 		done:      make(chan struct{}),
 		stats: Stats{
@@ -257,9 +257,15 @@ func (s *Session) Publish(evt *Event) {
 	}
 
 	s.mu.Lock()
-	s.events.append(evt)
+	s.events.add(evt)
 	s.stats.Evicted = s.events.evicted
 	s.stats.EventsTotal++
+	switch evt.Direction {
+	case DirSend:
+		s.stats.Sent++
+	case DirReceive:
+		s.stats.Received++
+	}
 	s.stats.BytesTotal += uint64(evt.Size())
 	listeners := make([]*listener, 0, len(s.listeners))
 	for _, l := range s.listeners {

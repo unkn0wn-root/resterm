@@ -288,10 +288,6 @@ func grpcStreamInfoFromSession(sess *stream.Session) (*scripts.StreamInfo, []byt
 		Events:  make([]map[string]any, 0, len(evs)),
 	}
 
-	cnt := struct {
-		sent int
-		recv int
-	}{}
 	status := ""
 	reason := ""
 	for _, ev := range evs {
@@ -307,10 +303,8 @@ func grpcStreamInfoFromSession(sess *stream.Session) (*scripts.StreamInfo, []byt
 		switch ev.Direction {
 		case stream.DirSend:
 			item["direction"] = "send"
-			cnt.sent++
 		case stream.DirReceive:
 			item["direction"] = "receive"
-			cnt.recv++
 		default:
 			item["direction"] = "summary"
 		}
@@ -364,9 +358,10 @@ func grpcStreamInfoFromSession(sess *stream.Session) (*scripts.StreamInfo, []byt
 	if !stats.EndedAt.IsZero() {
 		dur = stats.EndedAt.Sub(stats.StartedAt)
 	}
-	info.Summary["sentCount"] = cnt.sent
-	info.Summary["receivedCount"] = cnt.recv
-	info.Summary["eventCount"] = len(info.Events)
+	info.Summary["sentCount"] = int(stats.Sent)
+	info.Summary["receivedCount"] = int(stats.Received)
+	info.Summary["eventCount"] = int(stats.EventsTotal)
+	info.Summary["dropped"] = int64(stats.Evicted)
 	info.Summary["duration"] = dur
 	info.Summary["status"] = status
 	info.Summary["reason"] = reason

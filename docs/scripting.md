@@ -141,8 +141,8 @@ Objects:
   - `stream()` - the stream as plain data: `enabled`, `kind`, `summary`, and `events`.
   - `headers.get(name)`, `headers.has(name)`, `headers.all` (lowercase map). For gRPC the map merges response metadata with the trailers, each trailer prefixed with `Grpc-Trailer-`, and `-bin` values arrive base64-encoded.
 - `stream`
-  - `enabled()` - returns `true` when the current response is an SSE or WebSocket transcript.
-  - `kind()` - returns `"sse"` or `"websocket"`.
+  - `enabled()` - returns `true` when the current response is an SSE, WebSocket, or gRPC stream transcript.
+  - `kind()` - returns `"sse"`, `"websocket"`, or `"grpc"`.
   - `summary()` - copy of the transcript summary. [WebSocket and SSE](streaming.md) lists its fields. Resterm fails the request when the stream fails, so a test does not need to check for that separately.
   - `events()` - array of event objects. SSE events have `index`, `id`, `event`, `data`, `comment`, `retry`, and `timestamp`. WebSocket events have `step`, `direction` (`send` or `receive`), `type`, `size`, `text`, `base64`, `code`, `reason`, and `timestamp`. `text` holds text, JSON, ping, and pong payloads, `base64` holds binary payloads, and `code` and `reason` are set on close frames. `step` names the `@ws` step that sent a frame by its number and kind, such as `1:send_text`.
   - `onEvent(fn)` - registers a callback that is called for each event after the script finishes. Useful for assertions over the whole stream.

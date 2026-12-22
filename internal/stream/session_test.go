@@ -7,7 +7,7 @@ import (
 )
 
 func TestSessionPublishAndSubscribe(t *testing.T) {
-	s := NewSession(context.Background(), KindSSE, Config{BufferSize: 4, ListenerBuffer: 2})
+	s := NewSession(context.Background(), KindSSE, Config{MaxEvents: 4, ListenerBuffer: 2})
 	s.MarkOpen()
 	listener := s.Subscribe()
 
@@ -100,7 +100,7 @@ func TestSessionDropOldestPolicyReportsLoss(t *testing.T) {
 }
 
 func TestSessionSnapshotReportsEvictedEvents(t *testing.T) {
-	s := NewSession(t.Context(), KindWebSocket, Config{BufferSize: 1})
+	s := NewSession(t.Context(), KindWebSocket, Config{MaxEvents: 1})
 	s.Publish(&Event{Kind: KindWebSocket, Payload: []byte("first")})
 	s.Publish(&Event{Kind: KindWebSocket, Payload: []byte("second")})
 
