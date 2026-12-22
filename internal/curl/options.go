@@ -268,8 +268,7 @@ func optComp(st *segState, _ string) error {
 }
 
 func optURL(st *segState, val string) error {
-	st.url = val
-	return nil
+	return st.setURL(val)
 }
 
 func optJSON(st *segState, val string) error {

@@ -6,16 +6,11 @@ import (
 )
 
 func parseCmd(tok []string) (*Cmd, error) {
-	idx, ok := findCurlIndex(tok)
-	if !ok {
-		return nil, errNotCurlCommand
-	}
-
 	cmd := &Cmd{}
 	seg := Seg{}
 	posOnly := false
 
-	for i := idx + 1; i < len(tok); i++ {
+	for i := 0; i < len(tok); i++ {
 		t := tok[i]
 		if t == "" {
 			continue

@@ -1,6 +1,7 @@
 package curl
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -575,6 +576,15 @@ func TestParseCommandIgnoresEmptyArgs(t *testing.T) {
 	}
 }
 
+func splitWords(in string) ([]string, error) {
+	toks, err := splitTokens([]rune(in))
+	var words []string
+	for _, tok := range toks {
+		words = append(words, tok.text)
+	}
+	return words, err
+}
+
 func TestSplitTokensEmptyQuoted(t *testing.T) {
 	for _, tt := range []struct {
 		in   string
@@ -592,23 +602,134 @@ func TestSplitTokensEmptyQuoted(t *testing.T) {
 		{"curl -A x \\\n u", []string{"curl", "-A", "x", "u"}},
 		{"curl -A x\\\nu", []string{"curl", "-A", "xu"}},
 	} {
-		got, err := splitTokens(tt.in)
+		got, err := splitWords(tt.in)
 		if err != nil || !slices.Equal(got, tt.want) {
-			t.Errorf("splitTokens(%q) = %q, %v, want %q", tt.in, got, err, tt.want)
+			t.Errorf("splitWords(%q) = %q, %v, want %q", tt.in, got, err, tt.want)
+		}
+	}
+}
+
+func TestCurlArgsShellText(t *testing.T) {
+	for _, tt := range []struct {
+		line    string
+		args    []string
+		ignored string
+	}{
+		{"curl u | jq .", []string{"u"}, "| jq ."},
+		{"curl u|jq .", []string{"u"}, "|jq ."},
+		{"curl u || echo x", []string{"u"}, "|| echo x"},
+		{"curl u && echo x", []string{"u"}, "&& echo x"},
+		{"curl u&& echo x", []string{"u"}, "&& echo x"},
+		{"curl u; echo x", []string{"u"}, "; echo x"},
+		{"curl u;", []string{"u"}, ""},
+		{"curl u ;echo x", []string{"u"}, ";echo x"},
+		{"curl u &", []string{"u"}, ""},
+		{"curl u &&", []string{"u"}, "&&"},
+		{"curl u& echo x", []string{"u"}, "& echo x"},
+		{"curl u # note", []string{"u"}, "# note"},
+		{"curl u #note", []string{"u"}, "#note"},
+		{"curl u && curl v -d a", []string{"u"}, "&& curl v -d a"},
+		{"curl u | jq '.a | .b'", []string{"u"}, "| jq '.a | .b'"},
+		{"curl u | jq '\n.a\n'", []string{"u"}, "| jq ' .a '"},
+
+		{"curl -d 'a|b' u", []string{"-d", "a|b", "u"}, ""},
+		{`curl -d "a && b ; c # d > e < f" u`, []string{"-d", "a && b ; c # d > e < f", "u"}, ""},
+		{`curl -d a\|b\&c\;d\>e\<f \#g`, []string{"-d", "a|b&c;d>e<f", "#g"}, ""},
+		{"curl -d $'a|b #' u", []string{"-d", "a|b #", "u"}, ""},
+		{"curl ''#a", []string{"#a"}, ""},
+		{"curl u?a=1&b=2", []string{"u?a=1&b=2"}, ""},
+		{"curl u?a=1&&b=2", []string{"u?a=1&&b=2"}, ""},
+		{"curl u/p;v=1", []string{"u/p;v=1"}, ""},
+		{"curl u#frag", []string{"u#frag"}, ""},
+
+		{"curl u > o.json -H 'X: 1'", []string{"u", "-H", "X: 1"}, "> o.json"},
+		{"curl u >o.json", []string{"u"}, ">o.json"},
+		{"curl u>o.json", []string{"u"}, ">o.json"},
+		{"curl u >> 'my file' -I", []string{"u", "-I"}, ">> 'my file'"},
+		{"curl u 2>/dev/null", []string{"u"}, "2>/dev/null"},
+		{"curl u 2>&1 -I", []string{"u", "-I"}, "2>&1"},
+		{"curl u &>f -I", []string{"u", "-I"}, "&>f"},
+		{"curl u < f -I", []string{"u", "-I"}, "< f"},
+		{"curl u <f", []string{"u"}, "<f"},
+		{"curl -d @- u <<EOF", []string{"-d", "@-", "u"}, "<<EOF"},
+		{"curl -d '2'>f u", []string{"-d", "2", "u"}, ">f"},
+		{"curl u >", []string{"u"}, ">"},
+		{"curl u > o.json 2>&1 | jq .", []string{"u"}, "> o.json 2>&1 | jq ."},
+
+		{"curl u/<id>", []string{"u/<id>"}, ""},
+		{"curl -u <user>:<pass> <url>", []string{"-u", "<user>:<pass>", "<url>"}, ""},
+
+		{"cd /tmp && curl u", []string{"u"}, ""},
+		{"cat b.json | curl -d @- u", []string{"-d", "@-", "u"}, ""},
+		{"# curl u", []string{"u"}, ""},
+		{"> curl u", []string{"u"}, ""},
+		{"$ curl u", []string{"u"}, ""},
+	} {
+		args, ignored, err := curlArgs(tt.line)
+		if err != nil || !slices.Equal(args, tt.args) || ignored != tt.ignored {
+			t.Errorf(
+				"%s\n got %q, ignored %q, err %v\nwant %q, ignored %q",
+				tt.line,
+				args,
+				ignored,
+				err,
+				tt.args,
+				tt.ignored,
+			)
+		}
+	}
+
+	for _, line := range []string{"curl u # it's", "curl u | jq '.a"} {
+		if _, _, err := curlArgs(line); err == nil || err.Error() != "unterminated quoted string" {
+			t.Errorf("%s: err = %v, want an open quote to fail", line, err)
+		}
+	}
+}
+
+func TestParseCommandOneURL(t *testing.T) {
+	const a, b = "https://a.test", "https://b.test"
+	for _, cmd := range []string{
+		"curl " + a + " " + b,
+		"curl --url " + a + " " + b,
+		"curl " + a + " --url " + b,
+		"curl --url " + a + " --url " + b,
+		"curl -d x=1 " + a + " " + b,
+	} {
+		want := `curl command has a second URL "https://b.test". Use one curl command per URL`
+		if _, err := ParseCommand(cmd); err == nil || err.Error() != want {
+			t.Errorf("%s: err = %v, want %q", cmd, err, want)
+		}
+	}
+	for _, cmd := range []string{
+		"curl --url " + a,
+		"curl '' " + a,
+		"curl " + a + " --next " + b,
+		"curl " + a + " && curl " + b,
+	} {
+		if req, err := ParseCommand(cmd); err != nil || req.URL != a {
+			t.Errorf("%s: request %+v, err %v, want one to %s", cmd, req, err, a)
+		}
+	}
+}
+
+func TestParseCommandMissingURL(t *testing.T) {
+	for _, cmd := range []string{"curl", "curl | jq .", "curl && curl https://a.test", "curl -I", "curl > https://a.test"} {
+		if res, err := ParseCommandsInfo(cmd); !errors.Is(err, errMissingURL) {
+			t.Errorf("%s: got %+v, err %v, want %v", cmd, res, err, errMissingURL)
 		}
 	}
 }
 
 func TestSplitTokensUnterminatedQuote(t *testing.T) {
 	for _, in := range []string{"curl 'a", `curl "a`, "curl $'a", "curl ''a'"} {
-		if _, err := splitTokens(in); err == nil || err.Error() != "unterminated quoted string" {
-			t.Errorf("splitTokens(%q) err = %v, want unterminated quoted string", in, err)
+		if _, err := splitWords(in); err == nil || err.Error() != "unterminated quoted string" {
+			t.Errorf("splitWords(%q) err = %v, want unterminated quoted string", in, err)
 		}
 	}
 }
 
 func TestSplitTokensAnsiQuote(t *testing.T) {
-	tok, err := splitTokens("curl $'first\\nsecond'")
+	tok, err := splitWords("curl $'first\\nsecond'")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -621,7 +742,7 @@ func TestSplitTokensAnsiQuote(t *testing.T) {
 }
 
 func TestSplitTokensAnsiHex(t *testing.T) {
-	tok, err := splitTokens("curl $'pre\\x41post'")
+	tok, err := splitWords("curl $'pre\\x41post'")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

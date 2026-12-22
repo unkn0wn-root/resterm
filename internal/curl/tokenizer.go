@@ -2,13 +2,31 @@ package curl
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
+type tokenKind uint8
+
+const (
+	tokWord     tokenKind = iota
+	tokRedirect           // such as > or 2>>, the next word is its target
+	tokEnd                // |, &, ; or #, where a shell command ends
+)
+
+// token is one piece of a shell command line. It spans the runes from start to end.
+type token struct {
+	kind       tokenKind
+	text       string
+	start, end int
+}
+
 type lexState struct {
 	token  TokenState
+	rs     []rune
+	start  int
 	buf    strings.Builder
-	out    []string
+	out    []token
 	quoted bool
 }
 
@@ -16,21 +34,73 @@ func (st *lexState) add(r rune) {
 	st.buf.WriteRune(r)
 }
 
-func (st *lexState) flush() {
-	if st.buf.Len() == 0 && !st.quoted {
-		return
+func (st *lexState) empty() bool {
+	return st.buf.Len() == 0 && !st.quoted
+}
+
+// flush ends the current word at i. The next one starts at next.
+func (st *lexState) flush(i, next int) {
+	if !st.empty() {
+		st.out = append(st.out, token{kind: tokWord, text: st.buf.String(), start: st.start, end: i})
 	}
-	st.out = append(st.out, st.buf.String())
 	st.buf.Reset()
 	st.quoted = false
+	st.start = next
+}
+
+// redirects reports whether rest starts a redirect. A placeholder such as <id>
+// is text, because copied examples leave it unquoted.
+func (st *lexState) redirects(rest []rune) bool {
+	switch rest[0] {
+	case '&':
+		return len(rest) > 1 && rest[1] == '>'
+	case '>':
+		return !strings.Contains(st.buf.String(), "<")
+	case '<':
+		end := slices.IndexFunc(rest, func(r rune) bool { return r == '>' || isWhitespace(r) })
+		return end < 2 || rest[end] != '>'
+	default:
+		return false
+	}
+}
+
+// redirect reads the operator at i, with the descriptor in front of it, and
+// returns the position after it.
+func (st *lexState) redirect(i int) int {
+	end := i + 1
+	for end < len(st.rs) && strings.ContainsRune("<>&|", st.rs[end]) {
+		end++
+	}
+	if isDigits(st.rs[st.start:i]) {
+		i = st.start
+		st.buf.Reset()
+	}
+	st.flush(i, end)
+	st.out = append(st.out, token{kind: tokRedirect, start: i, end: end})
+	return end
+}
+
+// endsCommand reports whether the shell command ends at rest. Inside a word &
+// and ; are text, because a pasted URL such as /a?b=1&c=2 may lack quotes.
+func (st *lexState) endsCommand(rest []rune) bool {
+	switch rest[0] {
+	case '|':
+		return true
+	case '#':
+		return st.empty()
+	case '&', ';':
+		next := slices.IndexFunc(rest, func(r rune) bool { return r != '&' && r != ';' })
+		return st.empty() || next < 0 || isWhitespace(rest[next])
+	default:
+		return false
+	}
 }
 
 // Shell-style tokenization with single quotes (literal), double quotes (escape-aware),
 // ANSI-C $'...' quoting, and backslash escaping. Single quotes disable escaping.
 // Double quotes respect backslashes so you can have \"inside\" strings.
-func splitTokens(input string) ([]string, error) {
-	st := &lexState{}
-	rs := []rune(input)
+func splitTokens(rs []rune) ([]token, error) {
+	st := &lexState{rs: rs}
 	opts := tokenOptions{decodeANSI: true, allowLineContinuation: true}
 
 	for i := 0; i < len(rs); i++ {
@@ -53,16 +123,19 @@ func splitTokens(input string) ([]string, error) {
 			continue
 		}
 
-		if isWhitespace(r) {
-			if st.token.InQuote() {
-				st.add(r)
-			} else {
-				st.flush()
-			}
-			continue
+		switch {
+		case st.token.InQuote():
+			st.add(r)
+		case isWhitespace(r):
+			st.flush(i, i+1)
+		case st.redirects(rs[i:]):
+			i = st.redirect(i) - 1
+		case st.endsCommand(rs[i:]):
+			st.flush(i, i+1)
+			st.out = append(st.out, token{kind: tokEnd, start: i, end: i + 1})
+		default:
+			st.add(r)
 		}
-
-		st.add(r)
 	}
 
 	if st.token.Escaping() {
@@ -73,8 +146,12 @@ func splitTokens(input string) ([]string, error) {
 		return nil, fmt.Errorf("unterminated quoted string")
 	}
 
-	st.flush()
+	st.flush(len(rs), len(rs))
 	return st.out, nil
+}
+
+func isDigits(rs []rune) bool {
+	return len(rs) > 0 && !slices.ContainsFunc(rs, func(r rune) bool { return r < '0' || r > '9' })
 }
 
 func ansiEsc(rs []rune, i *int) (rune, error) {

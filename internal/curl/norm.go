@@ -1,6 +1,7 @@
 package curl
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -30,29 +31,11 @@ type Res struct {
 	Warn []string
 }
 
-func normCmd(cmd *Cmd) ([]*restfile.Request, error) {
-	if cmd == nil || len(cmd.Segs) == 0 {
-		return nil, nil
-	}
-
-	res, err := normCmdRes(cmd)
-	if err != nil {
-		return nil, err
-	}
-
-	out := make([]*restfile.Request, 0, len(res))
-	for _, item := range res {
-		if item.Req == nil {
-			continue
-		}
-		out = append(out, item.Req)
-	}
-	return out, nil
-}
+var errMissingURL = errors.New("curl command missing URL")
 
 func normCmdRes(cmd *Cmd) ([]Res, error) {
-	if cmd == nil || len(cmd.Segs) == 0 {
-		return nil, nil
+	if len(cmd.Segs) == 0 {
+		return nil, errMissingURL
 	}
 
 	out := make([]Res, 0, len(cmd.Segs))
@@ -91,7 +74,7 @@ func normSeg(seg Seg) (*restfile.Request, []string, error) {
 				return nil, nil, err
 			}
 		} else {
-			if err := applyPos(st, it.Pos); err != nil {
+			if err := st.setURL(it.Pos); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -104,7 +87,7 @@ func normSeg(seg Seg) (*restfile.Request, []string, error) {
 	}
 
 	if st.url == "" {
-		return nil, nil, fmt.Errorf("curl command missing URL")
+		return nil, nil, errMissingURL
 	}
 
 	if st.get {
@@ -149,12 +132,12 @@ func applyOpt(st *segState, opt Opt) error {
 	return def.fn(st, opt.Val)
 }
 
-func applyPos(st *segState, val string) error {
-	if st.url == "" {
-		st.url = val
-		return nil
+func (st *segState) setURL(val string) error {
+	if st.url != "" {
+		return fmt.Errorf("curl command has a second URL %q. Use one curl command per URL", val)
 	}
-	return st.body.addRaw(val)
+	st.url = val
+	return nil
 }
 
 func applyGet(st *segState) error {

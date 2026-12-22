@@ -2,6 +2,7 @@ package importer
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -70,5 +71,26 @@ func TestBuildDocMulti(t *testing.T) {
 	}
 	if len(warn) == 0 {
 		t.Fatalf("expected warnings")
+	}
+}
+
+func TestImportWarnsAboutIgnoredShellText(t *testing.T) {
+	cmd := "curl -d a=1 https://a.test > o.json | jq '\n.a\n'\ncurl https://b.test --next https://c.test # note\n"
+	doc, warn, err := buildDoc(cmd)
+	if err != nil {
+		t.Fatalf("build doc: %v", err)
+	}
+	want := []string{
+		"unsupported shell text # note (ignored)",
+		"unsupported shell text > o.json | jq ' .a ' (ignored)",
+	}
+	if !slices.Equal(warn, want) {
+		t.Errorf("warnings = %q, want %q", warn, want)
+	}
+	if len(doc.Requests) != 3 {
+		t.Fatalf("requests = %d, want 3", len(doc.Requests))
+	}
+	if req := doc.Requests[0]; req.URL != "https://a.test" || req.Body.Text != "a=1" {
+		t.Errorf("first request = %s with body %q", req.URL, req.Body.Text)
 	}
 }

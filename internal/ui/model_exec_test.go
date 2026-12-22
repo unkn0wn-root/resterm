@@ -294,6 +294,20 @@ func TestInlineCurlRequestSingleLine(t *testing.T) {
 	}
 }
 
+func TestInlineCurlShellTail(t *testing.T) {
+	const url = "https://example.com/three"
+	for _, tail := range []string{" | jq .", " && echo done", "; echo done", " > out.json", " 2>/dev/null", " # note"} {
+		req, err := buildInlineRequest("curl -d a=1 "+url+tail, 1)
+		if err != nil || req == nil || req.URL != url || req.Body.Text != "a=1" {
+			t.Errorf("%s: request = %+v, err = %v, want only the curl command", tail, req, err)
+		}
+	}
+	req, err := buildInlineRequest("curl "+url+" https://example.com/four", 1)
+	if err == nil || req != nil {
+		t.Errorf("two URLs: request = %+v, err = %v, want an error", req, err)
+	}
+}
+
 func TestInlineCurlRequestMultiline(t *testing.T) {
 	content := `curl https://api.example.com/users \
 -H 'Content-Type: application/json' \
