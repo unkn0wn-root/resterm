@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"unicode"
@@ -188,52 +189,65 @@ func parseHTTPBodyFile(line string, forceInline bool) (string, bool) {
 	})
 }
 
-func (r *requestBuilder) handleBodyDirective(rest string) bool {
-	rs := strings.TrimSpace(rest)
-	if rs == "" {
-		return false
-	}
-	k, v := directive.CutKey(rs)
-	if k == "" {
-		return false
-	}
-
-	if k == "includes" {
-		mode, ok := parseBodyIncludeMode(v)
-		if !ok {
-			return false
-		}
-		r.bodyOptions.Includes = mode
-		return true
-	}
-
-	enabled := true
-	if strings.TrimSpace(v) != "" {
-		b, ok := directive.ParseBool(v)
-		if !ok {
-			return false
-		}
-		enabled = b
-	}
-
-	switch k {
-	case "expand", "expand-templates":
-		r.bodyOptions.ExpandTemplates = enabled
-	case "inline", "raw":
-		r.bodyOptions.ForceInline = enabled
-	case "trailing-newline":
-		r.bodyOptions.TrailingNewline = restfile.OptOf(enabled)
-	default:
-		return false
-	}
-	return true
+var bodyAliases = [][]string{
+	{"expand", "expand-templates"},
+	{"inline", "raw"},
 }
 
-func parseBodyIncludeMode(raw string) (restfile.BodyIncludeMode, bool) {
-	val := strings.TrimSpace(raw)
-	if val == "" {
-		return restfile.BodyIncludesDefault, true
+func parseBodyOptions(opts restfile.BodyOptions, args string) (restfile.BodyOptions, error) {
+	if directive.ListsOptions(args) {
+		if closer := directive.OptionsOpen(args); closer != 0 {
+			return opts, &directive.UnclosedError{Directive: directive.Body, Closer: string(closer)}
+		}
 	}
+	vals, err := directive.ParseSetting(directive.Body, args)
+	err = errors.Join(err, vals.Apply(directive.Body, bodyAliases, nil, func(key, val string) error {
+		return setBodyOption(&opts, key, val)
+	}))
+	return opts, err
+}
+
+func setBodyOption(opts *restfile.BodyOptions, key, val string) error {
+	switch key {
+	case "expand", "expand-templates":
+		on, err := bodySwitch(key, val)
+		if err != nil {
+			return err
+		}
+		opts.ExpandTemplates = on
+	case "inline", "raw":
+		on, err := bodySwitch(key, val)
+		if err != nil {
+			return err
+		}
+		opts.ForceInline = on
+	case "trailing-newline":
+		on, err := bodySwitch(key, val)
+		if err != nil {
+			return err
+		}
+		opts.TrailingNewline = restfile.OptOf(on)
+	case "includes":
+		mode, ok := parseBodyIncludeMode(val)
+		if !ok {
+			return fmt.Errorf("invalid @body %s %q: expected true, false, or escaped", key, val)
+		}
+		opts.Includes = mode
+	default:
+		return directive.UnknownOption(directive.Body, key)
+	}
+	return nil
+}
+
+func bodySwitch(key, val string) (bool, error) {
+	on, ok := directive.ParseBool(val)
+	if !ok {
+		return false, fmt.Errorf("invalid @body %s %q: expected true or false", key, val)
+	}
+	return on, nil
+}
+
+func parseBodyIncludeMode(val string) (restfile.BodyIncludeMode, bool) {
 	if strings.EqualFold(val, "escaped") {
 		return restfile.BodyIncludesEscaped, true
 	}

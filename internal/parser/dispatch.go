@@ -210,7 +210,12 @@ func (b *documentBuilder) applyRequestDirective(d parsedDirective) directiveOutc
 		}
 		return directiveApplied
 	}
-	if d.Name == directive.Body && b.request.handleBodyDirective(d.Args) {
+	if d.Name == directive.Body {
+		opts, err := parseBodyOptions(b.request.bodyOptions, d.Args)
+		if err != nil {
+			return b.rejectError(d, err)
+		}
+		b.request.bodyOptions = opts
 		return directiveApplied
 	}
 	if out := b.handleRequestMetadataDirective(d); out != directiveIgnored {
@@ -352,18 +357,10 @@ func (b *documentBuilder) handleFileSettingsDirective(d parsedDirective) directi
 	if b.inRequestScope() {
 		return directiveIgnored
 	}
-	var (
-		settings map[string]string
-		err      error
-	)
-	switch d.Name {
-	case directive.Setting:
-		settings, err = putSetting(b.file.settings, d.Args)
-	case directive.Settings:
-		settings, err = applySettingsTokens(b.file.settings, d.Args, directive.Settings)
-	default:
+	if d.Name != directive.Setting && d.Name != directive.Settings {
 		return directiveIgnored
 	}
+	settings, err := applySettings(b.file.settings, d.Name, d.Args)
 	b.file.settings = settings
 	b.report(d, err)
 	return directiveApplied

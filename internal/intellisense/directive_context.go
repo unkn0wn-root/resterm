@@ -68,6 +68,9 @@ func analyzeDirectiveArea(area []rune, caret int) (Context, bool) {
 func analyzeArguments(name directive.Name, text []rune, caret int) Context {
 	caret = clamp(caret, 0, len(text))
 	table, fields := argsFor(name).follow(scanFields(text), caret)
+	if len(table.named) > 0 && directive.ListsOptions(string(text)) {
+		table.single = false
+	}
 	ctx := Context{
 		Kind:      KindDirectiveArg,
 		name:      name,
@@ -86,6 +89,10 @@ func analyzeArguments(name directive.Name, text []rune, caret int) Context {
 
 	read := table.read(fields)
 	cur := fieldAt(fields, caret)
+	// Once a value follows the key, only that value can be completed.
+	if table.single && len(fields) > 1 && cur != 1 {
+		return Context{Kind: KindNone}
+	}
 	for i, s := range read.slots {
 		if i != cur {
 			ctx.record(s, fields[i])
@@ -146,6 +153,8 @@ func (ctx *Context) record(s slot, f field) {
 		ctx.completed.add(s.arg.key, optionValue(f.text, f.op))
 	case s.value, !s.arg.takesValue():
 		ctx.completed.add(s.arg.key, f.text)
+	case s.bare:
+		ctx.completed.add(s.arg.key, "true")
 	}
 }
 

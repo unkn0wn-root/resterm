@@ -43,14 +43,8 @@ func (b *documentBuilder) handleRequestMetadataDirective(d parsedDirective) dire
 		}
 		b.request.metadata.AllowSensitiveHeaders = allow
 		return directiveApplied
-	case directive.Settings:
-		settings, err := applySettingsTokens(b.request.settings, rest, directive.Settings)
-		b.request.settings = settings
-		b.request.settingDirectives = append(b.request.settingDirectives, d)
-		b.report(d, err)
-		return directiveApplied
-	case directive.Setting:
-		settings, err := putSetting(b.request.settings, rest)
+	case directive.Setting, directive.Settings:
+		settings, err := applySettings(b.request.settings, d.Name, rest)
 		b.request.settings = settings
 		b.request.settingDirectives = append(b.request.settingDirectives, d)
 		b.report(d, err)
@@ -212,48 +206,25 @@ func appendTagsFold(dst, tags []string) []string {
 	return dst
 }
 
-func putSetting(dst map[string]string, rest string) (map[string]string, error) {
-	key, val := directive.CutKey(rest)
-	if key == "" {
-		return dst, nil
-	}
-	// The @settings spelling. Read it that way instead of storing a key with an
-	// equals sign in it, which no consumer would ever look up.
-	if strings.Contains(key, "=") {
-		return applySettingsTokens(dst, rest, directive.Setting)
-	}
-	// A key written on its own is a flag, the same as it is in @settings. Only
-	// the parser can tell that apart from a value that was written empty.
-	if val == "" {
-		val = "true"
-	}
-	if dst == nil {
-		dst = make(map[string]string)
-	}
-	dst[key] = val
-	return dst, nil
-}
-
 // Duplicate settings are errors because the map would otherwise keep only the
 // last value.
-func applySettingsTokens(
-	dst map[string]string,
-	raw string,
-	name directive.Name,
-) (map[string]string, error) {
-	opts, err := directive.ParseOptions(name, raw)
+func applySettings(dst map[string]string, name directive.Name, args string) (map[string]string, error) {
+	var (
+		opts directive.Options
+		err  error
+	)
+	if name == directive.Setting {
+		opts, err = directive.ParseSetting(name, args)
+	} else {
+		opts, err = directive.ParseOptions(name, args)
+	}
 	if opts.Len() == 0 {
 		return dst, err
 	}
 	if dst == nil {
 		dst = make(map[string]string, opts.Len())
 	}
-	for k, v := range opts.All() {
-		if k == "" {
-			continue
-		}
-		dst[k] = v
-	}
+	opts.CopyTo(dst)
 	return dst, err
 }
 

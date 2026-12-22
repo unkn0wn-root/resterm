@@ -53,6 +53,7 @@ type argument struct {
 	op      directive.Op // OpNone for positional arguments
 	value   value
 
+	bare   bool // option may also appear as a bare key (meaning true)
 	repeat bool
 	chain  bool // accepting the word opens suggestions for the next argument
 	// next, when set, replaces the directive's arguments for the rest of the
@@ -73,7 +74,7 @@ type args struct {
 	// value is positional, such as the module path in @use.
 	value *argument
 	named []argument
-	// single allows one setting per line, as "key value" or "key=value".
+	// single allows one "key value" per line, unless the line lists key=value options.
 	single bool
 	// extraItems adds shortcuts that use the same filtering as other suggestions.
 	extraItems func(Context, Scope) []Item
@@ -143,19 +144,7 @@ func choice(key, summary string, choices ...string) argument {
 }
 
 func flag(key, summary string) argument {
-	return choice(key, summary, "true", "false")
-}
-
-// toggle uses "key true" or "key false" instead of "key=value".
-func toggle(key, summary string) argument {
-	return spaceChoice(key, summary, "true", "false")
-}
-
-// spaceChoice uses "key value" instead of "key=value".
-func spaceChoice(key, summary string, choices ...string) argument {
-	a := choice(key, summary, choices...)
-	a.op = directive.OpNone
-	return a
+	return choice(key, summary, "true", "false").allowsBare()
 }
 
 func filePath(key, summary string, kind PathKind, form pathForm) argument {
@@ -203,6 +192,11 @@ func (a argument) chains() argument {
 // then sets the arguments allowed after this one. With none, nothing follows.
 func (a argument) then(named ...argument) argument {
 	a.next = &args{named: named}
+	return a
+}
+
+func (a argument) allowsBare() argument {
+	a.bare = true
 	return a
 }
 

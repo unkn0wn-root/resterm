@@ -352,6 +352,31 @@ func TestMetadataRuneStylerSettingEqualsDirective(t *testing.T) {
 	}
 }
 
+func TestMetadataRuneStylerBodyDirective(t *testing.T) {
+	palette := theme.DefaultTheme().EditorMetadata
+	styler := newMetadataRuneStyler(palette)
+
+	tests := []struct {
+		name  string
+		line  string
+		hasEq bool
+	}{
+		{name: "space form", line: "# @body trailing-newline false"},
+		{name: "equals form", line: "# @body trailing-newline=false", hasEq: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			styles := styleLine(styler, tt.line)
+			assertMetadataTokenColor(t, styles, tt.line, "trailing-newline", palette.SettingKey)
+			assertMetadataTokenColor(t, styles, tt.line, "false", palette.SettingValue)
+			if tt.hasEq {
+				assertMetadataTokenNotColor(t, styles, tt.line, "=", palette.SettingKey)
+			}
+		})
+	}
+}
+
 func TestMetadataRuneStylerOptionDirectives(t *testing.T) {
 	palette := theme.DefaultTheme().EditorMetadata
 	styler := newMetadataRuneStyler(palette)
@@ -368,6 +393,22 @@ func TestMetadataRuneStylerOptionDirectives(t *testing.T) {
 			line:   "# @settings timeout=5s insecure=false",
 			keys:   []string{"timeout", "insecure"},
 			values: []string{"5s", "false"},
+		},
+		{
+			name:   "body",
+			line:   "# @body expand=true includes=escaped",
+			keys:   []string{"expand", "includes"},
+			values: []string{"true", "escaped"},
+		},
+		{
+			name:        "setting with a space before equals",
+			line:        "# @setting timeout =5s",
+			positionals: []string{"timeout", "=5s"},
+		},
+		{
+			name:        "setting with a space before less-or-equal",
+			line:        "# @setting timeout <=5s",
+			positionals: []string{"timeout", "<=5s"},
 		},
 		{
 			name:        "ssh",

@@ -2,7 +2,6 @@ package ui
 
 import (
 	"path/filepath"
-	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -277,13 +276,13 @@ func (s *metadataRuneStyler) applySettingStyles(
 		return
 	}
 
-	// @setting also accepts the @settings key=value form.
-	tokEnd := readToken(line, start, end)
-	if slices.Contains(line[start:tokEnd], '=') {
+	// Single-setting directives (@setting, @body) also accept the key=value form.
+	if directive.ListsOptions(string(line[start:end])) {
 		s.applyOptionStyles(p, line, start, end)
 		return
 	}
 
+	tokEnd := readToken(line, start, end)
 	keyEnd := tokEnd
 	for keyEnd > start && line[keyEnd-1] == ':' {
 		keyEnd--

@@ -61,6 +61,13 @@ func TestAnalyzeArgumentValues(t *testing.T) {
 			kind:  valueNames,
 			span:  [2]int{26, 29},
 		},
+		{
+			line:  "# @body trailing-newline=fa",
+			key:   "trailing-newline",
+			query: "fa",
+			kind:  valueChoice,
+			span:  [2]int{25, 27},
+		},
 	}
 
 	for _, tt := range tests {
@@ -93,7 +100,15 @@ func TestArgumentValueSuggestions(t *testing.T) {
 		{"# @settings http-insecure=", []string{"true", "false"}},
 		{"# @settings http-version=", []string{"1.1", "2"}},
 		{"# @body expand ", []string{"true", "false"}},
+		{"# @body expand=", []string{"true", "false"}},
+		{"# @body expand-templates=", []string{"true", "false"}},
+		{"# @body inline=", []string{"true", "false"}},
+		{"# @body raw=", []string{"true", "false"}},
+		{"# @body includes ", []string{"true", "false", "escaped"}},
+		{"# @body includes=", []string{"true", "false", "escaped"}},
 		{"# @body trailing-newline ", []string{"true", "false"}},
+		{"# @body trailing-newline=", []string{"true", "false"}},
+		{"# @body trailing-newline<=", nil},
 		{"# @graphql ", []string{"true", "false"}},
 	}
 
@@ -107,20 +122,74 @@ func TestArgumentValueSuggestions(t *testing.T) {
 	}
 }
 
-func TestSingleSettingLineEndsAtItsValue(t *testing.T) {
-	for _, line := range []string{
-		"# @setting http-version 2 ",
-		"# @setting insecure=true ",
-		"# @body expand true ",
-		"# @body trailing-newline true ",
-		"# @graphql true ",
-	} {
-		if items := suggest(line, Scope{}); len(items) != 0 {
-			t.Fatalf("%q carries one setting yet still offers %q", line, labels(items))
-		}
+func TestSettingLineSuggestions(t *testing.T) {
+	tests := []struct {
+		line string
+		want []string
+	}{
+		{"# @setting http-version 2 ", nil},
+		{"# @setting insecure true pro", nil},
+		{"# @setting insecure=true pro", []string{"proxy="}},
+		{"# @settings insecure=true pro", []string{"proxy="}},
+		{"# @body inl", []string{"inline="}},
+		{"# @body expand true ", nil},
+		{"# @body expand true inc", nil},
+		{"# @body includes escaped inl", nil},
+		{"# @body expand=true ", []string{"inline=", "raw=", "includes=", "trailing-newline="}},
+		{"# @body raw=false exp", []string{"expand=", "expand-templates="}},
+		{"# @body expand=true includes=", []string{"true", "false", "escaped"}},
+		{"# @body expand=true inline includes=esc", []string{"escaped"}},
+		{"# @body expand=true inline t", []string{"trailing-newline="}},
+		{"# @graphql true ", nil},
+		{"# @setting timeout =5s pro", []string{"proxy="}},
+		{"# @setting custom v ", nil},
+		{"# @setting custom v pro", nil},
+		{"# @setting | timeout 5s", nil},
+		{"# @setting |timeout 5s", nil},
+		{"# @setting http-version | 2", nil},
+		{"# @setting http-version |2", []string{"1.1", "2"}},
+		{"# @body |expand true", nil},
+		{"# @body expand t|rue", []string{"true"}},
+		{"# @body expand t|rue inline", []string{"true"}},
+		{"# @body expand true | inline", nil},
+		{"# @body includes false | expand", nil},
+		{"# @body expand=true | includes=false", []string{"inline=", "raw=", "trailing-newline="}},
+		{"# @body expand=true inline ", []string{"includes=", "trailing-newline="}},
+		{"# @body expand=true includes ", []string{"inline=", "raw=", "trailing-newline="}},
+		{"# @body expand=true raw i", []string{"includes="}},
+		{"# @body expand=true inline", []string{"inline="}},
+		{"# @settings insecure ins", nil},
+		{"# @if run == 1 ", []string{"run=", "using=", "fail="}},
+		{"# @elif fail == \"\" ", []string{"run=", "using=", "fail="}},
+		{"# @step using ", []string{"on-failure=", "onfailure=", "using=", "run="}},
+		{"# @ssh user u", []string{"user=", "use="}},
+		{"# @k8s pod po", []string{"pod=", "port=", "pod_running_timeout="}},
+		{"# @sse idle id", []string{"idle=", "idle-timeout="}},
 	}
-	if items := suggest("# @settings insecure=true ", Scope{}); len(items) == 0 {
-		t.Fatal("@settings should keep offering the options it has not been given")
+
+	for _, tt := range tests {
+		t.Run(tt.line, func(t *testing.T) {
+			before, after, _ := strings.Cut(tt.line, "|")
+			ctx, ok := Analyze(testLines{before + after}, 0, len([]rune(before)))
+			if !ok {
+				t.Fatal("line has no completion context")
+			}
+			if got := labels(directiveSource{}.Provide(ctx, Scope{})); !slices.Equal(got, tt.want) {
+				t.Fatalf("suggestions = %q, want %q", got, tt.want)
+			}
+		})
+	}
+
+	if ctx := analyzeLine(t, "# @setting http-version "); ctx.completed.has("http-version") {
+		t.Fatalf("open space-form key recorded as completed: %v", ctx.completed)
+	}
+	if ctx := analyzeLine(t, "# @graphql a=b "); !ctx.table.single {
+		t.Fatal("positional-only single directive switched out of single mode")
+	}
+
+	got := labels(suggest("# @setting insecure=true ", Scope{}))
+	if want := labels(suggest("# @settings insecure=true ", Scope{})); len(want) == 0 || !slices.Equal(got, want) {
+		t.Fatalf("@setting suggestions = %q, want the @settings ones %q", got, want)
 	}
 }
 
