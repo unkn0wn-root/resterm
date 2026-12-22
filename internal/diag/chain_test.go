@@ -1,6 +1,13 @@
 package diag
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
+
+type valueError struct{ v any }
+
+func (valueError) Error() string { return "bad value" }
 
 func TestChainOfErrorStopsCyclesWithoutDroppingSiblings(t *testing.T) {
 	t.Run("pointer cycle stops at active ancestor", func(t *testing.T) {
@@ -33,6 +40,14 @@ func TestChainOfErrorStopsCyclesWithoutDroppingSiblings(t *testing.T) {
 			if len(branch.Children) != 1 || branch.Children[0].Message != "disk full" {
 				t.Fatalf("branch %d = %+v, want disk full cause", i, branch)
 			}
+		}
+	})
+
+	t.Run("error value that cannot be a map key", func(t *testing.T) {
+		got := chainOfError(fmt.Errorf("read: %w", valueError{[]int{1}}))
+		if len(got) != 1 || got[0].Message != "read" ||
+			len(got[0].Children) != 1 || got[0].Children[0].Message != "bad value" {
+			t.Fatalf("chainOfError() = %+v, want read -> bad value", got)
 		}
 	})
 }

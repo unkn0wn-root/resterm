@@ -151,8 +151,7 @@ func (s *chainState) enter(err error) (tracked, seen bool) {
 	if err == nil {
 		return false, true
 	}
-	t := reflect.TypeOf(err)
-	if t == nil || !t.Comparable() {
+	if !reflect.ValueOf(err).Comparable() {
 		return false, false
 	}
 	if _, ok := s.seen[err]; ok {
