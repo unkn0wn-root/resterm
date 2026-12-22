@@ -219,9 +219,11 @@ func (c *Client) StartWebSocket(
 		meta.EffectiveURL = u.String()
 	}
 
-	session := stream.NewSession(sessionCtx, stream.KindWebSocket, stream.Config{
-		MaxEvents: DefaultWebSocketSessionEvents,
-	})
+	cfg := stream.Config{MaxBytes: webSocketSessionBytes(runtime.limit)}
+	if req.InteractiveWebSocket() {
+		cfg.MaxEvents = webSocketConsoleEvents
+	}
+	session := stream.NewSession(sessionCtx, stream.KindWebSocket, cfg)
 	session.MarkOpen()
 
 	runtime.conn, runtime.session, runtime.cancel = conn, session, sessionCancel
@@ -299,23 +301,6 @@ func (c *Client) CompleteWebSocket(
 	}
 
 	session := handle.Session
-	listener := session.Subscribe()
-	defer listener.Cancel()
-
-	acc := newWSAccumulator()
-	lost := listener.Snapshot.Evicted
-	for _, evt := range listener.Snapshot.Events {
-		acc.consume(evt)
-	}
-
-	eventsDone := make(chan struct{})
-	go func() {
-		for evt := range listener.C {
-			acc.consume(evt)
-		}
-		close(eventsDone)
-	}()
-
 	sender := handle.Sender
 	rt := sender.runtime
 
@@ -349,30 +334,26 @@ func (c *Client) CompleteWebSocket(
 	if operation != nil {
 		<-operation
 	}
-	<-eventsDone
-	// The listener's count is only final once it has drained.
-	lost += listener.Dropped()
-	acc.summary.Dropped += int64(lost)
 
 	state, stateErr := session.State()
 	stats := session.StatsSnapshot()
-	if !stats.EndedAt.IsZero() {
-		acc.summary.Duration = stats.EndedAt.Sub(stats.StartedAt)
-	} else {
-		acc.summary.Duration = time.Since(handle.Meta.ConnectedAt)
+	sum := WebSocketSummary{
+		SentCount:     int(stats.Sent),
+		ReceivedCount: int(stats.Received),
+		Duration:      stats.EndedAt.Sub(stats.StartedAt),
+		Dropped:       int64(stats.Evicted),
 	}
-	// The ending comes from the runtime, so a listener that fell behind cannot change it.
 	rt.mu.Lock()
 	ending := rt.ending
 	rt.mu.Unlock()
 	if stateErr == nil || ending.ClosedBy == stream.WSClosedByError {
-		acc.summary.ClosedBy = ending.ClosedBy
-		acc.summary.CloseCode = int(ending.Code)
-		acc.summary.CloseReason = ending.Reason
+		sum.ClosedBy = ending.ClosedBy
+		sum.CloseCode = int(ending.Code)
+		sum.CloseReason = ending.Reason
 	}
-	applyWebSocketSummaryDefaults(&acc.summary, state, stateErr)
+	applyWebSocketSummaryDefaults(&sum, state, stateErr)
 
-	transcript := WebSocketTranscript{Events: acc.events, Summary: acc.summary}
+	transcript := WebSocketTranscript{Events: webSocketEvents(session.EventsSnapshot()), Summary: sum}
 	body, err := json.MarshalIndent(transcript, "", "  ")
 	if err != nil {
 		return nil, diag.WrapAs(diag.ClassProtocol, err, "encode websocket transcript")
@@ -384,7 +365,7 @@ func (c *Client) CompleteWebSocket(
 	}
 	headers.Set("Content-Type", streamContentTypeJSON)
 	headers.Set(StreamHeaderType, "websocket")
-	headers.Set(StreamHeaderSummary, webSocketSummaryLine(transcript.Summary))
+	headers.Set(StreamHeaderSummary, webSocketSummaryLine(sum))
 
 	meta := handle.Meta
 	if meta.Status == "" {
@@ -396,7 +377,7 @@ func (c *Client) CompleteWebSocket(
 	if meta.Proto == "" {
 		meta.Proto = "HTTP/1.1"
 	}
-	return streamResp(meta, headers, body, acc.summary.Duration), nil
+	return streamResp(meta, headers, body, sum.Duration), nil
 }
 
 func webSocketSummaryLine(sum WebSocketSummary) string {

@@ -181,7 +181,8 @@ func TestGraphQLWebSocketKeepsUpWithAFlood(t *testing.T) {
 		closed <- gqlDrain(ctx, conn)
 	})
 	ws := restfile.WebSocketRequest{Options: restfile.WebSocketOptions{IdleTimeout: 2 * time.Second}}
-	sum := gqlRun(t, gqlRequest(url, ws)).Summary
+	tr := gqlRun(t, gqlRequest(url, ws))
+	sum := tr.Summary
 	var ce websocket.CloseError
 	if err := <-closed; !errors.As(err, &ce) || ce.Code != websocket.StatusNormalClosure ||
 		ce.Reason != "operation complete" {
@@ -191,6 +192,10 @@ func TestGraphQLWebSocketKeepsUpWithAFlood(t *testing.T) {
 			sum.ClosedBy,
 			sum.CloseReason,
 		)
+	}
+	next := slices.DeleteFunc(gqlFrames(tr), func(f string) bool { return f != "receive next" })
+	if len(next) != 1000 || sum.Dropped != 0 {
+		t.Fatalf("kept %d of 1000 results, summary = %+v", len(next), sum)
 	}
 }
 
@@ -1459,7 +1464,7 @@ func TestGraphQLWebSocketIdleAgreesWithTheAckItRead(t *testing.T) {
 	}
 }
 
-func TestGraphQLWebSocketFailsWhenTheListenerFallsBehind(t *testing.T) {
+func TestGraphQLWebSocketFailsOnAViolationAfterABurst(t *testing.T) {
 	url := startRawPeer(t, "graphql-transport-ws", func(p *rawPeer) {
 		gqlRawOpen(p)
 		p.readClose()

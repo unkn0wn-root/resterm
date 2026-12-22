@@ -1712,34 +1712,84 @@ func TestWebSocketReadsTheAnswerPastAPing(t *testing.T) {
 	}
 }
 
-func TestWebSocketSummaryOutlivesDroppedEvents(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			return
+// wsBurst runs a session whose server sends n messages at once and closes.
+func wsBurst(t *testing.T, n int, msg []byte, opts restfile.WebSocketOptions) WebSocketTranscript {
+	t.Helper()
+	url := startRawPeer(t, "", func(p *rawPeer) {
+		p.read()
+		for range n {
+			p.write(0x1, msg)
 		}
-		if _, _, err := conn.Read(r.Context()); err != nil {
-			return
+		p.close(4000, "done")
+		p.read()
+	})
+	opts.Compression = restfile.OptOf(false)
+	return wsExec(t, t.Context(), url, restfile.WebSocketRequest{
+		Options: opts,
+		Steps: []restfile.WebSocketStep{
+			{Type: restfile.WebSocketStepSendText, Value: "go"},
+			{Type: restfile.WebSocketStepWait, Duration: 5 * time.Second},
+		},
+	})
+}
+
+func TestWebSocketKeepsEveryMessageOfABurst(t *testing.T) {
+	for _, n := range []int{1, 64, 65, 1025, 20_000} {
+		tr := wsBurst(t, n, []byte("burst"), restfile.WebSocketOptions{})
+		sum := tr.Summary
+		if sum.SentCount != 1 || sum.ReceivedCount != n+1 || sum.Dropped != 0 || len(tr.Events) != n+2 {
+			t.Errorf("%d messages: kept %d events, summary = %+v", n, len(tr.Events), sum)
 		}
-		for range 5000 {
-			if conn.Write(r.Context(), websocket.MessageText, []byte("burst")) != nil {
-				return
-			}
+		if sum.ClosedBy != stream.WSClosedByServer || sum.CloseCode != 4000 || sum.CloseReason != "done" {
+			t.Errorf("%d messages: summary = %+v, want the server's close 4000 done", n, sum)
 		}
-		_ = conn.Close(4000, "done")
-	}))
-	t.Cleanup(srv.Close)
-	steps := []restfile.WebSocketStep{
-		{Type: restfile.WebSocketStepSendText, Value: "go"},
-		{Type: restfile.WebSocketStepWait, Duration: 2 * time.Second},
 	}
-	ws := restfile.WebSocketRequest{
-		Steps:   steps,
-		Options: restfile.WebSocketOptions{Compression: restfile.OptOf(false)},
+}
+
+func TestWebSocketCountsWhatItNoLongerKeeps(t *testing.T) {
+	msg := bytes.Repeat([]byte("x"), 20_000)
+	tr := wsBurst(t, 1000, msg, restfile.WebSocketOptions{})
+	sum := tr.Summary
+	if sum.SentCount != 1 || sum.ReceivedCount != 1001 {
+		t.Errorf("summary = %+v, want 1 sent and 1001 received", sum)
 	}
-	sum := wsExec(t, t.Context(), "ws"+strings.TrimPrefix(srv.URL, "http"), ws).Summary
-	if sum.ClosedBy != stream.WSClosedByServer || sum.CloseCode != 4000 || sum.CloseReason != "done" {
-		t.Fatalf("summary = %+v, want the server's close 4000 done", sum)
+	if missing := int64(1002 - len(tr.Events)); sum.Dropped != missing || missing == 0 {
+		t.Errorf("dropped = %d with %d events missing", sum.Dropped, missing)
+	}
+	if kept := (len(tr.Events) - 1) * len(msg); kept > DefaultWebSocketTranscriptBytes {
+		t.Errorf("kept %d bytes, want at most %d", kept, DefaultWebSocketTranscriptBytes)
+	}
+	if last := tr.Events[len(tr.Events)-1]; last.Type != stream.WSClose || last.Code != 4000 {
+		t.Errorf("last event = %+v, want the newest events kept", last)
+	}
+}
+
+func TestWebSocketKeepsAMessageLargerThanTheHistory(t *testing.T) {
+	const size = 10 << 20
+	msg := bytes.Repeat([]byte("x"), size)
+	tr := wsBurst(t, 1, msg, restfile.WebSocketOptions{MaxMessageBytes: 12 << 20})
+	if tr.Summary.Dropped != 0 || len(tr.Events) != 3 || tr.Events[1].Size != size || len(tr.Events[1].Text) != size {
+		t.Fatalf("kept %d events, summary = %+v, want the whole message", len(tr.Events), tr.Summary)
+	}
+}
+
+func TestWebSocketConsoleKeepsTheLastEvents(t *testing.T) {
+	url := startRawPeer(t, "", func(p *rawPeer) {
+		for range 3000 {
+			p.write(0x1, nil)
+		}
+		p.close(1000, "")
+		p.read()
+	})
+	req := &restfile.Request{Method: http.MethodGet, URL: url, WebSocket: &restfile.WebSocketRequest{}}
+	handle, _, err := NewClient(nil).StartWebSocket(t.Context(), req, nil, Options{})
+	if err != nil {
+		t.Fatalf("StartWebSocket: %v", err)
+	}
+	<-handle.Session.Done()
+	kept, stats := len(handle.Session.EventsSnapshot()), handle.Session.StatsSnapshot()
+	if kept != 1024 || stats.Received != 3001 || stats.Evicted != 1977 {
+		t.Fatalf("kept %d events, stats = %+v, want the last 1024 of 3001", kept, stats)
 	}
 }
 
