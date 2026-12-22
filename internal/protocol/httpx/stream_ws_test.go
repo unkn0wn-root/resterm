@@ -1620,7 +1620,13 @@ func (p *rawPeer) readClose() {
 }
 
 func (p *rawPeer) write(op byte, payload []byte) {
-	h := []byte{0x80 | op}
+	p.frame(0x80|op, payload)
+}
+
+// frame writes an unmasked frame that starts with first, which holds FIN, the
+// reserved bits and the opcode.
+func (p *rawPeer) frame(first byte, payload []byte) {
+	h := []byte{first}
 	switch n := len(payload); {
 	case n < 126:
 		h = append(h, byte(n))
@@ -1790,6 +1796,180 @@ func TestWebSocketConsoleKeepsTheLastEvents(t *testing.T) {
 	kept, stats := len(handle.Session.EventsSnapshot()), handle.Session.StatsSnapshot()
 	if kept != 1024 || stats.Received != 3001 || stats.Evicted != 1977 {
 		t.Fatalf("kept %d events, stats = %+v, want the last 1024 of 3001", kept, stats)
+	}
+}
+
+func TestWebSocketRefusesInvalidText(t *testing.T) {
+	const badText = "server sent a text message that is not valid UTF-8"
+	any256 := make([]byte, 256)
+	for i := range any256 {
+		any256[i] = byte(i)
+	}
+	normalClose := func(p *rawPeer) { p.close(1000, ""); p.read() }
+	for _, tt := range []struct {
+		name  string
+		serve func(*rawPeer)
+		want  string
+	}{
+		{"a bad byte", func(p *rawPeer) { p.write(0x1, []byte("a\xffb")); p.readClose(); normalClose(p) }, badText},
+		{"a close right behind it", func(p *rawPeer) { p.write(0x1, []byte("\xff")); normalClose(p) }, badText},
+		{"no answer to resterm's close", func(p *rawPeer) { p.write(0x1, []byte("\xff")) }, badText},
+		{"a bad byte across fragments", func(p *rawPeer) {
+			p.frame(0x01, []byte("a\xe2"))
+			p.frame(0x80, []byte("b"))
+			normalClose(p)
+		}, badText},
+		{"after resterm's close", func(p *rawPeer) { p.readClose(); p.write(0x1, []byte("\xff")); normalClose(p) }, badText},
+		{"a character across fragments", func(p *rawPeer) {
+			p.frame(0x01, []byte("\xe2"))
+			p.frame(0x80, []byte("\x82\xac"))
+			normalClose(p)
+		}, ""},
+		{"any bytes in other frames", func(p *rawPeer) {
+			p.frame(0x82, any256)
+			p.frame(0x89, any256[128:253])
+			p.frame(0x8a, any256[128:253])
+			normalClose(p)
+		}, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tr := wsExec(t, t.Context(), startRawPeer(t, "", tt.serve), restfile.WebSocketRequest{
+				Steps: []restfile.WebSocketStep{{Type: restfile.WebSocketStepWait, Duration: 100 * time.Millisecond}},
+			})
+			checkWebSocketFailure(t, tr.Summary, tt.want)
+		})
+	}
+
+	t.Run("sends close 1007", func(t *testing.T) {
+		got := make(chan []byte, 1)
+		url := startRawPeer(t, "", func(p *rawPeer) {
+			p.write(0x1, []byte("\xff"))
+			_, payload := p.read()
+			got <- payload
+		})
+		wsExec(t, t.Context(), url, restfile.WebSocketRequest{
+			Steps: []restfile.WebSocketStep{{Type: restfile.WebSocketStepWait, Duration: time.Second}},
+		})
+		if payload := <-got; string(payload) != "\x03\xefinvalid UTF-8" {
+			t.Fatalf("close payload = %q, want code 1007", payload)
+		}
+	})
+
+	t.Run("in a compressed frame", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			opts := &websocket.AcceptOptions{
+				CompressionMode:      websocket.CompressionNoContextTakeover,
+				CompressionThreshold: 1,
+			}
+			conn, err := websocket.Accept(w, r, opts)
+			if err != nil {
+				return
+			}
+			_ = conn.Write(r.Context(), websocket.MessageText, []byte(strings.Repeat("a", 100)+"\xff"))
+			_, _, _ = conn.Read(r.Context())
+		}))
+		t.Cleanup(srv.Close)
+		tr := wsExec(t, t.Context(), "ws"+strings.TrimPrefix(srv.URL, "http"), restfile.WebSocketRequest{
+			Steps: []restfile.WebSocketStep{{Type: restfile.WebSocketStepWait, Duration: time.Second}},
+		})
+		checkWebSocketFailure(t, tr.Summary, badText)
+	})
+
+	t.Run("in a GraphQL message", func(t *testing.T) {
+		url := startRawPeer(t, restfile.GraphQLWSProtocol, func(p *rawPeer) {
+			gqlRawOpen(p)
+			p.write(0x1, []byte("{\"id\":\"1\",\"type\":\"next\",\"payload\":{\"data\":\"\xff\"}}"))
+			p.write(0x1, []byte(gqlComplete))
+			normalClose(p)
+		})
+		checkWebSocketFailure(t, gqlRun(t, gqlRequest(url, restfile.WebSocketRequest{})).Summary, badText)
+	})
+}
+
+func TestWebSocketRefusesAnInvalidCloseReason(t *testing.T) {
+	for reason, want := range map[string]string{
+		"\xff\xfe":    "server sent a close reason that is not valid UTF-8",
+		"done \u20ac": "",
+		"":            "",
+	} {
+		url := startRawPeer(t, "", func(p *rawPeer) { p.close(1000, reason); p.read() })
+		tr := wsExec(t, t.Context(), url, restfile.WebSocketRequest{
+			Steps: []restfile.WebSocketStep{{Type: restfile.WebSocketStepWait, Duration: time.Second}},
+		})
+		checkWebSocketFailure(t, tr.Summary, want)
+	}
+
+	t.Run("in the answer to resterm's close", func(t *testing.T) {
+		url := startRawPeer(t, "", func(p *rawPeer) { p.readClose(); p.close(1000, "\xff\xfe") })
+		tr := wsExec(t, t.Context(), url, restfile.WebSocketRequest{})
+		checkWebSocketFailure(t, tr.Summary, "server sent a close reason that is not valid UTF-8")
+	})
+}
+
+func checkWebSocketFailure(t *testing.T, sum WebSocketSummary, want string) {
+	t.Helper()
+	if want == "" {
+		if err := sum.Err(); err != nil {
+			t.Errorf("Err() = %v, want none", err)
+		}
+		return
+	}
+	if sum.CloseReason != want || sum.ErrorClass != diag.ClassProtocol || sum.ClosedBy != stream.WSClosedByError {
+		t.Errorf("summary = %+v, want the protocol error %q", sum, want)
+	}
+}
+
+func TestWebSocketFrameRules(t *testing.T) {
+	closeWith := func(code uint16) func(*rawPeer) { return func(p *rawPeer) { p.close(code, "") } }
+	then := func(serve func(*rawPeer)) func(*rawPeer) {
+		return func(p *rawPeer) { serve(p); p.close(1000, ""); p.read() }
+	}
+	accept := map[string]func(*rawPeer){
+		"control frame of 125 bytes": then(func(p *rawPeer) { p.frame(0x89, make([]byte, 125)) }),
+		"ping between fragments": then(func(p *rawPeer) {
+			p.frame(0x01, []byte("a"))
+			p.frame(0x89, nil)
+			p.frame(0x80, []byte("b"))
+		}),
+	}
+	refuse := map[string]func(*rawPeer){
+		"control frame of 126 bytes": then(func(p *rawPeer) { p.frame(0x89, make([]byte, 126)) }),
+		"fragmented ping":            then(func(p *rawPeer) { p.frame(0x09, nil) }),
+		"reserved bit 1":             then(func(p *rawPeer) { p.frame(0xc1, []byte("a")) }),
+		"reserved bit 2":             then(func(p *rawPeer) { p.frame(0xa1, []byte("a")) }),
+		"reserved bit 3":             then(func(p *rawPeer) { p.frame(0x91, []byte("a")) }),
+		"reserved opcode":            then(func(p *rawPeer) { p.frame(0x83, []byte("a")) }),
+		"message inside a message": then(func(p *rawPeer) {
+			p.frame(0x01, []byte("a"))
+			p.frame(0x81, []byte("b"))
+		}),
+		"continuation without a start": then(func(p *rawPeer) { p.frame(0x80, []byte("a")) }),
+		"cut in the header":            func(p *rawPeer) { _, _ = p.conn.Write([]byte{0x81}) },
+		"cut in the payload":           func(p *rawPeer) { _, _ = p.conn.Write([]byte{0x81, 5, 'a'}) },
+		"cut without a close frame":    func(p *rawPeer) { p.write(0x1, []byte("a")) },
+		"close payload of one byte":    func(p *rawPeer) { p.frame(0x88, []byte{3}) },
+	}
+	for _, code := range []uint16{1000, 1001, 1002, 1003, 1007, 1010, 1014, 3000, 4999} {
+		accept[fmt.Sprintf("close code %d", code)] = closeWith(code)
+	}
+	for _, code := range []uint16{0, 999, 1004, 1005, 1006, 1015, 5000} {
+		refuse[fmt.Sprintf("close code %d", code)] = closeWith(code)
+	}
+	run := func(name string, serve func(*rawPeer), fails bool) {
+		t.Run(name, func(t *testing.T) {
+			sum := wsExec(t, t.Context(), startRawPeer(t, "", serve), restfile.WebSocketRequest{
+				Steps: []restfile.WebSocketStep{{Type: restfile.WebSocketStepWait, Duration: time.Second}},
+			}).Summary
+			if err := sum.Err(); (err != nil) != fails {
+				t.Fatalf("Err() = %v, summary = %+v, want a failure: %v", err, sum, fails)
+			}
+		})
+	}
+	for name, serve := range accept {
+		run(name, serve, false)
+	}
+	for name, serve := range refuse {
+		run(name, serve, true)
 	}
 }
 

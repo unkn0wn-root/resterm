@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 
@@ -155,6 +156,9 @@ func (rt *wsRuntime) finish(err error) {
 		)
 	default:
 		err = diag.Wrap(err, "read websocket message")
+	}
+	if peer && rt.failure == nil && !utf8.ValidString(ce.Reason) {
+		rt.failure = diag.New(diag.ClassProtocol, "server sent a close reason that is not valid UTF-8")
 	}
 	if rt.idle != nil {
 		events = append(events, rt.idle)
@@ -353,6 +357,12 @@ func (rt *wsRuntime) readLoop() {
 		typ := stream.WSBinary
 		if msgType == websocket.MessageText {
 			typ = stream.WSText
+		}
+		// The library leaves this check to the caller (RFC 6455, section 8.1).
+		if msgType == websocket.MessageText && !utf8.Valid(data) {
+			rt.receive(typ, data, diag.New(diag.ClassProtocol, "server sent a text message that is not valid UTF-8"))
+			_ = rt.sendClose(ctx, stream.WSCloseInvalidPayload, "invalid UTF-8", "protocol-error")
+			continue
 		}
 		var t string
 		var verdict error
