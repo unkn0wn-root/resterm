@@ -168,6 +168,33 @@ func TestInjectBodyIncludesModes(t *testing.T) {
 			t.Fatalf("body = %q, want %q", got, want)
 		}
 	})
+
+	t.Run("multiline placeholder starting on @ line is not split", func(t *testing.T) {
+		var calls []string
+		expand := func(text string, _ int) (string, error) {
+			calls = append(calls, text)
+			return text, nil
+		}
+		for _, tc := range []struct {
+			body string
+			mode restfile.BodyIncludeMode
+		}{
+			{"@{{\nfoo\n}}\n", restfile.BodyIncludesDefault},
+			{"\\@{{\nfoo\n}}\n", restfile.BodyIncludesEscaped},
+		} {
+			calls = nil
+			got, err := client.injectBodyIncludes(tc.body, expand, lookup, false, tc.mode)
+			if err != nil {
+				t.Fatalf("injectBodyIncludes(%q): %v", tc.body, err)
+			}
+			if string(got) != tc.body {
+				t.Fatalf("body = %q, want %q", got, tc.body)
+			}
+			if len(calls) != 1 || calls[0] != tc.body {
+				t.Fatalf("expand calls for %q = %q, want single unsplit call", tc.body, calls)
+			}
+		}
+	})
 }
 
 func TestReadFileDisabledRaw(t *testing.T) {

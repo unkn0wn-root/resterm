@@ -136,6 +136,7 @@ func TestEscapeUnescapeIncludeLineBijection(t *testing.T) {
 		{in: "@{var}", escaped: "@{var}", changed: false},
 		{in: "plain text", escaped: "plain text", changed: false},
 		{in: `\plain`, escaped: `\plain`, changed: false},
+		{in: `\ @foo`, escaped: `\ @foo`, changed: false},
 		{in: "@", escaped: "@", changed: false},
 	}
 

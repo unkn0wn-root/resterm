@@ -82,6 +82,8 @@ func TestFields(t *testing.T) {
 		{name: "empty double quoted token", input: `basic key ""`, want: []string{"basic", "key", ""}},
 		{name: "empty single quoted token", input: `basic '' pass`, want: []string{"basic", "", "pass"}},
 		{name: "two empty quoted tokens", input: `basic "" ""`, want: []string{"basic", "", ""}},
+		{name: "trailing quote after empty option value", input: `a=""" b`, want: []string{`a="`, "b"}},
+		{name: "brace after empty option value does not open group", input: `a=""{b c}`, want: []string{`a={b`, "c}"}},
 	}
 
 	for _, tt := range tests {

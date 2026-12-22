@@ -187,6 +187,7 @@ func (f *fieldScan) feed(r rune, escapes bool) fieldStep {
 	case f.quote != 0:
 		if r == f.quote {
 			f.quote = 0
+			f.last = 0
 			return fieldSkip
 		}
 		f.write(r)
@@ -198,6 +199,7 @@ func (f *fieldScan) feed(r rune, escapes bool) fieldStep {
 	case (r == '"' || r == '\'') && f.startsValue():
 		f.quote = r
 		f.quoted = true
+		f.last = 0
 		return fieldSkip
 	case unicode.IsSpace(r):
 		if f.written || f.quoted {

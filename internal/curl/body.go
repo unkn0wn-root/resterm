@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -24,12 +25,6 @@ const (
 	bodyKindMultipart
 	bodyKindFile
 )
-
-type dataPart struct {
-	text       string
-	form       bool
-	urlencoded bool
-}
 
 type partMode uint8
 
@@ -52,7 +47,7 @@ type multipartPart struct {
 
 type bodyBuilder struct {
 	kind    bodyKind
-	data    []dataPart
+	data    []string
 	hasForm bool
 	multi   []multipartPart
 	file    string
@@ -89,27 +84,26 @@ func (b *bodyBuilder) ensureKind(kind bodyKind) error {
 }
 
 func (b *bodyBuilder) addData(val string, guess bool) error {
-	trim := strings.TrimSpace(val)
-	if guess && strings.HasPrefix(trim, "@") {
-		return b.addFile(strings.TrimPrefix(trim, "@"))
+	if guess {
+		if path, ok := strings.CutPrefix(val, "@"); ok {
+			return b.addFile(path)
+		}
 	}
 	if err := b.ensureKind(bodyKindData); err != nil {
 		return err
 	}
-	isForm := guess && looksLikeForm(val)
-	if isForm {
+	if guess && looksLikeForm(val) {
 		b.hasForm = true
 	}
 	if val != "" {
-		b.data = append(b.data, dataPart{text: val, form: isForm})
+		b.data = append(b.data, val)
 	}
 	return nil
 }
 
 func (b *bodyBuilder) addBinary(val string) error {
-	trim := strings.TrimSpace(val)
-	if after, ok := strings.CutPrefix(trim, "@"); ok {
-		return b.addFile(after)
+	if path, ok := strings.CutPrefix(val, "@"); ok {
+		return b.addFile(path)
 	}
 	return b.addRaw(val)
 }
@@ -119,36 +113,33 @@ func (b *bodyBuilder) addRaw(val string) error {
 		return err
 	}
 	if val != "" {
-		b.data = append(b.data, dataPart{text: val})
+		b.data = append(b.data, val)
 	}
 	return nil
 }
 
-func (b *bodyBuilder) addJSON(val string) error {
-	return b.addRaw(val)
-}
-
+// addURLEncoded encodes the content of [name]=content as curl does. To curl, "@"
+// names a file only when raw has no "=". A leading "@" is refused either way,
+// because a request file would read that body line as a variable.
 func (b *bodyBuilder) addURLEncoded(raw string) error {
 	if err := b.ensureKind(bodyKindData); err != nil {
 		return err
 	}
 	b.hasForm = true
-	if raw == "" {
-		return nil
-	}
-	// Match curl: check '=' before '@' so values like email=a@b.com encode '@'.
-	if name, val, hasEq := strings.Cut(raw, "="); hasEq {
-		encoded := curlURLEncode(val)
-		if name != "" {
-			encoded = name + "=" + encoded
-		}
-		b.data = append(b.data, dataPart{text: encoded, urlencoded: true})
-		return nil
-	}
-	if _, _, hasAt := strings.Cut(raw, "@"); hasAt {
+	name, val, ok := strings.Cut(raw, "=")
+	switch {
+	case strings.HasPrefix(raw, "@"), !ok && strings.Contains(raw, "@"):
 		return fmt.Errorf("--data-urlencode file input %q is not supported", raw)
+	case !ok:
+		name, val = "", raw
 	}
-	b.data = append(b.data, dataPart{text: curlURLEncode(raw), urlencoded: true})
+	data := url.QueryEscape(val)
+	if name != "" {
+		data = name + "=" + data
+	}
+	if data != "" {
+		b.data = append(b.data, data)
+	}
 	return nil
 }
 
@@ -186,7 +177,7 @@ func (b *bodyBuilder) query() (string, error) {
 	case bodyKindNone:
 		return "", nil
 	case bodyKindData:
-		return joinDataParts(b.data, "&"), nil
+		return strings.Join(b.data, "&"), nil
 	case bodyKindMultipart:
 		return "", fmt.Errorf("multipart body cannot be mapped to query")
 	case bodyKindFile:
@@ -213,7 +204,7 @@ func (b *bodyBuilder) apply(req *restfile.Request, headers http.Header) error {
 				headers.Set(headerContentType, mimeFormURLEncoded)
 			}
 		}
-		text := joinDataParts(b.data, sep)
+		text := strings.Join(b.data, sep)
 		req.Body = restfile.BodySource{Text: text}
 		if hasIncludeLine(text) {
 			req.Body.Options.Includes = restfile.BodyIncludesDisabled
@@ -249,61 +240,9 @@ func (b *bodyBuilder) apply(req *restfile.Request, headers http.Header) error {
 	return nil
 }
 
-func joinDataParts(parts []dataPart, sep string) string {
-	if len(parts) == 0 {
-		return ""
-	}
-	if len(parts) == 1 {
-		return parts[0].text
-	}
-	var b strings.Builder
-	for i, p := range parts {
-		if i > 0 {
-			b.WriteString(sep)
-		}
-		b.WriteString(p.text)
-	}
-	return b.String()
-}
-
 func hasTemplatedMediaType(ct string) bool {
 	before, after, ok := strings.Cut(ct, "{{")
 	return ok && !strings.Contains(before, ";") && strings.Contains(after, "}}")
-}
-
-const upperhex = "0123456789ABCDEF"
-
-// curlURLEncode follows curl_easy_escape: RFC 3986 unreserved bytes pass
-// through unchanged and all other bytes (including space) percent-encode.
-func curlURLEncode(s string) string {
-	var b strings.Builder
-	for i := range len(s) {
-		c := s[i]
-		if isUnreserved(c) {
-			if b.Len() > 0 {
-				b.WriteByte(c)
-			}
-			continue
-		}
-		if b.Len() == 0 {
-			b.Grow(len(s) + 6)
-			b.WriteString(s[:i])
-		}
-		b.WriteByte('%')
-		b.WriteByte(upperhex[c>>4])
-		b.WriteByte(upperhex[c&0x0f])
-	}
-	if b.Len() == 0 {
-		return s
-	}
-	return b.String()
-}
-
-func isUnreserved(c byte) bool {
-	return 'A' <= c && c <= 'Z' ||
-		'a' <= c && c <= 'z' ||
-		'0' <= c && c <= '9' ||
-		c == '-' || c == '.' || c == '_' || c == '~'
 }
 
 func looksLikeForm(v string) bool {
@@ -361,8 +300,12 @@ func parseMultipartPart(raw string, literal bool, warn *WarningCollector) (multi
 	}
 
 	if literal {
+		name := raw[:idx]
+		if err := checkMultipartHeaderText("field name", name); err != nil {
+			return multipartPart{}, err
+		}
 		return multipartPart{
-			name: raw[:idx],
+			name: name,
 			val:  raw[idx+1:],
 			mode: partText,
 		}, nil
@@ -372,34 +315,43 @@ func parseMultipartPart(raw string, literal bool, warn *WarningCollector) (multi
 	if name == "" {
 		return multipartPart{}, fmt.Errorf("multipart field missing name")
 	}
+	if err := checkMultipartHeaderText("field name", name); err != nil {
+		return multipartPart{}, err
+	}
 
 	part := multipartPart{name: name}
 	rest := raw[idx+1:]
 	switch {
 	case len(rest) > 0 && rest[0] == '@':
-		file, tail, err := readFormWord(rest[1:], true)
+		file, tail, err := readFormWord(rest[1:])
 		if err != nil {
 			return part, err
 		}
 		if file == "" {
 			return part, fmt.Errorf("multipart file field missing path")
+		}
+		if err := checkMultipartHeaderText("file path", file); err != nil {
+			return part, err
 		}
 		part.mode = partFileUpload
 		part.file = file
 		rest = tail
 	case len(rest) > 0 && rest[0] == '<':
-		file, tail, err := readFormWord(rest[1:], true)
+		file, tail, err := readFormWord(rest[1:])
 		if err != nil {
 			return part, err
 		}
 		if file == "" {
 			return part, fmt.Errorf("multipart file field missing path")
 		}
+		if err := checkMultipartHeaderText("file path", file); err != nil {
+			return part, err
+		}
 		part.mode = partFileContent
 		part.file = file
 		rest = tail
 	default:
-		val, tail, err := readFormWord(rest, false)
+		val, tail, err := readFormWord(rest)
 		if err != nil {
 			return part, err
 		}
@@ -442,20 +394,29 @@ func parseMultipartParams(part *multipartPart, rest string, warn *WarningCollect
 			continue
 		}
 		key := strings.ToLower(strings.TrimSpace(rest[:eq]))
-		val, next, err := readFormWord(rest[eq+1:], true)
+		val, next, err := readFormWord(rest[eq+1:])
 		if err != nil {
 			return err
 		}
 		rest = next
 		switch key {
 		case "type":
+			if err := checkMultipartHeaderText("content type", val); err != nil {
+				return err
+			}
 			part.ctype = val
 			lastKey = "type"
 		case "filename":
+			if err := checkMultipartHeaderText("filename", val); err != nil {
+				return err
+			}
 			part.fname = val
 			part.fnameSet = true
 			lastKey = "filename"
 		case "headers":
+			if err := checkMultipartHeaderText("header", val); err != nil {
+				return err
+			}
 			if strings.HasPrefix(val, "@") {
 				warn.Add(fmt.Sprintf("unsupported multipart header file %s (ignored)", val))
 			} else if val != "" {
@@ -467,6 +428,9 @@ func parseMultipartParams(part *multipartPart, rest string, warn *WarningCollect
 			lastKey = "encoder"
 		default:
 			if lastKey == "type" && part.ctype != "" {
+				if err := checkMultipartHeaderText("content type parameter", key+"="+val); err != nil {
+					return err
+				}
 				part.ctype += "; " + key + "=" + val
 			}
 		}
@@ -474,12 +438,18 @@ func parseMultipartParams(part *multipartPart, rest string, warn *WarningCollect
 	return nil
 }
 
-// readFormWord parses one curl -F value or option value. A leading '"' enters
-// quoted mode where \" and \\ unescape and ';' is literal.
-func readFormWord(s string, trimUnquoted bool) (string, string, error) {
-	if trimUnquoted {
-		s = strings.TrimLeft(s, " \t")
+func checkMultipartHeaderText(field, val string) error {
+	if strings.ContainsAny(val, "\r\n") {
+		return fmt.Errorf("multipart %s must not contain line breaks", field)
 	}
+	return nil
+}
+
+// readFormWord parses one curl -F value or option value. A leading '"' enters
+// quoted mode where \" and \\ unescape and ';' is literal. Blanks around the
+// word are dropped, line breaks are kept.
+func readFormWord(s string) (string, string, error) {
+	s = strings.TrimLeft(s, " \t")
 	if len(s) > 0 && s[0] == '"' {
 		var b strings.Builder
 		i := 1
@@ -502,17 +472,11 @@ func readFormWord(s string, trimUnquoted bool) (string, string, error) {
 		}
 		return "", "", fmt.Errorf("unterminated quoted string in multipart field")
 	}
-	if semi := strings.IndexByte(s, ';'); semi >= 0 {
-		word := s[:semi]
-		if trimUnquoted {
-			word = strings.TrimSpace(word)
-		}
-		return word, s[semi:], nil
+	end := strings.IndexByte(s, ';')
+	if end < 0 {
+		end = len(s)
 	}
-	if trimUnquoted {
-		s = strings.TrimSpace(s)
-	}
-	return s, "", nil
+	return strings.TrimRight(s[:end], " \t"), s[end:], nil
 }
 
 func buildMultipartBody(parts []multipartPart) (string, string, restfile.BodyIncludeMode) {

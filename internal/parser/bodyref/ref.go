@@ -94,6 +94,9 @@ func includeEscapePrefix(line string) (indent, slashes int) {
 	for slashes < len(rest) && rest[slashes] == '\\' {
 		slashes++
 	}
+	if !strings.HasPrefix(rest[slashes:], "@") {
+		return 0, -1
+	}
 	if _, ok := IncludeLine(rest[slashes:]); !ok {
 		return 0, -1
 	}

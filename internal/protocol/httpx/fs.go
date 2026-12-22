@@ -95,12 +95,14 @@ func (c *Client) injectBodyIncludes(
 		phs := vars.Placeholders(body)
 		off, start, n, runLine := 0, 0, 1, 1
 		for line, term := range eol.Lines(body) {
-			// A line inside a placeholder that spans lines is part of the placeholder.
+			// A line inside or starting a placeholder that spans past it is part of the placeholder.
 			for len(phs) > 0 && phs[0][1] <= off {
 				phs = phs[1:]
 			}
+			lineEnd := off + len(line)
 			inside := len(phs) > 0 && phs[0][0] < off
-			if !inside && includes == restfile.BodyIncludesEscaped {
+			spanning := len(phs) > 0 && phs[0][0] < lineEnd && phs[0][1] > lineEnd
+			if !inside && !spanning && includes == restfile.BodyIncludesEscaped {
 				if unescaped, ok := bodyref.UnescapeIncludeLine(line); ok {
 					if start < off {
 						add(body[start:off], runLine)
@@ -112,7 +114,7 @@ func (c *Client) injectBodyIncludes(
 					continue
 				}
 			}
-			if _, ok := bodyref.IncludeLine(line); ok && !inside {
+			if _, ok := bodyref.IncludeLine(line); ok && !inside && !spanning {
 				if start < off {
 					add(body[start:off], runLine)
 				}

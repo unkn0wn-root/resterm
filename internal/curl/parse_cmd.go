@@ -1,6 +1,7 @@
 package curl
 
 import (
+	"slices"
 	"strings"
 )
 
@@ -82,7 +83,11 @@ func parseLong(t string, tok []string, i *int) (Item, bool, error) {
 
 	def := longDefs[name]
 	if def == nil {
-		return Item{}, false, nil
+		if hasVal || !slices.Contains(ignoredLong, name) {
+			return Item{}, false, nil
+		}
+		_, err := consumeNext(tok, i, "--"+name)
+		return Item{}, false, err
 	}
 
 	if def.kind == optVal && !hasVal {
@@ -127,7 +132,15 @@ func parseShort(t string, tok []string, i *int) ([]Item, []string, bool, error) 
 		def := shortDefs[ch]
 		if def == nil {
 			unk = append(unk, "-"+string(ch))
-			continue
+			if !strings.ContainsRune(ignoredShort, ch) {
+				continue
+			}
+			if j+1 == len(raw) {
+				if _, err := consumeNext(tok, i, "-"+string(ch)); err != nil {
+					return nil, nil, false, err
+				}
+			}
+			break
 		}
 
 		ok = true

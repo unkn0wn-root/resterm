@@ -1,6 +1,7 @@
 package curl
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -143,7 +144,7 @@ func TestParseCommandDataUrlencode(t *testing.T) {
 	if req.Headers.Get("Content-Type") != "application/x-www-form-urlencoded" {
 		t.Fatalf("expected form urlencoded header, got %q", req.Headers.Get("Content-Type"))
 	}
-	if req.Body.Text != "note=hello%20world" {
+	if req.Body.Text != "note=hello+world" {
 		t.Fatalf("unexpected urlencode body %q", req.Body.Text)
 	}
 }
@@ -227,6 +228,19 @@ func TestParseCommandJsonShortcut(t *testing.T) {
 	}
 	if req.Body.Text != "{\"ok\":true}" {
 		t.Fatalf("unexpected json body %q", req.Body.Text)
+	}
+}
+
+func TestParseCommandJSONFile(t *testing.T) {
+	req, err := ParseCommand("curl https://example.com --json @payload.json")
+	if err != nil {
+		t.Fatalf("ParseCommand: %v", err)
+	}
+	if req.Body.FilePath != "payload.json" || req.Body.Text != "" {
+		t.Errorf("body = %+v, want the file payload.json", req.Body)
+	}
+	if req.Method != "POST" || req.Headers.Get("Content-Type") != "application/json" {
+		t.Errorf("method = %q, headers = %v, want a JSON POST", req.Method, req.Headers)
 	}
 }
 
@@ -328,6 +342,67 @@ func TestParseCommandsInfoWarnings(t *testing.T) {
 		if !slices.Equal(res[0].Warn, tt.want) {
 			t.Errorf("%s: warnings = %q, want %q", tt.cmd, res[0].Warn, tt.want)
 		}
+	}
+}
+
+func TestParseCommandIgnoredFlags(t *testing.T) {
+	const url = "https://example.com"
+	tests := []struct {
+		cmd  string
+		warn []string
+	}{
+		{`curl -w '%{http_code}' ` + url, []string{"-w"}},
+		{`curl ` + url + ` -w '%{http_code}'`, []string{"-w"}},
+		{`curl -w'%{http_code}' ` + url, []string{"-w"}},
+		{`curl -sw '%{http_code}' ` + url, []string{"-s", "-w"}},
+		{`curl -w '' ` + url, []string{"-w"}},
+		{`curl -c jar.txt ` + url, []string{"-c"}},
+		{`curl --max-filesize 100 ` + url, []string{"--max-filesize"}},
+		{`curl --max-filesize=100 ` + url, []string{"--max-filesize=100"}},
+		{`curl --write-out '' ` + url, []string{"--write-out"}},
+		{`curl --oauth2-bearer tok ` + url, []string{"--oauth2-bearer"}},
+		// These take no value, so the next word is the URL.
+		{`curl -g ` + url, []string{"-g"}},
+		{`curl -sN ` + url, []string{"-N", "-s"}},
+		{`curl --globoff ` + url, []string{"--globoff"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.cmd, func(t *testing.T) {
+			out, err := ParseCommandsInfo(tt.cmd)
+			if err != nil {
+				t.Fatalf("ParseCommandsInfo: %v", err)
+			}
+			if len(out) != 1 {
+				t.Fatalf("got %d requests, want 1", len(out))
+			}
+			req := out[0].Req
+			if req.Method != "GET" || req.URL != url || req.Body.Text != "" {
+				t.Errorf("request = %s %s with body %q, want a plain GET", req.Method, req.URL, req.Body.Text)
+			}
+			var want []string
+			for _, flag := range tt.warn {
+				want = append(want, fmt.Sprintf(warnFlagFormat, flag))
+			}
+			if !slices.Equal(out[0].Warn, want) {
+				t.Errorf("warnings = %q, want %q", out[0].Warn, want)
+			}
+		})
+	}
+
+	for _, bad := range []string{`curl ` + url + ` -w`, `curl ` + url + ` -sw`, `curl ` + url + ` --write-out`} {
+		if _, err := ParseCommand(bad); err == nil {
+			t.Errorf("%s: expected an error for the missing value", bad)
+		}
+	}
+}
+
+func TestParseCommandShortCert(t *testing.T) {
+	req, err := ParseCommand("curl -E client.pem https://example.com")
+	if err != nil {
+		t.Fatalf("ParseCommand: %v", err)
+	}
+	if got := req.Settings["http-client-cert"]; got != "client.pem" {
+		t.Errorf("http-client-cert = %q, want client.pem", got)
 	}
 }
 
@@ -741,6 +816,25 @@ func TestParseCommandMultipartFormsAndFormString(t *testing.T) {
 		}
 	})
 
+	t.Run("blanks around a value are dropped", func(t *testing.T) {
+		req, err := ParseCommand(
+			`curl -F 'a= x y ' -F 'b= p ;type=text/plain' -F 'c= " q " ' -F $'d= \nline\n ' https://example.com`,
+		)
+		if err != nil {
+			t.Fatalf("ParseCommand: %v", err)
+		}
+		for _, want := range []string{
+			"name=\"a\"\r\n\r\nx y\r\n",
+			"Content-Type: text/plain\r\n\r\np\r\n",
+			"name=\"c\"\r\n\r\n q \r\n",
+			"name=\"d\"\r\n\r\n\nline\n\r\n--",
+		} {
+			if !strings.Contains(req.Body.Text, want) {
+				t.Errorf("body missing %q:\n%q", want, req.Body.Text)
+			}
+		}
+	})
+
 	t.Run("semicolons inside quotes and mime parameters", func(t *testing.T) {
 		cmd := `curl -F 'colors="red; green; blue";type=text/x-myapp' ` +
 			`-F 'data=x;type=text/plain; charset=utf-8' ` +
@@ -824,6 +918,19 @@ func TestParseCommandMultipartFormsAndFormString(t *testing.T) {
 		}
 	})
 
+	t.Run("line breaks in multipart metadata are rejected", func(t *testing.T) {
+		for _, bad := range []string{
+			`curl --form-string $'x\n@/etc/hosts=1' https://example.com`,
+			`curl -F $'a=1;headers=X-A: 1\n@/etc/hosts' https://example.com`,
+			`curl -F $'a=1;type=text/plain\n@/etc/hosts' https://example.com`,
+			`curl -F $'a=1;filename=x\n@/etc/hosts' https://example.com`,
+		} {
+			if _, err := ParseCommand(bad); err == nil {
+				t.Errorf("%s: expected error for line break in multipart metadata", bad)
+			}
+		}
+	})
+
 	t.Run("unsupported header file and encoder warn", func(t *testing.T) {
 		out, err := ParseCommandsInfo(`curl -F 'a=1;headers=@h.txt;encoder=base64' https://example.com`)
 		if err != nil {
@@ -857,7 +964,7 @@ func TestParseCommandDataURLEncodeAndMixedData(t *testing.T) {
 		{
 			name:  "bare content encodes everything",
 			cmd:   `curl --data-urlencode 'rock & roll~' https://example.com`,
-			want:  "rock%20%26%20roll~",
+			want:  "rock+%26+roll~",
 			ctype: "application/x-www-form-urlencoded",
 		},
 		{
@@ -867,9 +974,15 @@ func TestParseCommandDataURLEncodeAndMixedData(t *testing.T) {
 			ctype: "application/x-www-form-urlencoded",
 		},
 		{
+			name:  "at-sign before equals belongs to the name",
+			cmd:   `curl --data-urlencode 'user@example.com=1 2' https://example.com`,
+			want:  "user@example.com=1+2",
+			ctype: "application/x-www-form-urlencoded",
+		},
+		{
 			name:  "combines --data-raw with --data-urlencode",
 			cmd:   `curl --data-raw 'a=1' --data-urlencode 'b=hello world' https://example.com`,
-			want:  "a=1&b=hello%20world",
+			want:  "a=1&b=hello+world",
 			ctype: "application/x-www-form-urlencoded",
 		},
 		{
@@ -890,9 +1003,27 @@ func TestParseCommandDataURLEncodeAndMixedData(t *testing.T) {
 			ctype: "application/x-www-form-urlencoded",
 		},
 		{
+			name:  "empty leading equals does not emit leading ampersand",
+			cmd:   `curl --data-urlencode '=' --data-urlencode 'b=2' https://example.com`,
+			want:  "b=2",
+			ctype: "application/x-www-form-urlencoded",
+		},
+		{
+			name:  "leading space before @ in -d stays literal and disables includes",
+			cmd:   `curl -d ' @/etc/hosts' https://example.com`,
+			want:  " @/etc/hosts",
+			ctype: "",
+		},
+		{
+			name:  "leading space before @ in --data-binary stays literal",
+			cmd:   `curl --data-binary ' @/etc/hosts' https://example.com`,
+			want:  " @/etc/hosts",
+			ctype: "",
+		},
+		{
 			name:  "explicit empty Content-Type is not overwritten",
 			cmd:   `curl -H 'Content-Type:' --data-urlencode 'a=b c' https://example.com`,
-			want:  "a=b%20c",
+			want:  "a=b+c",
 			ctype: "",
 		},
 	}
@@ -915,6 +1046,7 @@ func TestParseCommandDataURLEncodeAndMixedData(t *testing.T) {
 	for _, bad := range []string{
 		`curl --data-urlencode '@file.txt' https://example.com`,
 		`curl --data-urlencode 'note@file.txt' https://example.com`,
+		`curl --data-urlencode '@a=b.txt' https://example.com`,
 	} {
 		if _, err := ParseCommand(bad); err == nil {
 			t.Errorf("%s: expected error for unsupported file urlencoding", bad)
