@@ -172,7 +172,7 @@ func (e *Engine) refreshCaptureScope(
 	sc *captureScope,
 	work *captureResult,
 ) *vars.Resolver {
-	runtime := mergeGlobalValues(in.store, work.globals)
+	runtime := vars.ApplyGlobals(in.store, work.globals)
 	plan := e.buildVariablePlan(varSources{
 		doc:     in.doc,
 		req:     in.req,

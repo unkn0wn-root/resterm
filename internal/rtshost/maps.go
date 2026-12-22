@@ -13,13 +13,13 @@ import (
 // Constructors add the members specific to each object.
 type mapObj struct {
 	evalObj
-	vals    vars.NameMap[string]
+	get     func(name string) (string, bool)
 	resolve vars.Lookup
 	members map[string]rts.Value
 }
 
-func newMapObj(st *evalState, name string, vals vars.NameView[string]) *mapObj {
-	o := &mapObj{evalObj: evalObj{st, name}, vals: vals.Clone()}
+func newMapObj(st *evalState, name string, get func(string) (string, bool)) *mapObj {
+	o := &mapObj{evalObj: evalObj{st, name}, get: get}
 	o.members = map[string]rts.Value{
 		"get":     o.method(o.getDef()),
 		"has":     o.method(o.hasDef()),
@@ -34,7 +34,7 @@ func (o *mapObj) value(name string) (string, bool, error) {
 			return v, ok, err
 		}
 	}
-	v, ok := o.vals.Get(name)
+	v, ok := o.get(name)
 	return v, ok, nil
 }
 
@@ -81,7 +81,8 @@ func (o *mapObj) hasDef() native.Def {
 	sig := o.name + ".has(name)"
 	return native.Fn1(o.name+".has", sig, nameArg,
 		func(_ native.Call, name string) (rts.Value, error) {
-			return rts.Bool(o.vals.Has(name)), nil
+			_, ok := o.get(name)
+			return rts.Bool(ok), nil
 		},
 	)
 }
@@ -122,11 +123,11 @@ func nameArg(call native.Call, v rts.Value) (string, error) {
 }
 
 func newEnvObj(st *evalState, scope Scope) *mapObj {
-	o := newMapObj(st, "env", scope.Env)
+	o := newMapObj(st, "env", scope.Env.Get)
 	o.members["meta"] = rts.Obj(&envMetaObj{
 		evalObj: evalObj{st, "env.meta"},
 		meta:    scope.Meta,
-		groups:  newMapObj(st, "env.meta.groups", scope.Meta.Groups),
+		groups:  newMapObj(st, "env.meta.groups", scope.Meta.Groups.Get),
 	})
 	return o
 }
@@ -161,12 +162,16 @@ func (o *envMetaObj) Index(ctx *rts.Ctx, pos rts.Pos, key rts.Value) (rts.Value,
 	return v, nil
 }
 
-func newVarsObj(st *evalState, scope Scope) *mapObj {
-	o := newMapObj(st, "vars", scope.Vars)
-	o.resolve = scope.Resolve
+func newVarsObj(st *evalState, rt Runtime) *mapObj {
+	get, global := rt.Scope.Vars.Get, rt.Scope.Globals.Get
+	if rt.Mutator != nil {
+		get, global = rt.Mutator.Var, rt.Mutator.Global
+	}
+	o := newMapObj(st, "vars", get)
+	o.resolve = rt.Scope.Resolve
 	o.members["set"] = o.method(varsSetDef(o))
 	o.members["interpolate"] = o.method(varsInterpolateDef(o.value))
-	o.members["global"] = rts.Obj(newGlobalObj(st, scope.Globals))
+	o.members["global"] = rts.Obj(newGlobalObj(st, global))
 	return o
 }
 
@@ -200,14 +205,13 @@ func varsSetDef(o *mapObj) native.Def {
 				return rts.Null(), err
 			}
 			mut.SetVar(name, value)
-			o.vals.Set(name, value)
 			return rts.Null(), nil
 		},
 	)
 }
 
-func newGlobalObj(st *evalState, vals vars.NameView[string]) *mapObj {
-	o := newMapObj(st, "vars.global", vals)
+func newGlobalObj(st *evalState, get func(string) (string, bool)) *mapObj {
+	o := newMapObj(st, "vars.global", get)
 	o.members["set"] = o.method(globalSetDef(o))
 	o.members["delete"] = o.method(globalDeleteDef(o))
 	return o
@@ -222,7 +226,6 @@ func globalSetDef(o *mapObj) native.Def {
 				return rts.Null(), err
 			}
 			mut.SetGlobal(name, value, secret.Set && secret.Value)
-			o.vals.Set(name, value)
 			return rts.Null(), nil
 		},
 	)
@@ -237,7 +240,6 @@ func globalDeleteDef(o *mapObj) native.Def {
 				return rts.Null(), err
 			}
 			mut.DelGlobal(name)
-			o.vals.Delete(name)
 			return rts.Null(), nil
 		},
 	)

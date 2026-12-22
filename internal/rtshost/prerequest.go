@@ -12,8 +12,7 @@ type PreRequest struct {
 	Doc     *restfile.Document
 	Scripts []restfile.ScriptBlock
 	BaseDir string
-	// Runtime is called once per executed block and must be set.
-	Runtime func() (Runtime, error)
+	Runtime Runtime
 }
 
 // RunPreRequest executes the RTS pre-request blocks of in.Scripts in document order.
@@ -34,11 +33,7 @@ func RunPreRequest(ctx context.Context, eng *Engine, in PreRequest) error {
 		if strings.TrimSpace(src.Text) == "" {
 			continue
 		}
-		rt, err := in.Runtime()
-		if err != nil {
-			return src.annotate(err)
-		}
-		if _, err := eng.ExecModule(ctx, rt, src.Text, src.Pos); err != nil {
+		if _, err := eng.ExecModule(ctx, in.Runtime, src.Text, src.Pos); err != nil {
 			return src.annotate(err)
 		}
 	}

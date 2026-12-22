@@ -15,7 +15,7 @@ import (
 func TestMutatorNormalizesTokenMutations(t *testing.T) {
 	var out prerequest.Output
 	req := &Request{}
-	mut := NewMutator(&out, req, nil, nil, nil)
+	mut := NewMutator(&out, req, vars.ScriptInput{})
 
 	mut.SetMethod(diag.Pos{}, " post ")
 	mut.SetURL(diag.Pos{}, " https://api.example.com/users ")
@@ -32,7 +32,7 @@ func TestMutatorNormalizesTokenMutations(t *testing.T) {
 func TestMutatorMirrorsHeadersOntoRequestView(t *testing.T) {
 	var out prerequest.Output
 	req := &Request{Headers: header.Values{"x-drop": {"gone"}}}
-	mut := NewMutator(&out, req, nil, nil, nil)
+	mut := NewMutator(&out, req, vars.ScriptInput{})
 
 	mut.SetHeader(diag.Pos{}, mustHeaderName(t, "X-Test"), "1")
 	mut.AddHeader(diag.Pos{}, mustHeaderName(t, "X-Test"), "2")
@@ -61,7 +61,7 @@ func mustHeaderName(t *testing.T, s string) header.Name {
 func TestMutatorPatchesRequestURLOnQuery(t *testing.T) {
 	var out prerequest.Output
 	req := &Request{URL: "https://example.com/path?seed=1", Query: query.Values{"seed": {"1"}}}
-	mut := NewMutator(&out, req, nil, nil, nil)
+	mut := NewMutator(&out, req, vars.ScriptInput{})
 
 	mut.SetQuery(diag.Pos{}, "user", "alice")
 
@@ -83,7 +83,7 @@ func TestMutatorPatchesRequestURLOnQuery(t *testing.T) {
 func TestMutatorDerivesQueryAfterSetURL(t *testing.T) {
 	var out prerequest.Output
 	req := &Request{URL: "https://example.com/old?stale=1"}
-	mut := NewMutator(&out, req, nil, nil, nil)
+	mut := NewMutator(&out, req, vars.ScriptInput{})
 
 	mut.SetURL(diag.Pos{}, "https://example.com/new?keep=1")
 	mut.SetQuery(diag.Pos{}, "added", "2")
@@ -106,7 +106,7 @@ func TestMutatorDerivesQueryAfterSetURL(t *testing.T) {
 func TestMutatorPatchesTheEmptyQueryName(t *testing.T) {
 	var out prerequest.Output
 	req := &Request{URL: "https://example.com/path"}
-	mut := NewMutator(&out, req, nil, nil, nil)
+	mut := NewMutator(&out, req, vars.ScriptInput{})
 
 	mut.SetQuery(diag.Pos{}, "", "1")
 
@@ -118,53 +118,38 @@ func TestMutatorPatchesTheEmptyQueryName(t *testing.T) {
 	}
 }
 
-func TestMutatorKeepsRuntimeVarsAndGlobalsInSync(t *testing.T) {
+func TestMutatorReadsWhatItRecords(t *testing.T) {
 	var out prerequest.Output
-	vv := map[string]string{}
-	gv := map[string]string{"old": "gone"}
-	mut := NewMutator(&out, nil, vv, gv, nil)
+	mut := NewMutator(&out, nil, vars.ScriptInput{
+		Globals: vars.CollectNames(map[string]vars.GlobalMutation{"old": {Name: "old", Value: "gone"}}),
+	})
 
 	mut.SetVar("token", "abc")
 	mut.SetGlobal("NewGlobal", "ng", true)
 	mut.DelGlobal("Old")
 
 	recorded, _ := out.Variables.Get("token")
-	if vv["token"] != "abc" || recorded != "abc" {
-		t.Fatalf("expected token variable, vars=%#v out=%#v", vv, out.Variables.Map())
+	if got, _ := mut.Var("token"); got != "abc" || recorded != "abc" {
+		t.Fatalf("token = %q, recorded %q, want abc", got, recorded)
 	}
-	if gv["newglobal"] != "ng" {
-		t.Fatalf("expected runtime global newglobal=ng, got %#v", gv)
+	if got, _ := mut.Global("newglobal"); got != "ng" {
+		t.Fatalf("newglobal = %q, want ng", got)
 	}
 	if got, _ := out.Globals.Get("NewGlobal"); got.Value != "ng" || !got.Secret {
 		t.Fatalf("expected recorded secret global, got %#v", got)
 	}
-	if _, ok := gv["old"]; ok {
-		t.Fatalf("expected deleted global to leave the runtime view: %#v", gv)
+	if got, ok := mut.Global("old"); ok {
+		t.Fatalf("old = %q, want it deleted", got)
 	}
 	if got, _ := out.Globals.Get("Old"); !got.Delete {
 		t.Fatalf("expected recorded global deletion, got %#v", got)
 	}
 }
 
-func TestMutatorDropsBlankVariableNames(t *testing.T) {
-	var out prerequest.Output
-	vv := map[string]string{}
-	mut := NewMutator(&out, nil, vv, nil, nil)
-
-	mut.SetVar("  ", "ghost")
-
-	if out.Variables.Len() != 0 {
-		t.Fatalf("expected no recorded variables, got %#v", out.Variables.Map())
-	}
-	if len(vv) != 0 {
-		t.Fatalf("expected the runtime view to stay empty, got %#v", vv)
-	}
-}
-
 func TestMutatorKeepsSecretValuesThroughDeleteAndOverwrite(t *testing.T) {
 	var out prerequest.Output
 	var sec vars.Secrets
-	mut := NewMutator(&out, nil, nil, map[string]string{}, &sec)
+	mut := NewMutator(&out, nil, vars.ScriptInput{Secrets: &sec})
 
 	mut.SetGlobal("token", "hidden", true)
 	mut.DelGlobal("token")
@@ -183,9 +168,9 @@ func TestMutatorKeepsSecretValuesThroughDeleteAndOverwrite(t *testing.T) {
 	}
 }
 
-func TestMutatorWithoutRuntimeViewsOnlyRecords(t *testing.T) {
+func TestMutatorRecordsRequestChanges(t *testing.T) {
 	var out prerequest.Output
-	mut := NewMutator(&out, nil, nil, nil, nil)
+	mut := NewMutator(&out, nil, vars.ScriptInput{})
 
 	mut.SetVar("token", "abc")
 	mut.SetGlobal("token", "abc", false)

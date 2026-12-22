@@ -90,6 +90,10 @@ vars.global.delete("token")`),
 		"js": jsPre(`vars.global.set("token", "` + leakedSecret + `", true);
 request.setHeader("X-Leak", vars.global.get("token"));
 vars.global.delete("token");`),
+		"rts vars": rtsPre(`vars.global.set("token", "` + leakedSecret + `", true)
+request.setHeader("X-Leak", vars.get("token"))`),
+		"js vars": jsPre(`vars.global.set("token", "` + leakedSecret + `", true);
+request.setHeader("X-Leak", vars.get("token"));`),
 	}
 
 	for lang, script := range scripts {

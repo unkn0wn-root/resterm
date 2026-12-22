@@ -171,8 +171,8 @@ func CollectNames[V any](src map[string]V) NameMap[V] {
 	return out
 }
 
-// Upsert stores value under the trimmed name and removes equivalent forms.
-func Upsert(m map[string]string, name, value string) {
+// upsert stores value under the trimmed name and removes equivalent forms.
+func upsert(m map[string]string, name, value string) {
 	key := NameKey(name)
 	name = strings.TrimSpace(name)
 	for cur := range m {
@@ -186,6 +186,6 @@ func Upsert(m map[string]string, name, value string) {
 // MergeInto copies src into dst, replacing any equivalent names already present.
 func MergeInto(dst map[string]string, src NameMap[string]) {
 	for name, value := range src.All() {
-		Upsert(dst, name, value)
+		upsert(dst, name, value)
 	}
 }

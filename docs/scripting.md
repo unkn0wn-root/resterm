@@ -117,7 +117,7 @@ api.http:13: Script sends {{$uuid}} in header X-Request-Id as written. Use vars.
 
 The warning appears in the status bar, in Explain, and under the request in `resterm run`.
 
-All `@script pre-request` blocks for a request share the same state. Later blocks see earlier changes through `vars.get`, `vars.global.get`, `getURL`, `getMethod`, and `getHeader`. RTS pre-request blocks run before JavaScript blocks, so their changes are visible too.
+All `@script pre-request` blocks for a request share the same state. Later blocks see earlier changes through `vars.get`, `vars.global.get`, `getURL`, `getMethod`, and `getHeader`. RTS pre-request blocks run before JavaScript blocks, so their changes are visible too. A new global is visible through `vars.get` at once, unless a source with [higher priority](variables.md#variable-resolution-order) sets the same name.
 
 Query parameters are merged into the URL after all scripts finish. While scripts are running, `getURL` does not show changes made by `setQueryParam`.
 
@@ -148,7 +148,7 @@ Objects:
   - `onEvent(fn)` - registers a callback that is called for each event after the script finishes. Useful for assertions over the whole stream.
   - `onClose(fn)` - registers a callback that is called once with the summary after all events replay.
 - `vars` - same API as pre-request scripts. It reads request, file, and global values. `vars.set` only changes the value for the rest of the test script. Use `vars.global.set` to keep a value after the script.
-- `vars.global` - same as in pre-request scripts. Changes persist after the script.
+- `vars.global` - same as in pre-request scripts. Changes persist after the script, so later test scripts of the request see them.
 - `trace` - timing and budget data when the request uses `@trace`. It has the same helpers as the [RestermScript `trace` object](rts/host-objects.md#trace), except `connection()` and `tls()`.
 - `console.*` - same placeholders as above.
 

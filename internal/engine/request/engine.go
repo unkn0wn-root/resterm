@@ -453,28 +453,38 @@ func (x *execCtx) currentGlobals() vars.Globals {
 
 func (x *execCtx) evalScope(vv map[string]string) evalScope {
 	sc := newEvalScope(vv, x.currentGlobals())
-	sc.expand = x.scriptExpand
+	sc.expand, sc.reread = x.scriptExpand, x.scriptValues
 	return sc
 }
 
 // scriptExpand renders an authored request value as a script reads it.
-// Variables and expressions see the writes in set. A helper written in the
+// Variables and expressions see the writes in w. A helper written in the
 // value stays as written, since each render makes a new value. Helpers in
 // declared values were rendered once when the request started.
-func (x *execCtx) scriptExpand(text string, set vars.NameMap[string]) (string, error) {
+func (x *execCtx) scriptExpand(text string, w vars.Writes) (string, error) {
 	if !vars.HasPlaceholder(text) {
 		return text, nil
 	}
-	run := x.run
-	if set.Len() > 0 {
-		run.scripts = run.scripts.Clone()
-		run.scripts.Merge(set)
-	}
-	res := x.eng.buildResolver(x.sendCtx, x.doc, x.file, x.req, x.env, x.opts.BaseDir, x.storeG, x.locals, run)
+	globals, run := x.withWrites(w)
+	res := x.eng.buildResolver(x.sendCtx, x.doc, x.file, x.req, x.env, x.opts.BaseDir, globals, x.locals, run)
 	if x.preview() {
 		res = res.Lenient()
 	}
 	return res.ExpandTemplatesKeepHelpers(text)
+}
+
+func (x *execCtx) scriptValues(w vars.Writes) map[string]string {
+	globals, run := x.withWrites(w)
+	return x.eng.collectVariablesWithGlobals(x.doc, x.req, x.env, globals, keepSecrets, run)
+}
+
+// withWrites returns the run's globals and variables with the writes of a
+// script that is still running.
+func (x *execCtx) withWrites(w vars.Writes) (vars.Globals, execVars) {
+	run := x.run
+	run.scripts = run.scripts.Clone()
+	run.scripts.Merge(w.Variables)
+	return vars.ApplyGlobals(x.storeG, w.Globals), run
 }
 
 func (x *execCtx) captureVariables() map[string]string {
@@ -507,7 +517,7 @@ func (x *execCtx) applyRuntimeGlobals(ch vars.Globals) {
 	}
 	x.recordEvictedSecrets(ch)
 	if x.preview() {
-		x.storeG = mergeGlobalValues(x.storeG, ch)
+		x.storeG = vars.ApplyGlobals(x.storeG, ch)
 	} else {
 		x.eng.applyGlobalMutations(ch, x.env)
 		x.storeG = x.eng.collectStoredGlobalValues(x.env)
@@ -698,6 +708,7 @@ func (f flow) RunPreRequest() *xexec.RequestResult {
 			before,
 			x.req,
 		)
+		vv = x.currentVariables()
 	}
 
 	before = nil
@@ -771,6 +782,7 @@ func (f flow) RunPreRequest() *xexec.RequestResult {
 		BaseDir:   x.opts.BaseDir,
 		Context:   x.sendCtx,
 		Secrets:   x.secrets,
+		Reread:    x.scriptValues,
 		Expand:    x.scriptExpand,
 	})
 	if x.sendCtx.Err() != nil {
@@ -1384,6 +1396,7 @@ func (x *execCtx) runTests(in testRun) ([]scriptapi.TestResult, error) {
 			Stream:    in.stream,
 			Trace:     in.jsTrace,
 			Secrets:   x.secrets,
+			Reread:    x.scriptValues,
 		},
 	)
 	x.applyRuntimeGlobals(changes)

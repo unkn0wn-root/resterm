@@ -79,16 +79,6 @@ func (p PreparedScope) BindVars(values map[string]string) (Scope, error) {
 	return Scope{Env: p.env, Meta: p.meta, Vars: vv.View(), Globals: p.globals}, nil
 }
 
-// NewScope validates all scope layers for one evaluation. Use PrepareScope and
-// BindVars when environment data is reused with different variable maps.
-func NewScope(in ScopeInput, values map[string]string) (Scope, error) {
-	p, err := PrepareScope(in)
-	if err != nil {
-		return Scope{}, err
-	}
-	return p.BindVars(values)
-}
-
 func strictNames(kind string, src map[string]string) (vars.NameMap[string], error) {
 	out, err := vars.NewNameMap(src)
 	if err != nil {

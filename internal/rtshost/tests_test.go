@@ -488,7 +488,7 @@ func TestPreRequestHasNoT(t *testing.T) {
 			Scripts: []restfile.ScriptBlock{
 				{Kind: restfile.ScriptKindPreRequest, Lang: restfile.ScriptLangRTS, Body: body},
 			},
-			Runtime: func() (Runtime, error) { return testRuntime(t), nil },
+			Runtime: testRuntime(t),
 		})
 	}
 	if err := run("let t = 1"); err != nil {
@@ -576,7 +576,7 @@ func TestOnlyTestBlocksGetTheLargerStepLimit(t *testing.T) {
 			Scripts: []restfile.ScriptBlock{
 				{Kind: restfile.ScriptKindPreRequest, Lang: restfile.ScriptLangRTS, Body: body},
 			},
-			Runtime: func() (Runtime, error) { return rt, nil },
+			Runtime: rt,
 		})
 	}
 	if err := pre(small); err != nil {

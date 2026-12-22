@@ -153,10 +153,9 @@ type evalScope struct {
 	globals vars.Globals
 	// expand renders authored request values for @apply and pre-request scripts.
 	expand prerequest.ExpandFunc
+	reread vars.RereadFunc
 }
 
-// Keep the caller-owned map so mutations and later expressions share one
-// runtime view. The host validates its names when it builds the scope.
 func newEvalScope(vv map[string]string, globals vars.Globals) evalScope {
 	return evalScope{vars: vv, globals: globals}
 }
@@ -632,27 +631,18 @@ func (e *Engine) runRTSPreRequest(
 	locals rts.Locals,
 	secrets *vars.Secrets,
 ) (prerequest.Output, error) {
-	vv := sc.vars
 	var out prerequest.Output
 	if req == nil {
 		return out, nil
 	}
 	base = e.rtsBase(doc, base)
-	gv := rtshost.RuntimeGlobals(sc.globals, rtshost.IncludeSecrets)
-	// The mutator and each scope share gv so later blocks see global changes.
-	si := rtshost.ScopeInput{
-		EnvName: env.Label(),
-		Env:     env.Values(),
-		Groups:  env.Selection().Groups(),
-		Globals: gv,
-	}
 	rt, err := e.buildRT(rtIn{
 		doc:     doc,
 		file:    file,
 		req:     req,
 		env:     env,
 		base:    base,
-		vars:    vv,
+		vars:    sc.vars,
 		globals: sc.globals,
 		site:    "@script pre-request",
 		locals:  locals,
@@ -662,24 +652,21 @@ func (e *Engine) runRTSPreRequest(
 		return out, err
 	}
 	// Use the mutator's request view so reads reflect earlier writes.
-	mut := rtshost.NewMutator(&out, rt.Request, vv, gv, secrets)
+	mut := rtshost.NewMutator(&out, rt.Request, vars.ScriptInput{
+		Variables: sc.vars,
+		Globals:   sc.globals,
+		Secrets:   secrets,
+		Reread:    sc.reread,
+	})
 	rt.Request = mut.Request()
 	rt.Mutator = mut
-	rt.Request.Expand = sc.expand.Bind(&out.Variables)
+	rt.Request.Expand = sc.expand.Bind(&out.Writes)
 
 	err = rtshost.RunPreRequest(ctx, e.re, rtshost.PreRequest{
 		Doc:     doc,
 		Scripts: req.Metadata.Scripts,
 		BaseDir: base,
-		Runtime: func() (rtshost.Runtime, error) {
-			// Rebind the scope so each block sees earlier variable and global writes.
-			scope, err := rtshost.NewScope(si, vv)
-			if err != nil {
-				return rtshost.Runtime{}, err
-			}
-			rt.Scope = scope
-			return rt, nil
-		},
+		Runtime: rt,
 	})
 	if err != nil {
 		return out, err
