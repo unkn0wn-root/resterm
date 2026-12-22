@@ -201,12 +201,20 @@ func TestRenderRejectsUnsafeMockBodies(t *testing.T) {
 }
 
 func TestCheckMockBody(t *testing.T) {
-	for _, body := range []string{"", " ", "\n a", "a\n\n", "\n\nhi"} {
+	for _, body := range []string{"", " ", "\t", " \n", "\n ", "\n a", "a\n\n", "\n\nhi"} {
 		if got, err := CheckMockBody(body); err != nil || got != body {
 			t.Errorf("CheckMockBody(%q) = %q, %v", body, got, err)
 		}
 	}
-	for _, body := range []string{"\n", "\n\n", "\r\n", "< ./x", "### x"} {
+	if got, err := CheckMockBody(" \r\n"); err != nil || got != " \n" {
+		t.Errorf("CheckMockBody(%q) = %q, %v, want %q", " \r\n", got, err, " \n")
+	}
+	for _, body := range []string{"\n", "\n\n", "\r\n", "\n\r\n"} {
+		if got, err := CheckMockBody(body); err == nil || !strings.Contains(err.Error(), "only line breaks") {
+			t.Errorf("CheckMockBody(%q) = %q, %v, want only line breaks error", body, got, err)
+		}
+	}
+	for _, body := range []string{"< ./x", "### x"} {
 		if got, err := CheckMockBody(body); err == nil {
 			t.Errorf("CheckMockBody(%q) = %q, want an error", body, got)
 		}

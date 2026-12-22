@@ -24,7 +24,7 @@ func CheckMockBody(body string) (string, error) {
 		return body, err
 	}
 	if strings.Trim(body, "\n") == "" {
-		return "", errors.New("mock body has only blank lines")
+		return "", errors.New("mock body has only line breaks")
 	}
 	lines := strings.Split(body, "\n")
 	_, isFile := bodyref.Parse(lines[0], bodyref.Options{Location: bodyref.Line})

@@ -442,6 +442,16 @@ func TestRenderBodiesReadBackAtEveryPosition(t *testing.T) {
 				Workflows: []restfile.Workflow{testWorkflow("flow")},
 			}
 		}},
+		{"last mock", true, func(b string) *restfile.Document {
+			m := testMock()
+			m.Responses = []restfile.MockResponse{{Status: 200, Body: restfile.BodySource{Text: b}}}
+			return &restfile.Document{Mocks: []*restfile.Mock{m}}
+		}},
+		{"mock before mock", true, func(b string) *restfile.Document {
+			m := testMock()
+			m.Responses = []restfile.MockResponse{{Status: 200, Body: restfile.BodySource{Text: b}}}
+			return &restfile.Document{Mocks: []*restfile.Mock{m, testMock()}}
+		}},
 		{"last sequence response", true, func(b string) *restfile.Document {
 			return &restfile.Document{Mocks: []*restfile.Mock{sequence("first", b)}}
 		}},
@@ -456,10 +466,11 @@ func TestRenderBodiesReadBackAtEveryPosition(t *testing.T) {
 		}},
 	}
 	for _, layout := range layouts {
-		for _, body := range []string{"a", "a\n", "a\n\n", "a\r\n"} {
-			if layout.mock && strings.Contains(body, "\r") {
-				continue
-			}
+		bodies := []string{"a", "a\n", "a\n\n", "a\r\n"}
+		if layout.mock {
+			bodies = []string{"a", "a\n", "a\n\n", " ", "\t", " \n", "\n ", "\n\nhi"}
+		}
+		for _, body := range bodies {
 			t.Run(fmt.Sprintf("%s %q", layout.name, body), func(t *testing.T) {
 				doc := layout.doc(body)
 				out, err := Render(doc, Options{})

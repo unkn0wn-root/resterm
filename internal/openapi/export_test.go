@@ -16,8 +16,10 @@ import (
 	"testing"
 
 	"github.com/unkn0wn-root/resterm/internal/openapi"
+	"github.com/unkn0wn-root/resterm/internal/openapi/generator"
 	"github.com/unkn0wn-root/resterm/internal/openapi/model"
 	"github.com/unkn0wn-root/resterm/internal/openapi/parser"
+	restparser "github.com/unkn0wn-root/resterm/internal/parser"
 )
 
 func TestExportSplitAndConflict(t *testing.T) {
@@ -711,5 +713,65 @@ func TestExportRefusesFolderLikeFilePaths(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestExportMocksSkipsLineBreakOnlyExamples(t *testing.T) {
+	t.Parallel()
+
+	op := func(path string, ex model.Example) model.Operation {
+		return model.Operation{
+			Method: model.MethodGet,
+			Path:   path,
+			Responses: []model.Response{{
+				StatusCode: "200",
+				MediaTypes: []model.MediaType{{
+					ContentType: "text/plain",
+					Examples:    []model.Example{ex},
+				}},
+			}},
+		}
+	}
+	spec := &model.Spec{
+		Title: "Blank Mock Examples",
+		Operations: []model.Operation{
+			op("/lf", model.Example{Value: "\n", HasValue: true}),
+			op("/crlf", model.Example{Value: "\r\n", HasValue: true, Serialized: true}),
+			op("/space", model.Example{Value: " ", HasValue: true}),
+			op("/text", model.Example{Value: "\n\nhi", HasValue: true}),
+		},
+	}
+
+	dest := filepath.Join(t.TempDir(), "mocks.http")
+	summary, err := openapi.Export(t.Context(), spec, openapi.ExportOptions{
+		Layout:    openapi.LayoutSingleFile,
+		DestPath:  dest,
+		Overwrite: true,
+		Generator: generator.Options{Mode: generator.ModeMocks},
+	})
+	if err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+	if summary.MockCount != 4 || len(summary.Warnings) != 2 {
+		t.Fatalf("summary = %+v, want 4 mocks and 2 warnings", summary)
+	}
+	data, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := restparser.Parse(dest, data)
+	if len(doc.Errors) != 0 || len(doc.Mocks) != 4 {
+		t.Fatalf("parsed errors=%+v mocks=%d\n%s", doc.Errors, len(doc.Mocks), data)
+	}
+	var bodies, cts []string
+	for _, m := range doc.Mocks {
+		bodies = append(bodies, m.Responses[0].Body.Text)
+		cts = append(cts, m.Responses[0].Headers.Get("Content-Type"))
+	}
+	if want := []string{"", "", " ", "\n\nhi"}; !slices.Equal(bodies, want) {
+		t.Errorf("bodies = %q, want %q", bodies, want)
+	}
+	if want := []string{"", "", "text/plain", "text/plain"}; !slices.Equal(cts, want) {
+		t.Errorf("Content-Type headers = %q, want %q", cts, want)
 	}
 }
