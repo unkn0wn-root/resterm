@@ -4931,6 +4931,9 @@ func TestTraceRejectsInvalidValues(t *testing.T) {
 		if len(doc.Errors) != 1 || doc.Errors[0].Message != want {
 			t.Errorf("%s: errors = %v, want %q", rest, doc.Errors, want)
 		}
+		if tr := doc.Requests[0].Metadata.Trace; tr != nil {
+			t.Errorf("%s: trace = %+v, want none", rest, tr)
+		}
 	}
 }
 
@@ -5655,6 +5658,16 @@ func TestParseBrokenDirectiveLeavesTheSlotFree(t *testing.T) {
 			check: func(req *restfile.Request) error {
 				if req.Metadata.Profile == nil || req.Metadata.Profile.Count != 5 {
 					return fmt.Errorf("profile = %+v, want the second declaration", req.Metadata.Profile)
+				}
+				return nil
+			},
+		},
+		{
+			name: "trace has an invalid budget", first: "@trace dns<=5ms total<=100x", then: "@trace total<=1s",
+			want: `@trace total must be a positive duration, got "100x"`,
+			check: func(req *restfile.Request) error {
+				if req.Metadata.Trace == nil || req.Metadata.Trace.Budgets.Total != time.Second {
+					return fmt.Errorf("trace = %+v, want the second declaration", req.Metadata.Trace)
 				}
 				return nil
 			},

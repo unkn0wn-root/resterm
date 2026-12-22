@@ -94,7 +94,7 @@ func (b *documentBuilder) handleRequestMetadataDirective(d parsedDirective) dire
 	case directive.Trace:
 		spec, err := parseTraceSpec(rest)
 		b.report(d, err)
-		if spec == nil {
+		if spec == nil || fatalErr(err) {
 			return directiveRejected
 		}
 		b.request.metadata.Trace = spec
