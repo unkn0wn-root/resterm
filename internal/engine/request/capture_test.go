@@ -15,6 +15,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/rts"
 	"github.com/unkn0wn-root/resterm/internal/scripts"
+	"github.com/unkn0wn-root/resterm/internal/stream"
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
@@ -245,12 +246,13 @@ func TestApplyCapturesWritesNumbersAsJSONDoes(t *testing.T) {
 		{"1.0", "1"},
 		{"1e3", "1000"},
 		{"-0", "-0"},
-		{"[1000000, 0.5]", "[1000000,0.5]"},
+		{"1234567890123456789", "1234567890123456789"},
+		{"[1000000, 1.50, 1234567890123456789]", "[1000000,1.5,1234567890123456789]"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.in, func(t *testing.T) {
-			var payload any
-			if err := json.Unmarshal([]byte(tt.in), &payload); err != nil {
+			payload, err := rts.DecodeJSON([]byte(tt.in))
+			if err != nil {
 				t.Fatal(err)
 			}
 			resp := &scripts.Response{
@@ -282,6 +284,65 @@ func TestApplyCapturesWritesNumbersAsJSONDoes(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestGRPCStreamInfoFromSessionHandlesLargeAndOutOfRangeNumbers(t *testing.T) {
+	sess := stream.NewSession(t.Context(), stream.KindGRPC, stream.Config{})
+	sess.Publish(&stream.Event{
+		Direction: stream.DirReceive,
+		Payload:   []byte(`{"id":1234567890123456789,"price":1.50}`),
+	})
+	sess.Publish(&stream.Event{
+		Direction: stream.DirReceive,
+		Payload:   []byte(`{"huge":1e400}`),
+	})
+	sess.Close(nil)
+
+	info, _, err := grpcStreamInfoFromSession(sess)
+	if err != nil {
+		t.Fatalf("grpcStreamInfoFromSession: %v", err)
+	}
+	if len(info.Events) != 2 {
+		t.Fatalf("events len = %d, want 2", len(info.Events))
+	}
+	ev0JSON, ok := info.Events[0]["json"].(map[string]any)
+	if !ok {
+		t.Fatalf("event 0 json = %#v, want map[string]any", info.Events[0]["json"])
+	}
+	if got := ev0JSON["id"]; got != json.Number("1234567890123456789") {
+		t.Errorf("event 0 id = %#v, want json.Number(1234567890123456789)", got)
+	}
+	if got := ev0JSON["price"]; got != float64(1.5) {
+		t.Errorf("event 0 price = %#v, want float64(1.5)", got)
+	}
+	if _, hasJSON := info.Events[1]["json"]; hasJSON {
+		t.Errorf("event 1 out-of-range json should be omitted, got %#v", info.Events[1]["json"])
+	}
+
+	req := &restfile.Request{
+		Metadata: restfile.RequestMetadata{
+			Captures: []restfile.CaptureSpec{
+				{Scope: directive.ScopeRequest, Name: "rts_id", Expression: `stream.events()[0].json.id`},
+				{Scope: directive.ScopeRequest, Name: "tpl_id", Expression: `{{stream.events[0].json.id}}`},
+				{Scope: directive.ScopeRequest, Name: "tpl_price", Expression: `{{stream.events[0].json.price}}`},
+				{Scope: directive.ScopeRequest, Name: "ev1_text", Expression: `stream.events()[1].text`},
+			},
+		},
+	}
+	if err := newCaptureEngine("").applyCaptures(captureRun{req: req, stream: info}); err != nil {
+		t.Fatalf("applyCaptures: %v", err)
+	}
+	want := map[string]string{
+		"rts_id":    "1234567890123456789",
+		"tpl_id":    "1234567890123456789",
+		"tpl_price": "1.5",
+		"ev1_text":  `{"huge":1e400}`,
+	}
+	for _, v := range req.Variables {
+		if v.Value != want[v.Name] {
+			t.Errorf("capture %s = %q, want %q", v.Name, v.Value, want[v.Name])
+		}
 	}
 }
 

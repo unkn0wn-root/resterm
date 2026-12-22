@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -568,12 +569,7 @@ func (api *streamAPI) object() map[string]any {
 			return api.info.Kind
 		},
 		"summary": func() map[string]any {
-			if api.info == nil || len(api.info.Summary) == 0 {
-				return map[string]any{}
-			}
-			clone := make(map[string]any, len(api.info.Summary))
-			maps.Copy(clone, api.info.Summary)
-			return clone
+			return jsStreamSummary(api.info)
 		},
 		"events": func() []map[string]any {
 			return jsStreamEvents(api.info)
@@ -619,7 +615,11 @@ func (api *streamAPI) replay() error {
 			}
 		}
 	}
-	summaryVal := api.vm.ToValue(api.info.Summary)
+	var summary any
+	if api.info.Summary != nil {
+		summary = jsStreamMap(api.info.Summary)
+	}
+	summaryVal := api.vm.ToValue(summary)
 	for _, handler := range api.closeHandlers {
 		if _, err := handler(goja.Undefined(), summaryVal); err != nil {
 			return err
@@ -794,15 +794,11 @@ func (api *testAPI) responseAPI() map[string]any {
 			if api.stream == nil {
 				return map[string]any{"enabled": false}
 			}
-			clone := api.stream.Clone()
-			if clone.Summary == nil {
-				clone.Summary = make(map[string]any)
-			}
 			return map[string]any{
 				"enabled": true,
-				"kind":    clone.Kind,
-				"summary": clone.Summary,
-				"events":  jsStreamEvents(clone),
+				"kind":    api.stream.Kind,
+				"summary": jsStreamSummary(api.stream),
+				"events":  jsStreamEvents(api.stream),
 			}
 		},
 	}
@@ -910,6 +906,13 @@ func (api *testAPI) results() []scriptapi.TestResult {
 	return append([]scriptapi.TestResult(nil), api.cases...)
 }
 
+func jsStreamSummary(info *StreamInfo) map[string]any {
+	if info == nil || len(info.Summary) == 0 {
+		return map[string]any{}
+	}
+	return jsStreamMap(info.Summary)
+}
+
 func jsStreamEvents(info *StreamInfo) []map[string]any {
 	if info == nil || len(info.Events) == 0 {
 		return []map[string]any{}
@@ -935,7 +938,7 @@ func jsStreamMap(m map[string]any) map[string]any {
 func jsStreamValue(v any) any {
 	switch x := v.(type) {
 	case json.Number:
-		if f, err := x.Float64(); err == nil {
+		if f, err := x.Float64(); err == nil || errors.Is(err, strconv.ErrRange) {
 			return f
 		}
 		return x.String()

@@ -338,7 +338,9 @@ func grpcStreamInfoFromSession(sess *stream.Session) (*scripts.StreamInfo, []byt
 			item["text"] = txt
 			if len(ev.Payload) > 0 {
 				if payload, decErr := rts.DecodeJSON(ev.Payload); decErr == nil {
-					item["json"] = payload
+					if val, convErr := rts.FromIface(nil, rts.Pos{}, payload); convErr == nil {
+						item["json"] = rts.ToIface(val)
+					}
 				}
 			}
 		}

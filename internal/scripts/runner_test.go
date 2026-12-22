@@ -1089,30 +1089,44 @@ func TestStreamEventsExposeJSONNumbersAsJSNumbers(t *testing.T) {
 	results, _, err := runner.RunTests(t.Context(), []restfile.ScriptBlock{{
 		Kind: "test",
 		Body: `
-client.test("stream events json number", function () {
+client.test("stream events and summary json numbers", function () {
   var ev = stream.events()[0];
-  tests.assert(typeof ev.json.count === "number" && ev.json.count === 42, "events()");
-  var respEv = response.stream().events[0];
-  tests.assert(typeof respEv.json.count === "number" && respEv.json.count === 42, "response.stream()");
+  tests.assert(typeof ev.json.count === "number" && ev.json.count === 42, "events() count");
+  tests.assert(typeof ev.json.tiny === "number" && ev.json.tiny === 0, "events() underflow");
+  tests.assert(typeof ev.json.huge === "number" && ev.json.huge === Infinity, "events() overflow");
+  tests.assert(typeof ev.json.negHuge === "number" && ev.json.negHuge === -Infinity, "events() neg overflow");
+  var info = response.stream();
+  tests.assert(typeof info.events[0].json.count === "number" && info.events[0].json.count === 42, "response.stream() events");
+  tests.assert(typeof info.summary.total === "number" && info.summary.total === 7, "response.stream() summary");
+  tests.assert(typeof stream.summary().total === "number" && stream.summary().total === 7, "stream.summary()");
 });
 stream.onEvent(function (ev) {
   tests.assert(typeof ev.json.count === "number" && ev.json.count === 42, "onEvent");
+});
+stream.onClose(function (summary) {
+  tests.assert(typeof summary.total === "number" && summary.total === 7, "onClose summary");
 });
 `,
 	}}, TestInput{
 		Response: &Response{Kind: ResponseKindGRPC, Code: 0},
 		Stream: &StreamInfo{
-			Kind: "grpc",
+			Kind:    "grpc",
+			Summary: map[string]any{"total": json.Number("7")},
 			Events: []map[string]any{
-				{"json": map[string]any{"count": json.Number("42")}},
+				{"json": map[string]any{
+					"count":   json.Number("42"),
+					"tiny":    json.Number("1e-400"),
+					"huge":    json.Number("1e400"),
+					"negHuge": json.Number("-1e400"),
+				}},
 			},
 		},
 	})
 	if err != nil {
 		t.Fatalf("RunTests: %v", err)
 	}
-	if len(results) < 2 {
-		t.Fatalf("expected at least 2 test results, got %+v", results)
+	if len(results) < 3 {
+		t.Fatalf("expected at least 3 test results, got %+v", results)
 	}
 	for _, r := range results {
 		if !r.Passed {

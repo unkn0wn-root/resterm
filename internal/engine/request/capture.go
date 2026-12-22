@@ -616,11 +616,48 @@ func formatStreamValue(value any) string {
 	case time.Duration:
 		return v.String()
 	}
-	data, err := json.Marshal(value)
+	data, err := json.Marshal(normalizeStreamJSON(value))
 	if err != nil {
 		return fmt.Sprint(value)
 	}
 	return string(data)
+}
+
+func normalizeStreamJSON(value any) any {
+	switch v := value.(type) {
+	case json.Number:
+		val, err := rts.FromIface(nil, rts.Pos{}, v)
+		if err != nil {
+			return v
+		}
+		return rts.ToIface(val)
+	case map[string]any:
+		return normalizeStreamMap(v)
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = normalizeStreamJSON(item)
+		}
+		return out
+	case []map[string]any:
+		out := make([]map[string]any, len(v))
+		for i, item := range v {
+			if item != nil {
+				out[i] = normalizeStreamMap(item)
+			}
+		}
+		return out
+	default:
+		return value
+	}
+}
+
+func normalizeStreamMap(m map[string]any) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, item := range m {
+		out[k] = normalizeStreamJSON(item)
+	}
+	return out
 }
 
 func upsertVariable(
