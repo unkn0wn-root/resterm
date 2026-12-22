@@ -1,6 +1,7 @@
 package diag_test
 
 import (
+	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -541,6 +542,17 @@ func TestRenderJoinedErrorHeaderOnOneLine(t *testing.T) {
 			[]string{"error[unknown]: alpha failed; beta failed", "├─> alpha failed", "╰─> beta failed"},
 		},
 		{"other prefix", fmt.Errorf("skill - %w", join), []string{"error[unknown]: skill - alpha failed; beta failed"}},
+		{
+			"same cause twice",
+			errors.Join(fmt.Errorf("a: %w", context.DeadlineExceeded), fmt.Errorf("b: %w", context.DeadlineExceeded)),
+			[]string{
+				"error[timeout]: a: context deadline exceeded; b: context deadline exceeded",
+				"├─> a",
+				"│   ╰─> context deadline exceeded",
+				"╰─> b",
+				"    ╰─> context deadline exceeded",
+			},
+		},
 		{
 			"nested join",
 			errors.Join(a, errors.Join(b, c)),

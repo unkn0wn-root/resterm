@@ -145,8 +145,8 @@ func (s *chainState) markSeen(err error) bool {
 	if err == nil {
 		return true
 	}
-	t := reflect.TypeOf(err)
-	if t == nil || !t.Comparable() {
+	// Equal values such as two EACCES are separate causes. Only a pointer can form a loop.
+	if reflect.TypeOf(err).Kind() != reflect.Pointer {
 		return false
 	}
 	if _, ok := s.seen[err]; ok {
