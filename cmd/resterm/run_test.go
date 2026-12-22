@@ -1829,6 +1829,8 @@ func TestRunCmdBodyWritesRawBinaryBytes(t *testing.T) {
 			ct:   "application/octet-stream",
 		},
 		{name: "empty body writes zero bytes", args: []string{"--body", file}, body: nil, ct: "text/plain"},
+		{name: "newline-only body writes exact newline", args: []string{"--body", file}, body: []byte("\n"), ct: "text/plain"},
+		{name: "pdf with trailing newlines stays raw", args: []string{"--body", file}, body: []byte("%PDF-1.7\n\n"), ct: "application/pdf"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var out bytes.Buffer

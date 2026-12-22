@@ -133,6 +133,15 @@ func RenderBodyBytes(rep *runner.Report, opt BodyOptions) (BodyResult, error) {
 		if raw, ok := rawBinaryBody(*res, input); ok {
 			return BodyResult{Data: raw, Binary: true}, nil
 		}
+		input.Form = bodyfmt.Original
+		views := bodyfmt.Build(context.Background(), input)
+		if views.RawText == "" {
+			// Preserve raw bytes for whitespace/newline-only bodies rather than
+			// substituting bodyfmt's "<empty>" display placeholder.
+			body, _ := effectiveBody(input)
+			return BodyResult{Data: body, Binary: true}, nil
+		}
+		return BodyResult{Data: []byte(views.RawText)}, nil
 	}
 	text := requestBodyText(input, mode, opt.Color, opt.Theme, bodyfmt.Original)
 	return BodyResult{Data: []byte(text)}, nil
@@ -474,10 +483,19 @@ func rawBinaryBody(res runner.Result, input bodyfmt.BuildInput) ([]byte, bool) {
 		return body, true
 	}
 	meta := binaryview.Analyze(body, ct)
-	if meta.Kind == binaryview.KindBinary || meta.MIME == "application/octet-stream" {
+	if meta.Kind == binaryview.KindBinary || isExplicitBinaryMIME(meta.MIME) {
 		return body, true
 	}
-	if isUTF8Charset(meta.Charset) && (!utf8.Valid(body) || bytes.IndexByte(body, 0) >= 0) {
+	if isUTF8Charset(meta.Charset) {
+		if !utf8.Valid(body) || bytes.IndexByte(body, 0) >= 0 {
+			return body, true
+		}
+		if !isTextMIME(meta.MIME) && hasBinaryControlByte(body) {
+			return body, true
+		}
+		return nil, false
+	}
+	if _, ok, _ := binaryview.DecodeText(body, meta.Charset); !ok {
 		return body, true
 	}
 	return nil, false
@@ -498,8 +516,78 @@ func hasEncodedBody(resp *httpx.Response) bool {
 	if resp == nil || resp.Headers == nil {
 		return false
 	}
-	enc := strings.ToLower(strings.TrimSpace(strings.Join(resp.Headers.Values("Content-Encoding"), ",")))
-	return enc != "" && enc != "identity" && enc != "none"
+	for _, raw := range resp.Headers.Values("Content-Encoding") {
+		for token := range strings.SplitSeq(raw, ",") {
+			enc := strings.ToLower(strings.TrimSpace(token))
+			if enc != "" && enc != "identity" && enc != "none" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isExplicitBinaryMIME(mime string) bool {
+	if mime == "" || mime == "image/svg+xml" {
+		return false
+	}
+	if strings.HasPrefix(mime, "image/") ||
+		strings.HasPrefix(mime, "audio/") ||
+		strings.HasPrefix(mime, "video/") ||
+		strings.HasPrefix(mime, "font/") ||
+		strings.HasPrefix(mime, "application/grpc") ||
+		strings.HasSuffix(mime, "+zip") ||
+		strings.HasSuffix(mime, "+gzip") ||
+		strings.Contains(mime, "protobuf") {
+		return true
+	}
+	switch mime {
+	case "application/octet-stream",
+		"application/pdf",
+		"application/zip",
+		"application/gzip",
+		"application/x-gzip",
+		"application/wasm",
+		"application/binary",
+		"application/msgpack",
+		"application/cbor":
+		return true
+	default:
+		return false
+	}
+}
+
+func isTextMIME(mime string) bool {
+	if mime == "" {
+		return false
+	}
+	if strings.HasPrefix(mime, "text/") {
+		return true
+	}
+	for _, marker := range []string{
+		"json",
+		"xml",
+		"yaml",
+		"html",
+		"javascript",
+		"ecmascript",
+		"graphql",
+		"x-www-form-urlencoded",
+	} {
+		if strings.Contains(mime, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasBinaryControlByte(body []byte) bool {
+	for _, b := range body {
+		if (b < 0x20 && b != '\t' && b != '\n' && b != '\r') || b == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 func isUTF8Charset(charset string) bool {

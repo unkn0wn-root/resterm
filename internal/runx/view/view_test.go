@@ -1406,6 +1406,59 @@ func TestRenderBodyBytesBinaryDetection(t *testing.T) {
 			wantBinary: true,
 		},
 		{
+			name:       "printable pdf stays raw bytes",
+			rep:        httpRep([]byte("%PDF-1.7\n%%EOF\n\n"), http.Header{"Content-Type": {"application/pdf"}}, false),
+			wantData:   []byte("%PDF-1.7\n%%EOF\n\n"),
+			wantBinary: true,
+		},
+		{
+			name: "non-nul control byte after 1KB stays raw bytes",
+			rep: httpRep(
+				append(bytes.Repeat([]byte("A"), 2048), 0x01, 0x02),
+				http.Header{"Content-Type": {"application/x-custom"}},
+				false,
+			),
+			wantData:   append(bytes.Repeat([]byte("A"), 2048), 0x01, 0x02),
+			wantBinary: true,
+		},
+		{
+			name: "identity content-encoding list stays text",
+			rep: httpRep(
+				[]byte(`{"a":1}`),
+				http.Header{"Content-Type": {"application/json"}, "Content-Encoding": {"identity, identity"}},
+				false,
+			),
+			wantData:   []byte("{\n  \"a\": 1\n}"),
+			wantBinary: false,
+		},
+		{
+			name:       "whitespace-only body does not render <empty>",
+			rep:        httpRep([]byte("   "), http.Header{"Content-Type": {"text/plain"}}, false),
+			wantData:   []byte("   "),
+			wantBinary: false,
+		},
+		{
+			name:       "newline-only body preserves exact newline",
+			rep:        httpRep([]byte("\n"), http.Header{"Content-Type": {"text/plain"}}, false),
+			wantData:   []byte("\n"),
+			wantBinary: true,
+		},
+		{
+			name: "grpc wire-only ascii-heavy protobuf stays raw binary",
+			rep: &runner.Report{
+				Results: []runner.Result{{
+					Kind:   runner.ResultKindRequest,
+					Name:   "grpc-ascii-wire",
+					Passed: true,
+					GRPC: &grpcx.Response{
+						Wire: []byte{0x0a, 0x05, 'h', 'e', 'l', 'l', 'o', '\n'},
+					},
+				}},
+			},
+			wantData:   []byte{0x0a, 0x05, 'h', 'e', 'l', 'l', 'o', '\n'},
+			wantBinary: true,
+		},
+		{
 			name: "undecoded content-encoding stays raw bytes",
 			rep: httpRep(
 				[]byte{0x1b, 0x05, 0x00, 0xff},
