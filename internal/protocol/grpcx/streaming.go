@@ -174,7 +174,7 @@ func (sc streamCall) send(msgs []proto.Message) error {
 	for i, msg := range msgs {
 		err := sc.cs.SendMsg(msg)
 		if errors.Is(err, io.EOF) {
-			// The server ended the call. RecvMsg returns its status.
+			// The call has ended. RecvMsg returns its status.
 			return nil
 		}
 		if err != nil {

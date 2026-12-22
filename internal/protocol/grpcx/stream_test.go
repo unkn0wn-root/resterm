@@ -169,9 +169,14 @@ func TestStreamReportsTheStatusOfAnEarlyEnd(t *testing.T) {
 				gr.FullMethod = "/pkg.Svc/" + method
 				gr.Message = `[{}, {}]`
 				conn := &stubConn{stream: &stubStream{recvCount: 1, sendErr: tt.sendErr, recvErr: tt.recvErr}}
-				_, err := stubClient(conn).Execute(t.Context(), &restfile.Request{GRPC: gr}, opt, nil)
+				var session *stream.Session
+				hook := func(s *stream.Session) { session = s }
+				_, err := stubClient(conn).Execute(t.Context(), &restfile.Request{GRPC: gr}, opt, hook)
 				if !errors.Is(err, tt.want) {
 					t.Fatalf("Execute = %v, want %v", err, tt.want)
+				}
+				if got := session.StatsSnapshot().Sent; got != 0 {
+					t.Fatalf("%d messages count as sent, want none", got)
 				}
 			})
 		}
