@@ -33,6 +33,11 @@ func (s *Store) MigrateJSON(path string) (int, error) {
 	}
 	path = filepath.Clean(path)
 
+	// Fast read-only check so normal startups after legacy migration do not take a write lock.
+	if done, err := metaHas(db, metaMigJSON); err != nil || done {
+		return 0, err
+	}
+
 	tx, err := db.Begin()
 	if err != nil {
 		return 0, diag.WrapAs(diag.ClassHistory, err, "begin history migration tx")
@@ -106,9 +111,13 @@ func rowCount(tx *sql.Tx) (int64, error) {
 	return n, nil
 }
 
-func metaHas(tx *sql.Tx, key string) (bool, error) {
+type queryRower interface {
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+func metaHas(q queryRower, key string) (bool, error) {
 	var v string
-	err := tx.QueryRow(`SELECT v FROM meta WHERE k = ?`, key).Scan(&v)
+	err := q.QueryRow(`SELECT v FROM meta WHERE k = ?`, key).Scan(&v)
 	if err == nil {
 		return true, nil
 	}

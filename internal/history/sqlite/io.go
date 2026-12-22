@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	sqlitedrv "modernc.org/sqlite"
-	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/fsx"
@@ -166,8 +165,7 @@ func (s *Store) Backup(path string) error {
 			return err
 		}
 		_, err = dst.(driver.ExecerContext).ExecContext(context.Background(), `PRAGMA journal_mode=DELETE;`, nil)
-		var se *sqlitedrv.Error
-		if errors.As(err, &se) && se.Code()&0xff == sqlite3.SQLITE_BUSY {
+		if isBusyErr(err) {
 			// Another connection holds the target, so it stays in WAL mode. The copy is complete.
 			err = nil
 		}

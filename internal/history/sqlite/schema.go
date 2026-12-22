@@ -1,10 +1,17 @@
 package sqlite
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"math/rand/v2"
 	"strconv"
+	"strings"
 	"time"
+
+	sqlitedrv "modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
 )
@@ -14,11 +21,15 @@ const (
 
 	// The history db and backup targets wait this long for locks other connections hold.
 	busyTimeout = 5 * time.Second
+
+	busyRetryMin = 5 * time.Millisecond
+	busyRetryMax = 50 * time.Millisecond
 )
 
 type mig struct {
 	ver int
 	qs  []string
+	fn  func(context.Context, *sql.Conn) error
 }
 
 type integrityCheckError struct {
@@ -33,11 +44,10 @@ func (e *integrityCheckError) Error() string {
 	return "history " + e.Check + " failed: " + e.Result
 }
 
-// These are applied on every open because several settings are
-// connection scoped and not persisted in the database file itself.
-var pragmas = []string{
+// Connection-scoped pragmas that do not modify the database header.
+// Applied on every open and also encoded in storeURI for pooled reconnects.
+var connPragmas = []string{
 	fmt.Sprintf("PRAGMA busy_timeout=%d;", busyTimeout.Milliseconds()),
-	`PRAGMA journal_mode=WAL;`,
 	`PRAGMA synchronous=FULL;`,
 	`PRAGMA foreign_keys=ON;`,
 	`PRAGMA temp_store=MEMORY;`,
@@ -87,17 +97,107 @@ var migs = []mig{
 	},
 	{
 		ver: 3,
-		qs: []string{
-			`ALTER TABLE hist ADD COLUMN env_sel_json BLOB;`,
-		},
+		fn:  migrateV3EnvSelection,
 	},
 }
 
+func migrateV3EnvSelection(ctx context.Context, conn *sql.Conn) error {
+	exists, err := connColumnExists(ctx, conn, "hist", "env_sel_json")
+	if err != nil {
+		return err
+	}
+	if exists {
+		return nil
+	}
+	_, err = conn.ExecContext(ctx, `ALTER TABLE hist ADD COLUMN env_sel_json BLOB;`)
+	return err
+}
+
+func connColumnExists(ctx context.Context, conn *sql.Conn, table, name string) (bool, error) {
+	rows, err := conn.QueryContext(ctx, "PRAGMA table_info("+table+");")
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var (
+			cid     int
+			col     string
+			kind    string
+			notNull int
+			def     any
+			pk      int
+		)
+		if err := rows.Scan(&cid, &col, &kind, &notNull, &def, &pk); err != nil {
+			return false, err
+		}
+		if col == name {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+func isBusyErr(err error) bool {
+	var se *sqlitedrv.Error
+	return errors.As(err, &se) && se.Code()&0xff == sqlite3.SQLITE_BUSY
+}
+
+// retryBusy retries operations that can fail immediately with SQLITE_BUSY
+// despite busy_timeout (notably lock-upgrade deadlocks when switching a new
+// database from DELETE to WAL mode).
+func retryBusy(deadline time.Time, fn func() error) error {
+	delay := busyRetryMin
+	for {
+		err := fn()
+		if err == nil || !isBusyErr(err) {
+			return err
+		}
+		rem := time.Until(deadline)
+		if rem <= 0 {
+			return err
+		}
+		wait := min(delay+rand.N(delay), rem)
+		time.Sleep(wait)
+		delay = min(delay*2, busyRetryMax)
+	}
+}
+
 func applyPragmas(db *sql.DB) error {
-	for _, q := range pragmas {
-		if _, err := db.Exec(q); err != nil {
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return diag.WrapAs(diag.ClassHistory, err, "acquire history db conn")
+	}
+	defer func() { _ = conn.Close() }()
+	return applyPragmasConn(ctx, conn, time.Now().Add(busyTimeout))
+}
+
+func applyPragmasConn(ctx context.Context, conn *sql.Conn, deadline time.Time) error {
+	for _, q := range connPragmas {
+		if _, err := conn.ExecContext(ctx, q); err != nil {
 			return diag.WrapAs(diag.ClassHistory, err, "apply history pragma")
 		}
+	}
+	return ensureWAL(ctx, conn, deadline)
+}
+
+// ensureWAL switches the database to WAL mode when needed. Checking the current
+// mode first avoids write locks on already-initialized databases, and retryBusy
+// recovers from SQLite's immediate SQLITE_BUSY on concurrent DELETE->WAL upgrades.
+func ensureWAL(ctx context.Context, conn *sql.Conn, deadline time.Time) error {
+	err := retryBusy(deadline, func() error {
+		var mode string
+		if err := conn.QueryRowContext(ctx, `PRAGMA journal_mode;`).Scan(&mode); err != nil {
+			return err
+		}
+		if strings.EqualFold(mode, "wal") {
+			return nil
+		}
+		return conn.QueryRowContext(ctx, `PRAGMA journal_mode=WAL;`).Scan(&mode)
+	})
+	if err != nil {
+		return diag.WrapAs(diag.ClassHistory, err, "apply history pragma")
 	}
 	return nil
 }
@@ -110,42 +210,99 @@ func schemaVersion(db *sql.DB) (int, error) {
 	return v, nil
 }
 
-func setSchemaVersion(tx *sql.Tx, v int) error {
+func schemaVersionConn(ctx context.Context, conn *sql.Conn, deadline time.Time) (int, error) {
+	var v int
+	err := retryBusy(deadline, func() error {
+		return conn.QueryRowContext(ctx, `PRAGMA user_version;`).Scan(&v)
+	})
+	if err != nil {
+		return 0, diag.WrapAs(diag.ClassHistory, err, "read history schema version")
+	}
+	return v, nil
+}
+
+func setSchemaVersionConn(ctx context.Context, conn *sql.Conn, v int) error {
 	q := "PRAGMA user_version = " + strconv.Itoa(v)
-	if _, err := tx.Exec(q); err != nil {
+	if _, err := conn.ExecContext(ctx, q); err != nil {
 		return diag.WrapAs(diag.ClassHistory, err, "set history schema version")
 	}
 	return nil
 }
 
+func beginImmediate(ctx context.Context, conn *sql.Conn, deadline time.Time) error {
+	err := retryBusy(deadline, func() error {
+		_, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE;`)
+		return err
+	})
+	if err != nil {
+		return diag.WrapAs(diag.ClassHistory, err, "begin history schema migration tx")
+	}
+	return nil
+}
+
 func migrateSchema(db *sql.DB) error {
+	ctx := context.Background()
+	deadline := time.Now().Add(busyTimeout)
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return diag.WrapAs(diag.ClassHistory, err, "acquire history db conn")
+	}
+	defer func() { _ = conn.Close() }()
+
 	// Schema upgrades are forward only and conservative.
 	// If the file is newer than this build understands, it stops instead of guessing.
 	// That protects user data from accidental downgrade writes.
-	if err := applyPragmas(db); err != nil {
+	if err := applyPragmasConn(ctx, conn, deadline); err != nil {
 		return err
 	}
 
-	v, err := schemaVersion(db)
+	v, err := schemaVersionConn(ctx, conn, deadline)
 	if err != nil {
 		return err
 	}
 	// Opening a database created by a newer build is rejected early.
 	// Continuing would risk silent damage from unknown schema changes.
 	if v > schemaVer {
-		return diag.Newf(
-			diag.ClassHistory,
-			"history schema version %d is newer than supported %d",
-			v,
-			schemaVer,
-		)
+		return newerSchemaError(v)
+	}
+	if v == schemaVer {
+		return nil
+	}
+	return migrateLocked(ctx, conn, deadline)
+}
+
+func migrateLocked(ctx context.Context, conn *sql.Conn, deadline time.Time) error {
+	if err := beginImmediate(ctx, conn, deadline); err != nil {
+		return err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(context.Background(), `ROLLBACK;`)
+		}
+	}()
+
+	// Re-read user_version under the write lock so concurrent openers never
+	// re-apply migrations or downgrade user_version after another process finished.
+	v, err := schemaVersionConn(ctx, conn, deadline)
+	if err != nil {
+		return err
+	}
+	if v > schemaVer {
+		return newerSchemaError(v)
+	}
+	if v == schemaVer {
+		return nil
 	}
 
 	for _, m := range migs {
 		if m.ver <= v {
 			continue
 		}
-		if err := applyMigration(db, m); err != nil {
+		if err := execMigration(ctx, conn, m); err != nil {
+			return err
+		}
+		if err := setSchemaVersionConn(ctx, conn, m.ver); err != nil {
 			return err
 		}
 		v = m.ver
@@ -159,33 +316,74 @@ func migrateSchema(db *sql.DB) error {
 			schemaVer,
 		)
 	}
+	if _, err := conn.ExecContext(ctx, `COMMIT;`); err != nil {
+		return diag.WrapAs(diag.ClassHistory, err, "commit history schema migration tx")
+	}
+	committed = true
 	return nil
 }
 
 func applyMigration(db *sql.DB, m mig) error {
-	// Each version step runs as a full transaction so either all DDL
-	// for that step is visible, or none of it is.
-	tx, err := db.Begin()
+	ctx := context.Background()
+	deadline := time.Now().Add(busyTimeout)
+	conn, err := db.Conn(ctx)
 	if err != nil {
-		return diag.WrapAs(diag.ClassHistory, err, "begin history schema migration tx")
+		return diag.WrapAs(diag.ClassHistory, err, "acquire history db conn")
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer func() { _ = conn.Close() }()
 
-	for _, q := range m.qs {
-		if _, err := tx.Exec(q); err != nil {
-			return diag.WrapAsf(diag.ClassHistory, err,
-				"apply history schema migration v%d",
-				m.ver,
-			)
-		}
-	}
-	if err := setSchemaVersion(tx, m.ver); err != nil {
+	if err := beginImmediate(ctx, conn, deadline); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(context.Background(), `ROLLBACK;`)
+		}
+	}()
+
+	v, err := schemaVersionConn(ctx, conn, deadline)
+	if err != nil {
+		return err
+	}
+	if v >= m.ver {
+		return nil
+	}
+	if err := execMigration(ctx, conn, m); err != nil {
+		return err
+	}
+	if err := setSchemaVersionConn(ctx, conn, m.ver); err != nil {
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, `COMMIT;`); err != nil {
 		return diag.WrapAs(diag.ClassHistory, err, "commit history schema migration tx")
 	}
+	committed = true
 	return nil
+}
+
+func execMigration(ctx context.Context, conn *sql.Conn, m mig) error {
+	if m.fn != nil {
+		if err := m.fn(ctx, conn); err != nil {
+			return diag.WrapAsf(diag.ClassHistory, err, "apply history schema migration v%d", m.ver)
+		}
+		return nil
+	}
+	for _, q := range m.qs {
+		if _, err := conn.ExecContext(ctx, q); err != nil {
+			return diag.WrapAsf(diag.ClassHistory, err, "apply history schema migration v%d", m.ver)
+		}
+	}
+	return nil
+}
+
+func newerSchemaError(v int) error {
+	return diag.Newf(
+		diag.ClassHistory,
+		"history schema version %d is newer than supported %d",
+		v,
+		schemaVer,
+	)
 }
 
 func checkDB(db *sql.DB, full bool) error {
