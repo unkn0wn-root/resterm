@@ -122,7 +122,7 @@ func loadRunnerState(h engine.Executor, paths statePaths, opts Options) error {
 }
 
 func saveRunnerState(h engine.Executor, paths statePaths, opts Options) error {
-	if !usesStateDir(opts) {
+	if !opts.PersistGlobals && !opts.PersistAuth {
 		return nil
 	}
 	if err := os.MkdirAll(paths.Root, 0o700); err != nil {

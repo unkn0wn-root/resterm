@@ -32,8 +32,8 @@ func RunPlan(ctx context.Context, pl Plan) (*Report, error) {
 		return nil, UsageError{err: ErrInvalidPlan}
 	}
 	rep, err := runner.RunPlan(ctx, pl.pl)
-	if err != nil && rep == nil {
+	if rep == nil {
 		return nil, wrapUsage(err)
 	}
-	return reportFromRunner(rep), err
+	return reportFromRunner(rep), wrapUsage(err)
 }

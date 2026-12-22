@@ -26,8 +26,12 @@ func (s *chainState) entries(err error, depth int) []ChainEntry {
 	if depth >= maxChainDepth {
 		return []ChainEntry{{Kind: ChainCause, Message: "error chain truncated"}}
 	}
-	if s.markSeen(err) {
+	tracked, seen := s.enter(err)
+	if seen {
 		return nil
+	}
+	if tracked {
+		defer delete(s.seen, err)
 	}
 
 	if e, ok := err.(*diagnosticError); ok {
@@ -141,19 +145,21 @@ func (s *chainState) typedWrapper(
 	}}
 }
 
-func (s *chainState) markSeen(err error) bool {
+// enter tracks active ancestors so cycles stop without dropping shared
+// sentinel causes across sibling branches of errors.Join.
+func (s *chainState) enter(err error) (tracked, seen bool) {
 	if err == nil {
-		return true
+		return false, true
 	}
-	// Equal values such as two EACCES are separate causes. Only a pointer can form a loop.
-	if reflect.TypeOf(err).Kind() != reflect.Pointer {
-		return false
+	t := reflect.TypeOf(err)
+	if t == nil || !t.Comparable() {
+		return false, false
 	}
 	if _, ok := s.seen[err]; ok {
-		return true
+		return false, true
 	}
 	s.seen[err] = struct{}{}
-	return false
+	return true, false
 }
 
 func (s *chainState) shouldSkip(msg string) bool {

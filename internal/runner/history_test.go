@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"html"
 	"net/http"
@@ -672,9 +671,11 @@ func TestRunTriesEverySaveAndKeepsTheReport(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				for _, name := range tt.broken {
 					path := filepath.Join(dir, name)
-					err := os.Mkdir(path, 0o700)
+					var err error
 					if name == "art" {
-						err = errors.Join(os.Remove(path), os.WriteFile(path, nil, 0o600))
+						err = os.WriteFile(path, nil, 0o600)
+					} else {
+						err = os.Mkdir(path, 0o700)
 					}
 					if err != nil {
 						t.Error(err)
@@ -726,4 +727,39 @@ func TestRunTriesEverySaveAndKeepsTheReport(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("history only with broken state dir skips runner state error", func(t *testing.T) {
+		dir := t.TempDir()
+		srv := httptest.NewServer(http.NotFoundHandler())
+		defer srv.Close()
+
+		stateFile := filepath.Join(dir, "state-as-file")
+		if err := os.WriteFile(stateFile, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(dir, "one.http")
+		if err := os.WriteFile(file, []byte("GET "+srv.URL+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		rep, err := RunContext(t.Context(), Options{
+			FilePath:      file,
+			WorkspaceRoot: dir,
+			StateDir:      stateFile,
+			History:       true,
+		})
+		if rep == nil || rep.Total != 1 {
+			t.Fatalf("report = %+v, want finished run (err: %v)", rep, err)
+		}
+		if err == nil {
+			t.Fatal("expected history save error")
+		}
+		rendered := diag.Render(err)
+		if !strings.Contains(rendered, "save runner history") {
+			t.Fatalf("rendered = %q, want save runner history", rendered)
+		}
+		if strings.Contains(rendered, "save runner state") {
+			t.Fatalf("rendered = %q, unexpected save runner state error", rendered)
+		}
+	})
 }

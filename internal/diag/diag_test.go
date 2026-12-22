@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/textproto"
 	"net/url"
@@ -551,6 +552,28 @@ func TestRenderJoinedErrorHeaderOnOneLine(t *testing.T) {
 				"│   ╰─> context deadline exceeded",
 				"╰─> b",
 				"    ╰─> context deadline exceeded",
+			},
+		},
+		{
+			"same pointer sentinel twice",
+			errors.Join(fmt.Errorf("a: %w", fs.ErrPermission), fmt.Errorf("b: %w", fs.ErrPermission)),
+			[]string{
+				"error[filesystem]: a: permission denied; b: permission denied",
+				"├─> a",
+				"│   ╰─> permission denied",
+				"╰─> b",
+				"    ╰─> permission denied",
+			},
+		},
+		{
+			"same canceled sentinel twice",
+			errors.Join(fmt.Errorf("a: %w", context.Canceled), fmt.Errorf("b: %w", context.Canceled)),
+			[]string{
+				"error[canceled]: a: context canceled; b: context canceled",
+				"├─> a",
+				"│   ╰─> context canceled",
+				"╰─> b",
+				"    ╰─> context canceled",
 			},
 		},
 		{

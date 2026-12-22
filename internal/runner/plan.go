@@ -175,9 +175,11 @@ func RunPlan(ctx context.Context, pl *Plan) (_ *Report, err error) {
 	flushed := false
 	defer func() {
 		if err != nil {
-			secs := rep.seal(exec, doc, env)
-			if hist != nil && !flushed {
-				_ = hist.Flush(secs...)
+			if !flushed {
+				secs := rep.seal(exec, doc, env)
+				if hist != nil {
+					_ = hist.Flush(secs...)
+				}
 			}
 			err = diag.Redact(err, rep.secrets.Text)
 		}

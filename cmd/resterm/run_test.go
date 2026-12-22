@@ -1791,7 +1791,32 @@ func TestRunCmdKeepsReportWhenSaveFails(t *testing.T) {
 			t.Fatalf("exit code = %d, stdout = %q", code, out.String())
 		}
 	})
+
+	t.Run("write failure with save failure keeps filesystem exit and single wrap", func(t *testing.T) {
+		cmd := newRunCmd()
+		cmd.out = failingWriter{err: errors.New("stdout broken")}
+		if err := cmd.fs.Parse([]string{"--history", "--state-dir", stateDir, pass}); err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		err := cmd.run()
+		if code := cli.ExitCode(err); code != runfail.ExitFilesystem {
+			t.Fatalf("exit code = %d, want %d (err: %v)", code, runfail.ExitFilesystem, err)
+		}
+		rendered := diag.Render(err)
+		if strings.Contains(rendered, "print report") {
+			t.Fatalf("diagnostic double-wrapped write error: %q", rendered)
+		}
+		for _, want := range []string{"write report", "stdout broken", saveErr} {
+			if strings.Count(rendered, want) != 1 {
+				t.Fatalf("diagnostic = %q, want %q once", rendered, want)
+			}
+		}
+	})
 }
+
+type failingWriter struct{ err error }
+
+func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }
 
 func TestRunCmdInteractiveWebSocketWritesReportAndExits26(t *testing.T) {
 	dir := t.TempDir()

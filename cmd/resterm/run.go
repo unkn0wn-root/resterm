@@ -223,13 +223,18 @@ func (c *runCmd) run() error {
 		return runExit(runErr, c.failureExitCode(runErr))
 	}
 	if err := c.writeReport(rep); err != nil {
-		code := runExitCodeUsage
-		if !isRunUsageError(err) {
-			err = fmt.Errorf("write report: %w", err)
-			code = c.failureExitCode(err)
+		usage := isRunUsageError(err)
+		if !usage {
+			err = diag.Wrap(err, "write report")
+		} else if runErr != nil {
+			err = diag.Wrap(err, "print report")
 		}
 		if runErr != nil {
-			err = errors.Join(diag.Wrap(err, "print report"), runErr)
+			err = errors.Join(err, runErr)
+		}
+		code := runExitCodeUsage
+		if !usage {
+			code = c.failureExitCode(err)
 		}
 		return runExit(err, code)
 	}
