@@ -21,6 +21,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/runner"
+	runfail "github.com/unkn0wn-root/resterm/internal/runx/fail"
 	"github.com/unkn0wn-root/resterm/internal/scriptapi"
 	"github.com/unkn0wn-root/resterm/internal/termcolor"
 )
@@ -1669,5 +1670,70 @@ func TestRunCmdRejectsUnknownEnvironmentWithoutEnvFile(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), `unknown environment "nope"`) {
 		t.Fatalf("error = %q, want unknown environment message", err.Error())
+	}
+}
+
+func TestRunCmdHistorySaveFailureExits25(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	stateDir := filepath.Join(dir, "state")
+	if err := os.MkdirAll(filepath.Join(stateDir, "history.db"), 0o700); err != nil {
+		t.Fatalf("mkdir history.db blocker: %v", err)
+	}
+	file := filepath.Join(dir, "one.http")
+	if err := os.WriteFile(file, []byte("GET "+srv.URL+"\n"), 0o600); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+
+	for _, tt := range []struct {
+		name string
+		args []string
+		want int
+	}{
+		{
+			name: "detailed mode default",
+			args: []string{"--history", "--state-dir", stateDir, file},
+			want: runfail.ExitFilesystem,
+		},
+		{
+			name: "detailed mode json",
+			args: []string{"--history", "--state-dir", stateDir, "--format", "json", file},
+			want: runfail.ExitFilesystem,
+		},
+		{
+			name: "summary mode",
+			args: []string{"--history", "--state-dir", stateDir, "--exit-code-mode", "summary", file},
+			want: 1,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			cmd := newRunCmd()
+			cmd.out = &out
+			if err := cmd.fs.Parse(tt.args); err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			err := cmd.run()
+			if err == nil {
+				t.Fatalf("expected error, stdout=%q", out.String())
+			}
+			if cli.IsExitCodeOnly(err) {
+				t.Fatalf("expected printable error, got exit-code-only: %v", err)
+			}
+			if code := cli.ExitCode(err); code != tt.want {
+				t.Fatalf("exit code = %d, want %d (err: %v)", code, tt.want, err)
+			}
+			if out.Len() != 0 {
+				t.Fatalf("expected empty stdout on history save failure, got %q", out.String())
+			}
+			if rendered := diag.Render(err); !strings.Contains(rendered, "save runner history") {
+				t.Fatalf("diagnostic = %q, want save runner history", rendered)
+			}
+		})
 	}
 }

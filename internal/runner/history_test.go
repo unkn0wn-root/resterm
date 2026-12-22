@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"fmt"
 	"html"
@@ -10,14 +11,17 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/history"
 	histdb "github.com/unkn0wn-root/resterm/internal/history/sqlite"
 	"github.com/unkn0wn-root/resterm/internal/redact"
+	runfail "github.com/unkn0wn-root/resterm/internal/runx/fail"
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
@@ -461,4 +465,137 @@ func TestRunWithoutHistoryWritesNothing(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(stateDir, "history.db")); !os.IsNotExist(err) {
 		t.Fatalf("history.db exists: %v", err)
 	}
+}
+
+func TestRunHistorySaveFailureReturnsFilesystemError(t *testing.T) {
+	srv := historyServer(t)
+
+	t.Run("history path is a directory", func(t *testing.T) {
+		dir := t.TempDir()
+		stateDir := filepath.Join(dir, "state")
+		if err := os.MkdirAll(filepath.Join(stateDir, "history.db"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(dir, "multi.http")
+		src := strings.Join([]string{
+			"### One",
+			"GET " + srv.URL + "/ok",
+			"",
+			"### Two",
+			"GET " + srv.URL + "/ok",
+			"",
+		}, "\n")
+		if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		rep, err := RunContext(t.Context(), Options{
+			FilePath:      file,
+			WorkspaceRoot: dir,
+			StateDir:      stateDir,
+			History:       true,
+			Select:        Select{All: true},
+		})
+		if err == nil {
+			t.Fatalf("expected history save error, got report %+v", rep)
+		}
+		if f := runfail.FromError(err); f.Code != runfail.CodeFilesystem || f.ExitCode != runfail.ExitFilesystem {
+			t.Fatalf("failure = %+v, want filesystem exit %d (err: %v)", f, runfail.ExitFilesystem, err)
+		}
+		rendered := diag.Render(err)
+		if strings.Count(rendered, "error[") != 1 {
+			t.Fatalf("expected one deduplicated diagnostic block, got:\n%s", rendered)
+		}
+	})
+
+	t.Run("newer schema version", func(t *testing.T) {
+		dir := t.TempDir()
+		stateDir := filepath.Join(dir, "state")
+		if err := os.MkdirAll(stateDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		db, err := sql.Open("sqlite", filepath.Join(stateDir, "history.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`PRAGMA user_version = 99;`); err != nil {
+			_ = db.Close()
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(dir, "one.http")
+		if err := os.WriteFile(file, []byte("GET "+srv.URL+"/ok\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := RunContext(t.Context(), Options{
+			FilePath:      file,
+			WorkspaceRoot: dir,
+			StateDir:      stateDir,
+			History:       true,
+		}); err == nil {
+			t.Fatal("expected newer schema version error")
+		} else if f := runfail.FromError(err); f.ExitCode != runfail.ExitFilesystem {
+			t.Fatalf("exit code = %d, want %d (err: %v)", f.ExitCode, runfail.ExitFilesystem, err)
+		}
+	})
+
+	t.Run("read-only state dir", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("POSIX non-root chmod enforcement only")
+		}
+		dir := t.TempDir()
+		stateDir := filepath.Join(dir, "ro-state")
+		if err := os.MkdirAll(stateDir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(stateDir, 0o700) })
+		file := filepath.Join(dir, "one.http")
+		if err := os.WriteFile(file, []byte("GET "+srv.URL+"/ok\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := RunContext(t.Context(), Options{
+			FilePath:      file,
+			WorkspaceRoot: dir,
+			StateDir:      stateDir,
+			History:       true,
+		}); err == nil {
+			t.Fatal("expected read-only state dir error")
+		} else if f := runfail.FromError(err); f.ExitCode != runfail.ExitFilesystem {
+			t.Fatalf("exit code = %d, want %d (err: %v)", f.ExitCode, runfail.ExitFilesystem, err)
+		}
+	})
+
+	t.Run("redacts secret in history save error path", func(t *testing.T) {
+		const secret = "hist-path-secret-9988"
+		dir := t.TempDir()
+		stateDir := filepath.Join(dir, secret)
+		if err := os.MkdirAll(filepath.Join(stateDir, "history.db"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(dir, "secret.http")
+		src := strings.Join([]string{
+			"# @capture file-secret tok {{response.json.token}}",
+			"GET " + srv.URL + "/cap?v=" + secret,
+			"",
+		}, "\n")
+		if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := RunContext(t.Context(), Options{
+			FilePath:      file,
+			WorkspaceRoot: dir,
+			StateDir:      stateDir,
+			History:       true,
+		})
+		if err == nil {
+			t.Fatal("expected history save error")
+		}
+		if strings.Contains(err.Error(), secret) || strings.Contains(diag.Render(err), secret) {
+			t.Fatalf("history error leaked secret:\n%s", diag.Render(err))
+		}
+		if f := runfail.FromError(err); f.ExitCode != runfail.ExitFilesystem {
+			t.Fatalf("exit code = %d, want %d (err: %v)", f.ExitCode, runfail.ExitFilesystem, err)
+		}
+	})
 }
