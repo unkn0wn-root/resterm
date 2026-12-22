@@ -42,6 +42,10 @@ func NewScriptScope(in ScriptInput, w *Writes) *ScriptScope {
 }
 
 func (s *ScriptScope) Var(name string) (string, bool) {
+	// A script's own write wins over every other source.
+	if v, ok := s.writes.Variables.Get(name); ok {
+		return v, true
+	}
 	if s.stale {
 		s.vars = CollectNames(s.reread(*s.writes))
 		s.stale = false
@@ -53,7 +57,6 @@ func (s *ScriptScope) SetVar(name, value string) {
 	if !s.writes.Variables.Set(name, value) {
 		return
 	}
-	s.vars.Set(name, value)
 	s.stale = s.reread != nil
 }
 

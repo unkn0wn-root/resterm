@@ -39,6 +39,23 @@ func TestScriptScopeRereadsVariablesAfterAWrite(t *testing.T) {
 	}
 }
 
+func TestScriptScopeReadsItsOwnWritesDirectly(t *testing.T) {
+	var w Writes
+	sc := NewScriptScope(ScriptInput{
+		Variables: map[string]string{"a": "seed"},
+		Reread: func(Writes) map[string]string {
+			t.Error("reading the script's own write read every variable again")
+			return nil
+		},
+	}, &w)
+	for _, val := range []string{"1", "2"} {
+		sc.SetVar("A", val)
+		if got, ok := sc.Var("a"); !ok || got != val {
+			t.Fatalf("a = %q, %v, want %q", got, ok, val)
+		}
+	}
+}
+
 func TestScriptScopeWithoutReread(t *testing.T) {
 	var w Writes
 	sc := NewScriptScope(ScriptInput{Variables: map[string]string{"token": "seed"}}, &w)
