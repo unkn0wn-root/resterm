@@ -74,6 +74,7 @@ Related flags:
 Output rules:
 
 - `--body` only works with `--format auto`, `--format pretty`, or `--format raw`
+- `--body` with `--format auto` or `--format raw` writes binary response payloads as raw bytes without hex-dumping or adding a trailing newline
 - `--body` keeps the exit status, so a failing run can print only the body and still exit `1`
 - `--format pretty`, `--format raw`, and `--body` all require exactly one request result
 - `--response` only works with `--format json`

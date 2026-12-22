@@ -5379,3 +5379,195 @@ func TestRunDigestExpandsFileAuthTemplates(t *testing.T) {
 		t.Fatalf("status = %d, want 200", resp.StatusCode)
 	}
 }
+
+func TestRunInteractiveWebSocketProducesPerRequestReport(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "ok")
+	}))
+	defer srv.Close()
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws"
+
+	t.Run("single request fails with protocol report and no side effects", func(t *testing.T) {
+		hits.Store(0)
+		dir := t.TempDir()
+		file := filepath.Join(dir, "ws.http")
+		src := strings.Join([]string{
+			"### Socket",
+			"# @name socket",
+			"# @websocket",
+			"# @script pre-request",
+			"> vars.global.set(\"ran\", \"yes\");",
+			"GET " + wsURL,
+			"",
+		}, "\n")
+		if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		stateDir := filepath.Join(dir, "state")
+		rep, err := RunContext(t.Context(), Options{
+			FilePath:       file,
+			WorkspaceRoot:  dir,
+			StateDir:       stateDir,
+			PersistGlobals: true,
+		})
+		if err != nil {
+			t.Fatalf("RunContext returned fatal error %v, want report", err)
+		}
+		if hits.Load() != 0 {
+			t.Fatalf("server hits = %d, want 0", hits.Load())
+		}
+		if rep.Total != 1 || rep.Failed != 1 || rep.Passed != 0 {
+			t.Fatalf("counts = total:%d passed:%d failed:%d", rep.Total, rep.Passed, rep.Failed)
+		}
+		if got := rep.Results[0].Failure; got.Code != runfail.CodeProtocol || got.ExitCode != runfail.ExitProtocol {
+			t.Fatalf("failure = %+v, want protocol exit %d", got, runfail.ExitProtocol)
+		}
+		if got := ExitCode(rep, runfail.ExitDetailed); got != runfail.ExitProtocol {
+			t.Fatalf("detailed exit code = %d, want %d", got, runfail.ExitProtocol)
+		}
+		if got := ExitCode(rep, runfail.ExitSummary); got != runfail.ExitFailure {
+			t.Fatalf("summary exit code = %d, want %d", got, runfail.ExitFailure)
+		}
+		var jsonBuf strings.Builder
+		if err := rep.WriteJSON(&jsonBuf); err != nil {
+			t.Fatalf("WriteJSON: %v", err)
+		}
+		if !strings.Contains(jsonBuf.String(), "interactive websocket") {
+			t.Fatalf("json report missing error:\n%s", jsonBuf.String())
+		}
+		var junitBuf strings.Builder
+		if err := rep.WriteJUnit(&junitBuf); err != nil {
+			t.Fatalf("WriteJUnit: %v", err)
+		}
+		if !strings.Contains(junitBuf.String(), "interactive websocket") {
+			t.Fatalf("junit report missing error:\n%s", junitBuf.String())
+		}
+		stateBytes, err := os.ReadFile(filepath.Join(stateDir, "runtime.json"))
+		if err != nil {
+			t.Fatalf("read runtime.json: %v", err)
+		}
+		if strings.Contains(string(stateBytes), `"ran"`) {
+			t.Fatalf("pre-request script ran before rejecting interactive websocket:\n%s", stateBytes)
+		}
+	})
+
+	t.Run("multi-request continues or stops per fail-fast", func(t *testing.T) {
+		dir := t.TempDir()
+		file := filepath.Join(dir, "multi.http")
+		src := strings.Join([]string{
+			"### Socket",
+			"# @name socket",
+			"# @websocket",
+			"GET " + wsURL,
+			"",
+			"### After",
+			"# @name after",
+			"GET " + srv.URL + "/ok",
+			"",
+		}, "\n")
+		if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		hits.Store(0)
+		rep, err := RunContext(t.Context(), Options{
+			FilePath:      file,
+			WorkspaceRoot: dir,
+			Select:        Select{All: true},
+		})
+		if err != nil {
+			t.Fatalf("RunContext: %v", err)
+		}
+		if rep.Total != 2 || rep.Failed != 1 || rep.Passed != 1 || hits.Load() != 1 {
+			t.Fatalf(
+				"without fail-fast: total=%d passed=%d failed=%d hits=%d",
+				rep.Total,
+				rep.Passed,
+				rep.Failed,
+				hits.Load(),
+			)
+		}
+
+		hits.Store(0)
+		rep, err = RunContext(t.Context(), Options{
+			FilePath:      file,
+			WorkspaceRoot: dir,
+			Select:        Select{All: true},
+			FailFast:      true,
+		})
+		if err != nil {
+			t.Fatalf("RunContext fail-fast: %v", err)
+		}
+		if rep.Total != 2 || rep.Failed != 1 || rep.Skipped != 1 || rep.StopReason != stopReasonFailFast ||
+			hits.Load() != 0 {
+			t.Fatalf("with fail-fast: total=%d failed=%d skipped=%d stop=%q hits=%d",
+				rep.Total, rep.Failed, rep.Skipped, rep.StopReason, hits.Load())
+		}
+	})
+
+	t.Run("when false skips interactive websocket cleanly", func(t *testing.T) {
+		dir := t.TempDir()
+		file := filepath.Join(dir, "skip.http")
+		src := strings.Join([]string{
+			"### Socket",
+			"# @when false",
+			"# @websocket",
+			"GET " + wsURL,
+			"",
+		}, "\n")
+		if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		rep, err := RunContext(t.Context(), Options{FilePath: file, WorkspaceRoot: dir})
+		if err != nil {
+			t.Fatalf("RunContext: %v", err)
+		}
+		if !rep.Success() || rep.Skipped != 1 {
+			t.Fatalf("rep = %+v, want skipped success", rep)
+		}
+	})
+
+	t.Run("workflow with on-failure continue reports step failure and continues", func(t *testing.T) {
+		hits.Store(0)
+		dir := t.TempDir()
+		file := filepath.Join(dir, "wf.http")
+		src := strings.Join([]string{
+			"# @workflow flow on-failure=continue",
+			"# @step Socket using=socket",
+			"# @step After using=after",
+			"",
+			"### Socket",
+			"# @name socket",
+			"# @websocket",
+			"GET " + wsURL,
+			"",
+			"### After",
+			"# @name after",
+			"GET " + srv.URL + "/ok",
+			"",
+		}, "\n")
+		if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		rep, err := RunContext(t.Context(), Options{
+			FilePath:      file,
+			WorkspaceRoot: dir,
+			Select:        Select{Workflow: "flow"},
+		})
+		if err != nil {
+			t.Fatalf("RunContext workflow: %v", err)
+		}
+		if len(rep.Results) != 1 || len(rep.Results[0].Steps) != 2 {
+			t.Fatalf("unexpected workflow results: %+v", rep.Results)
+		}
+		if got := rep.Results[0].Steps[0].Failure.Code; got != runfail.CodeProtocol {
+			t.Fatalf("step 0 failure = %q, want %q", got, runfail.CodeProtocol)
+		}
+		if !rep.Results[0].Steps[1].Passed || hits.Load() != 1 {
+			t.Fatalf("step 1 = %+v hits=%d, want passed", rep.Results[0].Steps[1], hits.Load())
+		}
+	})
+}

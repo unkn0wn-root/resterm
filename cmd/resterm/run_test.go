@@ -21,6 +21,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/runner"
+	runfail "github.com/unkn0wn-root/resterm/internal/runx/fail"
 	"github.com/unkn0wn-root/resterm/internal/scriptapi"
 	"github.com/unkn0wn-root/resterm/internal/termcolor"
 )
@@ -1670,4 +1671,232 @@ func TestRunCmdRejectsUnknownEnvironmentWithoutEnvFile(t *testing.T) {
 	if !strings.Contains(err.Error(), `unknown environment "nope"`) {
 		t.Fatalf("error = %q, want unknown environment message", err.Error())
 	}
+}
+
+func TestRunCmdHistorySaveFailureExits25(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	stateDir := filepath.Join(dir, "state")
+	if err := os.MkdirAll(filepath.Join(stateDir, "history.db"), 0o700); err != nil {
+		t.Fatalf("mkdir history.db blocker: %v", err)
+	}
+	file := filepath.Join(dir, "one.http")
+	if err := os.WriteFile(file, []byte("GET "+srv.URL+"\n"), 0o600); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+
+	for _, tt := range []struct {
+		name string
+		args []string
+		want int
+	}{
+		{
+			name: "detailed mode default",
+			args: []string{"--history", "--state-dir", stateDir, file},
+			want: runfail.ExitFilesystem,
+		},
+		{
+			name: "detailed mode json",
+			args: []string{"--history", "--state-dir", stateDir, "--format", "json", file},
+			want: runfail.ExitFilesystem,
+		},
+		{
+			name: "summary mode",
+			args: []string{"--history", "--state-dir", stateDir, "--exit-code-mode", "summary", file},
+			want: 1,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			cmd := newRunCmd()
+			cmd.out = &out
+			if err := cmd.fs.Parse(tt.args); err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			err := cmd.run()
+			if err == nil {
+				t.Fatalf("expected error, stdout=%q", out.String())
+			}
+			if cli.IsExitCodeOnly(err) {
+				t.Fatalf("expected printable error, got exit-code-only: %v", err)
+			}
+			if code := cli.ExitCode(err); code != tt.want {
+				t.Fatalf("exit code = %d, want %d (err: %v)", code, tt.want, err)
+			}
+			if out.Len() != 0 {
+				t.Fatalf("expected empty stdout on history save failure, got %q", out.String())
+			}
+			if rendered := diag.Render(err); !strings.Contains(rendered, "save runner history") {
+				t.Fatalf("diagnostic = %q, want save runner history", rendered)
+			}
+		})
+	}
+}
+
+func TestRunCmdInteractiveWebSocketWritesReportAndExits26(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "ws.http")
+	src := strings.Join([]string{
+		"### Socket",
+		"# @name socket",
+		"# @websocket",
+		"GET ws://127.0.0.1:1/ws",
+		"",
+	}, "\n")
+	if err := os.WriteFile(file, []byte(src), 0o600); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+
+	for _, tt := range []struct {
+		name string
+		args []string
+		want int
+	}{
+		{name: "json detailed", args: []string{"--format", "json", file}, want: runfail.ExitProtocol},
+		{name: "json summary", args: []string{"--format", "json", "--exit-code-mode", "summary", file}, want: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			cmd := newRunCmd()
+			cmd.out = &out
+			if err := cmd.fs.Parse(tt.args); err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			err := cmd.run()
+			if err == nil {
+				t.Fatal("expected non-zero exit for failed interactive websocket report")
+			}
+			if !cli.IsExitCodeOnly(err) {
+				t.Fatalf("expected exit-code-only after writing report, got %v", err)
+			}
+			if code := cli.ExitCode(err); code != tt.want {
+				t.Fatalf("exit code = %d, want %d", code, tt.want)
+			}
+			var payload map[string]any
+			if jErr := json.Unmarshal(out.Bytes(), &payload); jErr != nil {
+				t.Fatalf("expected valid JSON report on stdout, got %q (%v)", out.String(), jErr)
+			}
+			if !strings.Contains(out.String(), "interactive websocket") {
+				t.Fatalf("JSON report missing failure message:\n%s", out.String())
+			}
+		})
+	}
+}
+
+func TestRunCmdBodyWritesRawBinaryBytes(t *testing.T) {
+	allBytes := make([]byte, 256)
+	for i := range allBytes {
+		allBytes[i] = byte(i)
+	}
+	largeBinary := bytes.Repeat(allBytes, 600) // > 128 KiB RawHeavyLimit
+
+	dir := t.TempDir()
+	file := filepath.Join(dir, "bin.http")
+	if err := os.WriteFile(file, []byte("# @name bin\nGET https://example.com/bin\n"), 0o600); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+
+	for _, tt := range []struct {
+		name string
+		args []string
+		body []byte
+		ct   string
+		tty  bool
+	}{
+		{name: "256 bytes auto", args: []string{"--body", file}, body: allBytes, ct: "application/octet-stream"},
+		{
+			name: "256 bytes raw",
+			args: []string{"--body", "--format", "raw", file},
+			body: allBytes,
+			ct:   "application/octet-stream",
+		},
+		{
+			name: "256 bytes tty",
+			args: []string{"--body", file},
+			body: allBytes,
+			ct:   "application/octet-stream",
+			tty:  true,
+		},
+		{
+			name: "large binary over heavy limit",
+			args: []string{"--body", file},
+			body: largeBinary,
+			ct:   "application/octet-stream",
+		},
+		{name: "empty body writes zero bytes", args: []string{"--body", file}, body: nil, ct: "text/plain"},
+		{name: "newline-only body writes exact newline", args: []string{"--body", file}, body: []byte("\n"), ct: "text/plain"},
+		{name: "pdf with trailing newlines stays raw", args: []string{"--body", file}, body: []byte("%PDF-1.7\n\n"), ct: "application/pdf"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			cmd := newRunCmd()
+			cmd.out = &out
+			cmd.stdoutTTY = tt.tty
+			cmd.newClient = stubRunClient
+			cmd.runFn = func(_ context.Context, _ runner.Options) (*runner.Report, error) {
+				rep := stubRunReport(true)
+				rep.Results[0].Response.Headers = http.Header{"Content-Type": {tt.ct}}
+				rep.Results[0].Response.Body = bytes.Clone(tt.body)
+				return rep, nil
+			}
+			if err := cmd.fs.Parse(tt.args); err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			if err := cmd.run(); err != nil {
+				t.Fatalf("run: %v", err)
+			}
+			if !bytes.Equal(out.Bytes(), tt.body) {
+				t.Fatalf("output len = %d, want %d bytes", out.Len(), len(tt.body))
+			}
+		})
+	}
+
+	t.Run("body pretty keeps binary summary", func(t *testing.T) {
+		var out bytes.Buffer
+		cmd := newRunCmd()
+		cmd.out = &out
+		cmd.newClient = stubRunClient
+		cmd.runFn = func(_ context.Context, _ runner.Options) (*runner.Report, error) {
+			rep := stubRunReport(true)
+			rep.Results[0].Response.Headers = http.Header{"Content-Type": {"application/octet-stream"}}
+			rep.Results[0].Response.Body = bytes.Clone(allBytes)
+			return rep, nil
+		}
+		if err := cmd.fs.Parse([]string{"--body", "--format", "pretty", file}); err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		if err := cmd.run(); err != nil {
+			t.Fatalf("run: %v", err)
+		}
+		if !strings.Contains(out.String(), "Binary body (256 B") {
+			t.Fatalf("pretty binary output = %q, want binary summary", out.String())
+		}
+	})
+
+	t.Run("format raw without body keeps hex dump", func(t *testing.T) {
+		var out bytes.Buffer
+		cmd := newRunCmd()
+		cmd.out = &out
+		cmd.newClient = stubRunClient
+		cmd.runFn = func(_ context.Context, _ runner.Options) (*runner.Report, error) {
+			rep := stubRunReport(true)
+			rep.Results[0].Response.Headers = http.Header{"Content-Type": {"application/octet-stream"}}
+			rep.Results[0].Response.Body = bytes.Clone(allBytes)
+			return rep, nil
+		}
+		if err := cmd.fs.Parse([]string{"--format", "raw", file}); err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		if err := cmd.run(); err != nil {
+			t.Fatalf("run: %v", err)
+		}
+		if !strings.Contains(out.String(), "Raw Body:") || !strings.Contains(out.String(), "00000000") {
+			t.Fatalf("raw view without --body = %q, want hex dump", out.String())
+		}
+	})
 }

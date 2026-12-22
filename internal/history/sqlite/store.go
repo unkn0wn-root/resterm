@@ -244,7 +244,7 @@ func openReadyDB(path string) (*sql.DB, error) {
 		return nil, err
 	}
 	makePrivate(path)
-	uri, err := fileURI(path)
+	uri, err := storeURI(path)
 	if err != nil {
 		return nil, err
 	}

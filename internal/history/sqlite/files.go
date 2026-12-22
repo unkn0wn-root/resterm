@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/url"
 	"os"
@@ -13,18 +14,46 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/diag"
 )
 
-// The driver stops reading a plain path at "?". An escaped file URI keeps all of it.
-func fileURI(path string) (string, error) {
+func fileURL(path string) (url.URL, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
-		return "", diag.WrapAs(diag.ClassFilesystem, err, "resolve db path")
+		return url.URL{}, diag.WrapAs(diag.ClassFilesystem, err, "resolve db path")
 	}
 	p := filepath.ToSlash(abs)
 	// A Windows drive path needs a leading slash, as in file:///C:/x.db.
 	if !strings.HasPrefix(p, "/") {
 		p = "/" + p
 	}
-	u := url.URL{Scheme: "file", Path: p}
+	return url.URL{Scheme: "file", Path: p}, nil
+}
+
+// The driver stops reading a plain path at "?". An escaped file URI keeps all of it.
+func fileURI(path string) (string, error) {
+	u, err := fileURL(path)
+	if err != nil {
+		return "", err
+	}
+	return u.String(), nil
+}
+
+// storeURI configures connection-scoped pragmas and IMMEDIATE write transactions
+// on every connection opened by database/sql. journal_mode=WAL is applied
+// separately because switching from DELETE to WAL can hit a lock-upgrade busy
+// error under concurrent cold start and needs bounded retry.
+func storeURI(path string) (string, error) {
+	u, err := fileURL(path)
+	if err != nil {
+		return "", err
+	}
+	u.RawQuery = url.Values{
+		"_pragma": {
+			fmt.Sprintf("busy_timeout(%d)", busyTimeout.Milliseconds()),
+			"synchronous(FULL)",
+			"foreign_keys(ON)",
+			"temp_store(MEMORY)",
+		},
+		"_txlock": {"immediate"},
+	}.Encode()
 	return u.String(), nil
 }
 

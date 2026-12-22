@@ -43,6 +43,12 @@ func TestFromErrorTypedFailures(t *testing.T) {
 			exit: ExitFilesystem,
 		},
 		{
+			name: "diag history",
+			err:  diag.New(diag.ClassHistory, "save runner history"),
+			code: CodeFilesystem,
+			exit: ExitFilesystem,
+		},
+		{
 			name: "script",
 			err:  diag.WrapAs(diag.ClassScript, errors.New("boom"), "pre-request"),
 			code: CodeScript,

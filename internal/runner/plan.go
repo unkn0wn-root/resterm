@@ -171,10 +171,11 @@ func RunPlan(ctx context.Context, pl *Plan) (_ *Report, err error) {
 		Warnings:     slices.Clone(pl.warns),
 		shortSecrets: rqeng.ShortSecrets(doc, env, shortSecret),
 	}
+	flushed := false
 	defer func() {
 		if err != nil {
 			secs := rep.seal(exec, doc, env)
-			if hist != nil {
+			if hist != nil && !flushed {
 				_ = hist.Flush(secs...)
 			}
 			err = diag.Redact(err, rep.secrets.Text)
@@ -198,6 +199,7 @@ func RunPlan(ctx context.Context, pl *Plan) (_ *Report, err error) {
 			return nil, err
 		}
 		rep.add(workflowRunResult(*out, envName))
+		flushed = true
 		return finishRun(rep, exec, hist, doc, env, pl.state, opt)
 	}
 
@@ -238,6 +240,7 @@ func RunPlan(ctx context.Context, pl *Plan) (_ *Report, err error) {
 		}
 		break
 	}
+	flushed = true
 	return finishRun(rep, exec, hist, doc, env, pl.state, opt)
 }
 
@@ -269,8 +272,8 @@ func finishRun(
 	rep.EndedAt = time.Now()
 	rep.Duration = rep.EndedAt.Sub(rep.StartedAt)
 	secs := rep.seal(exec, doc, env)
-	if hist != nil {
-		_ = hist.Flush(secs...)
+	if err := saveRunnerHistory(hist, secs); err != nil {
+		return nil, err
 	}
 	if opt.Response {
 		for i := range rep.Results {

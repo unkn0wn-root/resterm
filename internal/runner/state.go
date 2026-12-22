@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/unkn0wn-root/resterm/internal/config"
+	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/engine"
 	"github.com/unkn0wn-root/resterm/internal/fsx"
 	"github.com/unkn0wn-root/resterm/internal/history"
@@ -88,6 +89,18 @@ func openHistoryStore(paths statePaths, opts Options) *history.Buffer {
 		return nil
 	}
 	return &history.Buffer{Store: histdb.New(paths.History)}
+}
+
+func saveRunnerHistory(hist *history.Buffer, secrets []string) error {
+	if hist == nil {
+		return nil
+	}
+	flushErr := hist.Flush(secrets...)
+	closeErr := hist.Close()
+	if err := errors.Join(flushErr, closeErr); err != nil {
+		return diag.WrapAs(diag.ClassHistory, err, "save runner history")
+	}
+	return nil
 }
 
 func loadRunnerState(h engine.Executor, paths statePaths, opts Options) error {

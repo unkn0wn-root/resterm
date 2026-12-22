@@ -544,13 +544,23 @@ func (c *runCmd) writeBody(rep *runner.Report) error {
 		color = c.prettyColor()
 	}
 	def := c.themeDefinition()
-	return c.writeOutput(func(w io.Writer) error {
-		return runview.WriteBody(w, rep, runview.BodyOptions{
-			Mode:  mode,
-			Color: color,
-			Theme: def,
-		})
+	out, err := runview.RenderBodyBytes(rep, runview.BodyOptions{
+		Mode:  mode,
+		Color: color,
+		Theme: def,
 	})
+	if err != nil {
+		return err
+	}
+	if len(out.Data) == 0 {
+		return nil
+	}
+	data := out.Data
+	if !out.Binary && data[len(data)-1] != '\n' {
+		data = append(data, '\n')
+	}
+	_, err = c.stdout().Write(data)
+	return err
 }
 
 func (c *runCmd) writeOutput(fn func(io.Writer) error) error {
