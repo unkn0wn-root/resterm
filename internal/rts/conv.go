@@ -2,8 +2,10 @@ package rts
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 )
@@ -17,6 +19,9 @@ func ToStr(ctx *Ctx, pos Pos, v Value) (string, error) {
 	case VStr:
 		return v.S, nil
 	case VNum:
+		if v.S != "" {
+			return v.S, nil
+		}
 		if b, err := json.Marshal(v.N); err == nil {
 			return string(b), nil
 		}
@@ -77,6 +82,9 @@ func ToIface(v Value) any {
 	case VBool:
 		return v.B
 	case VNum:
+		if v.S != "" {
+			return json.Number(v.S)
+		}
 		return v.N
 	case VStr:
 		return v.S
@@ -112,6 +120,18 @@ func FromIface(ctx *Ctx, pos Pos, v any) (Value, error) {
 		return Bool(t), nil
 	case float64:
 		return Num(t), nil
+	case json.Number:
+		n, err := ParseNum(t.String())
+		if err != nil {
+			if errors.Is(err, strconv.ErrRange) {
+				return Null(), Errf(ctx, pos, "json number out of range")
+			}
+			return Null(), Errf(ctx, pos, "invalid json number")
+		}
+		if math.IsNaN(n.N) || math.IsInf(n.N, 0) {
+			return Null(), Errf(ctx, pos, "invalid json number")
+		}
+		return n, nil
 	case string:
 		if ctx != nil && ctx.Lim.MaxStr > 0 && len(t) > ctx.Lim.MaxStr {
 			return Null(), Errf(ctx, pos, "string too long")

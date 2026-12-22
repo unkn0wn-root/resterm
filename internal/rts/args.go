@@ -133,6 +133,16 @@ func (a Args) Num(i int) (float64, error) {
 	return numArg(a.ctx, a.pos, a.args[i], a.sig)
 }
 
+// NumVal validates that argument i is a VNum and returns the full Value,
+// preserving exact large-integer digits.
+func (a Args) NumVal(i int) (Value, error) {
+	v := a.args[i]
+	if v.K != VNum {
+		return Null(), Errf(a.ctx, a.pos, "%s expects number", a.sig)
+	}
+	return v, nil
+}
+
 func (a Args) FiniteNum(i int) (float64, error) {
 	n, err := a.Num(i)
 	if err != nil {

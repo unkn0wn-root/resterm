@@ -1,6 +1,8 @@
 package rtshost
 
 import (
+	"encoding/json"
+	"math"
 	"testing"
 	"time"
 
@@ -31,10 +33,13 @@ func TestStreamEnabled(t *testing.T) {
 		Summary: map[string]any{
 			"eventCount": 2,
 			"byteCount":  int64(12),
+			"bigSigned":  int64(9007199254740993),
+			"minSigned":  int64(math.MinInt64),
+			"maxUint":    uint64(math.MaxUint64),
 			"duration":   1500 * time.Millisecond,
 		},
 		Events: []map[string]any{
-			{"event": "ping", "index": 0},
+			{"event": "ping", "index": 0, "json": map[string]any{"id": json.Number("1234567890123456789")}},
 			{"event": "pong", "index": 1},
 		},
 	}
@@ -46,6 +51,10 @@ func TestStreamEnabled(t *testing.T) {
 		`stream.events()[0].event`:         "ping",
 		`str(stream.events()[1].index)`:    "1",
 		`str(stream.summary().byteCount)`:  "12",
+		`str(stream.summary().bigSigned)`:  "9007199254740993",
+		`str(stream.summary().minSigned)`:  "-9223372036854775808",
+		`str(stream.summary().maxUint)`:    "18446744073709551615",
+		`str(stream.events()[0].json.id)`:  "1234567890123456789",
 	}
 	for src, want := range tests {
 		v := evalHost(t, eng, rt, src)

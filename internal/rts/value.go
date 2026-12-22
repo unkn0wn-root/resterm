@@ -1,6 +1,9 @@
 package rts
 
-import "strings"
+import (
+	"math"
+	"strings"
+)
 
 type VKind int
 
@@ -21,7 +24,7 @@ type Value struct {
 
 	B bool
 	N float64
-	S string
+	S string // Text of a string, or the digits ParseNum keeps for a large integer.
 	L []Value
 	M map[string]Value
 
@@ -140,7 +143,10 @@ func ValueEqual(a, b Value) bool {
 	case VBool:
 		return a.B == b.B
 	case VNum:
-		return a.N == b.N
+		if math.IsNaN(a.N) || math.IsNaN(b.N) {
+			return false
+		}
+		return CompareNum(a, b) == 0
 	case VStr:
 		return a.S == b.S
 	default:

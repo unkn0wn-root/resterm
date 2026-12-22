@@ -181,6 +181,80 @@ func TestMatchChecksPatternLength(t *testing.T) {
 	}
 }
 
+func TestLargeIntegersKeepTheirDigits(t *testing.T) {
+	ctx := rts.NewCtx(context.Background(), rts.Limits{MaxSteps: 1000})
+	ctx.ReadFile = func(string) ([]byte, error) { return []byte(`{"id":1234567890123456789}`), nil }
+	const id = `json.parse("1234567890123456789")`
+	for _, src := range []string{
+		`str(` + id + `) == "1234567890123456789"`,
+		`"id-" + json.file("ids.json").id == "id-1234567890123456789"`,
+		`json.stringify([` + id + `, 1.50]) == "[1234567890123456789,1.5]"`,
+		`str(num("1234567890123456789")) == "1234567890123456789"`,
+		`str(int(" 1234567890123456789 ")) == "1234567890123456789"`,
+		`str(num(` + id + `)) == "1234567890123456789"`,
+		id + ` == 1234567890123456789`,
+		id + ` == num("1234567890123456789")`,
+		id + ` != 1234567890123456788`,
+		id + ` != 1234567890123456800`,
+		`!contains([1234567890123456788], ` + id + `)`,
+		`json.equal([` + id + `], [1234567890123456789])`,
+		`!json.equal([` + id + `], [1234567890123456788])`,
+		`len(list.unique([1234567890123456788, ` + id + `, 1234567890123456789])) == 2`,
+		`len(list.unique([json.parse("1e18"), 1000000000000000000])) == 1`,
+		`len(list.unique([9007199254740991 + 1, 9007199254740992])) == 1`,
+		`len(list.unique([1.25, 1, 2 / 2, 1.25])) == 2`,
+		`str(-1234567890123456789) == "-1234567890123456789"`,
+		`str(-json.parse("-1234567890123456789")) == "1234567890123456789"`,
+		`json.parse("-1234567890123456788") != -1234567890123456789`,
+		`json.parse("-1234567890123456789") == -1234567890123456789`,
+		`json.parse("9007199254740992") == 9007199254740991 + 1`,
+		`json.parse("9007199254740993") != 9007199254740991 + 1`,
+		`json.parse("9007199254740993") != 9007199254740992.0`,
+		`json.parse("1e18") == 1000000000000000000`,
+		`json.parse("1e18") != 1000000000000000001`,
+		`json.parse("1e23") != 100000000000000000000000`,
+		`!json.equal([1234567890123456789], [1234567890123456800.0])`,
+		`len(list.unique([9007199254740993, 9007199254740991 + 1])) == 2`,
+		`len(list.unique([json.parse("1e23"), 100000000000000000000000])) == 2`,
+		`len(list.unique([0, -0])) == 1`,
+		`9007199254740992 < 9007199254740993`,
+		`9007199254740993 > 9007199254740992`,
+		`!(9007199254740993 <= 9007199254740992)`,
+		`!(9007199254740992 >= 9007199254740993)`,
+		`-9007199254740993 < -9007199254740992`,
+		`str(list.sort([1234567890123456789, 1234567890123456788])) == "[1234567890123456788,1234567890123456789]"`,
+		`str(min([1234567890123456789])) == "1234567890123456789"`,
+		`str(min(1234567890123456789, 1234567890123456788)) == "1234567890123456788"`,
+		`str(max(1234567890123456788, 1234567890123456789)) == "1234567890123456789"`,
+		`str(math.min(1234567890123456789, 1234567890123456788)) == "1234567890123456788"`,
+		`str(math.max(1234567890123456788, 1234567890123456789)) == "1234567890123456789"`,
+		`str(math.abs(-1234567890123456789)) == "1234567890123456789"`,
+		`str(math.clamp(1234567890123456789, 0, 1234567890123456790)) == "1234567890123456789"`,
+		`str(math.clamp(1234567890123456790, 0, 1234567890123456789)) == "1234567890123456789"`,
+		`str(math.floor(1234567890123456789)) == "1234567890123456789"`,
+		`str(math.ceil(1234567890123456789)) == "1234567890123456789"`,
+		`str(math.round(1234567890123456789)) == "1234567890123456789"`,
+		`str(int("9223372036854775808")) == "9223372036854775808"`,
+		`str(int("-9223372036854775808")) == "-9223372036854775808"`,
+		`str(int("12345678901234567890123456789")) == "12345678901234567890123456789"`,
+		`typeof(` + id + `) == "number"`,
+		id + ` > 5 && ` + id + ` + 1 > 5`,
+	} {
+		if got := evalExprCtx(t, ctx, src); !got.IsTruthy() {
+			t.Errorf("%s = false, want true", src)
+		}
+	}
+	for _, bad := range []string{
+		`num("1_234_567_890_123_456_789")`,
+		`list.slice([1, 2], 9223372036854775808)`,
+		`[1, 2][9223372036854775808]`,
+	} {
+		if err := evalExprErrCtx(t, ctx, bad); err == nil {
+			t.Errorf("%s succeeded, want error", bad)
+		}
+	}
+}
+
 func TestArgCountErrors(t *testing.T) {
 	ctx := testCtx()
 	errs := map[string]string{
@@ -337,11 +411,34 @@ func TestMinMaxMatchSort(t *testing.T) {
 
 func TestMinMaxMatchMath(t *testing.T) {
 	ctx := testCtx()
-	for _, ab := range []string{`2, 1`, `1, num("NaN")`, `num("NaN"), 1`, `0, -0`, `-0, 0`, `num("Inf"), num("NaN")`} {
-		for _, fn := range []string{"min", "max"} {
-			src := "str(" + fn + "(" + ab + ")) == str(math." + fn + "(" + ab + "))"
-			if v := evalExprCtx(t, ctx, src); v.K != rts.VBool || !v.B {
-				t.Errorf("%s is false", src)
+	tests := []struct {
+		args    string
+		wantMin string
+		wantMax string
+	}{
+		{`2, 1`, "1", "2"},
+		{`1, num("NaN")`, "NaN", "NaN"},
+		{`num("NaN"), 1`, "NaN", "NaN"},
+		{`0, -0`, "-0", "0"},
+		{`-0, 0`, "-0", "0"},
+		{`num("Inf"), num("NaN")`, "NaN", "+Inf"},
+		{`num("NaN"), num("Inf")`, "NaN", "+Inf"},
+		{`num("-Inf"), num("NaN")`, "-Inf", "NaN"},
+		{`num("NaN"), num("-Inf")`, "-Inf", "NaN"},
+	}
+	for _, tt := range tests {
+		for _, tc := range []struct {
+			fn   string
+			want string
+		}{
+			{"min", tt.wantMin},
+			{"math.min", tt.wantMin},
+			{"max", tt.wantMax},
+			{"math.max", tt.wantMax},
+		} {
+			src := "str(" + tc.fn + "(" + tt.args + "))"
+			if v := evalExprCtx(t, ctx, src); v.K != rts.VStr || v.S != tc.want {
+				t.Errorf("%s = %q, want %q", src, v.S, tc.want)
 			}
 		}
 	}
@@ -679,7 +776,7 @@ func jsonIface(ctx *rts.Ctx, pos rts.Pos, v rts.Value) (any, error) {
 	case rts.VBool:
 		return v.B, nil
 	case rts.VNum:
-		return v.N, nil
+		return rts.ToIface(v), nil
 	case rts.VStr:
 		return v.S, nil
 	case rts.VList:

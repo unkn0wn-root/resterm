@@ -1,7 +1,6 @@
 package stdlib
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -65,8 +64,8 @@ func jsonFile(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) {
 		return rts.Null(), rts.Errf(ctx, pos, "file too large")
 	}
 
-	var raw any
-	if err := json.Unmarshal(data, &raw); err != nil {
+	raw, err := rts.DecodeJSON(data)
+	if err != nil {
 		return rts.Null(), rts.Errf(ctx, pos, "invalid json")
 	}
 
@@ -88,8 +87,8 @@ func jsonParse(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) {
 		return rts.Null(), rts.Errf(ctx, pos, "text too long")
 	}
 
-	var raw any
-	if err := json.Unmarshal([]byte(txt), &raw); err != nil {
+	raw, err := rts.DecodeJSON([]byte(txt))
+	if err != nil {
 		return rts.Null(), rts.Errf(ctx, pos, "invalid json")
 	}
 	return rts.FromIface(ctx, pos, raw)

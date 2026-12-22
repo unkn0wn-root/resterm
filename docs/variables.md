@@ -232,6 +232,8 @@ Scripts receive declared values with ordinary variable references already expand
 
 Expressions such as `{{= ... }}` stay as text until the request runs. Inside a `{{= ... }}` template expression, `vars` returns the same value as `{{name}}`, with helpers already evaluated. After sending, `@capture`, `@assert`, `@poll until=`, and `@retry-when` read the value the request used.
 
+Spaces and non-ASCII characters in a URL path or query are percent-encoded when the request is sent. Encode a query value yourself when it may contain special characters such as `&`, `=`, `#`, `+`, `%`, `;`, `"`, `<`, or `>`, as in `?q={{= url.encode(vars.get("search")) }}`.
+
 Captured values and values written by scripts are data and are not expanded again. Request getters, such as `request.getURL()` in JavaScript and `request.url` in RestermScript, also evaluate `{{= ... }}` expressions using the current variables.
 
 Variable names are case-insensitive and ignore surrounding whitespace. A file variable named `token`, for example, takes precedence over an environment variable named `TOKEN`. When the same source defines a name more than once, the last declaration or script write wins. Global deletes also ignore case.

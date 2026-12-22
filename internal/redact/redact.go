@@ -44,16 +44,18 @@ var isBase64 = func() (t [256]bool) {
 
 // The zero Set masks nothing.
 type Set struct {
-	needles []needle
-	short   int
-	longest int
-	words   bool
+	needles  []needle
+	short    int
+	rawShort int
+	longest  int
+	words    bool
 }
 
 type needle struct {
 	v string
 	// chars counts the secret's characters, so every form of a secret follows the same rule.
-	chars int
+	chars       int
+	escapedOnly bool
 }
 
 func New(secrets ...string) Set {
@@ -63,7 +65,12 @@ func New(secrets ...string) Set {
 			continue
 		}
 		chars := utf8.RuneCountInString(s)
-		out = append(out, needle{s, chars})
+		out = append(out, needle{v: s, chars: chars})
+		// A URL keeps the escapes a secret already has and escapes the rest, and Text decodes both.
+		if form, l := unescape(s, percent); l != nil {
+			// A short decoded form can be ordinary text, so it counts only where the text had an escape.
+			out = append(out, needle{v: form, chars: chars, escapedOnly: utf8.RuneCountInString(form) < wordLen})
+		}
 		// Latin-1 forms, such as JavaScript's escape(), write U+0080 to U+00FF as one byte.
 		if strings.ContainsFunc(s, func(r rune) bool { return utf8.RuneSelf <= r && r <= unicode.MaxLatin1 }) {
 			b := make([]byte, 0, len(s))
@@ -76,28 +83,49 @@ func New(secrets ...string) Set {
 				}
 				i += n
 			}
-			out = append(out, needle{string(b), chars})
+			out = append(out, needle{v: string(b), chars: chars})
 		}
 	}
 
 	// Shortest first. A search stops at the first secret that does not fit.
 	// A form two secrets share follows the longer secret.
 	slices.SortFunc(out, func(a, b needle) int {
-		return cmp.Or(cmp.Compare(len(a.v), len(b.v)), strings.Compare(a.v, b.v), cmp.Compare(b.chars, a.chars))
+		return cmp.Or(
+			cmp.Compare(len(a.v), len(b.v)),
+			strings.Compare(a.v, b.v),
+			cmp.Compare(boolRank(a.escapedOnly), boolRank(b.escapedOnly)),
+			cmp.Compare(b.chars, a.chars),
+		)
 	})
-	out = slices.CompactFunc(out, func(a, b needle) bool { return a.v == b.v })
+	out = slices.CompactFunc(out, func(a, b needle) bool {
+		return a.v == b.v && a.escapedOnly == b.escapedOnly
+	})
 	set := Set{needles: out, words: slices.ContainsFunc(out, func(n needle) bool { return n.chars < wordLen })}
 	if len(out) > 0 {
 		set.short = len(out[0].v)
 		set.longest = len(out[len(out)-1].v)
+		for _, n := range out {
+			if !n.escapedOnly {
+				set.rawShort = len(n.v)
+				break
+			}
+		}
 	}
 	return set
+}
+
+func boolRank(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 type span struct{ start, end int }
 
 type search struct {
 	set  Set
+	orig string
 	left int
 }
 
@@ -172,7 +200,10 @@ func (s Set) JSON(b []byte) []byte {
 }
 
 func (s *search) mask(v string) string {
+	prev := s.orig
+	s.orig = v
 	spans := s.descend(v, nil, nil)
+	s.orig = prev
 	if spans == nil {
 		return v
 	}
@@ -194,17 +225,20 @@ func (s *search) mask(v string) string {
 	return out.String()
 }
 
+func inWordAt(text string, p int) bool {
+	return 0 < p && p < len(text) && syntax.IsWordChar(rune(text[p-1])) && syntax.IsWordChar(rune(text[p]))
+}
+
 func (s *search) find(text string, layers []layer, spans []span) []span {
+	minLen := s.set.short
+	if len(layers) == 0 {
+		minLen = s.set.rawShort
+	}
 	// No secret fits in a text shorter than the shortest one, and base64 only makes a secret longer.
-	if len(text) < s.set.short {
+	if len(text) < minLen {
 		return spans
 	}
 	add := func(a, b int) { spans = append(spans, source(layers, a, b)) }
-
-	// A short secret is likely part of a longer word when an ASCII letter, digit or "_" at its edge touches another.
-	inWord := func(p int) bool {
-		return 0 < p && p < len(text) && syntax.IsWordChar(rune(text[p-1])) && syntax.IsWordChar(rune(text[p]))
-	}
 
 	// A match that neither holds nor starts right after a byte this layer decoded was found in the layer above.
 	top := []piece{{dn: len(text)}}
@@ -222,21 +256,38 @@ func (s *search) find(text string, layers []layer, spans []span) []span {
 			if len(n.v) > len(w) {
 				break
 			}
+			if n.escapedOnly && len(layers) == 0 {
+				continue
+			}
 			for i := 0; ; i++ {
 				j := strings.Index(w[i:], n.v)
 				if j < 0 {
 					break
 				}
 				i += j
-				if p := a + i; n.chars >= wordLen || !inWord(p) && !inWord(p+len(n.v)) {
-					add(p, p+len(n.v))
+				p := a + i
+				if !n.escapedOnly {
+					if n.chars >= wordLen || !inWordAt(text, p) && !inWordAt(text, p+len(n.v)) {
+						add(p, p+len(n.v))
+					}
+					continue
+				}
+				src, decodedPercent := sourceWithPercent(layers, p, p+len(n.v))
+				// Only match percent-decoded forms when a percent escape inside the span was decoded.
+				if !decodedPercent {
+					continue
+				}
+				origSpan := s.orig[src.start:src.end]
+				if (n.chars >= wordLen && utf8.RuneCountInString(origSpan) >= wordLen) ||
+					(!inWordAt(s.orig, src.start) && !inWordAt(s.orig, src.end)) {
+					spans = append(spans, src)
 				}
 			}
 		}
 	}
 
 	// Binary data, such as a WebSocket frame or a Basic credential, arrives as base64.
-	long := base64.RawStdEncoding.EncodedLen(s.set.short)
+	long := base64.RawStdEncoding.EncodedLen(s.set.rawShort)
 	for i := 0; i+long <= len(text); {
 		// A run long enough to hold a secret that starts at or before i+long-1 must cover that byte.
 		if c := text[i+long-1]; !isBase64[c] && c != '\n' && c != '\r' && c != ' ' && c != '\t' {
@@ -324,6 +375,18 @@ func source(layers []layer, a, b int) span {
 		_, b = l.at(b - 1)
 	}
 	return span{a, b}
+}
+
+func sourceWithPercent(layers []layer, a, b int) (span, bool) {
+	var pct bool
+	for _, l := range slices.Backward(layers) {
+		if !pct && l.hasPercent(a, b) {
+			pct = true
+		}
+		a, _ = l.at(a)
+		_, b = l.at(b - 1)
+	}
+	return span{a, b}, pct
 }
 
 func (s *search) descend(text string, layers []layer, spans []span) []span {

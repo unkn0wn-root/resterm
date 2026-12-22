@@ -231,15 +231,19 @@ func durationSecondsArg(ctx *rts.Ctx, pos rts.Pos, v rts.Value, sig string) (flo
 }
 
 func splitUnix(ctx *rts.Ctx, pos rts.Pos, v rts.Value, sig string) (int64, int64, error) {
+	if v.K == rts.VNum && v.IsExactInt() {
+		sec, err := v.ToInt64()
+		if err != nil {
+			return 0, 0, rts.Errf(ctx, pos, "%s out of range", sig)
+		}
+		return sec, 0, nil
+	}
 	n, err := numF(ctx, pos, v, sig)
 	if err != nil {
 		return 0, 0, err
 	}
-	const (
-		maxInt64Float = float64(^uint64(0) >> 1)
-		minInt64Float = -maxInt64Float - 1
-	)
-	if n > maxInt64Float || n < minInt64Float {
+	const maxInt64Bound = float64(uint64(1) << 63)
+	if n >= maxInt64Bound || n < -maxInt64Bound {
 		return 0, 0, rts.Errf(ctx, pos, "%s out of range", sig)
 	}
 

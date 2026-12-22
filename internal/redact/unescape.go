@@ -9,7 +9,10 @@ import (
 )
 
 // Decoded bytes [d, d+dn) came from the escape at source bytes [s, s+sn).
-type piece struct{ d, dn, s, sn int }
+type piece struct {
+	d, dn, s, sn int
+	percent      bool
+}
 
 // A layer decodes the cluster that starts at off in the text above.
 type layer struct {
@@ -28,6 +31,17 @@ func (l layer) at(d int) (int, int) {
 	}
 	s := l.off + p.s + p.sn + d - p.d - p.dn
 	return s, s + 1
+}
+
+// hasPercent reports whether any percent escape in l overlaps decoded bytes [a, b).
+func (l layer) hasPercent(a, b int) bool {
+	k := sort.Search(len(l.pieces), func(k int) bool { return l.pieces[k].d+l.pieces[k].dn > a })
+	for ; k < len(l.pieces) && l.pieces[k].d < b; k++ {
+		if l.pieces[k].percent {
+			return true
+		}
+	}
+	return false
 }
 
 const (
@@ -132,7 +146,7 @@ func unescape(v string, kinds int) (string, []piece) {
 			out.Grow(len(v))
 		}
 		out.WriteString(v[last:i])
-		l = append(l, piece{d: out.Len(), dn: len(dec), s: i, sn: n})
+		l = append(l, piece{d: out.Len(), dn: len(dec), s: i, sn: n, percent: v[i] == '%'})
 		out.WriteString(dec)
 		i += n
 		last = i

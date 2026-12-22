@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"maps"
 	"slices"
 )
@@ -29,6 +30,24 @@ func EncodeJSON(v Value, o JSONOptions) (string, error) {
 		return "", err
 	}
 	return b.String(), nil
+}
+
+// DecodeJSON decodes a single JSON value from data, keeping numbers as
+// json.Number for FromIface to read.
+func DecodeJSON(data []byte) (any, error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		if err == nil {
+			return nil, errors.New("unexpected trailing json token")
+		}
+		return nil, err
+	}
+	return v, nil
 }
 
 type jsonWriter struct {

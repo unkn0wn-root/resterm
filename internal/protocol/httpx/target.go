@@ -3,6 +3,7 @@ package httpx
 import (
 	"net/url"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
@@ -79,7 +80,37 @@ func resolveTarget(target, rawBase string, resolver *vars.Resolver, scheme reque
 	if err := scheme.apply(ref); err != nil {
 		return "", err
 	}
+	ref.RawQuery = escapeQuery(ref.RawQuery)
 	return ref.String(), nil
+}
+
+const upperhex = "0123456789ABCDEF"
+
+// escapeQuery percent-encodes spaces and non-ASCII bytes, which url.URL writes
+// as they are in a query. Servers answer 400 to them on the request line.
+// Control bytes (0x00-0x1F, 0x7F) are already rejected upstream by url.Parse.
+func escapeQuery(q string) string {
+	var b strings.Builder
+	for i := range len(q) {
+		c := q[i]
+		if c != ' ' && c < utf8.RuneSelf {
+			if b.Len() > 0 {
+				b.WriteByte(c)
+			}
+			continue
+		}
+		if b.Len() == 0 {
+			b.Grow(len(q) + 2)
+			b.WriteString(q[:i])
+		}
+		b.WriteByte('%')
+		b.WriteByte(upperhex[c>>4])
+		b.WriteByte(upperhex[c&0x0f])
+	}
+	if b.Len() == 0 {
+		return q
+	}
+	return b.String()
 }
 
 // targetForm separates relative references, explicit schemes, and hosts that

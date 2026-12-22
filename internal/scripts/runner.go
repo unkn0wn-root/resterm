@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -568,27 +569,10 @@ func (api *streamAPI) object() map[string]any {
 			return api.info.Kind
 		},
 		"summary": func() map[string]any {
-			if api.info == nil || len(api.info.Summary) == 0 {
-				return map[string]any{}
-			}
-			clone := make(map[string]any, len(api.info.Summary))
-			maps.Copy(clone, api.info.Summary)
-			return clone
+			return jsStreamSummary(api.info)
 		},
 		"events": func() []map[string]any {
-			if api.info == nil || len(api.info.Events) == 0 {
-				return []map[string]any{}
-			}
-			out := make([]map[string]any, len(api.info.Events))
-			for i, evt := range api.info.Events {
-				if evt == nil {
-					continue
-				}
-				copyEvt := make(map[string]any, len(evt))
-				maps.Copy(copyEvt, evt)
-				out[i] = copyEvt
-			}
-			return out
+			return jsStreamEvents(api.info)
 		},
 		"onEvent": api.registerEventHandler,
 		"onClose": api.registerCloseHandler,
@@ -623,7 +607,7 @@ func (api *streamAPI) replay() error {
 	if api.info == nil {
 		return nil
 	}
-	for _, evt := range api.info.Events {
+	for _, evt := range jsStreamEvents(api.info) {
 		val := api.vm.ToValue(evt)
 		for _, handler := range api.eventHandlers {
 			if _, err := handler(goja.Undefined(), val); err != nil {
@@ -631,7 +615,11 @@ func (api *streamAPI) replay() error {
 			}
 		}
 	}
-	summaryVal := api.vm.ToValue(api.info.Summary)
+	var summary any
+	if api.info.Summary != nil {
+		summary = jsStreamMap(api.info.Summary)
+	}
+	summaryVal := api.vm.ToValue(summary)
 	for _, handler := range api.closeHandlers {
 		if _, err := handler(goja.Undefined(), summaryVal); err != nil {
 			return err
@@ -806,18 +794,11 @@ func (api *testAPI) responseAPI() map[string]any {
 			if api.stream == nil {
 				return map[string]any{"enabled": false}
 			}
-			clone := api.stream.Clone()
-			if clone.Summary == nil {
-				clone.Summary = make(map[string]any)
-			}
-			if clone.Events == nil {
-				clone.Events = []map[string]any{}
-			}
 			return map[string]any{
 				"enabled": true,
-				"kind":    clone.Kind,
-				"summary": clone.Summary,
-				"events":  clone.Events,
+				"kind":    api.stream.Kind,
+				"summary": jsStreamSummary(api.stream),
+				"events":  jsStreamEvents(api.stream),
 			}
 		},
 	}
@@ -923,4 +904,53 @@ func (api *testAPI) namedTest(name string, callable goja.Callable) {
 
 func (api *testAPI) results() []scriptapi.TestResult {
 	return append([]scriptapi.TestResult(nil), api.cases...)
+}
+
+func jsStreamSummary(info *StreamInfo) map[string]any {
+	if info == nil || len(info.Summary) == 0 {
+		return map[string]any{}
+	}
+	return jsStreamMap(info.Summary)
+}
+
+func jsStreamEvents(info *StreamInfo) []map[string]any {
+	if info == nil || len(info.Events) == 0 {
+		return []map[string]any{}
+	}
+	out := make([]map[string]any, len(info.Events))
+	for i, evt := range info.Events {
+		if evt == nil {
+			continue
+		}
+		out[i] = jsStreamMap(evt)
+	}
+	return out
+}
+
+func jsStreamMap(m map[string]any) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = jsStreamValue(v)
+	}
+	return out
+}
+
+func jsStreamValue(v any) any {
+	switch x := v.(type) {
+	case json.Number:
+		if f, err := x.Float64(); err == nil || errors.Is(err, strconv.ErrRange) {
+			return f
+		}
+		return x.String()
+	case map[string]any:
+		return jsStreamMap(x)
+	case []any:
+		out := make([]any, len(x))
+		for i, item := range x {
+			out[i] = jsStreamValue(item)
+		}
+		return out
+	default:
+		return v
+	}
 }

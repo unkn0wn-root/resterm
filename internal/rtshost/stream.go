@@ -79,9 +79,9 @@ func hostValue(call native.Call, value any) (rts.Value, error) {
 	case time.Duration:
 		return rts.Num(float64(value) / float64(time.Millisecond)), nil
 	case int:
-		return hostInt(call, int64(value))
+		return rts.Int64(int64(value)), nil
 	case int64:
-		return hostInt(call, value)
+		return rts.Int64(value), nil
 	case int32:
 		return rts.Num(float64(value)), nil
 	case int16:
@@ -89,9 +89,9 @@ func hostValue(call native.Call, value any) (rts.Value, error) {
 	case int8:
 		return rts.Num(float64(value)), nil
 	case uint:
-		return hostUint(call, uint64(value))
+		return rts.Uint64(uint64(value)), nil
 	case uint64:
-		return hostUint(call, value)
+		return rts.Uint64(value), nil
 	case uint32:
 		return rts.Num(float64(value)), nil
 	case uint16:
@@ -116,22 +116,6 @@ func hostValue(call native.Call, value any) (rts.Value, error) {
 	default:
 		return rts.FromIface(call.Ctx, call.Pos, value)
 	}
-}
-
-const maxExactInteger = 1 << 53
-
-func hostInt(call native.Call, value int64) (rts.Value, error) {
-	if value < -maxExactInteger || value > maxExactInteger {
-		return rts.Null(), call.Errorf("integer cannot be represented exactly")
-	}
-	return rts.Num(float64(value)), nil
-}
-
-func hostUint(call native.Call, value uint64) (rts.Value, error) {
-	if value > maxExactInteger {
-		return rts.Null(), call.Errorf("integer cannot be represented exactly")
-	}
-	return rts.Num(float64(value)), nil
 }
 
 func hostMap(call native.Call, values map[string]any) (rts.Value, error) {

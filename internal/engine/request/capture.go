@@ -552,7 +552,7 @@ func (c *captureContext) lookupStream(path string) (string, error) {
 	if err != nil {
 		return "", pathError(captureStreamRoot, captureStreamPrefix+path, err)
 	}
-	return formatCaptureValue(v), nil
+	return formatStreamValue(v), nil
 }
 
 // Invalid paths must fail even when the response body is empty or not JSON.
@@ -566,12 +566,7 @@ func (c *captureContext) lookupJSON(path string) (string, error) {
 			c.jsonErr = fmt.Errorf("response body empty")
 			return
 		}
-		var data any
-		if err := json.Unmarshal([]byte(c.body), &data); err != nil {
-			c.jsonErr = err
-			return
-		}
-		c.jsonValue = data
+		c.jsonValue, c.jsonErr = rts.DecodeJSON([]byte(c.body))
 	})
 	if c.jsonErr != nil {
 		if c.strict {
@@ -586,7 +581,14 @@ func (c *captureContext) lookupJSON(path string) (string, error) {
 	v, err := p.Get(c.jsonValue)
 	switch {
 	case err == nil:
-		return formatCaptureValue(v), nil
+		val, err := rts.FromIface(nil, rts.Pos{}, v)
+		if err != nil {
+			if c.strict {
+				return "", err
+			}
+			return "", nil
+		}
+		return rts.ToStr(nil, rts.Pos{}, val)
 	case c.strict:
 		return "", pathError(captureJSONPrefix, captureJSONPrefix+path, err)
 	}
@@ -601,11 +603,11 @@ func pathError(root, path string, err error) error {
 	return fmt.Errorf("invalid %s path %q: %w", root, path, err)
 }
 
-// formatCaptureValue returns a captured value as text. Null is empty, a string
-// is returned as is, and a stream duration is written like 1.5s. Other values
+// formatStreamValue returns a captured stream value as text. Null is empty, a
+// string is returned as is, and a duration is written like 1.5s. Other values
 // are written as JSON, so numbers match json.stringify. NaN and
 // infinities, which JSON lacks, are written as NaN, +Inf and -Inf.
-func formatCaptureValue(value any) string {
+func formatStreamValue(value any) string {
 	switch v := value.(type) {
 	case nil:
 		return ""
@@ -614,11 +616,48 @@ func formatCaptureValue(value any) string {
 	case time.Duration:
 		return v.String()
 	}
-	data, err := json.Marshal(value)
+	data, err := json.Marshal(normalizeStreamJSON(value))
 	if err != nil {
 		return fmt.Sprint(value)
 	}
 	return string(data)
+}
+
+func normalizeStreamJSON(value any) any {
+	switch v := value.(type) {
+	case json.Number:
+		val, err := rts.FromIface(nil, rts.Pos{}, v)
+		if err != nil {
+			return v
+		}
+		return rts.ToIface(val)
+	case map[string]any:
+		return normalizeStreamMap(v)
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = normalizeStreamJSON(item)
+		}
+		return out
+	case []map[string]any:
+		out := make([]map[string]any, len(v))
+		for i, item := range v {
+			if item != nil {
+				out[i] = normalizeStreamMap(item)
+			}
+		}
+		return out
+	default:
+		return value
+	}
+}
+
+func normalizeStreamMap(m map[string]any) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, item := range m {
+		out[k] = normalizeStreamJSON(item)
+	}
+	return out
 }
 
 func upsertVariable(

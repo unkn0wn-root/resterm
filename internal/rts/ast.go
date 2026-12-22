@@ -176,6 +176,7 @@ const (
 )
 
 // A Literal is a null, bool, number or string. Kind says which, and B, N or S holds the value unless it is null.
+// A number may set S too, as in Value.
 type Literal struct {
 	P    Pos
 	Kind LitKind
