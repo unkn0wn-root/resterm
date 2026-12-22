@@ -55,7 +55,7 @@ func curlArgs(line string) (args []string, ignored string, err error) {
 			continue
 		}
 		if t.kind == tokEnd {
-			// A lone ; or & drops nothing. Chrome ends each copied command with one.
+			// A lone separator drops nothing. Chrome ends each copied command with ; or &.
 			if i+1 < len(toks) {
 				skip(t.start, len(rs))
 			}

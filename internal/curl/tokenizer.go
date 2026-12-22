@@ -27,7 +27,7 @@ type lexState struct {
 	start  int
 	buf    strings.Builder
 	out    []token
-	quoted bool
+	quoted bool // the word has a quoted or escaped rune
 }
 
 func (st *lexState) add(r rune) {
@@ -71,7 +71,7 @@ func (st *lexState) redirect(i int) int {
 	for end < len(st.rs) && strings.ContainsRune("<>&|", st.rs[end]) {
 		end++
 	}
-	if isDigits(st.rs[st.start:i]) {
+	if !st.quoted && isDigits(st.buf.String()) {
 		i = st.start
 		st.buf.Reset()
 	}
@@ -116,9 +116,13 @@ func splitTokens(rs []rune) ([]token, error) {
 				}
 				st.add(step.r)
 			}
-			// A quote makes a word even when it stays empty, as in -A ''.
-			if st.token.Open() {
+			switch {
+			case step.emit || st.token.Open():
+				// A quote makes a word even when it stays empty, as in -A ''.
 				st.quoted = true
+			case st.empty() && !st.token.Escaping():
+				// A line continuation before a word is not part of it.
+				st.start = i + 1
 			}
 			continue
 		}
@@ -150,8 +154,8 @@ func splitTokens(rs []rune) ([]token, error) {
 	return st.out, nil
 }
 
-func isDigits(rs []rune) bool {
-	return len(rs) > 0 && !slices.ContainsFunc(rs, func(r rune) bool { return r < '0' || r > '9' })
+func isDigits(s string) bool {
+	return s != "" && strings.Trim(s, "0123456789") == ""
 }
 
 func ansiEsc(rs []rune, i *int) (rune, error) {

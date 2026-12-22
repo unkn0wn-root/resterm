@@ -652,7 +652,12 @@ func TestCurlArgsShellText(t *testing.T) {
 		{"curl u < f -I", []string{"u", "-I"}, "< f"},
 		{"curl u <f", []string{"u"}, "<f"},
 		{"curl -d @- u <<EOF", []string{"-d", "@-", "u"}, "<<EOF"},
+		{"curl u \\\n2>f", []string{"u"}, "2>f"},
+		{"curl u \\\r\n2>f", []string{"u"}, "2>f"},
+		{"curl u 2\\\n>f", []string{"u"}, "2\\ >f"},
 		{"curl -d '2'>f u", []string{"-d", "2", "u"}, ">f"},
+		{"curl -d ''2>f u", []string{"-d", "2", "u"}, ">f"},
+		{"curl -d \\2>f u", []string{"-d", "2", "u"}, ">f"},
 		{"curl u >", []string{"u"}, ">"},
 		{"curl u > o.json 2>&1 | jq .", []string{"u"}, "> o.json 2>&1 | jq ."},
 
