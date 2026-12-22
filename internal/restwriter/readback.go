@@ -49,6 +49,7 @@ func CheckRequestContent(got, want *restfile.Request) error {
 	}
 	if !maps.EqualFunc(got.Headers, want.Headers, slices.Equal) ||
 		got.Body.Options.ExpandTemplates != want.Body.Options.ExpandTemplates ||
+		got.Body.Options.Includes != want.Body.Options.Includes ||
 		got.Body.Options.TrailingNewline != want.Body.Options.TrailingNewline {
 		return errChanged
 	}

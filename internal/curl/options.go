@@ -169,6 +169,7 @@ var shortDefs = map[rune]*optDef{
 	'T': defs["upload-file"],
 	'k': defs["insecure"],
 	'x': defs["proxy"],
+	'E': defs["cert"],
 	'L': defs["location"],
 	'm': defs["max-time"],
 	's': defs["silent-short"],
@@ -179,6 +180,31 @@ var shortDefs = map[rune]*optDef{
 	'O': defs["remote-name-short"],
 	'D': defs["dump-header-short"],
 }
+
+// ignoredLong and ignoredShort are the other curl flags that take a value.
+// Reading past the value keeps it from becoming the URL or the body.
+var ignoredLong = []string{
+	"abstract-unix-socket", "alt-svc", "aws-sigv4", "capath", "cert-type", "ciphers", "config",
+	"continue-at", "cookie-jar", "create-file-mode", "crlfile", "curves", "delegation", "dns-interface",
+	"dns-ipv4-addr", "dns-ipv6-addr", "doh-url", "ech", "egd-file", "engine", "etag-compare", "etag-save",
+	"expect100-timeout", "ftp-account", "ftp-alternative-to-user", "ftp-method", "ftp-port",
+	"ftp-ssl-ccc-mode", "happy-eyeballs-timeout-ms", "haproxy-clientip", "hostpubmd5", "hostpubsha256",
+	"hsts", "ip-tos", "ipfs-gateway", "keepalive-cnt", "keepalive-time", "key-type", "knownhosts", "krb",
+	"libcurl", "limit-rate", "local-port", "login-options", "mail-auth", "mail-from", "mail-rcpt",
+	"max-filesize", "netrc-file", "noproxy", "oauth2-bearer", "output-dir", "parallel-max",
+	"parallel-max-host", "pass", "pinnedpubkey", "preproxy", "proto", "proto-default", "proto-redir",
+	"proxy-cacert", "proxy-capath", "proxy-cert", "proxy-cert-type", "proxy-ciphers", "proxy-crlfile",
+	"proxy-header", "proxy-key", "proxy-key-type", "proxy-pass", "proxy-pinnedpubkey",
+	"proxy-service-name", "proxy-tls13-ciphers", "proxy-tlsauthtype", "proxy-tlspassword",
+	"proxy-tlsuser", "proxy-user", "proxy1.0", "pubkey", "quote", "random-file", "range", "rate",
+	"request-target", "sasl-authzid", "service-name", "sigalgs", "socks4", "socks4a", "socks5",
+	"socks5-gssapi-service", "socks5-hostname", "speed-limit", "speed-time", "ssl-sessions",
+	"telnet-option", "tftp-blksize", "time-cond", "tls-max", "tls13-ciphers", "tlsauthtype",
+	"tlspassword", "tlsuser", "trace-config", "unix-socket", "upload-flags", "url-query", "variable",
+	"vlan-priority", "write-out",
+}
+
+const ignoredShort = "CKPQUYcrtwyz"
 
 func optReq(st *segState, val string) error {
 	if strings.TrimSpace(val) == "" {
@@ -247,7 +273,7 @@ func optURL(st *segState, val string) error {
 }
 
 func optJSON(st *segState, val string) error {
-	if err := st.body.addJSON(val); err != nil {
+	if err := st.body.addBinary(val); err != nil {
 		return err
 	}
 	ensureJSONHeader(st.hdr)
@@ -271,11 +297,11 @@ func optDataURL(st *segState, val string) error {
 }
 
 func optForm(st *segState, val string) error {
-	return st.body.addFormPart(val, false)
+	return st.body.addFormPart(val, false, st.warn)
 }
 
 func optFormStr(st *segState, val string) error {
-	return st.body.addFormPart(val, true)
+	return st.body.addFormPart(val, true, st.warn)
 }
 
 func optUp(st *segState, val string) error {

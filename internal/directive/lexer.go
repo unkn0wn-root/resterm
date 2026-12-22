@@ -13,6 +13,26 @@ func Fields(input string) []string {
 	return (&lexer{src: input}).collect()
 }
 
+// FieldValue returns value in a form Fields reads back as one unchanged token.
+func FieldValue(value string) (string, bool) {
+	if strings.ContainsAny(value, "\r\n") {
+		return "", false
+	}
+	if value == "" {
+		return `""`, true
+	}
+	forms := []string{value, "'" + value + "'", `"` + value + `"`}
+	if strings.ContainsAny(value, " \t") {
+		forms = []string{forms[1], forms[2], forms[0]}
+	}
+	for _, form := range forms {
+		if readsBack(form, value) {
+			return form, true
+		}
+	}
+	return "", false
+}
+
 // FieldOption returns key=value in a form Fields reads back unchanged.
 // Values with spaces try quotes first to keep existing output.
 func FieldOption(key, value string) (string, bool) {
@@ -55,6 +75,7 @@ type lexer struct {
 
 type fieldScan struct {
 	written bool
+	quoted  bool
 	last    rune
 	quote   rune
 	escaped bool
@@ -125,7 +146,7 @@ func (l *lexer) next() (token, bool) {
 	if l.field.escaped {
 		l.tok.WriteRune('\\')
 	}
-	if l.tok.Len() == 0 {
+	if l.tok.Len() == 0 && !l.field.quoted {
 		return token{}, false
 	}
 	return token{val: l.tok.String(), start: l.start, end: len(l.src)}, true
@@ -166,6 +187,7 @@ func (f *fieldScan) feed(r rune, escapes bool) fieldStep {
 	case f.quote != 0:
 		if r == f.quote {
 			f.quote = 0
+			f.last = 0
 			return fieldSkip
 		}
 		f.write(r)
@@ -176,9 +198,11 @@ func (f *fieldScan) feed(r rune, escapes bool) fieldStep {
 		return fieldKeep
 	case (r == '"' || r == '\'') && f.startsValue():
 		f.quote = r
+		f.quoted = true
+		f.last = 0
 		return fieldSkip
 	case unicode.IsSpace(r):
-		if f.written {
+		if f.written || f.quoted {
 			return fieldEnd
 		}
 		return fieldSkip
@@ -191,6 +215,7 @@ func (f *fieldScan) feed(r rune, escapes bool) fieldStep {
 
 func (f *fieldScan) reset() {
 	f.written = false
+	f.quoted = false
 	f.last = 0
 	f.quote = 0
 	f.escaped = false
@@ -237,7 +262,7 @@ func (f *fieldScan) name(r rune) {
 
 // A quote groups a value when it opens the token or follows the equals sign.
 func (f *fieldScan) startsValue() bool {
-	return !f.written || f.last == '='
+	return (!f.written && !f.quoted) || f.last == '='
 }
 
 // Delimiters inside JSON strings are ordinary characters. Outside strings we

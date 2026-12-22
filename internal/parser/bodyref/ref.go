@@ -66,6 +66,43 @@ func IncludeLine(line string) (string, bool) {
 	return p, p != ""
 }
 
+// EscapeIncludeLine prefixes one "\" before the first non-space character of
+// line when stripping leading backslashes yields an "@path" include line.
+// This forms a bijection with UnescapeIncludeLine for literal lines in bodies
+// using "# @body includes escaped".
+func EscapeIncludeLine(line string) (string, bool) {
+	indent, slashes := includeEscapePrefix(line)
+	if slashes < 0 {
+		return line, false
+	}
+	return line[:indent] + `\` + line[indent:], true
+}
+
+// UnescapeIncludeLine strips one leading "\" from a line escaped by
+// EscapeIncludeLine (after leading whitespace) and reports whether it unescaped.
+func UnescapeIncludeLine(line string) (string, bool) {
+	indent, slashes := includeEscapePrefix(line)
+	if slashes <= 0 {
+		return line, false
+	}
+	return line[:indent] + line[indent+1:], true
+}
+
+func includeEscapePrefix(line string) (indent, slashes int) {
+	rest := strings.TrimLeftFunc(line, unicode.IsSpace)
+	indent = len(line) - len(rest)
+	for slashes < len(rest) && rest[slashes] == '\\' {
+		slashes++
+	}
+	if !strings.HasPrefix(rest[slashes:], "@") {
+		return 0, -1
+	}
+	if _, ok := IncludeLine(rest[slashes:]); !ok {
+		return 0, -1
+	}
+	return indent, slashes
+}
+
 func parsePath(s string) (string, bool) {
 	if !hasLeadingSpace(s) {
 		return "", false

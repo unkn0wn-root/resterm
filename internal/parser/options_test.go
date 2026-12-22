@@ -953,6 +953,24 @@ func TestSettingAcceptsTheEqualsSpelling(t *testing.T) {
 			t.Fatalf("file settings[insecure] = %q (present %t), want %q", got, ok, "false")
 		}
 	})
+
+	t.Run("spaces around equals", func(t *testing.T) {
+		for _, src := range []string{
+			"# @setting timeout = 5s\n\n### r\nGET http://x\n",
+			"### r\n# @setting timeout =5s\nGET http://x\n",
+			"# @setting timeout <= 5s\n\n### r\nGET http://x\n",
+			"### r\n# @setting timeout <=5s\nGET http://x\n",
+		} {
+			doc := Parse("t.http", []byte(src))
+			want := `@setting option "timeout" has spaces around =. Write it as key=value`
+			if len(doc.Errors) != 1 || doc.Errors[0].Message != want {
+				t.Fatalf("errors = %v, want %q", doc.Errors, want)
+			}
+			if got := firstRequest(t, doc).Settings; len(doc.Settings) != 0 || len(got) != 0 {
+				t.Fatalf("file settings = %v, request settings = %v, want none", doc.Settings, got)
+			}
+		}
+	})
 }
 
 // @settings accepts arbitrary keys, so quoted options need an explicit warning.

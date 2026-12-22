@@ -2864,6 +2864,102 @@ POST https://example.com/api
 	}
 }
 
+func TestParseBodyOptions(t *testing.T) {
+	tests := []struct {
+		args string
+		want restfile.BodyOptions
+	}{
+		{"expand=true", restfile.BodyOptions{ExpandTemplates: true}},
+		{"expand-templates=on", restfile.BodyOptions{ExpandTemplates: true}},
+		{"INLINE=YES", restfile.BodyOptions{ForceInline: true}},
+		{"raw=1", restfile.BodyOptions{ForceInline: true}},
+		{"includes", restfile.BodyOptions{}},
+		{"includes escaped", restfile.BodyOptions{Includes: restfile.BodyIncludesEscaped}},
+		{"includes=false", restfile.BodyOptions{Includes: restfile.BodyIncludesDisabled}},
+		{"includes='escaped'", restfile.BodyOptions{Includes: restfile.BodyIncludesEscaped}},
+		{"expand=true inline=true", restfile.BodyOptions{ExpandTemplates: true, ForceInline: true}},
+		{"expand=true inline", restfile.BodyOptions{ExpandTemplates: true, ForceInline: true}},
+		{`expand="true" inline='true'`, restfile.BodyOptions{ExpandTemplates: true, ForceInline: true}},
+		{"inline=true\n# @body raw=false", restfile.BodyOptions{}},
+		{"expand\n# @body inline=true", restfile.BodyOptions{ExpandTemplates: true, ForceInline: true}},
+		{"expand=true\n# @body expand=false", restfile.BodyOptions{}},
+		{"expand=true inline=false includes=escaped trailing-newline=false", restfile.BodyOptions{
+			ExpandTemplates: true,
+			Includes:        restfile.BodyIncludesEscaped,
+			TrailingNewline: restfile.OptOf(false),
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.args, func(t *testing.T) {
+			src := "# @body " + tt.args + "\nPOST https://example.com\n\n< ./payload.txt\n"
+			doc := Parse("body.http", []byte(src))
+			if len(doc.Errors) != 0 || len(doc.Warnings) != 0 {
+				t.Fatalf("errors = %v, warnings = %v", doc.Errors, doc.Warnings)
+			}
+			body := firstRequest(t, doc).Body
+			if body.Options != tt.want {
+				t.Fatalf("options = %+v, want %+v", body.Options, tt.want)
+			}
+			if tt.want.ForceInline && (body.FilePath != "" || body.Text != "< ./payload.txt") {
+				t.Fatalf("expected literal inline body, got %+v", body)
+			}
+		})
+	}
+}
+
+func TestParseBodyBadLineAppliesNothing(t *testing.T) {
+	const spaced = `@body option "inline" has spaces around =. Write it as key=value`
+	tests := []struct {
+		args string
+		want string
+	}{
+		{"", "@body value missing"},
+		{`""`, "@body value missing"},
+		{"bogus", `unknown @body option "bogus"`},
+		{"expand=true bogus=1", `unknown @body option "bogus"`},
+		{"expand=true includes false", `unknown @body option "false"`},
+		{"expand inline", `invalid @body expand "inline": expected true or false`},
+		{"inline expand=true", `invalid @body inline "expand=true": expected true or false`},
+		{"expand true inline true", `invalid @body expand "true inline true": expected true or false`},
+		{"inline maybe", `invalid @body inline "maybe": expected true or false`},
+		{"expand=true inline=maybe", `invalid @body inline "maybe": expected true or false`},
+		{"trailing-newline=", `invalid @body trailing-newline "": expected true or false`},
+		{`includes=""`, `invalid @body includes "": expected true, false, or escaped`},
+		{"includes maybe", `invalid @body includes "maybe": expected true, false, or escaped`},
+		{`inline="true`, `@body is missing a closing "\""`},
+		{"inline='true", `@body is missing a closing "'"`},
+		{`expand=true includes="escaped`, `@body is missing a closing "\""`},
+		{`inline "true`, `invalid @body inline "\"true": expected true or false`},
+		{`inline "true"`, `invalid @body inline "\"true\"": expected true or false`},
+		{"inline=[true", `@body is missing a closing "]"`},
+		{"inline = true", spaced},
+		{"inline =true", spaced},
+		{"inline= true", spaced},
+		{"inline <= true", spaced},
+		{"inline <=true", spaced},
+		{"expand=true inline = true", spaced},
+		{"inline==true", `unknown @body option "inline==true"`},
+		{"inline<=true", `@body option "inline" takes = instead of <=. Write it as inline=true`},
+		{`"inline=true"`, `@body option "inline=true" is quoted. Write it as inline=true`},
+		{"inline=true inline=true", `@body option "inline" is repeated`},
+		{"inline=true raw=true", `@body options "inline", "raw" are the same option`},
+		{"inline=false raw", `@body options "inline", "raw" are the same option`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.args, func(t *testing.T) {
+			src := "# @body includes escaped\n# @body " + tt.args + "\nPOST https://example.com\n\n@ ./file.txt\n"
+			doc := Parse("body.http", []byte(src))
+			if len(doc.Warnings) != 0 || len(doc.Errors) != 1 || doc.Errors[0].Message != tt.want {
+				t.Fatalf("errors = %v, warnings = %v, want %q", doc.Errors, doc.Warnings, tt.want)
+			}
+			want := restfile.BodyOptions{Includes: restfile.BodyIncludesEscaped}
+			if got := firstRequest(t, doc).Body.Options; got != want {
+				t.Fatalf("options = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
 func TestParseInlineXMLBody(t *testing.T) {
 	src := `POST https://dataaccess.com
 Content-Type: text/xml; charset=utf-8
@@ -3221,30 +3317,6 @@ POST https://example.com/api
 	}
 	if req.Body.Options.ForceInline {
 		t.Fatalf("expected ForceInline to remain false")
-	}
-}
-
-func TestParseBodyInlineDirectiveInvalidValueDoesNotEnable(t *testing.T) {
-	src := `# @body inline maybe
-POST https://example.com/api
-
-< ./payload.xml
-`
-
-	doc := Parse("inline-angle-invalid.http", []byte(src))
-	wantWarning := "@body is not valid in the current context and was ignored"
-	if len(doc.Warnings) != 1 || doc.Warnings[0].Message != wantWarning {
-		t.Fatalf("warnings = %v, want %q", doc.Warnings, wantWarning)
-	}
-	if len(doc.Requests) != 1 {
-		t.Fatalf("expected 1 request, got %d", len(doc.Requests))
-	}
-	req := doc.Requests[0]
-	if req.Body.FilePath != "./payload.xml" {
-		t.Fatalf("expected body file reference, got %q", req.Body.FilePath)
-	}
-	if req.Body.Options.ForceInline {
-		t.Fatalf("expected invalid ForceInline value to be ignored")
 	}
 }
 

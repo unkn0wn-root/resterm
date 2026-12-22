@@ -232,6 +232,15 @@ GET https://example.com
 	}
 }
 
+func TestBadBodyOptionAtFileScopeIsAnError(t *testing.T) {
+	src := "# @body bogus=true\n# @setting followredirects false\n### r\nGET https://example.com\n"
+	doc := Parse("body.http", []byte(src))
+	want := `unknown @body option "bogus"`
+	if len(doc.Errors) != 1 || doc.Errors[0].Message != want {
+		t.Fatalf("errors = %v, want %q", doc.Errors, want)
+	}
+}
+
 func TestKnownIgnoredDirectiveDoesNotEndWorkflow(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -242,11 +251,6 @@ func TestKnownIgnoredDirectiveDoesNotEndWorkflow(t *testing.T) {
 			name:    "inactive GraphQL operation",
 			line:    "@operation Ignored",
 			warning: "@operation is not valid in the current context and was ignored",
-		},
-		{
-			name:    "invalid body option",
-			line:    "@body inline maybe",
-			warning: "@body is not valid in the current context and was ignored",
 		},
 	}
 
@@ -313,6 +317,7 @@ func TestWorkflowDirectiveAfterALineThatStartsARequestIsAnError(t *testing.T) {
 		{"@grpc-proto", "# @grpc-proto svc.proto\n", 4, "@grpc-proto on line 3"},
 		{"@grpc-metadata", "# @grpc-metadata k: v\n", 4, "@grpc-metadata on line 3"},
 		{"@name", "# @name Oops\n", 4, "@name on line 3"},
+		{"@body", "# @body expand=true inline=true\n", 4, "@body on line 3"},
 		{"@assert", "# @assert true\n", 4, "@assert on line 3"},
 		{"@var", "# @var x = 1\n", 4, "@var on line 3"},
 		{"@auth", "# @auth bearer t\n", 4, "@auth on line 3"},

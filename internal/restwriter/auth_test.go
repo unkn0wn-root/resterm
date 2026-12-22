@@ -26,6 +26,24 @@ func TestRenderRoundTripsEveryAuthForm(t *testing.T) {
 			params: map[string]string{"username": "user", "password": "pass"},
 		},
 		{
+			name:   "basic empty password",
+			source: `# @auth basic key ""`,
+			want:   restfile.AuthBasic,
+			params: map[string]string{"username": "key", "password": ""},
+		},
+		{
+			name:   "basic empty username",
+			source: `# @auth basic "" pass`,
+			want:   restfile.AuthBasic,
+			params: map[string]string{"username": "", "password": "pass"},
+		},
+		{
+			name:   "basic quoted spaces and double spaces",
+			source: `# @auth basic "my user" "a  b"`,
+			want:   restfile.AuthBasic,
+			params: map[string]string{"username": "my user", "password": "a  b"},
+		},
+		{
 			name:   "digest",
 			source: "# @auth Digest user pass word",
 			want:   restfile.AuthDigest,

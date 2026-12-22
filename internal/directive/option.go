@@ -105,10 +105,6 @@ func (o Options) First(keys ...string) (string, bool) {
 	return val, val != ""
 }
 
-func (o Options) Aliases(keys ...string) {
-	o.given(keys)
-}
-
 func (o Options) Pop(key string) string {
 	val, _ := o.read(key)
 	delete(o.vals, key)
@@ -251,8 +247,25 @@ func OptionFields(name Name, fields []Field) (Options, error) {
 	return collectOptions(name, fields, false)
 }
 
-// Every option is visited even after one fails, so a line with two mistakes
-// reports both.
+// ListsOptions reports whether input is key=value options rather than one key and its value.
+func ListsOptions(input string) bool {
+	key, val := CutToken(input)
+	return strings.Contains(key, "=") || noKey(val)
+}
+
+func ParseSetting(name Name, input string) (Options, error) {
+	if ListsOptions(input) {
+		return ParseOptions(name, input)
+	}
+	opts := newOptions(1)
+	if key, val := CutKey(input); val != "" {
+		opts.put(key, val)
+	} else if key != "" {
+		opts.putBare(key)
+	}
+	return opts, nil
+}
+
 func ApplyOptions(
 	name Name,
 	raw string,
@@ -261,18 +274,36 @@ func ApplyOptions(
 	apply func(key, val string) error,
 ) error {
 	opts, err := ParseOptions(name, raw)
-	errs := []error{err}
+	return errors.Join(err, opts.Apply(name, aliases, valueKeys, apply))
+}
+
+// Apply visits every option even after one fails, so a line with two mistakes reports both.
+func (o Options) Apply(
+	name Name,
+	aliases [][]string,
+	valueKeys []string,
+	apply func(key, val string) error,
+) error {
 	for _, group := range aliases {
-		opts.Aliases(group...)
+		if len(group) == 0 {
+			continue
+		}
+		// The names in a group are either all value options or all switches.
+		if slices.Contains(valueKeys, group[0]) {
+			o.given(group)
+		} else {
+			o.present(group)
+		}
 	}
-	for _, key := range opts.Keys() {
+	var errs []error
+	for _, key := range o.Keys() {
 		if !slices.Contains(valueKeys, key) {
-			errs = append(errs, apply(key, opts.vals[key]))
-		} else if val, ok := opts.read(key); ok {
+			errs = append(errs, apply(key, o.vals[key]))
+		} else if val, ok := o.read(key); ok {
 			errs = append(errs, apply(key, val))
 		}
 	}
-	return errors.Join(append(errs, opts.Conflicts(name), opts.Missing(name))...)
+	return errors.Join(append(errs, o.Conflicts(name), o.Missing(name))...)
 }
 
 // ProfileHeader holds [scope] [name] followed by options.

@@ -228,30 +228,29 @@ func TestCRLFSourceParsesLikeLF(t *testing.T) {
 
 func TestParseBodyTrailingNewline(t *testing.T) {
 	tests := []struct {
-		name     string
-		dir      string
-		want     restfile.Opt[bool]
-		wantWarn bool
+		name string
+		dir  string
+		want restfile.Opt[bool]
 	}{
-		{"unset", "", restfile.Opt[bool]{}, false},
-		{"bare enables", "# @body trailing-newline\n", restfile.OptOf(true), false},
-		{"explicit true", "# @body trailing-newline true\n", restfile.OptOf(true), false},
-		{"explicit false", "# @body trailing-newline false\n", restfile.OptOf(false), false},
-		{"invalid value warns", "# @body trailing-newline maybe\n", restfile.Opt[bool]{}, true},
+		{"unset", "", restfile.Opt[bool]{}},
+		{"bare enables", "# @body trailing-newline\n", restfile.OptOf(true)},
+		{"explicit true", "# @body trailing-newline true\n", restfile.OptOf(true)},
+		{"explicit false", "# @body trailing-newline false\n", restfile.OptOf(false)},
+		{"colon false", "# @body trailing-newline: false\n", restfile.OptOf(false)},
+		{"equals true", "# @body trailing-newline=true\n", restfile.OptOf(true)},
+		{"equals false", "# @body trailing-newline=false\n", restfile.OptOf(false)},
+		{"quoted false", "# @body trailing-newline=\"false\"\n", restfile.OptOf(false)},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			src := tt.dir + "POST http://example.com/\nContent-Type: text/plain\n\nhello\n"
 			doc := Parse("trailing.http", []byte(src))
-			if len(doc.Errors) != 0 {
-				t.Fatalf("errors = %v, want none", doc.Errors)
+			if len(doc.Errors) != 0 || len(doc.Warnings) != 0 {
+				t.Fatalf("errors = %v, warnings = %v, want none", doc.Errors, doc.Warnings)
 			}
 			if got := doc.Requests[0].Body.Options.TrailingNewline; got != tt.want {
 				t.Fatalf("TrailingNewline = %+v, want %+v", got, tt.want)
-			}
-			if hasWarn := len(doc.Warnings) > 0; hasWarn != tt.wantWarn {
-				t.Fatalf("warnings = %v, wantWarn = %v", doc.Warnings, tt.wantWarn)
 			}
 		})
 	}

@@ -7,6 +7,7 @@ type tokenOptions struct {
 
 type tokenStep struct {
 	emit    bool
+	prefix  rune
 	r       rune
 	handled bool
 }
@@ -64,6 +65,9 @@ func (s *TokenState) advance(rs []rune, i *int, opts tokenOptions) (tokenStep, e
 			}
 			return tokenStep{handled: true}, nil
 		}
+		if s.inDouble && !isDoubleQuoteEscapable(r) {
+			return tokenStep{emit: true, prefix: '\\', r: r, handled: true}, nil
+		}
 		return tokenStep{emit: true, r: r, handled: true}, nil
 	}
 
@@ -111,4 +115,10 @@ func (s *TokenState) advance(rs []rune, i *int, opts tokenOptions) (tokenStep, e
 	}
 
 	return tokenStep{}, nil
+}
+
+// POSIX double-quote backslash rules: inside "...", '\' only escapes '"', '\',
+// '$', '`', and line breaks. All other backslashes stay literal.
+func isDoubleQuoteEscapable(r rune) bool {
+	return r == '"' || r == '\\' || r == '$' || r == '`'
 }

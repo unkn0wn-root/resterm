@@ -59,7 +59,7 @@ func TestInjectBodyIncludes(t *testing.T) {
 
 	body := "part1\n@payload.json\n@{notIncluded}\n"
 	lookup := newFileLookup(baseDir, Options{})
-	processed, err := client.injectBodyIncludes(body, nil, lookup, false)
+	processed, err := client.injectBodyIncludes(body, nil, lookup, false, restfile.BodyIncludesDefault)
 	if err != nil {
 		t.Fatalf("inject body includes: %v", err)
 	}
@@ -78,7 +78,7 @@ func TestInjectBodyIncludesFallback(t *testing.T) {
 		"/does/not/exist",
 		Options{FallbackBaseDirs: []string{"workspace"}},
 	)
-	processed, err := client.injectBodyIncludes(body, nil, lookup, false)
+	processed, err := client.injectBodyIncludes(body, nil, lookup, false, restfile.BodyIncludesDefault)
 	if err != nil {
 		t.Fatalf("inject body includes with fallback: %v", err)
 	}
@@ -100,7 +100,13 @@ func TestInjectBodyIncludesFindsIncludesBeforeExpansion(t *testing.T) {
 	}
 
 	body := "a {{note}}\n@ {{name}}.json\n{{x\n@secret.txt\n}}\n"
-	got, err := client.injectBodyIncludes(body, expand, newFileLookup("", Options{}), false)
+	got, err := client.injectBodyIncludes(
+		body,
+		expand,
+		newFileLookup("", Options{}),
+		false,
+		restfile.BodyIncludesDefault,
+	)
 	if err != nil {
 		t.Fatalf("inject body includes: %v", err)
 	}
@@ -116,13 +122,79 @@ func TestInjectBodyIncludesFindsIncludesBeforeExpansion(t *testing.T) {
 
 func TestInjectBodyIncludesKeepsIncludedBytesInMultipart(t *testing.T) {
 	client := &Client{fs: mapFS{"blob.bin": []byte("a\nb")}}
-	got, err := client.injectBodyIncludes("--b\n@blob.bin\n--b--", nil, newFileLookup("", Options{}), true)
+	got, err := client.injectBodyIncludes(
+		"--b\n@blob.bin\n--b--",
+		nil,
+		newFileLookup("", Options{}),
+		true,
+		restfile.BodyIncludesDefault,
+	)
 	if err != nil {
 		t.Fatalf("inject body includes: %v", err)
 	}
 	if want := "--b\r\na\nb\r\n--b--\r\n"; string(got) != want {
 		t.Fatalf("body = %q, want %q", got, want)
 	}
+}
+
+func TestInjectBodyIncludesModes(t *testing.T) {
+	client := &Client{fs: mapFS{"secret.txt": []byte("TOPSECRET"), "real.txt": []byte("FILE")}}
+	lookup := newFileLookup("", Options{})
+
+	t.Run("disabled keeps @ lines literal", func(t *testing.T) {
+		got, err := client.injectBodyIncludes(
+			"--b\n@secret.txt\n--b--",
+			nil,
+			lookup,
+			true,
+			restfile.BodyIncludesDisabled,
+		)
+		if err != nil {
+			t.Fatalf("injectBodyIncludes: %v", err)
+		}
+		if want := "--b\r\n@secret.txt\r\n--b--\r\n"; string(got) != want {
+			t.Fatalf("body = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("escaped unescapes literal @ while still including real files", func(t *testing.T) {
+		body := "--b\n@real.txt\n--b\n\\@secret.txt\n\\\\@secret.txt\n  \\@secret.txt\n\\keep\n--b--"
+		got, err := client.injectBodyIncludes(body, nil, lookup, true, restfile.BodyIncludesEscaped)
+		if err != nil {
+			t.Fatalf("injectBodyIncludes: %v", err)
+		}
+		want := "--b\r\nFILE\r\n--b\r\n@secret.txt\r\n\\@secret.txt\r\n  @secret.txt\r\n\\keep\r\n--b--\r\n"
+		if string(got) != want {
+			t.Fatalf("body = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("multiline placeholder starting on @ line is not split", func(t *testing.T) {
+		var calls []string
+		expand := func(text string, _ int) (string, error) {
+			calls = append(calls, text)
+			return text, nil
+		}
+		for _, tc := range []struct {
+			body string
+			mode restfile.BodyIncludeMode
+		}{
+			{"@{{\nfoo\n}}\n", restfile.BodyIncludesDefault},
+			{"\\@{{\nfoo\n}}\n", restfile.BodyIncludesEscaped},
+		} {
+			calls = nil
+			got, err := client.injectBodyIncludes(tc.body, expand, lookup, false, tc.mode)
+			if err != nil {
+				t.Fatalf("injectBodyIncludes(%q): %v", tc.body, err)
+			}
+			if string(got) != tc.body {
+				t.Fatalf("body = %q, want %q", got, tc.body)
+			}
+			if len(calls) != 1 || calls[0] != tc.body {
+				t.Fatalf("expand calls for %q = %q, want single unsplit call", tc.body, calls)
+			}
+		}
+	})
 }
 
 func TestReadFileDisabledRaw(t *testing.T) {

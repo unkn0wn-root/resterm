@@ -986,3 +986,128 @@ func TestApplyOptionsReportsBareValueKey(t *testing.T) {
 		t.Fatalf("ApplyOptions() = %v, want timeout reported as missing its value", err)
 	}
 }
+
+func TestListsOptions(t *testing.T) {
+	t.Parallel()
+
+	for input, want := range map[string]bool{
+		"":                       false,
+		"insecure":               false,
+		"timeout 5s":             false,
+		"timeout: 5s":            false,
+		"custom a=b":             false,
+		"base-url https://h?a=1": false,
+		"timeout=5s":             true,
+		"timeout=":               true,
+		"insecure=true proxy":    true,
+		"timeout = 5s":           true,
+		"timeout =5s":            true,
+		"timeout<=5s":            true,
+		"timeout <= 5s":          true,
+		"timeout <=5s":           true,
+		"<=5s":                   true,
+	} {
+		if got := ListsOptions(input); got != want {
+			t.Errorf("ListsOptions(%q) = %t, want %t", input, got, want)
+		}
+	}
+}
+
+func TestParseSetting(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		input string
+		want  map[string]string
+		bare  string
+	}{
+		{input: "", want: map[string]string{}},
+		{input: "Insecure", want: map[string]string{"insecure": "true"}, bare: "insecure"},
+		{input: "insecure:", want: map[string]string{"insecure": "true"}, bare: "insecure"},
+		{input: "Timeout 5s", want: map[string]string{"timeout": "5s"}},
+		{input: "timeout: 5s", want: map[string]string{"timeout": "5s"}},
+		{input: "http-root-cas a.pem b.pem", want: map[string]string{"http-root-cas": "a.pem b.pem"}},
+		{input: "base-url https://h/?a=1&b=2", want: map[string]string{"base-url": "https://h/?a=1&b=2"}},
+		{input: "custom a=b", want: map[string]string{"custom": "a=b"}},
+		{input: `proxy "http://p"`, want: map[string]string{"proxy": `"http://p"`}},
+		{input: "timeout=", want: map[string]string{"timeout": ""}},
+		{input: `Name="a b" insecure`, want: map[string]string{"name": "a b", "insecure": "true"}, bare: "insecure"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			t.Parallel()
+
+			opts, err := ParseSetting(Setting, tt.input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := maps.Collect(opts.All())
+			if !maps.Equal(got, tt.want) {
+				t.Fatalf("ParseSetting(%q) = %v, want %v", tt.input, got, tt.want)
+			}
+			if tt.bare != "" && !opts.Bare(tt.bare) {
+				t.Fatalf("ParseSetting(%q) lost that %q had no value", tt.input, tt.bare)
+			}
+		})
+	}
+}
+
+func TestParseSettingErrors(t *testing.T) {
+	t.Parallel()
+
+	const spaced = `@setting option "timeout" has spaces around =. Write it as key=value`
+	for input, want := range map[string]string{
+		"timeout = 5s":          spaced,
+		"timeout =5s":           spaced,
+		"timeout= 5s":           spaced,
+		"timeout <= 5s":         spaced,
+		"timeout <=5s":          spaced,
+		"timeout<=5s":           `@setting option "timeout" takes = instead of <=. Write it as timeout=5s`,
+		`"timeout=5s"`:          `@setting option "timeout=5s" is quoted. Write it as timeout=5s`,
+		"timeout=1s timeout=2s": `@setting option "timeout" is repeated`,
+	} {
+		t.Run(input, func(t *testing.T) {
+			t.Parallel()
+
+			if _, err := ParseSetting(Setting, input); err == nil || err.Error() != want {
+				t.Fatalf("ParseSetting(%q) = %v, want %q", input, err, want)
+			}
+		})
+	}
+}
+
+func TestApplyAliasConflicts(t *testing.T) {
+	t.Parallel()
+
+	aliases := [][]string{nil, {}, {"idle", "idle-timeout"}, {"inline", "raw"}}
+	tests := []struct {
+		input string
+		want  []string
+	}{
+		{"idle=1s raw", nil},
+		{"idle=1s idle-timeout=", nil},
+		{"idle=1s idle-timeout=2s", []string{"idle", "idle-timeout"}},
+		{"inline=false raw", []string{"inline", "raw"}},
+		{"inline= raw=false", []string{"inline", "raw"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			t.Parallel()
+
+			opts, err := ParseOptions(Body, tt.input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = opts.Apply(Body, aliases, []string{"idle", "idle-timeout"}, func(_, _ string) error { return nil })
+			var clash *AliasConflictError
+			if errors.As(err, &clash) != (tt.want != nil) {
+				t.Fatalf("Apply(%q) = %v, want conflict %q", tt.input, err, tt.want)
+			}
+			if clash != nil && !slices.Equal(clash.Keys, tt.want) {
+				t.Fatalf("conflict keys = %q, want %q", clash.Keys, tt.want)
+			}
+		})
+	}
+}

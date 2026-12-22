@@ -200,3 +200,119 @@ func TestRenderCurlInlineNDJSONPreservesExactBytes(t *testing.T) {
 		})
 	}
 }
+
+func TestRenderCurlFormStringNeverReadsLocalFile(t *testing.T) {
+	dir := t.TempDir()
+	secretPath := filepath.Join(dir, "secret.txt")
+	realPath := filepath.Join(dir, "real.txt")
+	if err := os.WriteFile(secretPath, []byte("SECRET_LOCAL_FILE"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(realPath, []byte("UPLOADED_REAL_FILE"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name     string
+		cmd      string
+		want     []string
+		forbid   []string
+		wantOpts string
+	}{
+		{
+			name:     "form-string @path does not read file",
+			cmd:      `curl --form-string 'a=@` + secretPath + `' https://example.com`,
+			want:     []string{"@" + secretPath},
+			forbid:   []string{"SECRET_LOCAL_FILE"},
+			wantOpts: "# @body includes false\n",
+		},
+		{
+			name:     "quoted -F @path does not read file",
+			cmd:      `curl -F 'a="@` + secretPath + `"' https://example.com`,
+			want:     []string{"@" + secretPath},
+			forbid:   []string{"SECRET_LOCAL_FILE"},
+			wantOpts: "# @body includes false\n",
+		},
+		{
+			name:     "mixed real file and form-string @path",
+			cmd:      `curl -F 'file=@` + realPath + `' --form-string 'a=@` + secretPath + `' https://example.com`,
+			want:     []string{"UPLOADED_REAL_FILE", "@" + secretPath},
+			forbid:   []string{"SECRET_LOCAL_FILE"},
+			wantOpts: "# @body includes escaped\n",
+		},
+		{
+			name:     "data-raw @path does not read file",
+			cmd:      `curl --data-raw '@` + secretPath + `' https://example.com`,
+			want:     []string{"@" + secretPath},
+			forbid:   []string{"SECRET_LOCAL_FILE"},
+			wantOpts: "# @body includes false\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			doc, _, err := buildDoc(tt.cmd)
+			if err != nil {
+				t.Fatalf("buildDoc: %v", err)
+			}
+			out, err := restwriter.Render(doc, restwriter.Options{})
+			if err != nil {
+				t.Fatalf("Render: %v", err)
+			}
+			if !strings.Contains(out, tt.wantOpts) {
+				t.Fatalf("rendered output missing %q:\n%s", tt.wantOpts, out)
+			}
+			back := parser.Parse("import.http", []byte(out))
+			if len(back.Errors) != 0 || len(back.Requests) != 1 {
+				t.Fatalf("parse back errors=%v reqs=%d\n%s", back.Errors, len(back.Requests), out)
+			}
+			_, _, body, err := httpx.NewClient(nil).
+				BuildHTTPRequest(t.Context(), back.Requests[0], nil, httpx.Options{BaseDir: dir})
+			if err != nil {
+				t.Fatalf("BuildHTTPRequest: %v", err)
+			}
+			got := string(body)
+			for _, w := range tt.want {
+				if !strings.Contains(got, w) {
+					t.Errorf("prepared body missing %q:\n%q", w, got)
+				}
+			}
+			for _, f := range tt.forbid {
+				if strings.Contains(got, f) {
+					t.Errorf("prepared body leaked local file content %q:\n%q", f, got)
+				}
+			}
+		})
+	}
+}
+
+func TestRenderCurlBasicAuthEmptyPasswordRoundTrip(t *testing.T) {
+	for _, tt := range []struct {
+		cmd  string
+		user string
+		pass string
+	}{
+		{`curl -u 'key:' https://example.com`, "key", ""},
+		{`curl -u ':secret' https://example.com`, "", "secret"},
+		{`curl -u 'key' https://example.com`, "key", ""},
+		{`curl -u 'my user:a  b' https://example.com`, "my user", "a  b"},
+	} {
+		doc, _, err := buildDoc(tt.cmd)
+		if err != nil {
+			t.Fatalf("%s: buildDoc: %v", tt.cmd, err)
+		}
+		out, err := restwriter.Render(doc, restwriter.Options{})
+		if err != nil {
+			t.Fatalf("%s: Render: %v", tt.cmd, err)
+		}
+		back := parser.Parse("import.http", []byte(out))
+		if len(back.Errors) != 0 || len(back.Requests) != 1 {
+			t.Fatalf("%s: parse errors=%v reqs=%d\n%s", tt.cmd, back.Errors, len(back.Requests), out)
+		}
+		auth := back.Requests[0].Metadata.Auth
+		if auth == nil || auth.Type != "basic" ||
+			auth.Params["username"] != tt.user || auth.Params["password"] != tt.pass {
+			t.Fatalf("%s: round-trip auth = %+v, want basic %q/%q\n%s", tt.cmd, auth, tt.user, tt.pass, out)
+		}
+	}
+}

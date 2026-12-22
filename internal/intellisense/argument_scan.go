@@ -37,6 +37,7 @@ func scanFields(text []rune) []field {
 type slot struct {
 	arg   *argument
 	value bool // the field holds the argument's value rather than its name
+	bare  bool // the field sets a bare switch option (e.g. @settings insecure)
 }
 
 type scan struct {
@@ -67,6 +68,11 @@ func (a args) read(fields []field) scan {
 			if a.value != nil && !a.value.loadsLine() && (!out.taken || a.value.repeat) {
 				out.slots[i] = slot{arg: a.value, value: true}
 				out.taken = true
+				continue
+			}
+			// A bare switch such as @settings insecure is already set.
+			if arg := a.findOption(f.text, directive.OpEq); arg != nil && arg.bare {
+				out.slots[i] = slot{arg: arg, bare: true}
 			}
 		}
 	}

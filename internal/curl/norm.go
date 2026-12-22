@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
@@ -209,19 +210,22 @@ func applyUser(req *restfile.Request, usr string) {
 		return
 	}
 
-	user, pass, ok := strings.Cut(usr, ":")
-	if ok {
-		req.Metadata.Auth = &restfile.AuthSpec{
-			Type: restfile.AuthBasic,
-			Params: map[string]string{
-				"username": user,
-				"password": pass,
-			},
+	user, pass, _ := strings.Cut(usr, ":")
+	if _, okU := directive.FieldValue(user); okU {
+		if _, okP := directive.FieldValue(pass); okP {
+			req.Metadata.Auth = &restfile.AuthSpec{
+				Type: restfile.AuthBasic,
+				Params: map[string]string{
+					"username": user,
+					"password": pass,
+				},
+			}
+			return
 		}
-		return
 	}
 	if req.Headers == nil {
 		req.Headers = make(http.Header)
 	}
-	req.Headers.Set(headerAuthorization, buildBasicAuthHeader(usr))
+	// RFC 7617 always encodes userid ":" password, even when password is empty.
+	req.Headers.Set(headerAuthorization, buildBasicAuthHeader(user+":"+pass))
 }

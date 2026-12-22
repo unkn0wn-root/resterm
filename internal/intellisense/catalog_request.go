@@ -150,9 +150,10 @@ var patchArgs = []argument{
 }
 
 var bodyArgs = []argument{
-	toggle("expand", "Expand body templates").alias("expand-templates"),
-	toggle("inline", "Force an inline body").alias("raw"),
-	toggle("trailing-newline", "Ensure a non-empty body ends with a newline"),
+	flag("expand", "Expand body templates").alias("expand-templates"),
+	flag("inline", "Force an inline body").alias("raw"),
+	choice("includes", "Control @path file includes in the body", "true", "false", "escaped").allowsBare(),
+	flag("trailing-newline", "Ensure a non-empty body ends with a newline"),
 }
 
 var settingArgs = []argument{
