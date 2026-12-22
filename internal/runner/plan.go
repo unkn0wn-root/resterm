@@ -111,6 +111,7 @@ func Build(opts Options) (*Plan, error) {
 // Masking a secret this short also hides the same word in unrelated text, so a run warns about it.
 const shortSecret = 4
 
+// RunPlan returns the report together with the error when only saving failed.
 func RunPlan(ctx context.Context, pl *Plan) (_ *Report, err error) {
 	if ctx == nil {
 		return nil, ErrNilContext
@@ -272,9 +273,6 @@ func finishRun(
 	rep.EndedAt = time.Now()
 	rep.Duration = rep.EndedAt.Sub(rep.StartedAt)
 	secs := rep.seal(exec, doc, env)
-	if err := saveRunnerHistory(hist, secs); err != nil {
-		return nil, err
-	}
 	if opt.Response {
 		for i := range rep.Results {
 			r := &rep.Results[i]
@@ -285,13 +283,11 @@ func finishRun(
 			}
 		}
 	}
-	if err := saveRunnerState(exec, st, opt); err != nil {
-		return nil, fmt.Errorf("save runner state: %w", err)
-	}
-	if err := rep.writeArtifacts(opt.ArtifactDir); err != nil {
-		return nil, err
-	}
-	return rep, nil
+	return rep, diag.Join(diag.ClassFilesystem, "save run data",
+		saveRunnerHistory(hist, secs),
+		saveRunnerState(exec, st, opt),
+		rep.writeArtifacts(opt.ArtifactDir),
+	)
 }
 
 func clonePlanOptions(opts Options, path, work, art string) Options {

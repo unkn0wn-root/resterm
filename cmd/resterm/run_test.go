@@ -1673,10 +1673,9 @@ func TestRunCmdRejectsUnknownEnvironmentWithoutEnvFile(t *testing.T) {
 	}
 }
 
-func TestRunCmdHistorySaveFailureExits25(t *testing.T) {
+func TestRunCmdKeepsReportWhenSaveFails(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok"))
+		_, _ = w.Write([]byte("hello"))
 	}))
 	defer srv.Close()
 
@@ -1685,57 +1684,113 @@ func TestRunCmdHistorySaveFailureExits25(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(stateDir, "history.db"), 0o700); err != nil {
 		t.Fatalf("mkdir history.db blocker: %v", err)
 	}
-	file := filepath.Join(dir, "one.http")
-	if err := os.WriteFile(file, []byte("GET "+srv.URL+"\n"), 0o600); err != nil {
-		t.Fatalf("write file: %v", err)
+	write := func(name, src string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		return path
 	}
+	pass := write("pass.http", "GET "+srv.URL+"\n")
+	fail := write("fail.http", "# @assert response.statusCode == 500\nGET "+srv.URL+"\n")
+	two := write("two.http", "### a\nGET "+srv.URL+"\n\n### b\nGET "+srv.URL+"\n")
+	flow := write("flow.http", "# @name a\nGET "+srv.URL+"\n\n### flow\n# @workflow flow\n# @step one using=a\n")
+	failFirst := write(
+		"failfirst.http",
+		"### a\n# @assert response.statusCode == 500\nGET "+srv.URL+"\n\n### b\nGET "+srv.URL+"\n",
+	)
 
+	const (
+		saveErr  = "save runner history"
+		printErr = "--body requires exactly one request result"
+		secret   = "art-secret-1234567890"
+	)
+	masked := write(
+		"masked.http",
+		"### a\n# @trace total<=5s\n# @request-secret tok "+secret+"\nGET "+srv.URL+"\n\n### b\nGET "+srv.URL+"\n",
+	)
+	blocked := write(secret, "")
 	for _, tt := range []struct {
 		name string
 		args []string
-		want int
+		code int
+		out  string
+		errs []string
 	}{
+		{"default", []string{pass}, runfail.ExitFilesystem, "hello", []string{saveErr}},
+		{"text", []string{"--format", "text", pass}, runfail.ExitFilesystem, "1 passed", []string{saveErr}},
+		{"json", []string{"--format", "json", pass}, runfail.ExitFilesystem, `"passed": 1`, []string{saveErr}},
+		{"summary mode", []string{"--exit-code-mode", "summary", pass}, runfail.ExitFailure, "hello", []string{saveErr}},
+		{"failed check", []string{"--format", "text", fail}, runfail.ExitFilesystem, "response.statusCode == 500", []string{saveErr}},
 		{
-			name: "detailed mode default",
-			args: []string{"--history", "--state-dir", stateDir, file},
-			want: runfail.ExitFilesystem,
+			"report cannot be printed",
+			[]string{"--all", "--body", two},
+			runfail.ExitUsage,
+			"",
+			[]string{printErr, saveErr},
 		},
 		{
-			name: "detailed mode json",
-			args: []string{"--history", "--state-dir", stateDir, "--format", "json", file},
-			want: runfail.ExitFilesystem,
+			"report cannot be printed and the save error is masked",
+			[]string{"--all", "--body", "--artifact-dir", blocked, masked},
+			runfail.ExitUsage,
+			"",
+			[]string{printErr, saveErr, "mkdir "},
 		},
 		{
-			name: "summary mode",
-			args: []string{"--history", "--state-dir", stateDir, "--exit-code-mode", "summary", file},
-			want: 1,
+			"workflow",
+			[]string{"--workflow", "flow", "--format", "text", flow},
+			runfail.ExitFilesystem,
+			"passed=1",
+			[]string{saveErr},
+		},
+		{
+			"fail fast",
+			[]string{"--all", "--fail-fast", "--format", "text", failFirst},
+			runfail.ExitFilesystem,
+			"skipped=1",
+			[]string{saveErr},
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var out bytes.Buffer
 			cmd := newRunCmd()
 			cmd.out = &out
-			if err := cmd.fs.Parse(tt.args); err != nil {
+			if err := cmd.fs.Parse(append([]string{"--history", "--state-dir", stateDir}, tt.args...)); err != nil {
 				t.Fatalf("parse: %v", err)
 			}
 			err := cmd.run()
-			if err == nil {
-				t.Fatalf("expected error, stdout=%q", out.String())
+			if code := cli.ExitCode(err); code != tt.code {
+				t.Fatalf("exit code = %d, want %d (err: %v)", code, tt.code, err)
 			}
 			if cli.IsExitCodeOnly(err) {
 				t.Fatalf("expected printable error, got exit-code-only: %v", err)
 			}
-			if code := cli.ExitCode(err); code != tt.want {
-				t.Fatalf("exit code = %d, want %d (err: %v)", code, tt.want, err)
+			if got := out.String(); !strings.Contains(got, tt.out) || (tt.out == "") != (got == "") {
+				t.Fatalf("stdout = %q, want %q", got, tt.out)
 			}
-			if out.Len() != 0 {
-				t.Fatalf("expected empty stdout on history save failure, got %q", out.String())
+			rendered := diag.Render(err)
+			if strings.Contains(rendered, secret) {
+				t.Fatalf("diagnostic shows the secret: %q", rendered)
 			}
-			if rendered := diag.Render(err); !strings.Contains(rendered, "save runner history") {
-				t.Fatalf("diagnostic = %q, want save runner history", rendered)
+			for _, want := range tt.errs {
+				if strings.Count(rendered, want) != 1 {
+					t.Fatalf("diagnostic = %q, want %q once", rendered, want)
+				}
 			}
 		})
 	}
+
+	t.Run("body stays exact", func(t *testing.T) {
+		var out bytes.Buffer
+		cmd := newRunCmd()
+		cmd.out = &out
+		if err := cmd.fs.Parse([]string{"--history", "--state-dir", stateDir, "--body", pass}); err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		if code := cli.ExitCode(cmd.run()); code != runfail.ExitFilesystem || out.String() != "hello\n" {
+			t.Fatalf("exit code = %d, stdout = %q", code, out.String())
+		}
+	})
 }
 
 func TestRunCmdInteractiveWebSocketWritesReportAndExits26(t *testing.T) {

@@ -139,6 +139,8 @@ By default, `resterm run` uses detailed exit codes so CI/CD systems can distingu
 | `27` | Route/tunnel failure such as SSH or Kubernetes port-forward setup. |
 | `130` | Canceled execution. |
 
+If history, globals, auth, or artifacts cannot be saved after the run, Resterm still prints the report. The error goes to stderr and the exit code is `25`, even when a request failed too. `summary.exitCode` in the JSON covers only the requests, so it can be `0` in that case.
+
 In `--exit-code-mode summary`, completed failed runs and runtime failures exit `1`, usage errors exit `2`, and successful runs exit `0`.
 
 ## Examples
