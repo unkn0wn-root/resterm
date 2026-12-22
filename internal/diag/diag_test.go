@@ -354,6 +354,7 @@ func TestClassOfTLSVerificationAndAlerts(t *testing.T) {
 			URL: "https://127.0.0.1",
 			Err: &net.OpError{Op: "remote error", Err: errors.New("tls: certificate required")},
 		},
+		"local alert": &net.OpError{Op: "local error", Err: errors.New("tls: bad record MAC")},
 	} {
 		if got := diag.ClassOf(err); got != diag.ClassTLS {
 			t.Errorf("%s: ClassOf = %q, want %q", name, got, diag.ClassTLS)
