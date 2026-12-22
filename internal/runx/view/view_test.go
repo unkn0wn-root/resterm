@@ -1,6 +1,7 @@
 package runview
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/base64"
@@ -1343,5 +1344,141 @@ func TestRenderRequestShowsShortSecretWarning(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("%s view lacks %q:\n%s", mode, want, out)
 		}
+	}
+}
+
+func TestRenderBodyBytesBinaryDetection(t *testing.T) {
+	allBytes := make([]byte, 256)
+	for i := range allBytes {
+		allBytes[i] = byte(i)
+	}
+	asciiPrefixedBinary := append(bytes.Repeat([]byte("A"), 2048), 0x00, 0xFF, 0xFE)
+	largeBinary := make([]byte, bodyfmt.RawHeavyLimit+16)
+	for i := range largeBinary {
+		largeBinary[i] = byte(i)
+	}
+
+	httpRep := func(body []byte, hdr http.Header, dropped bool) *runner.Report {
+		return &runner.Report{
+			Results: []runner.Result{{
+				Kind:   runner.ResultKindRequest,
+				Name:   "req",
+				Passed: true,
+				Response: &httpx.Response{
+					StatusCode:  http.StatusOK,
+					Status:      "200 OK",
+					Headers:     hdr,
+					Body:        body,
+					BodyDropped: dropped,
+				},
+			}},
+		}
+	}
+
+	tests := []struct {
+		name       string
+		rep        *runner.Report
+		wantData   []byte
+		wantBinary bool
+	}{
+		{
+			name:       "256-byte octet-stream",
+			rep:        httpRep(allBytes, http.Header{"Content-Type": {"application/octet-stream"}}, false),
+			wantData:   allBytes,
+			wantBinary: true,
+		},
+		{
+			name:       "binary over heavy limit",
+			rep:        httpRep(largeBinary, http.Header{"Content-Type": {"application/octet-stream"}}, false),
+			wantData:   largeBinary,
+			wantBinary: true,
+		},
+		{
+			name:       "ascii-prefixed binary over 1KB sample limit",
+			rep:        httpRep(asciiPrefixedBinary, http.Header{"Content-Type": {"application/binary"}}, false),
+			wantData:   asciiPrefixedBinary,
+			wantBinary: true,
+		},
+		{
+			name:       "printable octet-stream stays raw bytes",
+			rep:        httpRep([]byte("ABCD\n\n"), http.Header{"Content-Type": {"application/octet-stream"}}, false),
+			wantData:   []byte("ABCD\n\n"),
+			wantBinary: true,
+		},
+		{
+			name: "undecoded content-encoding stays raw bytes",
+			rep: httpRep(
+				[]byte{0x1b, 0x05, 0x00, 0xff},
+				http.Header{"Content-Type": {"application/json"}, "Content-Encoding": {"br"}},
+				false,
+			),
+			wantData:   []byte{0x1b, 0x05, 0x00, 0xff},
+			wantBinary: true,
+		},
+		{
+			name:       "invalid utf-8 text stays raw bytes",
+			rep:        httpRep([]byte{'o', 'k', 0xff, 0xfe}, http.Header{"Content-Type": {"text/plain"}}, false),
+			wantData:   []byte{'o', 'k', 0xff, 0xfe},
+			wantBinary: true,
+		},
+		{
+			name:       "dropped body returns empty",
+			rep:        httpRep([]byte("ignored"), http.Header{"Content-Type": {"text/plain"}}, true),
+			wantData:   nil,
+			wantBinary: false,
+		},
+		{
+			name: "grpc decoded json stays text",
+			rep: &runner.Report{
+				Results: []runner.Result{{
+					Kind:   runner.ResultKindRequest,
+					Name:   "grpc-json",
+					Passed: true,
+					GRPC: &grpcx.Response{
+						Message: `{"id":1}`,
+						Wire:    []byte{0x08, 0x01},
+					},
+				}},
+			},
+			wantData:   []byte("{\n  \"id\": 1\n}"),
+			wantBinary: false,
+		},
+		{
+			name: "grpc wire-only returns raw binary",
+			rep: &runner.Report{
+				Results: []runner.Result{{
+					Kind:   runner.ResultKindRequest,
+					Name:   "grpc-wire",
+					Passed: true,
+					GRPC: &grpcx.Response{
+						Wire: []byte{0x0a, 0x00, 0xff, 0x01},
+					},
+				}},
+			},
+			wantData:   []byte{0x0a, 0x00, 0xff, 0x01},
+			wantBinary: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := RenderBodyBytes(tt.rep, BodyOptions{Mode: ModeRaw})
+			if err != nil {
+				t.Fatalf("RenderBodyBytes: %v", err)
+			}
+			if got.Binary != tt.wantBinary {
+				t.Errorf("Binary = %v, want %v", got.Binary, tt.wantBinary)
+			}
+			if !bytes.Equal(got.Data, tt.wantData) {
+				t.Errorf("Data len = %d, want %d", len(got.Data), len(tt.wantData))
+			}
+			var buf bytes.Buffer
+			if err := WriteBody(&buf, tt.rep, BodyOptions{Mode: ModeRaw}); err != nil {
+				t.Fatalf("WriteBody: %v", err)
+			}
+			if !bytes.Equal(buf.Bytes(), tt.wantData) {
+				t.Errorf("WriteBody len = %d, want %d", buf.Len(), len(tt.wantData))
+			}
+		})
 	}
 }

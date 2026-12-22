@@ -1787,3 +1787,114 @@ func TestRunCmdInteractiveWebSocketWritesReportAndExits26(t *testing.T) {
 		})
 	}
 }
+
+func TestRunCmdBodyWritesRawBinaryBytes(t *testing.T) {
+	allBytes := make([]byte, 256)
+	for i := range allBytes {
+		allBytes[i] = byte(i)
+	}
+	largeBinary := bytes.Repeat(allBytes, 600) // > 128 KiB RawHeavyLimit
+
+	dir := t.TempDir()
+	file := filepath.Join(dir, "bin.http")
+	if err := os.WriteFile(file, []byte("# @name bin\nGET https://example.com/bin\n"), 0o600); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+
+	for _, tt := range []struct {
+		name string
+		args []string
+		body []byte
+		ct   string
+		tty  bool
+	}{
+		{name: "256 bytes auto", args: []string{"--body", file}, body: allBytes, ct: "application/octet-stream"},
+		{
+			name: "256 bytes raw",
+			args: []string{"--body", "--format", "raw", file},
+			body: allBytes,
+			ct:   "application/octet-stream",
+		},
+		{
+			name: "256 bytes tty",
+			args: []string{"--body", file},
+			body: allBytes,
+			ct:   "application/octet-stream",
+			tty:  true,
+		},
+		{
+			name: "large binary over heavy limit",
+			args: []string{"--body", file},
+			body: largeBinary,
+			ct:   "application/octet-stream",
+		},
+		{name: "empty body writes zero bytes", args: []string{"--body", file}, body: nil, ct: "text/plain"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			cmd := newRunCmd()
+			cmd.out = &out
+			cmd.stdoutTTY = tt.tty
+			cmd.newClient = stubRunClient
+			cmd.runFn = func(_ context.Context, _ runner.Options) (*runner.Report, error) {
+				rep := stubRunReport(true)
+				rep.Results[0].Response.Headers = http.Header{"Content-Type": {tt.ct}}
+				rep.Results[0].Response.Body = bytes.Clone(tt.body)
+				return rep, nil
+			}
+			if err := cmd.fs.Parse(tt.args); err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			if err := cmd.run(); err != nil {
+				t.Fatalf("run: %v", err)
+			}
+			if !bytes.Equal(out.Bytes(), tt.body) {
+				t.Fatalf("output len = %d, want %d bytes", out.Len(), len(tt.body))
+			}
+		})
+	}
+
+	t.Run("body pretty keeps binary summary", func(t *testing.T) {
+		var out bytes.Buffer
+		cmd := newRunCmd()
+		cmd.out = &out
+		cmd.newClient = stubRunClient
+		cmd.runFn = func(_ context.Context, _ runner.Options) (*runner.Report, error) {
+			rep := stubRunReport(true)
+			rep.Results[0].Response.Headers = http.Header{"Content-Type": {"application/octet-stream"}}
+			rep.Results[0].Response.Body = bytes.Clone(allBytes)
+			return rep, nil
+		}
+		if err := cmd.fs.Parse([]string{"--body", "--format", "pretty", file}); err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		if err := cmd.run(); err != nil {
+			t.Fatalf("run: %v", err)
+		}
+		if !strings.Contains(out.String(), "Binary body (256 B") {
+			t.Fatalf("pretty binary output = %q, want binary summary", out.String())
+		}
+	})
+
+	t.Run("format raw without body keeps hex dump", func(t *testing.T) {
+		var out bytes.Buffer
+		cmd := newRunCmd()
+		cmd.out = &out
+		cmd.newClient = stubRunClient
+		cmd.runFn = func(_ context.Context, _ runner.Options) (*runner.Report, error) {
+			rep := stubRunReport(true)
+			rep.Results[0].Response.Headers = http.Header{"Content-Type": {"application/octet-stream"}}
+			rep.Results[0].Response.Body = bytes.Clone(allBytes)
+			return rep, nil
+		}
+		if err := cmd.fs.Parse([]string{"--format", "raw", file}); err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		if err := cmd.run(); err != nil {
+			t.Fatalf("run: %v", err)
+		}
+		if !strings.Contains(out.String(), "Raw Body:") || !strings.Contains(out.String(), "00000000") {
+			t.Fatalf("raw view without --body = %q, want hex dump", out.String())
+		}
+	})
+}
