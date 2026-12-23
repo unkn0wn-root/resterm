@@ -396,6 +396,28 @@ func TestScriptsAndPatchesChangeDeclaredHeaders(t *testing.T) {
 	}
 }
 
+func TestUserAgentIsSentOnce(t *testing.T) {
+	const add = `request.addHeader("User-Agent", "a"); request.addHeader("user-agent", "b")`
+	for name, meta := range map[string]restfile.RequestMetadata{
+		"js":         {Scripts: []restfile.ScriptBlock{jsPre(add)}},
+		"rts":        {Scripts: []restfile.ScriptBlock{rtsPre(add)}},
+		"patch list": {Applies: []restfile.ApplySpec{{Expression: `{headers: {"user-agent": ["a", "b"]}}`}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := &restfile.Request{
+				Method:   http.MethodGet,
+				URL:      "http://example.test",
+				Headers:  http.Header{"User-Agent": {"file"}},
+				Metadata: meta,
+			}
+			sent := sendRequest(t, nil, req, envWith(t, "dev", nil), ExecOptions{})
+			if got := sent.wire.Header.Values("User-Agent"); !slices.Equal(got, []string{"b"}) {
+				t.Fatalf("User-Agent = %q, want b", got)
+			}
+		})
+	}
+}
+
 func TestScriptCaseVariantsResolveToTheLastWrite(t *testing.T) {
 	tests := []struct {
 		name string

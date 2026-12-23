@@ -557,7 +557,13 @@ func (req *Request) SetWrittenHeader(name string, values ...string) {
 	req.AddWrittenHeader(name, values...)
 }
 
+// AddWrittenHeader adds values made while the request ran. A header that is
+// sent only once is replaced by the last of them.
 func (req *Request) AddWrittenHeader(name string, values ...string) {
+	if len(values) > 0 && header.SentOnce(name) {
+		req.DelHeader(name)
+		values = values[len(values)-1:]
+	}
 	if req.Headers == nil {
 		req.Headers = make(http.Header)
 	}
