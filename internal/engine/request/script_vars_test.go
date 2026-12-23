@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -337,6 +338,61 @@ func TestPreRequestScriptsRemoveDeclaredHeaders(t *testing.T) {
 		if got := sent.wire.Header.Get(name); got != "" {
 			t.Fatalf("%s = %q, want it removed", name, got)
 		}
+	}
+}
+
+func TestScriptsAndPatchesChangeDeclaredHeaders(t *testing.T) {
+	tests := []struct {
+		name string
+		meta restfile.RequestMetadata
+		want []string
+	}{
+		{
+			name: "scripts add",
+			meta: restfile.RequestMetadata{Scripts: []restfile.ScriptBlock{
+				rtsPre(`request.addHeader("x-a", "rts")`),
+				jsPre(`request.addHeader("X-A", "{{v}}");`),
+			}},
+			want: []string{"val", "rts", "{{v}}"},
+		},
+		{
+			name: "scripts set",
+			meta: restfile.RequestMetadata{Scripts: []restfile.ScriptBlock{
+				rtsPre(`request.setHeader("x-a", "rts")`),
+				jsPre(`request.setHeader("X-A", "js");`),
+			}},
+			want: []string{"js"},
+		},
+		{
+			name: "patch value",
+			meta: restfile.RequestMetadata{Applies: []restfile.ApplySpec{{Expression: `{headers: {"x-a": "p"}}`}}},
+			want: []string{"p"},
+		},
+		{
+			name: "patch list",
+			meta: restfile.RequestMetadata{
+				Applies: []restfile.ApplySpec{{Expression: `{headers: {"X-A": ["p", "q"]}}`}},
+			},
+			want: []string{"p", "q"},
+		},
+		{
+			name: "patch null",
+			meta: restfile.RequestMetadata{Applies: []restfile.ApplySpec{{Expression: `{headers: {"X-A": null}}`}}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := &restfile.Request{
+				Method:   http.MethodGet,
+				URL:      "http://example.test",
+				Headers:  http.Header{"X-A": {"{{v}}"}},
+				Metadata: tt.meta,
+			}
+			sent := sendRequest(t, nil, req, envWith(t, "dev", map[string]string{"v": "val"}), ExecOptions{})
+			if got := sent.wire.Header.Values("X-A"); !slices.Equal(got, tt.want) {
+				t.Fatalf("X-A = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 

@@ -20,6 +20,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/binaryview"
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/filelookup"
+	"github.com/unkn0wn-root/resterm/internal/http/header"
 	"github.com/unkn0wn-root/resterm/internal/prerequest"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/scriptapi"
@@ -414,6 +415,11 @@ func (api *preRequestAPI) render(fn, text string) (string, error) {
 }
 
 func (api *preRequestAPI) requestAPI(at func() diag.Pos) map[string]any {
+	setHeader := func(name, value string) {
+		api.output.SetHeader(at(), name, value)
+		api.request.headers.Set(name, value)
+		api.request.written.SetHeader(name, value)
+	}
 	return map[string]any{
 		"getURL": func() (string, error) {
 			if api.request.written.URL {
@@ -426,17 +432,17 @@ func (api *preRequestAPI) requestAPI(at func() diag.Pos) map[string]any {
 		},
 		"getHeader": func(name string) (string, error) {
 			v := api.request.headers.Get(name)
-			if api.request.written.Header(name, v) {
+			if api.request.written.Declared(name, api.request.headers.Values(name)) == 0 {
 				return v, nil
 			}
 			return api.render("getHeader", v)
 		},
-		"setHeader": func(name, value string) {
-			api.output.SetHeader(at(), name, value)
-			api.request.headers.Set(name, value)
-			api.request.written.SetHeader(name, value)
-		},
+		"setHeader": setHeader,
 		"addHeader": func(name, value string) {
+			if header.SentOnce(name) {
+				setHeader(name, value)
+				return
+			}
 			api.output.AddHeader(at(), name, value)
 			api.request.headers.Add(name, value)
 			api.request.written.AddHeader(name, value)

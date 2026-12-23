@@ -49,6 +49,38 @@ func TestMutatorMirrorsHeadersOntoRequestView(t *testing.T) {
 	}
 }
 
+func TestAddHeaderReplacesOneSentOnce(t *testing.T) {
+	var out prerequest.Output
+	req := &Request{Headers: header.Values{"host": {"file"}, "user-agent": {"file"}, "accept": {"file"}}}
+	mut := NewMutator(&out, req, vars.ScriptInput{})
+	for name, want := range map[string][]string{
+		"Host": {"script"}, "user-AGENT": {"script"}, "Accept": {"file", "script"},
+	} {
+		n := mustHeaderName(t, name)
+		mut.AddHeader(diag.Pos{}, n, "script")
+		if got := req.Headers[n.Key()]; !slices.Equal(got, want) {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestAddedHeaderKeepsAuthoredTemplate(t *testing.T) {
+	req := &Request{
+		Headers: header.Values{"x-a": {"{{v}}"}},
+		Expand:  func(text string) (string, error) { return strings.ReplaceAll(text, "{{v}}", "val"), nil },
+	}
+	mut := NewMutator(&prerequest.Output{}, req, vars.ScriptInput{})
+	mut.AddHeader(diag.Pos{}, mustHeaderName(t, "X-A"), "{{v}}")
+
+	got, err := headerValues(req)
+	if err != nil || !slices.Equal(got["x-a"], []string{"val", "{{v}}"}) {
+		t.Fatalf("headers = %q, %v, want val and the added text", got, err)
+	}
+	if first, err := req.header("x-a", 0); err != nil || first != "val" {
+		t.Fatalf("header = %q, %v, want val", first, err)
+	}
+}
+
 func mustHeaderName(t *testing.T, s string) header.Name {
 	t.Helper()
 	n, err := header.Parse(s)

@@ -52,7 +52,7 @@ var requestFns = map[string]rts.Value{
 			if len(vals) == 0 {
 				return rts.Str(""), nil
 			}
-			v, err := req.header(name.Key(), vals[0])
+			v, err := req.header(name.Key(), 0)
 			if err != nil {
 				return rts.Null(), call.Errorf("request.header: %v", err)
 			}
@@ -182,11 +182,12 @@ func (r *Request) url() (string, error) {
 	return r.expand(r.URL)
 }
 
-func (r *Request) header(key, value string) (string, error) {
-	if r.Written.Header(key, value) {
-		return value, nil
+func (r *Request) header(key string, i int) (string, error) {
+	vals := r.Headers[key]
+	if i >= r.Written.Declared(key, vals) {
+		return vals[i], nil
 	}
-	return r.expand(value)
+	return r.expand(vals[i])
 }
 
 func headerValues(req *Request) (map[string][]string, error) {
@@ -199,9 +200,9 @@ func headerValues(req *Request) (map[string][]string, error) {
 	out := make(map[string][]string, len(req.Headers))
 	for key, vals := range req.Headers {
 		vs := make([]string, len(vals))
-		for i, v := range vals {
+		for i := range vals {
 			var err error
-			if vs[i], err = req.header(key, v); err != nil {
+			if vs[i], err = req.header(key, i); err != nil {
 				return nil, err
 			}
 		}

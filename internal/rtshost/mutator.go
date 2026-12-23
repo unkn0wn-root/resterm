@@ -51,6 +51,10 @@ func (m *Mutator) SetHeader(at diag.Pos, name header.Name, value string) {
 }
 
 func (m *Mutator) AddHeader(at diag.Pos, name header.Name, value string) {
+	if header.SentOnce(name.Key()) {
+		m.SetHeader(at, name, value)
+		return
+	}
 	m.out.AddHeader(at, name.Key(), value)
 	h := m.reqHeaders()
 	h[name.Key()] = append(h[name.Key()], value)

@@ -2,7 +2,6 @@ package restfile
 
 import (
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
@@ -529,8 +528,9 @@ type Written struct {
 	Headers http.Header
 }
 
-func (w Written) Header(name, value string) bool {
-	return slices.Contains(w.Headers.Values(name), value)
+// Declared counts the values of a header that come from the file. Written ones follow them.
+func (w Written) Declared(name string, values []string) int {
+	return len(values) - len(w.Headers.Values(name))
 }
 
 func (w Written) Clone() Written {
@@ -554,6 +554,10 @@ func (w *Written) SetHeader(name, value string) {
 // SetWrittenHeader replaces name with values made while the request ran.
 func (req *Request) SetWrittenHeader(name string, values ...string) {
 	req.DelHeader(name)
+	req.AddWrittenHeader(name, values...)
+}
+
+func (req *Request) AddWrittenHeader(name string, values ...string) {
 	if req.Headers == nil {
 		req.Headers = make(http.Header)
 	}

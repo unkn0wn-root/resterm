@@ -207,10 +207,7 @@ func prepareGRPCRequest(
 			grpcReq.ImportPaths[i] = out
 		}
 		for k, vs := range req.Headers {
-			for i, v := range vs {
-				if req.Written.Header(k, v) {
-					continue
-				}
+			for i, v := range vs[:req.Written.Declared(k, vs)] {
 				out, err := res.ExpandTemplatesAt(v, req.HeaderPos(k, v))
 				if err != nil {
 					return diag.WrapAsf(diag.ClassProtocol, err, "expand header %s", k)

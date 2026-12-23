@@ -128,9 +128,10 @@ func expandRequestHeaders(req *restfile.Request, resolver *vars.Resolver) (http.
 	}
 	out := make(http.Header, len(req.Headers))
 	for name, values := range req.Headers {
-		for _, value := range values {
+		declared := req.Written.Declared(name, values)
+		for i, value := range values {
 			finalValue := value
-			if resolver != nil && !req.Written.Header(name, value) {
+			if resolver != nil && i < declared {
 				expanded, err := resolver.ExpandTemplatesAt(value, req.HeaderPos(name, value))
 				if err != nil {
 					op := "expand header " + name
