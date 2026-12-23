@@ -131,10 +131,7 @@ func exprEnd(input string, off int) int {
 	for i := len(input) - len(src) + 1; i < len(input); i++ {
 		switch s.ScanByte(input[i]) {
 		case ExprClosed:
-			if strings.HasPrefix(input[i:], "}}") {
-				return i + 2
-			}
-			return 0
+			return i + 1
 		case ExprInvalid:
 			return 0
 		}
@@ -150,16 +147,22 @@ const (
 	ExprInvalid
 )
 
-// ExprScanner finds the first } outside the strings and groups of a {{= }} expression.
+// ExprScanner finds the }} that ends a {{= }} expression, outside its strings and groups.
 type ExprScanner struct {
 	group      rts.GroupScanner
 	afterBrace bool
+	closing    bool // read the first } of the end
 }
 
 func (s *ExprScanner) ScanByte(ch byte) ExprState {
 	switch {
-	case ch == '}' && s.group.Closer() == 0 && !s.group.InString():
+	case s.closing && ch == '}':
 		return ExprClosed
+	case s.closing:
+		return ExprInvalid
+	case ch == '}' && s.group.Closer() == 0 && !s.group.InString():
+		s.closing, s.afterBrace = true, false
+		return ExprOpen
 	case ch == '{' && s.afterBrace:
 		// Stopping at every {{ keeps the scan of a whole text linear.
 		return ExprInvalid
@@ -169,8 +172,10 @@ func (s *ExprScanner) ScanByte(ch byte) ExprState {
 	return ExprOpen
 }
 
-func (s *ExprScanner) InGroup() bool {
-	return s.group.Closer() != 0
+// CanContinue reports whether the next line can still close the expression. A line
+// break cannot stand between the two braces of the end.
+func (s *ExprScanner) CanContinue() bool {
+	return !s.closing && !s.group.Unterminated()
 }
 
 // Locator maps template positions to source positions. Lines and byte columns
@@ -481,9 +486,9 @@ func (s *PlaceholderScanner) feedExpr(text string) string {
 			*s = PlaceholderScanner{}
 			return text[i+1:]
 		case ExprInvalid:
-			// The second { of {{ starts the next placeholder.
-			*s = PlaceholderScanner{open: true}
-			return text[i+1:]
+			// Read this byte again. It can be the second { of the next placeholder.
+			*s = PlaceholderScanner{brace: s.scan.afterBrace}
+			return text[i:]
 		}
 	}
 	return ""
@@ -491,5 +496,5 @@ func (s *PlaceholderScanner) feedExpr(text string) string {
 
 // InExpr reports whether a {{= }} expression is still open.
 func (s *PlaceholderScanner) InExpr() bool {
-	return s.expr
+	return s.expr && !s.scan.closing
 }

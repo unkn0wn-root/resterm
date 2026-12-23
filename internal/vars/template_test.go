@@ -392,6 +392,7 @@ func TestPlaceholderScanner(t *testing.T) {
 		{[]string{"{{= a {", "{= b"}, true},
 		{[]string{"{{= a {{ b"}, false},
 		{[]string{`{{= "a`, ` {{ b`}, false},
+		{[]string{"{{= # {", "}{= b"}, false},
 	}
 	for _, tt := range tests {
 		var s PlaceholderScanner

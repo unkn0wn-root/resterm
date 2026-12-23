@@ -213,8 +213,11 @@ func (m *markerScan) closes(ch byte) bool {
 			m.kind = markerName
 		}
 	case markerExpr:
-		if m.expr.ScanByte(ch) == vars.ExprOpen {
+		switch m.expr.ScanByte(ch) {
+		case vars.ExprOpen:
 			return false
+		case vars.ExprClosed:
+			return true
 		}
 		m.kind = markerName
 	}
@@ -223,7 +226,7 @@ func (m *markerScan) closes(ch byte) bool {
 
 // A broken expression counts as closed at any }}, so evaluating it reports the error.
 func (m *markerScan) open() bool {
-	return !m.ended || m.kind == markerExpr && m.expr.InGroup()
+	return !m.ended || m.kind == markerExpr && m.expr.CanContinue()
 }
 
 // scanTemplates ignores markers inside quoted RTS strings.

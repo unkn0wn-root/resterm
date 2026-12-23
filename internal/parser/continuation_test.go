@@ -511,6 +511,19 @@ func TestParseCaptureTemplates(t *testing.T) {
 		}
 	})
 
+	t.Run("nested dict before the line break", func(t *testing.T) {
+		req := parseOneRequest(
+			t,
+			"# @capture request label {{= {a: {b: 1}} ??\n#   \"none\" }}\n# @tag smoke\nGET https://example.com/\n",
+		)
+		if got, want := req.Metadata.Captures[0].Expression, "{{= {a: {b: 1}} ??\n    \"none\" }}"; got != want {
+			t.Fatalf("expression = %q, want %q", got, want)
+		}
+		if len(req.Metadata.Tags) != 1 {
+			t.Fatalf("tags = %+v, want the directive below it", req.Metadata.Tags)
+		}
+	})
+
 	t.Run("a broken string ends on its line", func(t *testing.T) {
 		req := parseOneRequest(
 			t,

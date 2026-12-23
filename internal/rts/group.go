@@ -66,6 +66,11 @@ func (g *GroupScanner) InString() bool {
 	return g.mode == groupScanString
 }
 
+// Unterminated reports whether a line break here breaks the string being read.
+func (g *GroupScanner) Unterminated() bool {
+	return g.mode == groupScanString && !g.escaped
+}
+
 func (g *GroupScanner) Feed(src string) {
 	for i := range len(src) {
 		g.ScanByte(src[i])
