@@ -99,6 +99,27 @@ func TestRenderRequestTextReadsBackEveryProtocol(t *testing.T) {
 	}
 }
 
+func TestRenderRequestTextKeepsGraphQLFilesWithInlineBody(t *testing.T) {
+	const src = "# @body inline\n# @graphql\n# @query < ./q.graphql\n# @variables < ./v.json\nPOST http://a.test\n"
+	parse := func(text string) *restfile.Request {
+		t.Helper()
+		doc := parser.Parse("replay.http", []byte(text))
+		if len(doc.Errors) != 0 || len(doc.Requests) != 1 || doc.Requests[0].Body.GraphQL == nil {
+			t.Fatalf("parse %q: errors %v, %d requests", text, doc.Errors, len(doc.Requests))
+		}
+		return doc.Requests[0]
+	}
+
+	req := parse(src)
+	text := RenderRequestText(req)
+	back := parse(text)
+	gql := back.Body.GraphQL
+	if !back.Body.Options.ForceInline || gql.QueryFile != "./q.graphql" || gql.VariablesFile != "./v.json" ||
+		gql.Query != "" || gql.Variables != "" {
+		t.Fatalf("replaying %q changed the GraphQL files: %+v", text, gql)
+	}
+}
+
 func TestRenderRequestTextKeepsBodyOptions(t *testing.T) {
 	tests := []struct {
 		name string
