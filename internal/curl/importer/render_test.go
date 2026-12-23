@@ -201,6 +201,42 @@ func TestRenderCurlInlineNDJSONPreservesExactBytes(t *testing.T) {
 	}
 }
 
+func TestImportKeepsVariableLikeBody(t *testing.T) {
+	for _, tt := range []struct{ cmd, want string }{
+		{`curl --data-raw '@a=1' https://example.com`, "@a=1"},
+		{`curl --data-raw '@global-secret a 1' https://example.com`, "@global-secret a 1"},
+		{"curl --data-raw 'x\n@a: 1\ny' https://example.com", "x\n@a: 1\ny"},
+		{`curl --data-urlencode '@a=b c' https://example.com`, "@a=b+c"},
+	} {
+		doc, _, err := buildDoc(tt.cmd)
+		if err != nil {
+			t.Errorf("%s: build doc: %v", tt.cmd, err)
+			continue
+		}
+		out, err := restwriter.Render(doc, restwriter.Options{})
+		if err != nil {
+			t.Errorf("%s: render: %v", tt.cmd, err)
+			continue
+		}
+		back := parser.Parse("out.http", []byte(out))
+		if len(back.Requests) != 1 || len(back.Variables)+len(back.Globals) != 0 {
+			t.Errorf(
+				"%s: parsed %d requests, variables %v %v",
+				tt.cmd,
+				len(back.Requests),
+				back.Variables,
+				back.Globals,
+			)
+			continue
+		}
+		_, _, body, err := httpx.NewClient(nil).
+			BuildHTTPRequest(t.Context(), back.Requests[0], vars.NewResolver(), httpx.Options{})
+		if err != nil || string(body) != tt.want {
+			t.Errorf("%s: sent %q, %v, want %q", tt.cmd, body, err, tt.want)
+		}
+	}
+}
+
 func TestRenderCurlFormStringNeverReadsLocalFile(t *testing.T) {
 	dir := t.TempDir()
 	secretPath := filepath.Join(dir, "secret.txt")

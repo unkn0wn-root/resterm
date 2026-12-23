@@ -1113,6 +1113,12 @@ func TestParseCommandDataURLEncodeAndMixedData(t *testing.T) {
 			ctype: "application/x-www-form-urlencoded",
 		},
 		{
+			name:  "leading at-sign before equals belongs to the name",
+			cmd:   `curl --data-urlencode '@a=b c' https://example.com`,
+			want:  "@a=b+c",
+			ctype: "application/x-www-form-urlencoded",
+		},
+		{
 			name:  "combines --data-raw with --data-urlencode",
 			cmd:   `curl --data-raw 'a=1' --data-urlencode 'b=hello world' https://example.com`,
 			want:  "a=1&b=hello+world",
@@ -1179,7 +1185,6 @@ func TestParseCommandDataURLEncodeAndMixedData(t *testing.T) {
 	for _, bad := range []string{
 		`curl --data-urlencode '@file.txt' https://example.com`,
 		`curl --data-urlencode 'note@file.txt' https://example.com`,
-		`curl --data-urlencode '@a=b.txt' https://example.com`,
 	} {
 		if _, err := ParseCommand(bad); err == nil {
 			t.Errorf("%s: expected error for unsupported file urlencoding", bad)
