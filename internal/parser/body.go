@@ -75,6 +75,7 @@ func (b *documentBuilder) handleMethodLine(ln line) bool {
 		}
 
 		b.request.http.SetMethodAndURL(strings.ToUpper(fields[0]), target)
+		b.request.body.grpc = true
 		b.locateURL(ln, urlCol(ln.raw, true))
 		b.request.grpc.SetTarget(target)
 		b.appendLine(ln.raw)
@@ -95,6 +96,7 @@ func (b *documentBuilder) handleMethodLine(ln line) bool {
 		b.ensureRequest(ln.no)
 
 		b.request.http.SetMethodAndURL(ml.Method, ml.URL)
+		b.request.body.grpc = false
 		b.locateURL(ln, urlCol(ln.raw, hasMethod))
 		b.request.settings = version.SetIfMissing(b.request.settings, ml.Version)
 		b.appendLine(ln.raw)
@@ -125,6 +127,7 @@ func (b *documentBuilder) handleHeaderLine(ln line) bool {
 		// header-shaped line to the active protocol before diagnosing it as a
 		// request header.
 		if b.request.protoBodyLine(ln.raw) {
+			b.request.body.readLine(ln.raw)
 			b.request.markHeadersDone()
 			b.appendLine(ln.raw)
 			return true
@@ -143,6 +146,7 @@ func (b *documentBuilder) handleHeaderLine(ln line) bool {
 		// after the request line as well as protobuf JSON without a blank line.
 		// The block also ends the header span, so a later query line such as a
 		// GraphQL alias is never read back as a header.
+		b.request.body.readLine(ln.raw)
 		b.request.markHeadersDone()
 		b.appendLine(ln.raw)
 		return true
@@ -152,11 +156,12 @@ func (b *documentBuilder) handleHeaderLine(ln line) bool {
 }
 
 func (b *documentBuilder) handleBodyLine(ln line) {
+	b.request.body.readLine(ln.raw)
 	if b.request.protoBodyLine(ln.raw) {
 		return
 	}
 
-	if file, ok := parseHTTPBodyFile(ln.raw, b.request.bodyOptions.ForceInline); ok {
+	if file, ok := parseHTTPBodyFile(ln.raw, b.request.body.options.ForceInline); ok {
 		b.request.http.SetBodyFromFile(file)
 		return
 	}
@@ -192,6 +197,59 @@ func parseHTTPBodyFile(line string, forceInline bool) (string, bool) {
 var bodyAliases = [][]string{
 	{"expand", "expand-templates"},
 	{"inline", "raw"},
+}
+
+// bodyState decides which body lines are sent. The document parser and the editor scan share it.
+type bodyState struct {
+	options  restfile.BodyOptions
+	grpc     bool
+	graphql  bool
+	file     bool
+	partFile bool
+}
+
+func (s *bodyState) setOptions(args string) error {
+	opts, err := parseBodyOptions(s.options, args)
+	if err == nil {
+		s.options = opts
+	}
+	return err
+}
+
+// startPart follows a GraphQL body, where the query and the variables can each come from a file.
+func (s *bodyState) startPart(name directive.Name, args string) {
+	switch name {
+	case directive.GraphQL:
+		s.graphql = !directive.IsOff(args)
+		s.partFile = s.partFile && s.graphql
+	case directive.Query, directive.Variables:
+		if s.graphql {
+			_, s.partFile = parseHTTPBodyFile(args, false)
+		}
+	}
+}
+
+// A gRPC request ignores @graphql.
+func (s *bodyState) inGraphQL() bool {
+	return s.graphql && !s.grpc
+}
+
+func (s *bodyState) readLine(raw string) {
+	_, ok := parseHTTPBodyFile(raw, s.options.ForceInline)
+	if s.inGraphQL() {
+		s.partFile = s.partFile || ok
+	} else {
+		s.file = s.file || ok
+	}
+}
+
+// Lines after a body file are not sent, so they can still set variables.
+func (s *bodyState) sendsVariableLines() bool {
+	file := s.file
+	if s.inGraphQL() {
+		file = s.partFile
+	}
+	return !file && s.options.Includes == restfile.BodyIncludesDisabled
 }
 
 func parseBodyOptions(opts restfile.BodyOptions, args string) (restfile.BodyOptions, error) {

@@ -5,6 +5,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/unkn0wn-root/resterm/internal/directive"
+	"github.com/unkn0wn-root/resterm/internal/http/header"
 	grpcbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/grpc"
 	httpbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/http"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
@@ -147,7 +148,8 @@ type requestScan struct {
 	contentType string
 	multipart   *multipartSpan
 	script      scriptMode
-	body        vars.PlaceholderScanner
+	body        bodyState
+	bodyExpr    vars.PlaceholderScanner
 }
 
 type mockScan struct {
@@ -217,6 +219,7 @@ func (s *sourceScan) classify(ln line) SourceLine {
 	}
 
 	if s.request.hasMethod && s.request.headersDone {
+		s.request.body.readLine(ln.raw)
 		return s.bodyLine(ln)
 	}
 
@@ -224,6 +227,7 @@ func (s *sourceScan) classify(ln line) SourceLine {
 	case methodLineOpens:
 		s.openRequest()
 		s.request.hasMethod = true
+		s.request.body.grpc = grpcbuilder.IsMethodLine(ln.raw)
 		return SourceLine{}
 	case methodLineRejected:
 		return SourceLine{}
@@ -231,6 +235,9 @@ func (s *sourceScan) classify(ln line) SourceLine {
 
 	if s.request.hasMethod {
 		s.observeHeader(ln.raw)
+		if s.request.headersDone {
+			return s.bodyLine(ln)
+		}
 		return SourceLine{}
 	}
 
@@ -239,9 +246,9 @@ func (s *sourceScan) classify(ln line) SourceLine {
 }
 
 func (s *sourceScan) bodyLine(ln line) SourceLine {
-	syntax := SourceLine{Kind: SourceLineLiteral, InExpr: s.request.body.InExpr()}
-	s.request.body.Feed(ln.raw)
-	s.request.body.Feed("\n")
+	syntax := SourceLine{Kind: SourceLineLiteral, InExpr: s.request.bodyExpr.InExpr()}
+	s.request.bodyExpr.Feed(ln.raw)
+	s.request.bodyExpr.Feed("\n")
 	return syntax
 }
 
@@ -327,6 +334,9 @@ func (s *sourceScan) multipartBodyLine(ln line) bool {
 
 // An unscoped variable uses request scope inside a request and file scope elsewhere.
 func (s *sourceScan) variableLine(ln line) bool {
+	if s.request.headersDone && s.request.body.sendsVariableLines() {
+		return false
+	}
 	matches := variableLineRe.FindStringSubmatch(ln.text)
 	if matches == nil {
 		return false
@@ -347,8 +357,14 @@ func (s *sourceScan) variableLine(ln line) bool {
 
 func (s *sourceScan) observeHeader(raw string) {
 	name, value, ok := strings.Cut(raw, ":")
-	if ok && strings.EqualFold(strings.TrimSpace(name), "Content-Type") {
+	name = strings.TrimSpace(name)
+	switch {
+	case ok && strings.EqualFold(name, "Content-Type"):
 		s.request.contentType = strings.TrimSpace(value)
+	case (!ok || !header.Valid(name)) && (s.request.body.grpc || s.request.body.graphql):
+		// These bodies can start without a blank line.
+		s.request.body.readLine(raw)
+		s.endHeaders()
 	}
 }
 
@@ -422,8 +438,12 @@ func (s *sourceScan) applyDirective(call directive.Call) {
 		}
 	}
 
-	// The document parser reports errors. This scan only updates the script settings.
+	// The document parser reports errors. This scan only updates the script and body settings.
 	switch call.Name {
+	case directive.Body:
+		_ = s.request.body.setOptions(call.Args)
+	case directive.GraphQL, directive.Query, directive.Variables:
+		s.request.body.startPart(call.Name, call.Args)
 	case directive.Script:
 		_ = s.request.script.setScript(call.Args)
 	case directive.RTS:
