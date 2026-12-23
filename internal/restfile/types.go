@@ -545,8 +545,7 @@ func (req *Request) SetWrittenHeader(name string, values ...string) {
 	req.AddWrittenHeader(name, values...)
 }
 
-// AddWrittenHeader adds values made while the request ran. A header that is
-// sent only once is replaced by the last of them.
+// A header that is sent only once keeps the last value.
 func (req *Request) AddWrittenHeader(name string, values ...string) {
 	if len(values) == 0 {
 		return
@@ -578,7 +577,6 @@ func (req *Request) DelHeader(name string) {
 	}
 }
 
-// ExpandHeader returns the first value of name, expanded if it comes from the file.
 func (req *Request) ExpandHeader(name string, expand func(value string) (string, error)) (string, error) {
 	vals := req.Headers.Values(name)
 	if req.Written.declared(name, vals) <= 0 {
@@ -587,7 +585,6 @@ func (req *Request) ExpandHeader(name string, expand func(value string) (string,
 	return expand(vals[0])
 }
 
-// ExpandHeaders returns a copy of the headers with the values from the file expanded.
 func (req *Request) ExpandHeaders(expand func(name, value string) (string, error)) (http.Header, error) {
 	out := req.Headers.Clone()
 	for name, vals := range out {

@@ -360,8 +360,7 @@ func jsGlobalAPI(sc *vars.ScriptScope) map[string]any {
 }
 
 type preRequestAPI struct {
-	// request is a copy that follows the script's changes, so getters see them.
-	// It leaves out query parameters, which join the URL after the scripts finish.
+	// request follows the script's changes, except query parameters, which join the URL later.
 	request *restfile.Request
 	output  *prerequest.Output
 	vars    *vars.ScriptScope

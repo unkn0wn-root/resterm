@@ -172,8 +172,7 @@ func (s *ExprScanner) ScanByte(ch byte) ExprState {
 	return ExprOpen
 }
 
-// CanContinue reports whether the next line can still close the expression. A line
-// break cannot stand between the two braces of the end.
+// CanContinue is false after one closing brace, since a line break cannot split the }}.
 func (s *ExprScanner) CanContinue() bool {
 	return !s.closing && !s.group.Unterminated()
 }

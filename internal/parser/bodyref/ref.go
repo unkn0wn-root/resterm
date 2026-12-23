@@ -5,8 +5,7 @@ import (
 	"unicode"
 )
 
-// Parse returns the path of a "< path" body file line. The space is required.
-// A body that forces inline text has no file lines.
+// The space in "< path" is required, so XML text is not a file line.
 func Parse(line string, forceInline bool) (string, bool) {
 	rest, ok := strings.CutPrefix(strings.TrimSpace(line), "<")
 	if !ok || forceInline {
