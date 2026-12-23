@@ -10,6 +10,7 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/directive"
+	"github.com/unkn0wn-root/resterm/internal/http/header"
 	"github.com/unkn0wn-root/resterm/internal/http/urltpl"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/vars"
@@ -85,6 +86,10 @@ func (o *Output) SetHeader(at diag.Pos, name, value string) {
 }
 
 func (o *Output) AddHeader(at diag.Pos, name, value string) {
+	if header.SentOnce(name) {
+		o.SetHeader(at, name, value)
+		return
+	}
 	o.headers().Add(name, value)
 	o.note(at, headerField(name), value, false)
 }

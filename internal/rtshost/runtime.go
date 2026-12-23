@@ -2,6 +2,8 @@ package rtshost
 
 import (
 	"fmt"
+	"net/http"
+	"slices"
 
 	"github.com/unkn0wn-root/resterm/internal/http/header"
 	"github.com/unkn0wn-root/resterm/internal/http/query"
@@ -89,28 +91,28 @@ func strictNames(kind string, src map[string]string) (vars.NameMap[string], erro
 
 // Request is the typed host request view.
 type Request struct {
-	Method  string
-	URL     string
-	Headers header.Values
-	Query   query.Values
-	// Written marks values set at run time. Expand renders the others, which
-	// are authored templates. A nil Expand shows them as written.
-	Written restfile.Written
-	Expand  func(string) (string, error)
+	restfile.Request
+	Query query.Values
+	// Expand renders values from the request file. A nil Expand shows them as written.
+	Expand func(string) (string, error)
 }
 
 // NewRequest validates and copies a request view. A nil query is derived lazily
 // from rawURL. An empty non-nil query represents an explicitly empty query.
 func NewRequest(method, rawURL string, headers, rawQuery map[string][]string) (*Request, error) {
-	h, err := header.Normalize(headers)
+	keys, err := header.Keys(headers)
 	if err != nil {
 		return nil, fmt.Errorf("request headers: %w", err)
+	}
+	h := make(http.Header, len(keys))
+	for _, k := range keys {
+		h[http.CanonicalHeaderKey(k.Source)] = slices.Clone(headers[k.Source])
 	}
 	var q query.Values
 	if rawQuery != nil {
 		q = query.Clone(rawQuery)
 	}
-	return &Request{Method: method, URL: rawURL, Headers: h, Query: q}, nil
+	return &Request{Request: restfile.Request{Method: method, URL: rawURL, Headers: h}, Query: q}, nil
 }
 
 // Response is the typed host response view.

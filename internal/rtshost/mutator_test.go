@@ -1,6 +1,7 @@
 package rtshost
 
 import (
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/http/header"
 	"github.com/unkn0wn-root/resterm/internal/http/query"
 	"github.com/unkn0wn-root/resterm/internal/prerequest"
+	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
@@ -31,7 +33,7 @@ func TestMutatorNormalizesTokenMutations(t *testing.T) {
 
 func TestMutatorMirrorsHeadersOntoRequestView(t *testing.T) {
 	var out prerequest.Output
-	req := &Request{Headers: header.Values{"x-drop": {"gone"}}}
+	req := &Request{Request: restfile.Request{Headers: http.Header{"X-Drop": {"gone"}}}}
 	mut := NewMutator(&out, req, vars.ScriptInput{})
 
 	mut.SetHeader(diag.Pos{}, mustHeaderName(t, "X-Test"), "1")
@@ -41,24 +43,26 @@ func TestMutatorMirrorsHeadersOntoRequestView(t *testing.T) {
 	if got := out.Headers.Values("X-Test"); len(got) != 2 || got[0] != "1" || got[1] != "2" {
 		t.Fatalf("expected recorded header values [1 2], got %#v", got)
 	}
-	if got := req.Headers["x-test"]; len(got) != 2 || got[0] != "1" || got[1] != "2" {
+	if got := req.Headers["X-Test"]; len(got) != 2 || got[0] != "1" || got[1] != "2" {
 		t.Fatalf("expected request view header values [1 2], got %#v", got)
 	}
-	if _, ok := req.Headers["x-drop"]; ok {
+	if _, ok := req.Headers["X-Drop"]; ok {
 		t.Fatalf("expected deleted header to leave the request view: %#v", req.Headers)
 	}
 }
 
 func TestAddHeaderReplacesOneSentOnce(t *testing.T) {
 	var out prerequest.Output
-	req := &Request{Headers: header.Values{"host": {"file"}, "user-agent": {"file"}, "accept": {"file"}}}
+	req := &Request{Request: restfile.Request{
+		Headers: http.Header{"Host": {"file"}, "User-Agent": {"file"}, "Accept": {"file"}},
+	}}
 	mut := NewMutator(&out, req, vars.ScriptInput{})
 	for name, want := range map[string][]string{
 		"Host": {"script"}, "user-AGENT": {"script"}, "Accept": {"file", "script"},
 	} {
 		n := mustHeaderName(t, name)
 		mut.AddHeader(diag.Pos{}, n, "script")
-		if got := req.Headers[n.Key()]; !slices.Equal(got, want) {
+		if got := req.Headers.Values(name); !slices.Equal(got, want) {
 			t.Errorf("%s = %q, want %q", name, got, want)
 		}
 	}
@@ -66,7 +70,7 @@ func TestAddHeaderReplacesOneSentOnce(t *testing.T) {
 
 func TestAddedHeaderKeepsAuthoredTemplate(t *testing.T) {
 	req := &Request{
-		Headers: header.Values{"x-a": {"{{v}}"}},
+		Request: restfile.Request{Headers: http.Header{"X-A": {"{{v}}"}}},
 		Expand:  func(text string) (string, error) { return strings.ReplaceAll(text, "{{v}}", "val"), nil },
 	}
 	mut := NewMutator(&prerequest.Output{}, req, vars.ScriptInput{})
@@ -76,7 +80,7 @@ func TestAddedHeaderKeepsAuthoredTemplate(t *testing.T) {
 	if err != nil || !slices.Equal(got["x-a"], []string{"val", "{{v}}"}) {
 		t.Fatalf("headers = %q, %v, want val and the added text", got, err)
 	}
-	if first, err := req.header("x-a", 0); err != nil || first != "val" {
+	if first, err := req.ExpandHeader("x-a", req.expand); err != nil || first != "val" {
 		t.Fatalf("header = %q, %v, want val", first, err)
 	}
 }
@@ -92,7 +96,10 @@ func mustHeaderName(t *testing.T, s string) header.Name {
 
 func TestMutatorPatchesRequestURLOnQuery(t *testing.T) {
 	var out prerequest.Output
-	req := &Request{URL: "https://example.com/path?seed=1", Query: query.Values{"seed": {"1"}}}
+	req := &Request{
+		Request: restfile.Request{URL: "https://example.com/path?seed=1"},
+		Query:   query.Values{"seed": {"1"}},
+	}
 	mut := NewMutator(&out, req, vars.ScriptInput{})
 
 	mut.SetQuery(diag.Pos{}, "user", "alice")
@@ -114,7 +121,7 @@ func TestMutatorPatchesRequestURLOnQuery(t *testing.T) {
 
 func TestMutatorDerivesQueryAfterSetURL(t *testing.T) {
 	var out prerequest.Output
-	req := &Request{URL: "https://example.com/old?stale=1"}
+	req := &Request{Request: restfile.Request{URL: "https://example.com/old?stale=1"}}
 	mut := NewMutator(&out, req, vars.ScriptInput{})
 
 	mut.SetURL(diag.Pos{}, "https://example.com/new?keep=1")
@@ -137,7 +144,7 @@ func TestMutatorDerivesQueryAfterSetURL(t *testing.T) {
 
 func TestMutatorPatchesTheEmptyQueryName(t *testing.T) {
 	var out prerequest.Output
-	req := &Request{URL: "https://example.com/path"}
+	req := &Request{Request: restfile.Request{URL: "https://example.com/path"}}
 	mut := NewMutator(&out, req, vars.ScriptInput{})
 
 	mut.SetQuery(diag.Pos{}, "", "1")

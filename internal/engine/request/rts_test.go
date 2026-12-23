@@ -704,19 +704,16 @@ func TestRTSRequestHeadersReachTheRuntimeWithCardinalityShape(t *testing.T) {
 		},
 	}
 
-	rq, err := e.rtsReq(req)
-	if err != nil {
-		t.Fatalf("rtsReq: %v", err)
-	}
 	rt, err := e.buildRT(rtIn{req: req})
 	if err != nil {
 		t.Fatalf("buildRT: %v", err)
 	}
 	tests := map[string]string{
-		`request.header("content-type")`: "application/json",
-		`request.header("Content-Type")`: "application/json",
-		`request.header("x-token")`:      "abc",
-		`request.headers["x-token"]`:     "abc",
+		`request.header("content-type")`:  "application/json",
+		`request.header("Content-Type")`:  "application/json",
+		`request.header("x-token")`:       "abc",
+		`request.headers["x-token"]`:      "abc",
+		`request.headers["content-type"]`: "application/json",
 	}
 	for src, want := range tests {
 		v, err := e.re.Eval(context.Background(), rt, src, pos)
@@ -727,11 +724,6 @@ func TestRTSRequestHeadersReachTheRuntimeWithCardinalityShape(t *testing.T) {
 		if v.K != rts.VStr || v.S != want {
 			t.Errorf("%s = %+v, want %q", src, v, want)
 		}
-	}
-
-	want := []string{"application/json"}
-	if got := rq.Headers["content-type"]; !slices.Equal(got, want) {
-		t.Fatalf("Request.Headers[content-type] = %q, want %q", got, want)
 	}
 }
 

@@ -1,6 +1,7 @@
 package prerequest
 
 import (
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -111,8 +112,9 @@ func TestApplyAddsHeaderAcrossOutputs(t *testing.T) {
 	if !slices.Equal(vals, []string{"text/plain", "{{a}}", "{{b}}"}) {
 		t.Fatalf("Content-Type = %q", vals)
 	}
-	if n := req.Written.Declared("content-type", vals); n != 1 {
-		t.Fatalf("declared values = %d, want 1", n)
+	expanded, err := req.ExpandHeaders(func(_, _ string) (string, error) { return "file", nil })
+	if err != nil || !slices.Equal(expanded.Values("Content-Type"), []string{"file", "{{a}}", "{{b}}"}) {
+		t.Fatalf("expanded headers = %v, %v, want only the first value expanded", expanded, err)
 	}
 	if req.Body.MimeType != "text/plain" {
 		t.Fatalf("mime type = %q, want the first value", req.Body.MimeType)
@@ -161,8 +163,22 @@ func TestApplyMarksRuntimeWritesAsData(t *testing.T) {
 	if got := req.Headers.Get("X-Script"); got != script {
 		t.Fatalf("X-Script = %q, want the value as written", got)
 	}
-	if !slices.Equal(req.Written.Headers.Values("X-Script"), []string{script}) || len(req.Written.Headers) != 1 {
-		t.Fatalf("written headers = %v, want only the script header", req.Written.Headers)
+	expanded, err := req.ExpandHeaders(func(_, _ string) (string, error) { return "file", nil })
+	want := http.Header{"X-Declared": {"file"}, "X-Script": {script}}
+	if err != nil || !maps.EqualFunc(expanded, want, slices.Equal) {
+		t.Fatalf("expanded headers = %v, %v, want %v", expanded, err, want)
+	}
+}
+
+func TestAddHeaderReplacesOneSentOnce(t *testing.T) {
+	var out Output
+	for _, name := range []string{"Host", "user-agent", "Accept"} {
+		out.AddHeader(diag.Pos{}, name, "a")
+		out.AddHeader(diag.Pos{}, name, "b")
+	}
+	want := http.Header{"Host": {"b"}, "User-Agent": {"b"}, "Accept": {"a", "b"}}
+	if !maps.EqualFunc(out.Headers, want, slices.Equal) {
+		t.Fatalf("Headers = %v, want %v", out.Headers, want)
 	}
 }
 
@@ -173,6 +189,8 @@ func TestOutputWarnings(t *testing.T) {
 	out.SetHeader(at(2), "Authorization", "Bearer {{old}}")
 	out.SetHeader(at(3), "authorization", "Bearer {{api.token}}")
 	out.AddHeader(at(4), "Accept", "{{accept}}")
+	out.AddHeader(at(4), "Host", "{{replaced}}")
+	out.AddHeader(at(5), "host", "a.test")
 	out.SetHeader(at(5), "X-Gone", "{{gone}}")
 	out.DelHeader("X-Gone")
 	out.SetQuery(at(6), "page", "{{page}}")
