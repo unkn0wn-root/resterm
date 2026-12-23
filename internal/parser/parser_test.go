@@ -2011,6 +2011,18 @@ func TestBodyIncludesOffKeepsVariableLines(t *testing.T) {
 	}
 }
 
+func TestNameBeforeBodyFileIsText(t *testing.T) {
+	const line = "@é < ./f"
+	gql := parseOneRequest(t, "# @graphql\nPOST https://a.test\n\n"+line+"\n").Body.GraphQL
+	if gql.Query != line || gql.QueryFile != "" {
+		t.Errorf("graphql query = %q, file %q, want the line as text", gql.Query, gql.QueryFile)
+	}
+	rpc := parseOneRequest(t, "# @grpc a.B/C\nGRPC localhost:1\n\n"+line+"\n").GRPC
+	if rpc.Message != line || rpc.MessageFile != "" {
+		t.Errorf("grpc message = %q, file %q, want the line as text", rpc.Message, rpc.MessageFile)
+	}
+}
+
 func TestBodyIncludesOffAgreesAcrossProtocols(t *testing.T) {
 	const multipart = "Content-Type: multipart/form-data; boundary=X\n\n--X\n" +
 		"Content-Disposition: form-data; name=\"a\"\n\n"

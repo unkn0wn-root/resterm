@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -74,5 +75,20 @@ func TestExpandHeaderReadsTheFirstValue(t *testing.T) {
 		if got, err := req.ExpandHeader(name, upper); err != nil || got != want {
 			t.Errorf("%s = %q, %v, want %q", name, got, err, want)
 		}
+	}
+}
+
+func TestExpandHeadersAfterTheMapWasEdited(t *testing.T) {
+	req := &Request{Headers: http.Header{"x-a": {"a"}}}
+	req.AddWrittenHeader("X-A", "b", "c")
+	keep := func(_, value string) (string, error) { return value, nil }
+	want := http.Header{"x-a": {"a"}, "X-A": {"b", "c"}}
+	if got, err := req.ExpandHeaders(keep); err != nil || !maps.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("headers = %v, %v, want %v", got, err, want)
+	}
+
+	req.Headers.Del("X-A")
+	if got, err := req.ExpandHeader("X-A", strconv.Unquote); err != nil || got != "" {
+		t.Errorf("X-A = %q, %v, want none", got, err)
 	}
 }
