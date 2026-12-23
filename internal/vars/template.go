@@ -3,15 +3,13 @@ package vars
 import (
 	"errors"
 	"iter"
-	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
+	"github.com/unkn0wn-root/resterm/internal/rts"
 )
-
-var templateVarPattern = regexp.MustCompile(`\{\{([^}]+)\}\}`)
 
 // Template is input pre-split into literal chunks and placeholders so hot
 // paths can render repeatedly without rescanning the text. It is the single
@@ -54,35 +52,125 @@ func TemplateExprs(input string) iter.Seq2[string, int] {
 
 // Placeholders returns the start and end offsets of each placeholder in input.
 func Placeholders(input string) [][]int {
-	return templateVarPattern.FindAllStringIndex(input, -1)
+	var out [][]int
+	for start, end := range openings(input) {
+		if end > 0 {
+			out = append(out, []int{start, end})
+		}
+	}
+	return out
 }
 
 func CompileTemplate(input string) Template {
-	ms := templateVarPattern.FindAllStringSubmatchIndex(input, -1)
-	if len(ms) == 0 {
-		if input == "" {
-			return Template{}
-		}
-		return Template{src: input, segs: []tplSeg{{text: input}}}
-	}
-
-	segs := make([]tplSeg, 0, 2*len(ms)+1)
+	var segs []tplSeg
 	last := 0
-	for _, m := range ms {
-		if m[0] > last {
-			segs = append(segs, tplSeg{text: input[last:m[0]]})
+	for start, end := range openings(input) {
+		if end == 0 {
+			continue
+		}
+		if start > last {
+			segs = append(segs, tplSeg{text: input[last:start]})
 		}
 		segs = append(segs, tplSeg{
-			text: input[m[0]:m[1]],
-			name: strings.TrimSpace(input[m[2]:m[3]]),
+			text: input[start:end],
+			name: strings.TrimSpace(input[start+2 : end-2]),
 			ph:   true,
 		})
-		last = m[1]
+		last = end
 	}
 	if last < len(input) {
 		segs = append(segs, tplSeg{text: input[last:]})
 	}
 	return Template{src: input, segs: segs}
+}
+
+// openings yields each {{ and the offset after its }}, or 0 when it is not closed.
+func openings(input string) iter.Seq2[int, int] {
+	return func(yield func(start, end int) bool) {
+		brace := 0
+		for off := 0; ; {
+			i := strings.Index(input[off:], "{{")
+			if i < 0 {
+				return
+			}
+			start := off + i
+			off = start + 2
+			if brace < off {
+				brace = braceFrom(input, off)
+			}
+			end := placeholderEnd(input, off, brace)
+			if !yield(start, end) {
+				return
+			}
+			off = max(off, end)
+		}
+	}
+}
+
+// brace is the offset of the first } at or after off.
+func placeholderEnd(input string, off, brace int) int {
+	if brace == off || brace == len(input) {
+		return 0
+	}
+	if end := exprEnd(input, off); end > 0 {
+		return end
+	}
+	// An invalid expression ends at the first }}, so evaluating it reports the error.
+	if strings.HasPrefix(input[brace:], "}}") {
+		return brace + 2
+	}
+	return 0
+}
+
+func exprEnd(input string, off int) int {
+	src := strings.TrimLeftFunc(input[off:], unicode.IsSpace)
+	if !strings.HasPrefix(src, "=") {
+		return 0
+	}
+	var s ExprScanner
+	for i := len(input) - len(src) + 1; i < len(input); i++ {
+		switch s.ScanByte(input[i]) {
+		case ExprClosed:
+			if strings.HasPrefix(input[i:], "}}") {
+				return i + 2
+			}
+			return 0
+		case ExprInvalid:
+			return 0
+		}
+	}
+	return 0
+}
+
+type ExprState uint8
+
+const (
+	ExprOpen ExprState = iota
+	ExprClosed
+	ExprInvalid
+)
+
+// ExprScanner finds the first } outside the strings and groups of a {{= }} expression.
+type ExprScanner struct {
+	group      rts.GroupScanner
+	afterBrace bool
+}
+
+func (s *ExprScanner) ScanByte(ch byte) ExprState {
+	switch {
+	case ch == '}' && s.group.Closer() == 0 && !s.group.InString():
+		return ExprClosed
+	case ch == '{' && s.afterBrace:
+		// Stopping at every {{ keeps the scan of a whole text linear.
+		return ExprInvalid
+	}
+	s.afterBrace = ch == '{'
+	s.group.ScanByte(ch)
+	return ExprOpen
+}
+
+func (s *ExprScanner) InGroup() bool {
+	return s.group.Closer() != 0
 }
 
 // Locator maps template positions to source positions. Lines and byte columns
@@ -277,53 +365,18 @@ func UnclosedPlaceholders(input string, start diag.Pos) []Unclosed {
 // to map their positions back to the source.
 func UnclosedPlaceholdersLocated(input string, locate Locator) []Unclosed {
 	var out []Unclosed
-	sc := newUnclosedScan(input)
-	for off := 0; ; {
-		i := strings.Index(input[off:], "{{")
-		if i < 0 {
-			return out
-		}
-		i += off
-		if end, ok := sc.closes(i); ok {
-			off = end
+	pos := lineScan{input: input, line: 1, col: 1}
+	for i, end := range openings(input) {
+		if end > 0 {
 			continue
 		}
-		end := i + 2 + nameLen(input[i+2:])
+		end = i + 2 + nameLen(input[i+2:])
 		if end < len(input) && input[end] == '}' {
 			end++
 		}
-		out = append(out, Unclosed{Text: input[i:end], Off: i, Span: sc.span(locate, i, end)})
-		off = end
+		out = append(out, Unclosed{Text: input[i:end], Off: i, Span: pos.span(locate, i, end)})
 	}
-}
-
-// Scan offsets must only move forward to avoid rescanning long inputs.
-type unclosedScan struct {
-	input   string
-	brace   int // next '}', or len(input) if none remain
-	line    int
-	col     int
-	lineOff int // byte offset for line and col
-}
-
-func newUnclosedScan(input string) unclosedScan {
-	return unclosedScan{input: input, brace: braceFrom(input, 0), line: 1, col: 1}
-}
-
-// Keep this consistent with templateVarPattern: {{}} is invalid, but {{ }} is valid.
-func (s *unclosedScan) closes(i int) (int, bool) {
-	j := s.nextBrace(i + 2)
-	if j < i+3 || j+1 >= len(s.input) || s.input[j+1] != '}' {
-		return 0, false
-	}
-	return j + 2, true
-}
-
-func (s *unclosedScan) nextBrace(from int) int {
-	if s.brace < from {
-		s.brace = braceFrom(s.input, from)
-	}
-	return s.brace
+	return out
 }
 
 func braceFrom(input string, off int) int {
@@ -334,7 +387,15 @@ func braceFrom(input string, off int) int {
 	return off + i
 }
 
-func (s *unclosedScan) span(locate Locator, i, end int) diag.Span {
+// Scan offsets must only move forward to avoid rescanning long inputs.
+type lineScan struct {
+	input   string
+	line    int
+	col     int
+	lineOff int // byte offset for line and col
+}
+
+func (s *lineScan) span(locate Locator, i, end int) diag.Span {
 	start := locate(s.lineCol(i))
 	if start.Line <= 0 {
 		return diag.Span{}
@@ -347,7 +408,7 @@ func (s *unclosedScan) span(locate Locator, i, end int) diag.Span {
 }
 
 // lineCol returns the line and byte column at off, both starting at 1.
-func (s *unclosedScan) lineCol(off int) (line, col int) {
+func (s *lineScan) lineCol(off int) (line, col int) {
 	seg := s.input[s.lineOff:off]
 	if i := strings.LastIndexByte(seg, '\n'); i >= 0 {
 		s.line += strings.Count(seg, "\n")
@@ -374,10 +435,11 @@ type PlaceholderScanner struct {
 	open  bool
 	named bool // found a non-space character inside the placeholder
 	expr  bool
+	scan  ExprScanner
 }
 
-// Feed runs on every edit, so it skips to the next brace that can change the
-// state. Only the spaces right after {{ are read rune by rune.
+// Feed runs on every edit, so outside expressions it skips to the next brace
+// that can change the state. Only the spaces right after {{ are read rune by rune.
 func (s *PlaceholderScanner) Feed(text string) {
 	for text != "" {
 		switch {
@@ -390,6 +452,8 @@ func (s *PlaceholderScanner) Feed(text string) {
 			s.open = s.brace && i == 0
 			s.brace = !s.open
 			text = text[i+1:]
+		case s.expr:
+			text = s.feedExpr(text)
 		case s.named:
 			i := strings.IndexByte(text, '}')
 			if i < 0 {
@@ -408,6 +472,21 @@ func (s *PlaceholderScanner) Feed(text string) {
 			text = text[size:]
 		}
 	}
+}
+
+func (s *PlaceholderScanner) feedExpr(text string) string {
+	for i := range len(text) {
+		switch s.scan.ScanByte(text[i]) {
+		case ExprClosed:
+			*s = PlaceholderScanner{}
+			return text[i+1:]
+		case ExprInvalid:
+			// The second { of {{ starts the next placeholder.
+			*s = PlaceholderScanner{open: true}
+			return text[i+1:]
+		}
+	}
+	return ""
 }
 
 // InExpr reports whether a {{= }} expression is still open.

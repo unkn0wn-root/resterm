@@ -62,6 +62,10 @@ func (g *GroupScanner) Closer() rune {
 	return g.open[len(g.open)-1]
 }
 
+func (g *GroupScanner) InString() bool {
+	return g.mode == groupScanString
+}
+
 func (g *GroupScanner) Feed(src string) {
 	for i := range len(src) {
 		g.ScanByte(src[i])

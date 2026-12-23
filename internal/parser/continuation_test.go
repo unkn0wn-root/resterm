@@ -497,6 +497,30 @@ func TestParseCaptureTemplates(t *testing.T) {
 		}
 	})
 
+	t.Run("nested groups and strings span lines", func(t *testing.T) {
+		req := parseOneRequest(
+			t,
+			"# @capture request label {{= f({a: {b: 1}},\n#   {c: \"}}\",\n#   d: {e: {}}}) }}\n# @tag smoke\nGET https://example.com/\n",
+		)
+		want := "{{= f({a: {b: 1}},\n    {c: \"}}\",\n    d: {e: {}}}) }}"
+		if got := req.Metadata.Captures[0].Expression; got != want {
+			t.Fatalf("expression = %q, want %q", got, want)
+		}
+		if len(req.Metadata.Tags) != 1 {
+			t.Fatalf("tags = %+v, want the directive below it", req.Metadata.Tags)
+		}
+	})
+
+	t.Run("a broken string ends on its line", func(t *testing.T) {
+		req := parseOneRequest(
+			t,
+			"# @capture request label {{= it's }}\n# note\n# @tag smoke\nGET https://example.com/\n",
+		)
+		if got := req.Metadata.Captures[0].Expression; got != "{{= it's }}" {
+			t.Fatalf("expression = %q", got)
+		}
+	})
+
 	t.Run("a literal delimiter spans with the marker", func(t *testing.T) {
 		req := parseOneRequest(
 			t,

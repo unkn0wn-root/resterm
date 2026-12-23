@@ -1,6 +1,10 @@
 package capture
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestStrictEnabledKeyPriority(t *testing.T) {
 	s := map[string]string{
@@ -94,6 +98,13 @@ func TestMarkerState(t *testing.T) {
 		{name: "closed across lines", ex: "{{\n  response.status\n}}", want: TemplateClosed},
 		{name: "marker in a string", ex: `contains(response.text(), "{{token")`},
 		{name: "unmatched bracket", ex: `prefix[{{token}}`, want: TemplateClosed},
+		{name: "nested dict", ex: `{{= f({a: {b: 1}}) }}`, want: TemplateClosed},
+		{name: "open after a nested dict", ex: `{{= f({a: {b: 1}},`, want: TemplateOpen},
+		{name: "open after a string with braces", ex: `{{ = {"k": "v}}w",`, want: TemplateOpen},
+		{name: "broken string", ex: `{{= it's }}`, want: TemplateClosed},
+		{name: "broken string without an end", ex: `{{= it's`, want: TemplateOpen},
+		{name: "expression in an expression", ex: `{{= f({a: {b: 1}} {{x`, want: TemplateClosed},
+		{name: "one brace", ex: `{{= {a: 1} }`, want: TemplateOpen},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -115,6 +126,11 @@ func TestTemplateScannerMatchesBatchScanAtEveryChunkBoundary(t *testing.T) {
 		"contains(\"escaped\\\n{{token}}\")",
 		"{{\n response.status\n}}",
 		`{{a}"{{b}}"{{c}}`,
+		`{{= f({a: {b: "}}"}}) }} "{{b" {{= c`,
+		"{{= f({a: {b: 1}},\n  c: 2}) }}",
+		`{{= f({a: {b: 1}},`,
+		`{{= it's }} {{x`,
+		`{{= f({a: {b: 1}} {{x}}`,
 	}
 
 	for _, input := range inputs {
@@ -129,6 +145,15 @@ func TestTemplateScannerMatchesBatchScanAtEveryChunkBoundary(t *testing.T) {
 				t.Fatalf("chunks [%q, %q] HasMarker = %t, whole read gives %t", input[:cut], input[cut:], got, want)
 			}
 		}
+	}
+}
+
+func TestMarkerStateReadsLinearly(t *testing.T) {
+	ex := strings.Repeat(`{{= "a" }} "{{= "`, 1<<12)
+	start := time.Now()
+	MarkerState(ex)
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("took %s, want well under a second", elapsed)
 	}
 }
 

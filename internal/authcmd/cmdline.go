@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
+	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
 type argBuilder struct {
@@ -32,10 +33,13 @@ func (b *argBuilder) end() {
 func splitCommand(line string) ([]string, error) {
 	var b argBuilder
 	var quote byte
+	phs := vars.Placeholders(line)
 	for i := 0; i < len(line); i++ {
-		if n := templateLen(line[i:]); n > 0 {
-			b.write(line[i : i+n])
-			i += n - 1
+		if len(phs) > 0 && i == phs[0][0] {
+			end := phs[0][1]
+			b.write(line[i:end])
+			i = end - 1
+			phs = phs[1:]
 			continue
 		}
 		c := line[i]
@@ -70,17 +74,6 @@ func escapes(quote, next byte) bool {
 		return next == '"' || next == '\\'
 	}
 	return next == '"' || next == '\'' || next == '\\' || isSpace(next)
-}
-
-func templateLen(s string) int {
-	if !strings.HasPrefix(s, "{{") {
-		return 0
-	}
-	end := strings.Index(s[2:], "}}")
-	if end < 0 {
-		return 0
-	}
-	return end + 4
 }
 
 func isSpace(c byte) bool {

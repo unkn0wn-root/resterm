@@ -38,6 +38,28 @@ func TestOpenGroup(t *testing.T) {
 	}
 }
 
+func TestGroupScannerInString(t *testing.T) {
+	tests := []struct {
+		src  string
+		want bool
+	}{
+		{`f("a`, true},
+		{`f("a\"`, true},
+		{`f('a"`, true},
+		{`f("a"`, false},
+		{"f(\"a\n", false},
+		{`1 # "a`, false},
+		{"", false},
+	}
+	for _, tt := range tests {
+		var scan GroupScanner
+		scan.Feed(tt.src)
+		if got := scan.InString(); got != tt.want {
+			t.Errorf("%q InString = %t, want %t", tt.src, got, tt.want)
+		}
+	}
+}
+
 func TestGroupScannerMatchesOpenGroup(t *testing.T) {
 	sources := []string{
 		"sum(1, 2)",

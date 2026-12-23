@@ -35,6 +35,11 @@ func TestSplitCommand(t *testing.T) {
 			line: `gcloud --project {{ gcp.project }} --account={{= vars.get("acct") }}`,
 			want: []string{"gcloud", "--project", "{{ gcp.project }}", `--account={{= vars.get("acct") }}`},
 		},
+		{
+			name: "template with a nested dict",
+			line: `mycli {{= f({a: {b: 1}}, " }} ") }} x`,
+			want: []string{"mycli", `{{= f({a: {b: 1}}, " }} ") }}`, "x"},
+		},
 		{name: "template inside quotes", line: `mycli "{{ a }} b"`, want: []string{"mycli", "{{ a }} b"}},
 		{name: "unclosed template", line: `mycli {{ a b`, want: []string{"mycli", "{{", "a", "b"}},
 	}
