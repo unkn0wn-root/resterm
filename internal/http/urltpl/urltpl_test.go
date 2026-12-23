@@ -83,6 +83,13 @@ func TestRawQueryIgnoresDelimitersInsideTemplates(t *testing.T) {
 	}{
 		{name: "query", in: "{{base?x=1}}/path?a=1&a=2#frag", want: "a=1&a=2", ok: true},
 		{name: "fragment in value", in: "/path?q={{value#part}}&a=1#frag", want: "q={{value#part}}&a=1", ok: true},
+		{
+			name: "nested dict in an expression",
+			in:   "/{{= {a: {b: 1}}.a.b ? 1 : 2 }}?q={{= {a: {b: 1}}.a.b ? 1 : 2 }}#frag",
+			want: "q={{= {a: {b: 1}}.a.b ? 1 : 2 }}",
+			ok:   true,
+		},
+		{name: "unclosed template", in: "/path?q={{a#frag", want: "q={{a", ok: true},
 		{name: "empty query", in: "/path?", ok: true},
 		{name: "fragment first", in: "/path#frag?q=1"},
 		{name: "no query", in: "{{base?x=1}}/path"},
@@ -135,6 +142,17 @@ func TestMergeQueryEncodesTemplateTextInValues(t *testing.T) {
 	}
 	if want := "{{base}}/path?keep=1&q=a&q=%7B%7Btoken%7D%7D"; got != want {
 		t.Fatalf("MergeQuery() = %q, want %q", got, want)
+	}
+}
+
+func TestPatchQueryKeepsNestedDictExpression(t *testing.T) {
+	raw := "/p?q={{= {a: {b: 1}}.a.b ? 1 : 2 }}&keep=1"
+	got, err := PatchQuery(raw, map[string]*string{"z": strPtr("9")})
+	if err != nil {
+		t.Fatalf("PatchQuery: %v", err)
+	}
+	if want := "/p?keep=1&q={{= {a: {b: 1}}.a.b ? 1 : 2 }}&z=9"; got != want {
+		t.Fatalf("PatchQuery() = %q, want %q", got, want)
 	}
 }
 

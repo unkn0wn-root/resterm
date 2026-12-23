@@ -807,9 +807,10 @@ func (e *Engine) parseApplyHeaders(
 	for _, k := range keys {
 		name := k.Source
 		val := v.M[name]
+		// A patch replaces the declared values, so every name drops them.
+		del[name] = struct{}{}
 		switch val.K {
 		case rts.VNull:
-			del[name] = struct{}{}
 		case rts.VList:
 			vs, err := e.applyList(ctx, pos, val, "headers."+name)
 			if err != nil {

@@ -39,7 +39,7 @@ A patch can contain these keys:
 
 - `method` expects a string and replaces the HTTP method. Resterm uppercases it.
 - `url` expects a string and replaces the request URL.
-- `headers` expects a dict where values are strings, numbers, bools, or lists of those. Null deletes a header.
+- `headers` expects a dict where values are strings, numbers, bools, or lists of those. Null deletes a header. `Host` and `User-Agent` are sent only once, so a list sends its last value.
 - `query` expects a dict where values are strings, numbers, or bools. Null deletes the key.
 - `body` accepts any value. Strings are used as-is, and other values are converted with `str()`.
 - `auth` expects a dict with `type` plus optional params. Use `null` to clear auth for that run.

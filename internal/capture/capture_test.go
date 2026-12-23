@@ -1,6 +1,10 @@
 package capture
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestStrictEnabledKeyPriority(t *testing.T) {
 	s := map[string]string{
@@ -94,6 +98,25 @@ func TestMarkerState(t *testing.T) {
 		{name: "closed across lines", ex: "{{\n  response.status\n}}", want: TemplateClosed},
 		{name: "marker in a string", ex: `contains(response.text(), "{{token")`},
 		{name: "unmatched bracket", ex: `prefix[{{token}}`, want: TemplateClosed},
+		{name: "nested dict", ex: `{{= f({a: {b: 1}}) }}`, want: TemplateClosed},
+		{name: "open after a nested dict", ex: `{{= f({a: {b: 1}},`, want: TemplateOpen},
+		{name: "open after a string with braces", ex: `{{ = {"k": "v}}w",`, want: TemplateOpen},
+		{name: "broken string", ex: `{{= it's }}`, want: TemplateClosed},
+		{name: "broken string without an end", ex: `{{= it's`, want: TemplateOpen},
+		{name: "expression in an expression", ex: `{{= f({a: {b: 1}} {{x`, want: TemplateClosed},
+		{name: "one brace", ex: `{{= {a: 1} }`, want: TemplateOpen},
+		{name: "one brace after a dict", ex: `{{= {a: 1}}`, want: TemplateClosed},
+		{name: "one brace after a dict and a line break", ex: "{{= {a: 1}}\n", want: TemplateClosed},
+		{name: "one brace and a line break", ex: "{{= {a: 1}\n", want: TemplateOpen},
+		{name: "string continued after a backslash", ex: `{{= f({a: {b: 1}}, "x\`, want: TemplateOpen},
+		{name: "top level string continued", ex: `{{= f({a: {b: 1}}) + "x\`, want: TemplateOpen},
+		{name: "string ending with a backslash", ex: `{{= f({a: {b: 1}}, "x\\`, want: TemplateClosed},
+		{name: "closed after a dict", ex: `{{= {a: 1}}}`, want: TemplateClosed},
+		{name: "nested dict alone", ex: `{{= {a: {b: 1}}`, want: TemplateOpen},
+		{name: "string of braces alone", ex: `{{= "}}"`, want: TemplateOpen},
+		{name: "text after one brace", ex: `{{= {a: 1}} x`, want: TemplateClosed},
+		{name: "broken string in a call", ex: `{{= f("a }}`, want: TemplateClosed},
+		{name: "unclosed list", ex: `{{= [1, 2}}`, want: TemplateOpen},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -115,6 +138,15 @@ func TestTemplateScannerMatchesBatchScanAtEveryChunkBoundary(t *testing.T) {
 		"contains(\"escaped\\\n{{token}}\")",
 		"{{\n response.status\n}}",
 		`{{a}"{{b}}"{{c}}`,
+		`{{= f({a: {b: "}}"}}) }} "{{b" {{= c`,
+		"{{= f({a: {b: 1}},\n  c: 2}) }}",
+		`{{= f({a: {b: 1}},`,
+		`{{= it's }} {{x`,
+		`{{= f({a: {b: 1}} {{x}}`,
+		`{{= {a: 1}}} f()`,
+		`{{= {a: 1}} x }} y`,
+		`{{= "}}"`,
+		`{{= f("a }}`,
 	}
 
 	for _, input := range inputs {
@@ -132,6 +164,15 @@ func TestTemplateScannerMatchesBatchScanAtEveryChunkBoundary(t *testing.T) {
 	}
 }
 
+func TestMarkerStateReadsLinearly(t *testing.T) {
+	ex := strings.Repeat(`{{= "a" }} "{{= "`, 1<<12)
+	start := time.Now()
+	MarkerState(ex)
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("took %s, want well under a second", elapsed)
+	}
+}
+
 func TestMixedTemplateRTSCall(t *testing.T) {
 	if !MixedTemplateRTSCall(`contains({{name}}, "x")`) {
 		t.Fatalf("expected mixed template+call form to be detected")
@@ -144,6 +185,9 @@ func TestMixedTemplateRTSCall(t *testing.T) {
 	}
 	if MixedTemplateRTSCall(`contains(response.text(), "{{token}}")`) {
 		t.Fatalf("did not expect quoted marker to be flagged")
+	}
+	if !MixedTemplateRTSCall(`{{= {a: 1}}} f()`) {
+		t.Fatalf("expected a call after a dict expression to be detected")
 	}
 	if !MixedTemplateRTSCall(`{{a}} contains({{b`) {
 		t.Fatalf("expected a call before an open marker to be detected")

@@ -497,6 +497,43 @@ func TestParseCaptureTemplates(t *testing.T) {
 		}
 	})
 
+	t.Run("nested groups and strings span lines", func(t *testing.T) {
+		req := parseOneRequest(
+			t,
+			"# @capture request label {{= f({a: {b: 1}},\n#   {c: \"}}\",\n#   d: {e: {}}}) }}\n# @tag smoke\nGET https://example.com/\n",
+		)
+		want := "{{= f({a: {b: 1}},\n    {c: \"}}\",\n    d: {e: {}}}) }}"
+		if got := req.Metadata.Captures[0].Expression; got != want {
+			t.Fatalf("expression = %q, want %q", got, want)
+		}
+		if len(req.Metadata.Tags) != 1 {
+			t.Fatalf("tags = %+v, want the directive below it", req.Metadata.Tags)
+		}
+	})
+
+	t.Run("nested dict before the line break", func(t *testing.T) {
+		req := parseOneRequest(
+			t,
+			"# @capture request label {{= {a: {b: 1}} ??\n#   \"none\" }}\n# @tag smoke\nGET https://example.com/\n",
+		)
+		if got, want := req.Metadata.Captures[0].Expression, "{{= {a: {b: 1}} ??\n    \"none\" }}"; got != want {
+			t.Fatalf("expression = %q, want %q", got, want)
+		}
+		if len(req.Metadata.Tags) != 1 {
+			t.Fatalf("tags = %+v, want the directive below it", req.Metadata.Tags)
+		}
+	})
+
+	t.Run("a broken string ends on its line", func(t *testing.T) {
+		req := parseOneRequest(
+			t,
+			"# @capture request label {{= it's }}\n# note\n# @tag smoke\nGET https://example.com/\n",
+		)
+		if got := req.Metadata.Captures[0].Expression; got != "{{= it's }}" {
+			t.Fatalf("expression = %q", got)
+		}
+	})
+
 	t.Run("a literal delimiter spans with the marker", func(t *testing.T) {
 		req := parseOneRequest(
 			t,
@@ -780,5 +817,36 @@ GET https://example.com/
 	}
 	if rg := doc.Requests[0].LineRange; rg != (restfile.LineRange{Start: 3, End: 6}) {
 		t.Fatalf("request range = %+v, want 3..6", rg)
+	}
+}
+
+func TestParseMultilineMatchUnclosedPlaceholderDoesNotPanic(t *testing.T) {
+	src := `# @mock method=GET path=/x
+# @match headers={{= "open
+# more text
+HTTP/1.1 200 OK
+
+ok
+`
+	doc := Parse("continue.http", []byte(src))
+	want := `@match is missing a closing "\""`
+	found := false
+	for _, err := range doc.Errors {
+		if err.Message == want {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("errors = %+v, want %q", doc.Errors, want)
+	}
+	if len(doc.Mocks) != 1 || len(doc.Mocks[0].Responses) != 1 || doc.Mocks[0].Responses[0].Status != 200 {
+		t.Fatalf("mocks = %+v, want mock with 200 response", doc.Mocks)
+	}
+
+	var syntax SourceSyntax
+	syntax.Classify(src)
+	if syntax.Len() == 0 {
+		t.Fatal("expected SourceSyntax to classify lines without panicking")
 	}
 }

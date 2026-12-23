@@ -208,14 +208,13 @@ func (b *documentBuilder) applyRequestDirective(d parsedDirective) directiveOutc
 		if fatalErr(err) {
 			return directiveRejected
 		}
+		b.request.body.startPart(d.Name, d.Args)
 		return directiveApplied
 	}
 	if d.Name == directive.Body {
-		opts, err := parseBodyOptions(b.request.bodyOptions, d.Args)
-		if err != nil {
+		if err := b.request.body.setOptions(d.Args); err != nil {
 			return b.rejectError(d, err)
 		}
-		b.request.bodyOptions = opts
 		return directiveApplied
 	}
 	if out := b.handleRequestMetadataDirective(d); out != directiveIgnored {

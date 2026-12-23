@@ -123,33 +123,20 @@ func requestBodyReader(plan bodyPlan, captureBody bool) ([]byte, io.Reader, erro
 }
 
 func expandRequestHeaders(req *restfile.Request, resolver *vars.Resolver) (http.Header, error) {
-	if len(req.Headers) == 0 {
-		return nil, nil
+	if resolver == nil {
+		return req.Headers.Clone(), nil
 	}
-	out := make(http.Header, len(req.Headers))
-	for name, values := range req.Headers {
-		for _, value := range values {
-			finalValue := value
-			if resolver != nil && !req.Written.Header(name, value) {
-				expanded, err := resolver.ExpandTemplatesAt(value, req.HeaderPos(name, value))
-				if err != nil {
-					op := "expand header " + name
-					if at := req.Origin(); at != "" {
-						op += " (" + at + ")"
-					}
-					return nil, diag.WrapAs(
-						diag.ClassProtocol,
-						err,
-						op,
-						diag.WithComponent(diag.ComponentHTTP),
-					)
-				}
-				finalValue = expanded
+	return req.ExpandHeaders(func(name, value string) (string, error) {
+		out, err := resolver.ExpandTemplatesAt(value, req.HeaderPos(name, value))
+		if err != nil {
+			op := "expand header " + name
+			if at := req.Origin(); at != "" {
+				op += " (" + at + ")"
 			}
-			out.Add(name, finalValue)
+			return "", diag.WrapAs(diag.ClassProtocol, err, op, diag.WithComponent(diag.ComponentHTTP))
 		}
-	}
-	return out, nil
+		return out, nil
+	})
 }
 
 func (c *Client) buildHTTPRequest(

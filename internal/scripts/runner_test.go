@@ -179,6 +179,68 @@ func TestRunPreRequestRecordsHeaderRemoval(t *testing.T) {
 	}
 }
 
+func TestAddHeaderReplacesOneSentOnce(t *testing.T) {
+	req := &restfile.Request{
+		Method:  "GET",
+		URL:     "https://example.com/api",
+		Headers: http.Header{"Host": {"file"}, "User-Agent": {"file"}, "Accept": {"file"}},
+	}
+	blocks := []restfile.ScriptBlock{{
+		Kind: "pre-request",
+		Body: `var names = ["host", "User-Agent", "Accept"], seen = [];
+			for (var i = 0; i < names.length; i++) {
+				request.addHeader(names[i], "script");
+				seen.push(request.getHeader(names[i]));
+			}
+			request.setHeader("X-Seen", seen.join(","));`,
+	}}
+	out, err := NewRunner(nil).RunPreRequest(blocks, prerequest.Input{Request: req})
+	if err != nil {
+		t.Fatalf("pre-request runner: %v", err)
+	}
+	if got := out.Headers.Get("X-Seen"); got != "script,script,file" {
+		t.Fatalf("getHeader after addHeader = %q, want script,script,file", got)
+	}
+	if err := prerequest.Apply(req, out); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	want := http.Header{
+		"Host":       {"script"},
+		"User-Agent": {"script"},
+		"Accept":     {"file", "script"},
+		"X-Seen":     {"script,script,file"},
+	}
+	if !maps.EqualFunc(req.Headers, want, slices.Equal) {
+		t.Fatalf("headers = %v, want %v", req.Headers, want)
+	}
+}
+
+func TestGetHeaderReadsAuthoredValueAfterAdd(t *testing.T) {
+	req := &restfile.Request{
+		Method:  "GET",
+		URL:     "https://example.com/api",
+		Headers: http.Header{"X-A": {"{{v}}"}},
+	}
+	blocks := []restfile.ScriptBlock{{
+		Kind: "pre-request",
+		Body: `request.addHeader("X-A", "{{v}}");
+			request.setHeader("X-Seen", request.getHeader("X-A"));
+			request.setHeader("X-A", "{{v}}");
+			request.setHeader("X-Own", request.getHeader("X-A"));`,
+	}}
+
+	out, err := NewRunner(nil).RunPreRequest(blocks, prerequest.Input{
+		Request: req,
+		Expand:  func(string, vars.Writes) (string, error) { return "val", nil },
+	})
+	if err != nil {
+		t.Fatalf("pre-request runner: %v", err)
+	}
+	if seen, own := out.Headers.Get("X-Seen"), out.Headers.Get("X-Own"); seen != "val" || own != "{{v}}" {
+		t.Fatalf("X-Seen = %q, X-Own = %q, want val and {{v}}", seen, own)
+	}
+}
+
 func TestRunPreRequestSkipsRTS(t *testing.T) {
 	runner := NewRunner(nil)
 	req := &restfile.Request{}

@@ -88,6 +88,14 @@ func Present(src map[string][]string, name string) bool {
 	return Value(src, name) != ""
 }
 
+var sentOnce = Set{
+	"host":       {},
+	"user-agent": {},
+}
+
+// SentOnce reports whether a request sends only one value of name.
+func SentOnce(name string) bool { return sentOnce.Has(name) }
+
 func firstValue(values []string) string {
 	for _, value := range values {
 		if v := strings.TrimSpace(value); v != "" {

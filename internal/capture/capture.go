@@ -3,14 +3,14 @@ package capture
 import (
 	"regexp"
 	"strings"
+
+	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
 const (
-	templateOpen  = "{{"
-	templateClose = "}}"
+	templateOpen = "{{"
 
-	templateOpenLen  = len(templateOpen)
-	templateCloseLen = len(templateClose)
+	templateOpenLen = len(templateOpen)
 )
 
 var mixedTemplateCallPattern = regexp.MustCompile(
@@ -128,10 +128,10 @@ const (
 
 type TemplateScanner struct {
 	quoteScan
-	pendingOpen  bool
-	pendingClose bool
-	open         bool
-	closed       bool
+	pendingOpen bool
+	open        bool
+	closed      bool
+	marker      markerScan
 }
 
 func (s *TemplateScanner) Feed(src string) {
@@ -141,14 +141,14 @@ func (s *TemplateScanner) Feed(src string) {
 }
 
 func (s *TemplateScanner) HasMarker() bool {
-	return s.closed
+	return s.closed || s.open && !s.marker.open()
 }
 
 func (s *TemplateScanner) State() TemplateState {
-	if s.open {
+	if s.open && s.marker.open() {
 		return TemplateOpen
 	}
-	if s.closed {
+	if s.HasMarker() {
 		return TemplateClosed
 	}
 	return TemplateNone
@@ -156,7 +156,10 @@ func (s *TemplateScanner) State() TemplateState {
 
 func (s *TemplateScanner) feedByte(ch byte) {
 	if s.open {
-		s.feedMarkerByte(ch)
+		if s.marker.closes(ch) {
+			s.open = false
+			s.closed = true
+		}
 		return
 	}
 	if s.inQuoted(ch) {
@@ -167,6 +170,7 @@ func (s *TemplateScanner) feedByte(ch byte) {
 		s.pendingOpen = false
 		if ch == '{' {
 			s.open = true
+			s.marker = markerScan{}
 			return
 		}
 	}
@@ -178,18 +182,51 @@ func (s *TemplateScanner) feedByte(ch byte) {
 	}
 }
 
-func (s *TemplateScanner) feedMarkerByte(ch byte) {
-	if s.pendingClose {
-		s.pendingClose = false
-		if ch == '}' {
-			s.open = false
-			s.closed = true
-			return
+type markerKind uint8
+
+const (
+	markerStart markerKind = iota
+	markerName
+	markerExpr
+)
+
+// markerScan reads the text after {{.
+type markerScan struct {
+	kind  markerKind
+	expr  vars.ExprScanner
+	brace bool
+	ended bool
+}
+
+func (m *markerScan) closes(ch byte) bool {
+	end := m.brace && ch == '}'
+	m.brace = ch == '}' && !end
+	m.ended = m.ended || end
+
+	switch m.kind {
+	case markerStart:
+		switch ch {
+		case ' ', '\t', '\r', '\n':
+		case '=':
+			m.kind = markerExpr
+		default:
+			m.kind = markerName
 		}
+	case markerExpr:
+		switch m.expr.ScanByte(ch) {
+		case vars.ExprOpen:
+			return false
+		case vars.ExprClosed:
+			return true
+		}
+		m.kind = markerName
 	}
-	if ch == '}' {
-		s.pendingClose = true
-	}
+	return end
+}
+
+// A broken expression counts as closed at any }}, so evaluating it reports the error.
+func (m *markerScan) open() bool {
+	return !m.ended || m.kind == markerExpr && m.expr.CanContinue()
 }
 
 // scanTemplates ignores markers inside quoted RTS strings.
@@ -207,14 +244,18 @@ func scanTemplates(ex string, rem *strings.Builder) templateScan {
 			sc.advance(1)
 			continue
 		}
-		body := sc.i + templateOpenLen
-		end := strings.Index(s[body:], templateClose)
-		if end < 0 {
+		sc.advance(templateOpenLen)
+		var m markerScan
+		closed := false
+		for !closed && !sc.done() {
+			closed = m.closes(sc.ch())
+			sc.advance(1)
+		}
+		if !closed && m.open() {
 			scan.open = true
 			return scan
 		}
 		scan.has = true
-		sc.i = body + end + templateCloseLen
 	}
 	return scan
 }

@@ -16,6 +16,9 @@ var variableLineRe = regexp.MustCompile(
 )
 
 func (b *documentBuilder) handleVariableLine(ln line) bool {
+	if b.inRequest && b.request.http.HeaderDone() && b.request.body.sendsVariableLines() {
+		return false
+	}
 	matches := variableLineRe.FindStringSubmatch(ln.text)
 	if matches == nil {
 		return false

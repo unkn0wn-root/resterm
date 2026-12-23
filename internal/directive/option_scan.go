@@ -5,6 +5,9 @@ import (
 	"unicode/utf8"
 )
 
+// OptionsScanner tracks open option quotes and bracket groups across chunks.
+// It does not parse top-level {{...}} placeholders. ContinueOptions currently
+// only serves directives whose option values are quoted or JSON-bracketed.
 type OptionsScanner struct {
 	field fieldScan
 	tail  string

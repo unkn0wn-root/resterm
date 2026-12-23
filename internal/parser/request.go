@@ -34,7 +34,7 @@ type requestBuilder struct {
 	protocols         []parsedDirective
 	sse               *ssebuilder.Builder
 	websocket         *wsbuilder.Builder
-	bodyOptions       restfile.BodyOptions
+	body              bodyState
 	multipart         *multipartSpan
 	ssh               *restfile.SSHSpec
 	k8s               *restfile.K8sSpec
@@ -99,9 +99,9 @@ func (r *requestBuilder) clearDeclared(name directive.Name) {
 
 func (r *requestBuilder) protoBodyLine(raw string) bool {
 	if r.isGRPC() {
-		return r.grpc.HandleBodyLine(raw, r.bodyOptions.ForceInline)
+		return r.grpc.HandleBodyLine(raw, r.body.options.ForceInline)
 	}
-	return r.graphql.HandleBodyLine(raw, r.bodyOptions.ForceInline)
+	return r.graphql.HandleBodyLine(raw, r.body.options.ForceInline)
 }
 
 func (r *requestBuilder) isGRPC() bool {
@@ -154,8 +154,9 @@ func (r *requestBuilder) build() *restfile.Request {
 				req.Body.MimeType = mime
 			}
 			req.Body.Options = restfile.BodyOptions{
-				ExpandTemplates: r.bodyOptions.ExpandTemplates,
-				ForceInline:     r.bodyOptions.ForceInline,
+				ExpandTemplates: r.body.options.ExpandTemplates,
+				ForceInline:     r.body.options.ForceInline,
+				Includes:        r.body.options.Includes,
 			}
 			r.applyReqSettings(req)
 			return req
@@ -174,7 +175,12 @@ func (r *requestBuilder) build() *restfile.Request {
 		}
 	}
 	if req.UsesHTTPBody() {
-		req.Body.Options = r.bodyOptions
+		req.Body.Options = r.body.options
+	} else {
+		req.Body.Options = restfile.BodyOptions{
+			ForceInline: r.body.options.ForceInline,
+			Includes:    r.body.options.Includes,
+		}
 	}
 	r.applyHTTPBody(req)
 	r.applyReqSettings(req)

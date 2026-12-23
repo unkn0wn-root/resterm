@@ -1,8 +1,8 @@
 package restfile
 
 import (
+	"maps"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
@@ -524,43 +524,46 @@ type Request struct {
 // Written lists the parts a script or patch set while the request ran. They
 // are data, so they are sent as written instead of being expanded.
 type Written struct {
-	URL     bool
-	Body    bool
-	Headers http.Header
-}
-
-func (w Written) Header(name, value string) bool {
-	return slices.Contains(w.Headers.Values(name), value)
+	URL  bool
+	Body bool
+	// headers counts the written values of each header. They follow the ones from the file.
+	headers map[string]int
 }
 
 func (w Written) Clone() Written {
-	w.Headers = w.Headers.Clone()
+	w.headers = maps.Clone(w.headers)
 	return w
 }
 
-func (w *Written) AddHeader(name, value string) {
-	if w.Headers == nil {
-		w.Headers = make(http.Header)
-	}
-	w.Headers.Add(name, value)
-}
-
-// SetHeader makes value the only written value of name.
-func (w *Written) SetHeader(name, value string) {
-	w.Headers.Del(name)
-	w.AddHeader(name, value)
+func (w Written) declared(name string, values []string) int {
+	return len(values) - w.headers[http.CanonicalHeaderKey(name)]
 }
 
 // SetWrittenHeader replaces name with values made while the request ran.
 func (req *Request) SetWrittenHeader(name string, values ...string) {
 	req.DelHeader(name)
+	req.AddWrittenHeader(name, values...)
+}
+
+// A header that is sent only once keeps the last value.
+func (req *Request) AddWrittenHeader(name string, values ...string) {
+	if len(values) == 0 {
+		return
+	}
+	if header.SentOnce(name) {
+		req.DelHeader(name)
+		values = values[len(values)-1:]
+	}
 	if req.Headers == nil {
 		req.Headers = make(http.Header)
 	}
+	if req.Written.headers == nil {
+		req.Written.headers = make(map[string]int)
+	}
 	for _, v := range values {
 		req.Headers.Add(name, v)
-		req.Written.AddHeader(name, v)
 	}
+	req.Written.headers[http.CanonicalHeaderKey(name)] += len(values)
 	if strings.EqualFold(name, "Content-Type") {
 		req.Body.MimeType = header.Value(req.Headers, "Content-Type")
 	}
@@ -568,10 +571,32 @@ func (req *Request) SetWrittenHeader(name string, values ...string) {
 
 func (req *Request) DelHeader(name string) {
 	req.Headers.Del(name)
-	req.Written.Headers.Del(name)
+	delete(req.Written.headers, http.CanonicalHeaderKey(name))
 	if strings.EqualFold(name, "Content-Type") {
 		req.Body.MimeType = ""
 	}
+}
+
+func (req *Request) ExpandHeader(name string, expand func(value string) (string, error)) (string, error) {
+	vals := req.Headers.Values(name)
+	if req.Written.declared(name, vals) <= 0 {
+		return req.Headers.Get(name), nil
+	}
+	return expand(vals[0])
+}
+
+func (req *Request) ExpandHeaders(expand func(name, value string) (string, error)) (http.Header, error) {
+	out := req.Headers.Clone()
+	for name, vals := range out {
+		for i := range req.Written.declared(name, vals) {
+			v, err := expand(name, vals[i])
+			if err != nil {
+				return nil, err
+			}
+			vals[i] = v
+		}
+	}
+	return out, nil
 }
 
 func (req *Request) Origin() string {

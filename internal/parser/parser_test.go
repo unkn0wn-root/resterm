@@ -1930,6 +1930,260 @@ func TestShorthandAfterHeaderWithoutBodyStaysRequestScoped(t *testing.T) {
 	}
 }
 
+func TestBodyIncludesOffKeepsVariableLines(t *testing.T) {
+	const head = "POST https://example.com\nContent-Type: text/plain\n"
+	tests := []struct {
+		name string
+		src  string
+		body string
+		file string
+		vars []string
+	}{
+		{name: "only line", src: "# @body includes false\n" + head + "\n@a=1\n", body: "@a=1"},
+		{
+			name: "between lines",
+			src:  "# @body includes=false\n" + head + "\nx\n@a: 1\n@b 2\ny\n",
+			body: "x\n@a: 1\n@b 2\ny",
+		},
+		{name: "scoped", src: "# @body includes false\n" + head + "\n@file-secret a 1\n", body: "@file-secret a 1"},
+		{
+			name: "above the body",
+			src:  "# @body includes false\n@a=1\n" + head + "@b=2\n\nx\n",
+			body: "x",
+			vars: []string{"a", "b"},
+		},
+		{
+			name: "comment in the body",
+			src:  "# @body includes false\n" + head + "\nx\n# @request a 1\n",
+			body: "x",
+			vars: []string{"a"},
+		},
+		{
+			name: "after a body file",
+			src:  "# @body expand=true includes=false\n" + head + "\n< ./p.json\n@a=1\n",
+			file: "./p.json",
+			vars: []string{"a"},
+		},
+		{
+			name: "option after the line",
+			src:  head + "\nx\n@a=1\n# @body includes false\n",
+			body: "x",
+			vars: []string{"a"},
+		},
+		{name: "includes on", src: "# @body includes true\n" + head + "\nx\n@a=1\n", body: "x", vars: []string{"a"}},
+		{
+			name: "includes escaped",
+			src:  "# @body includes escaped\n" + head + "\nx\n@a=1\n",
+			body: "x",
+			vars: []string{"a"},
+		},
+		{name: "inline", src: "# @body inline\n" + head + "\nx\n@a=1\n", body: "x", vars: []string{"a"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := Parse("includes.http", []byte(tt.src))
+			if len(doc.Requests) != 1 || len(doc.Errors) != 0 || len(doc.Warnings) != 0 {
+				t.Fatalf("requests = %d, errors = %v, warnings = %v", len(doc.Requests), doc.Errors, doc.Warnings)
+			}
+			req := doc.Requests[0]
+			if req.Body.Text != tt.body || req.Body.FilePath != tt.file {
+				t.Errorf("body = %q, file = %q, want %q, %q", req.Body.Text, req.Body.FilePath, tt.body, tt.file)
+			}
+			var names []string
+			for _, v := range req.Variables {
+				names = append(names, v.Name)
+			}
+			if !slices.Equal(names, tt.vars) || len(doc.Variables) != 0 {
+				t.Errorf("request variables = %q, file variables = %v, want %q", names, doc.Variables, tt.vars)
+			}
+
+			lines := strings.Split(tt.src, "\n")
+			for i, got := range classifySource(tt.src) {
+				if !strings.HasPrefix(lines[i], "@") {
+					continue
+				}
+				inBody := slices.Contains(strings.Split(req.Body.Text, "\n"), lines[i])
+				if (got.Kind == SourceLineLiteral) != inBody {
+					t.Errorf("line %q is %v, in the body = %t", lines[i], got.Kind, inBody)
+				}
+			}
+		})
+	}
+}
+
+func TestNameBeforeBodyFileIsText(t *testing.T) {
+	const line = "@é < ./f"
+	gql := parseOneRequest(t, "# @graphql\nPOST https://a.test\n\n"+line+"\n").Body.GraphQL
+	if gql.Query != line || gql.QueryFile != "" {
+		t.Errorf("graphql query = %q, file %q, want the line as text", gql.Query, gql.QueryFile)
+	}
+	rpc := parseOneRequest(t, "# @grpc a.B/C\nGRPC localhost:1\n\n"+line+"\n").GRPC
+	if rpc.Message != line || rpc.MessageFile != "" {
+		t.Errorf("grpc message = %q, file %q, want the line as text", rpc.Message, rpc.MessageFile)
+	}
+}
+
+func TestBodyIncludesOffAgreesAcrossProtocols(t *testing.T) {
+	const multipart = "Content-Type: multipart/form-data; boundary=X\n\n--X\n" +
+		"Content-Disposition: form-data; name=\"a\"\n\n"
+	tests := []struct {
+		name string
+		src  string
+		body string
+		file string
+		sent bool
+	}{
+		{name: "grpc", src: "# @grpc a.B/C\nGRPC localhost:1\n\n@a=1\n", body: "@a=1", sent: true},
+		{name: "grpc file", src: "# @grpc a.B/C\nGRPC localhost:1\n\n< ./f\n@a=1\n", file: "./f"},
+		{
+			name: "graphql turned off and on",
+			src:  "# @graphql\n# @query < ./f\n# @graphql off\n# @graphql\nPOST https://a.test\n\n@a=1\n",
+			body: "@a=1",
+			sent: true,
+		},
+		{
+			name: "graphql line that looks like a named file",
+			src:  "# @graphql\nPOST https://a.test\n\n@query < ./f\n@a=1\n",
+			body: "@query < ./f\n@a=1",
+			sent: true,
+		},
+		{
+			name: "grpc line that looks like a named file",
+			src:  "# @grpc a.B/C\nGRPC localhost:1\n\n@message < ./f\n@a=1\n",
+			body: "@message < ./f\n@a=1",
+			sent: true,
+		},
+		{
+			name: "graphql off without graphql on",
+			src:  "POST https://a.test\n\n< ./f\n# @graphql off\n@a=1\n",
+			file: "./f",
+		},
+		{
+			name: "graphql turned off below a body file",
+			src:  "POST https://a.test\n\n< ./f\n# @graphql\nq\n# @graphql off\n@a=1\n",
+			file: "./f",
+		},
+		{
+			name: "graphql query below a body file",
+			src:  "POST https://a.test\n\n< ./f\n# @graphql\n@a=1\n",
+			body: "@a=1",
+			sent: true,
+		},
+		{
+			name: "query without graphql",
+			src:  "# @query < ./f\nPOST https://a.test\n\n@a=1\n",
+			body: "@a=1",
+			sent: true,
+		},
+		{name: "graphql", src: "# @graphql\nPOST https://a.test\n\n@a=1\n", body: "@a=1", sent: true},
+		{name: "graphql file", src: "# @graphql\nPOST https://a.test\n\n< ./f\n@a=1\n", file: "./f"},
+		{name: "grpc file above a blank line", src: "# @grpc a.B/C\nGRPC localhost:1\n< ./f\n\n@a=1\n", file: "./f"},
+		{
+			name: "grpc without a blank line",
+			src:  "# @grpc a.B/C\nGRPC localhost:1\n{}\n@a=1\n",
+			body: "{}\n@a=1",
+			sent: true,
+		},
+		{
+			name: "grpc file path with a colon",
+			src:  "# @grpc a.B/C\nGRPC localhost:1\n< ./a:b\n@a=1\n",
+			file: "./a:b",
+		},
+		{
+			name: "grpc ignores graphql",
+			src:  "# @grpc a.B/C\nGRPC localhost:1\n\n# @graphql\n< ./f\n# @graphql off\n@a=1\n",
+			file: "./f",
+		},
+		{
+			name: "http line below a grpc line",
+			src:  "GRPC localhost:1\nPOST https://a.test\n# @graphql\n# @query < ./f\n\n@a=1\n",
+			file: "./f",
+		},
+		{
+			name: "graphql query file directive",
+			src:  "# @graphql\n# @query < ./f\nPOST https://a.test\n\n@a=1\n",
+			file: "./f",
+		},
+		{
+			name: "graphql variables file",
+			src:  "# @graphql\nPOST https://a.test\n\nq\n# @variables < ./v\n@a=1\n",
+			body: "q",
+		},
+		{
+			name: "graphql variables below a query file",
+			src:  "# @graphql\nPOST https://a.test\n\n< ./f\n# @variables\n@a=1\n",
+			file: "./f",
+			sent: true,
+		},
+		{
+			name: "graphql turned off",
+			src:  "# @graphql\n# @query < ./f\n# @graphql false\nPOST https://a.test\n\n@a=1\n",
+			body: "@a=1",
+			sent: true,
+		},
+		{name: "inline", src: "# @body inline\nPOST https://a.test\n\n< ./f\n@a=1\n", body: "< ./f\n@a=1", sent: true},
+		{name: "websocket", src: "# @websocket\nGET ws://a.test\n\n@a=1\n", body: "@a=1", sent: true},
+		{name: "websocket file", src: "# @websocket\nGET ws://a.test\n\n< ./f\n@a=1\n", file: "./f"},
+		{
+			name: "multipart",
+			src:  "POST https://a.test\n" + multipart + "@a=1\n--X--\n",
+			body: "--X\nContent-Disposition: form-data; name=\"a\"\n\n@a=1\n--X--",
+			sent: true,
+		},
+		{
+			name: "after a multipart file part",
+			src:  "POST https://a.test\n" + multipart + "< ./f\n--X--\n@a=1\n",
+			body: "--X\nContent-Disposition: form-data; name=\"a\"\n\n< ./f\n--X--\n@a=1",
+			sent: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			src := "# @body includes false\n" + tt.src
+			doc := Parse("includes.http", []byte(src))
+			if len(doc.Requests) != 1 || len(doc.Errors) != 0 {
+				t.Fatalf("requests = %d, errors = %v", len(doc.Requests), doc.Errors)
+			}
+			req := doc.Requests[0]
+			body, file := req.Body.Text, req.Body.FilePath
+			if gql := req.Body.GraphQL; gql != nil {
+				body, file = gql.Query, gql.QueryFile
+			}
+			if body != tt.body || file != tt.file {
+				t.Errorf("body = %q, file = %q, want %q, %q", body, file, tt.body, tt.file)
+			}
+			if req.WebSocket != nil && req.Body.IncludeFiles() {
+				t.Error("a WebSocket body still reads files")
+			}
+			if sent := len(req.Variables) == 0; sent != tt.sent {
+				t.Errorf("sent = %t, want %t, variables = %v", sent, tt.sent, req.Variables)
+			}
+			line := slices.Index(strings.Split(src, "\n"), "@a=1")
+			if literal := classifySource(src)[line].Kind == SourceLineLiteral; literal != tt.sent {
+				t.Errorf("editor shows body text = %t, want %t", literal, tt.sent)
+			}
+		})
+	}
+}
+
+func TestBodyIncludesOffEndsWithItsRequest(t *testing.T) {
+	src := "### a\n# @body includes false\nPOST https://example.com\n\n@a=1\n\n### b\nPOST https://example.com\n\nx\n@b=1\n"
+	doc := Parse("includes.http", []byte(src))
+	if len(doc.Requests) != 2 {
+		t.Fatalf("requests = %d, want 2", len(doc.Requests))
+	}
+	a, b := doc.Requests[0], doc.Requests[1]
+	if a.Body.Text != "@a=1" || len(a.Variables) != 0 {
+		t.Errorf("first body = %q, variables = %v", a.Body.Text, a.Variables)
+	}
+	if b.Body.Text != "x" || len(b.Variables) != 1 {
+		t.Errorf("second body = %q, variables = %v", b.Body.Text, b.Variables)
+	}
+	if got := classifySource(src)[10].Kind; got != SourceLineCode {
+		t.Errorf("shorthand in the second request is %v, want code", got)
+	}
+}
+
 func TestTrailingShorthandAfterFirstRequestDoesNotBleedIntoSecond(t *testing.T) {
 	src := `### One
 GET https://example.com

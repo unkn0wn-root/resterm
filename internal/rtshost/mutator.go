@@ -46,21 +46,17 @@ func (m *Mutator) SetURL(at diag.Pos, value string) {
 
 func (m *Mutator) SetHeader(at diag.Pos, name header.Name, value string) {
 	m.out.SetHeader(at, name.Key(), value)
-	m.reqHeaders()[name.Key()] = []string{value}
-	m.req.Written.SetHeader(name.Key(), value)
+	m.req.SetWrittenHeader(name.Key(), value)
 }
 
 func (m *Mutator) AddHeader(at diag.Pos, name header.Name, value string) {
 	m.out.AddHeader(at, name.Key(), value)
-	h := m.reqHeaders()
-	h[name.Key()] = append(h[name.Key()], value)
-	m.req.Written.AddHeader(name.Key(), value)
+	m.req.AddWrittenHeader(name.Key(), value)
 }
 
 func (m *Mutator) DelHeader(_ diag.Pos, name header.Name) {
 	m.out.DelHeader(name.Key())
-	delete(m.req.Headers, name.Key())
-	m.req.Written.Headers.Del(name.Key())
+	m.req.DelHeader(name.Key())
 }
 
 func (m *Mutator) SetQuery(at diag.Pos, name, value string) {
@@ -94,11 +90,4 @@ func (m *Mutator) setReqQuery(name, value string) {
 	// The patched URL encodes the value, so the view can read the query from
 	// it and still expand the authored parameters.
 	m.req.Query = nil
-}
-
-func (m *Mutator) reqHeaders() header.Values {
-	if m.req.Headers == nil {
-		m.req.Headers = make(header.Values)
-	}
-	return m.req.Headers
 }

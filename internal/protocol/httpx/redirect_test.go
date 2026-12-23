@@ -70,6 +70,43 @@ func execute(t *testing.T, req *restfile.Request, opts Options) *Response {
 	return resp
 }
 
+func TestRedirectEscapesQuery(t *testing.T) {
+	tests := []struct{ location, want string }{
+		{"/mid?q=a b", "/mid?q=a%20b"},
+		{"/mid?q=\u00e9", "/mid?q=%C3%A9"},
+		{"/mid?q=a%20b", "/mid?q=a%20b"},
+		{"/mid?q=a+b&r=%2F", "/mid?q=a+b&r=%2F"},
+		{"/mid", "/mid"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.location, func(t *testing.T) {
+			var mid, referer string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				switch req.URL.Path {
+				case "/":
+					w.Header()["Location"] = []string{tt.location}
+				case "/mid":
+					mid = req.RequestURI
+					w.Header().Set("Location", "/end")
+				default:
+					referer = req.Referer()
+					return
+				}
+				w.WriteHeader(http.StatusFound)
+			}))
+			execute(t, &restfile.Request{Method: "GET", URL: srv.URL + "/"}, Options{})
+			srv.Close()
+
+			if mid != tt.want {
+				t.Errorf("followed %q, want %q", mid, tt.want)
+			}
+			if referer != srv.URL+tt.want {
+				t.Errorf("Referer = %q, want %q", referer, srv.URL+tt.want)
+			}
+		})
+	}
+}
+
 func TestRedirectToAnotherHostDropsCredentials(t *testing.T) {
 	tests := []struct {
 		name   string

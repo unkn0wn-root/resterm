@@ -50,6 +50,8 @@ func (g redirectGuard) check(req *http.Request, via []*http.Request) error {
 		)
 	}
 
+	req.URL.RawQuery = escapeQuery(req.URL.RawQuery)
+
 	// Credentials, cookies and confinement belong to the origin that owns the
 	// request. The Referer belongs to the single hop being taken, so it is
 	// compared against the previous URL instead.

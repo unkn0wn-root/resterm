@@ -1,6 +1,7 @@
 package prerequest
 
 import (
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -54,6 +55,72 @@ func TestApplyRemovesDeclaredHeaders(t *testing.T) {
 	}
 }
 
+func TestApplyAddsHeader(t *testing.T) {
+	at := diag.Pos{}
+	tests := []struct {
+		name string
+		run  func(o *Output)
+		want []string
+	}{
+		{"add", func(o *Output) { o.AddHeader(at, "x-a", "1") }, []string{"file", "1"}},
+		{
+			"add twice",
+			func(o *Output) { o.AddHeader(at, "X-A", "1"); o.AddHeader(at, "X-A", "2") },
+			[]string{"file", "1", "2"},
+		},
+		{"set", func(o *Output) { o.SetHeader(at, "x-a", "1") }, []string{"1"}},
+		{
+			"set then add",
+			func(o *Output) { o.SetHeader(at, "X-A", "1"); o.AddHeader(at, "X-A", "2") },
+			[]string{"1", "2"},
+		},
+		{"add then set", func(o *Output) { o.AddHeader(at, "X-A", "1"); o.SetHeader(at, "X-A", "2") }, []string{"2"}},
+		{"remove", func(o *Output) { o.DelHeader("x-a") }, nil},
+		{"add then remove", func(o *Output) { o.AddHeader(at, "X-A", "1"); o.DelHeader("X-A") }, nil},
+		{"remove then add", func(o *Output) { o.DelHeader("X-A"); o.AddHeader(at, "X-A", "1") }, []string{"1"}},
+		{"other header", func(o *Output) { o.AddHeader(at, "X-B", "1") }, []string{"file"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := &restfile.Request{URL: "https://example.com", Headers: http.Header{"X-A": {"file"}}}
+			var out Output
+			tt.run(&out)
+			if err := Apply(req, out); err != nil {
+				t.Fatalf("Apply: %v", err)
+			}
+			if got := req.Headers.Values("X-A"); !slices.Equal(got, tt.want) {
+				t.Fatalf("X-A = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestApplyAddsHeaderAcrossOutputs(t *testing.T) {
+	req := &restfile.Request{
+		URL:     "https://example.com",
+		Headers: http.Header{"Content-Type": {"text/plain"}},
+		Body:    restfile.BodySource{MimeType: "text/plain"},
+	}
+	for _, v := range []string{"{{a}}", "{{b}}"} {
+		var out Output
+		out.AddHeader(diag.Pos{}, "Content-Type", v)
+		if err := Apply(req, out); err != nil {
+			t.Fatalf("Apply: %v", err)
+		}
+	}
+	vals := req.Headers.Values("Content-Type")
+	if !slices.Equal(vals, []string{"text/plain", "{{a}}", "{{b}}"}) {
+		t.Fatalf("Content-Type = %q", vals)
+	}
+	expanded, err := req.ExpandHeaders(func(_, _ string) (string, error) { return "file", nil })
+	if err != nil || !slices.Equal(expanded.Values("Content-Type"), []string{"file", "{{a}}", "{{b}}"}) {
+		t.Fatalf("expanded headers = %v, %v, want only the first value expanded", expanded, err)
+	}
+	if req.Body.MimeType != "text/plain" {
+		t.Fatalf("mime type = %q, want the first value", req.Body.MimeType)
+	}
+}
+
 func TestApplyPreservesTemplatedURL(t *testing.T) {
 	req := &restfile.Request{
 		Method: "GET",
@@ -96,8 +163,22 @@ func TestApplyMarksRuntimeWritesAsData(t *testing.T) {
 	if got := req.Headers.Get("X-Script"); got != script {
 		t.Fatalf("X-Script = %q, want the value as written", got)
 	}
-	if !req.Written.Header("X-Script", script) || req.Written.Header("X-Declared", "{{token}}") {
-		t.Fatalf("written headers = %v, want only the script header", req.Written.Headers)
+	expanded, err := req.ExpandHeaders(func(_, _ string) (string, error) { return "file", nil })
+	want := http.Header{"X-Declared": {"file"}, "X-Script": {script}}
+	if err != nil || !maps.EqualFunc(expanded, want, slices.Equal) {
+		t.Fatalf("expanded headers = %v, %v, want %v", expanded, err, want)
+	}
+}
+
+func TestAddHeaderReplacesOneSentOnce(t *testing.T) {
+	var out Output
+	for _, name := range []string{"Host", "user-agent", "Accept"} {
+		out.AddHeader(diag.Pos{}, name, "a")
+		out.AddHeader(diag.Pos{}, name, "b")
+	}
+	want := http.Header{"Host": {"b"}, "User-Agent": {"b"}, "Accept": {"a", "b"}}
+	if !maps.EqualFunc(out.Headers, want, slices.Equal) {
+		t.Fatalf("Headers = %v, want %v", out.Headers, want)
 	}
 }
 
@@ -108,6 +189,8 @@ func TestOutputWarnings(t *testing.T) {
 	out.SetHeader(at(2), "Authorization", "Bearer {{old}}")
 	out.SetHeader(at(3), "authorization", "Bearer {{api.token}}")
 	out.AddHeader(at(4), "Accept", "{{accept}}")
+	out.AddHeader(at(4), "Host", "{{replaced}}")
+	out.AddHeader(at(5), "host", "a.test")
 	out.SetHeader(at(5), "X-Gone", "{{gone}}")
 	out.DelHeader("X-Gone")
 	out.SetQuery(at(6), "page", "{{page}}")

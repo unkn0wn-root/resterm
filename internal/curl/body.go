@@ -119,8 +119,7 @@ func (b *bodyBuilder) addRaw(val string) error {
 }
 
 // addURLEncoded encodes the content of [name]=content as curl does. To curl, "@"
-// names a file only when raw has no "=". A leading "@" is refused either way,
-// because a request file would read that body line as a variable.
+// names a file only when raw has no "=".
 func (b *bodyBuilder) addURLEncoded(raw string) error {
 	if err := b.ensureKind(bodyKindData); err != nil {
 		return err
@@ -128,7 +127,7 @@ func (b *bodyBuilder) addURLEncoded(raw string) error {
 	b.hasForm = true
 	name, val, ok := strings.Cut(raw, "=")
 	switch {
-	case strings.HasPrefix(raw, "@"), !ok && strings.Contains(raw, "@"):
+	case !ok && strings.Contains(raw, "@"):
 		return fmt.Errorf("--data-urlencode file input %q is not supported", raw)
 	case !ok:
 		name, val = "", raw
@@ -271,7 +270,7 @@ func hasIncludeLine(text string) bool {
 
 func hasFileRefLine(text string) bool {
 	for line := range eol.Lines(text) {
-		if _, ok := bodyref.Parse(line, bodyref.Options{Location: bodyref.Line}); ok {
+		if _, ok := bodyref.Parse(line, false); ok {
 			return true
 		}
 	}

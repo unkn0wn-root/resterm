@@ -62,6 +62,15 @@ func (g *GroupScanner) Closer() rune {
 	return g.open[len(g.open)-1]
 }
 
+func (g *GroupScanner) InString() bool {
+	return g.mode == groupScanString
+}
+
+// An escaped line break continues the string.
+func (g *GroupScanner) Unterminated() bool {
+	return g.mode == groupScanString && !g.escaped
+}
+
 func (g *GroupScanner) Feed(src string) {
 	for i := range len(src) {
 		g.ScanByte(src[i])

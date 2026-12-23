@@ -13,6 +13,7 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/delay"
 	"github.com/unkn0wn-root/resterm/internal/directive"
+	"github.com/unkn0wn-root/resterm/internal/parser/bodyref"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/str"
 )
@@ -435,7 +436,7 @@ func (m *mockBuilder) finishResponse(b *documentBuilder, line int) {
 	}
 	body := restfile.BodySource{MimeType: m.headers.Get("Content-Type")}
 	if len(m.body) > 0 {
-		file, ok := parseHTTPBodyFile(m.body[0], false)
+		file, ok := bodyref.Parse(m.body[0], false)
 		if ok && str.AllBlank(m.body[1:]) {
 			body.FilePath = file
 		} else {

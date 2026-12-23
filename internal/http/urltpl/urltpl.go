@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
 const (
@@ -55,22 +57,15 @@ func ParseTargetQuery(raw string) (map[string][]string, error) {
 }
 
 func outsideTemplate(s string, sep byte) int {
-	for off := 0; off < len(s); {
-		i := strings.IndexByte(s[off:], sep)
-		if i < 0 {
-			return -1
-		}
-		open := strings.Index(s[off:], "{{")
-		if open < 0 || i < open {
+	off := 0
+	for _, ph := range vars.Placeholders(s) {
+		if i := strings.IndexByte(s[off:ph[0]], sep); i >= 0 {
 			return off + i
 		}
-
-		open += off
-		close := strings.Index(s[open+2:], "}}")
-		if close < 0 {
-			return off + i
-		}
-		off = open + close + 4
+		off = ph[1]
+	}
+	if i := strings.IndexByte(s[off:], sep); i >= 0 {
+		return off + i
 	}
 	return -1
 }
@@ -172,36 +167,21 @@ func newTemplateState(sources ...string) *templateState {
 }
 
 func (s *templateState) replace(input string) string {
-	if !strings.Contains(input, "{{") {
-		return input
-	}
-
 	var b strings.Builder
-	for {
-		start := strings.Index(input, "{{")
-		if start == -1 {
-			b.WriteString(input)
-			break
-		}
-
-		end := strings.Index(input[start+2:], "}}")
-		if end == -1 {
-			b.WriteString(input)
-			break
-		}
-
-		end += start + 2
-		b.WriteString(input[:start])
-		tpl := input[start : end+2]
+	last := 0
+	for _, ph := range vars.Placeholders(input) {
+		tpl := input[ph[0]:ph[1]]
 		token, ok := s.byValue[tpl]
 		if !ok {
 			token = s.nextToken()
 			s.tokens[token] = tpl
 			s.byValue[tpl] = token
 		}
+		b.WriteString(input[last:ph[0]])
 		b.WriteString(token)
-		input = input[end+2:]
+		last = ph[1]
 	}
+	b.WriteString(input[last:])
 	return b.String()
 }
 

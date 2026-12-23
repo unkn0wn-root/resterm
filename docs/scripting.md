@@ -67,7 +67,7 @@ Objects:
   - `global.get(name)`, `global.set(name, value, options)`, `global.has(name)`, `global.delete(name)` (`options.secret` masks values, and passing `true` instead of `options` does the same)
 - `console.log/warn/error` (no-op placeholders for compatibility)
 
-The `set*` functions change the outgoing request and return no value. `removeHeader` also removes headers declared in the request file.
+The `set*` functions change the outgoing request and return no value. `setHeader` replaces every value of a header, and `addHeader` adds one to those already there, including values from the request file. `Host` and `User-Agent` are sent only once, so adding one of them replaces it. `removeHeader` also removes headers declared in the request file.
 
 `getURL()` and `getHeader()` expand variable references and `{{= ... }}` expressions in values from the request file. They include variables set earlier in the script. An undefined reference throws an error.
 

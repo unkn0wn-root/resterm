@@ -166,7 +166,7 @@ func (w *requestTextWriter) writeGraphQLSection(gql *restfile.GraphQLBody) {
 	case strings.TrimSpace(gql.Query) != "":
 		w.writeTextBlock(gql.Query)
 	case strings.TrimSpace(gql.QueryFile) != "":
-		w.writeFileReference(strings.TrimSpace(gql.QueryFile))
+		w.writeLine(directive.Query.Comment() + " < " + strings.TrimSpace(gql.QueryFile))
 	}
 
 	if strings.TrimSpace(gql.Variables) == "" && strings.TrimSpace(gql.VariablesFile) == "" {
@@ -174,12 +174,11 @@ func (w *requestTextWriter) writeGraphQLSection(gql *restfile.GraphQLBody) {
 	}
 
 	w.blankLine()
-	w.writeLine(directive.Variables.Comment())
-	switch {
-	case strings.TrimSpace(gql.Variables) != "":
+	if strings.TrimSpace(gql.Variables) != "" {
+		w.writeLine(directive.Variables.Comment())
 		w.writeTextBlock(gql.Variables)
-	case strings.TrimSpace(gql.VariablesFile) != "":
-		w.writeFileReference(strings.TrimSpace(gql.VariablesFile))
+	} else {
+		w.writeLine(directive.Variables.Comment() + " < " + strings.TrimSpace(gql.VariablesFile))
 	}
 }
 

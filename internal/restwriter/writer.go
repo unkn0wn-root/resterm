@@ -251,7 +251,7 @@ func bodyTextNeedsInlineDirective(req *restfile.Request) bool {
 		return false
 	}
 	line, _, _ := strings.Cut(text, "\n")
-	_, ok := bodyref.Parse(line, bodyref.Options{Location: bodyref.Line})
+	_, ok := bodyref.Parse(line, false)
 	return ok
 }
 

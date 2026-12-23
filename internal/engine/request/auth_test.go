@@ -939,3 +939,52 @@ func TestAuthSecretValuesBasicCredential(t *testing.T) {
 		})
 	}
 }
+
+func TestExecuteAuthEvaluatesQuotedExpressions(t *testing.T) {
+	tests := []struct {
+		name string
+		line string
+		env  map[string]string
+		want string
+	}{
+		{
+			name: "fallback string with hyphen",
+			line: `# @auth bearer {{= vars.get("t") ?? "dev-token" }}`,
+			want: "Bearer dev-token",
+		},
+		{
+			name: "prefix string concat",
+			line: `# @auth bearer {{= "x-" + vars.get("t") }}`,
+			env:  map[string]string{"t": "abc"},
+			want: "Bearer x-abc",
+		},
+		{
+			name: "brace inside string",
+			line: `# @auth bearer {{= "k}z" }}`,
+			want: "Bearer k}z",
+		},
+		{
+			name: "basic username expression",
+			line: `# @auth basic {{= "a" + "b" }} secret`,
+			want: "Basic " + base64.StdEncoding.EncodeToString([]byte("ab:secret")),
+		},
+		{
+			name: "quoted bearer value strips outer quotes",
+			line: `# @auth bearer "my token"`,
+			want: "Bearer my token",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := parser.Parse("auth.http", []byte(tt.line+"\nGET http://example.test\n"))
+			if len(doc.Errors) != 0 || len(doc.Warnings) != 0 {
+				t.Fatalf("parse diagnostics = errors %v warnings %v", doc.Errors, doc.Warnings)
+			}
+			sent := sendRequest(t, doc, doc.Requests[0], envWith(t, "dev", tt.env), ExecOptions{})
+			if got := sent.wire.Header.Get("Authorization"); got != tt.want {
+				t.Fatalf("Authorization = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

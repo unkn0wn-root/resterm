@@ -1,7 +1,9 @@
 package request
 
 import (
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/unkn0wn-root/resterm/internal/parser"
@@ -62,6 +64,59 @@ func TestRenderRequestTextReadsBackBody(t *testing.T) {
 		if got := parser.Parse("replay.http", []byte(text)).Requests[0].Body.Text; got != body {
 			t.Errorf("body %q read back as %q from %q", body, got, text)
 		}
+	}
+}
+
+func TestRenderRequestTextReadsBackEveryProtocol(t *testing.T) {
+	protocols := map[string]string{
+		"http":      "POST http://a.test\n\n",
+		"graphql":   "# @graphql\nPOST http://a.test\n\n",
+		"variables": "# @graphql\nPOST http://a.test\n\nq\n# @variables\n",
+		"grpc":      "# @grpc a.B/C\nGRPC localhost:1\n\n",
+		"websocket": "# @websocket\nGET ws://a.test\n\n",
+	}
+	bodies := []struct{ option, text string }{
+		{"includes false", "x\n@a=1"},
+		{"includes false", "@query < ./f"},
+		{"inline", "< ./f"},
+	}
+	for name, head := range protocols {
+		for _, body := range bodies {
+			src := "# @body " + body.option + "\n" + head + body.text + "\n"
+			want := parser.Parse("a.http", []byte(src)).Requests[0]
+			text := RenderRequestText(want)
+			got := parser.Parse("b.http", []byte(text)).Requests[0]
+			if strings.TrimSpace(got.Body.Text) != strings.TrimSpace(want.Body.Text) ||
+				got.Body.FilePath != want.Body.FilePath || got.Body.Options != want.Body.Options ||
+				!reflect.DeepEqual(got.Body.GraphQL, want.Body.GraphQL) || !reflect.DeepEqual(got.GRPC, want.GRPC) ||
+				!reflect.DeepEqual(got.WebSocket, want.WebSocket) {
+				t.Errorf("%s: %q reads back differently from %q", name, src, text)
+			}
+			if len(got.Variables) != 0 {
+				t.Errorf("%s: %q reads back with variables %v", name, src, got.Variables)
+			}
+		}
+	}
+}
+
+func TestRenderRequestTextKeepsGraphQLFilesWithInlineBody(t *testing.T) {
+	const src = "# @body inline\n# @graphql\n# @query < ./q.graphql\n# @variables < ./v.json\nPOST http://a.test\n"
+	parse := func(text string) *restfile.Request {
+		t.Helper()
+		doc := parser.Parse("replay.http", []byte(text))
+		if len(doc.Errors) != 0 || len(doc.Requests) != 1 || doc.Requests[0].Body.GraphQL == nil {
+			t.Fatalf("parse %q: errors %v, %d requests", text, doc.Errors, len(doc.Requests))
+		}
+		return doc.Requests[0]
+	}
+
+	req := parse(src)
+	text := RenderRequestText(req)
+	back := parse(text)
+	gql := back.Body.GraphQL
+	if !back.Body.Options.ForceInline || gql.QueryFile != "./q.graphql" || gql.VariablesFile != "./v.json" ||
+		gql.Query != "" || gql.Variables != "" {
+		t.Fatalf("replaying %q changed the GraphQL files: %+v", text, gql)
 	}
 }
 

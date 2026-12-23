@@ -10,6 +10,7 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/directive"
+	"github.com/unkn0wn-root/resterm/internal/http/header"
 	"github.com/unkn0wn-root/resterm/internal/http/urltpl"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/vars"
@@ -51,8 +52,7 @@ func (f ExpandFunc) Bind(w *vars.Writes) func(string) (string, error) {
 // Output is a set of request changes from pre-request scripts or @apply patches.
 type Output struct {
 	Headers http.Header
-	// Removals are tracked separately because headers declared in the file are
-	// not part of Headers and would otherwise survive the script.
+	// HeaderDels names headers that lose their declared values before Headers are added.
 	HeaderDels map[string]struct{}
 	// Query values are set, or removed when nil.
 	Query  map[string]*string
@@ -80,22 +80,31 @@ func (o *Output) SetBody(at diag.Pos, value string) {
 }
 
 func (o *Output) SetHeader(at diag.Pos, name, value string) {
+	o.dropDeclared(name)
 	o.headers().Set(name, value)
 	o.note(at, headerField(name), value, true)
 }
 
 func (o *Output) AddHeader(at diag.Pos, name, value string) {
+	if header.SentOnce(name) {
+		o.SetHeader(at, name, value)
+		return
+	}
 	o.headers().Add(name, value)
 	o.note(at, headerField(name), value, false)
 }
 
 func (o *Output) DelHeader(name string) {
+	o.dropDeclared(name)
 	o.Headers.Del(name)
+	o.drop(headerField(name))
+}
+
+func (o *Output) dropDeclared(name string) {
 	if o.HeaderDels == nil {
 		o.HeaderDels = make(map[string]struct{})
 	}
 	o.HeaderDels[http.CanonicalHeaderKey(name)] = struct{}{}
-	o.drop(headerField(name))
 }
 
 func (o *Output) SetQuery(at diag.Pos, name, value string) {
@@ -215,12 +224,12 @@ func nilIfEmpty[M ~map[K]V, K comparable, V any](m M) M {
 }
 
 // Apply removals first so a value set later in the same batch is kept.
-func applyHeaders(req *restfile.Request, set http.Header, del map[string]struct{}) {
+func applyHeaders(req *restfile.Request, add http.Header, del map[string]struct{}) {
 	for name := range del {
 		req.DelHeader(name)
 	}
-	for name, values := range set {
-		req.SetWrittenHeader(name, values...)
+	for name, values := range add {
+		req.AddWrittenHeader(name, values...)
 	}
 }
 

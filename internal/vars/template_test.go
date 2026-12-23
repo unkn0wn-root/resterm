@@ -2,14 +2,19 @@ package vars
 
 import (
 	"errors"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
+	"github.com/unkn0wn-root/resterm/internal/rts"
 )
+
+var namePattern = regexp.MustCompile(`\{\{([^}]+)\}\}`)
 
 // Callers rely on fn seeing every regex match, including a blank {{ }} with
 // an empty trimmed name. A bare {{}} and an unterminated {{ never match.
@@ -215,7 +220,7 @@ func TestUnclosedPlaceholdersMatchesPattern(t *testing.T) {
 }
 
 func referenceUnclosed(input string) []Unclosed {
-	closed := templateVarPattern.FindAllStringIndex(input, -1)
+	closed := namePattern.FindAllStringIndex(input, -1)
 	var out []Unclosed
 	for off, c := 0, 0; ; {
 		i := strings.Index(input[off:], "{{")
@@ -252,6 +257,98 @@ func TestUnclosedPlaceholdersScanLinearly(t *testing.T) {
 	if want := len(input) / 2; len(got) != want {
 		t.Fatalf("found %d openings, want %d", len(got), want)
 	}
+}
+
+func TestPlaceholderEndsOutsideGroups(t *testing.T) {
+	tests := []struct {
+		in   string
+		want []string
+	}{
+		{`{{= json.stringify({b: 1}) }}`, []string{`{{= json.stringify({b: 1}) }}`}},
+		{`{{= {b: 1}.b}}`, []string{`{{= {b: 1}.b}}`}},
+		{`{{= f({a: {b: 1}}) }}`, []string{`{{= f({a: {b: 1}}) }}`}},
+		{`{{={a: {b: 1}}}}`, []string{`{{={a: {b: 1}}}}`}},
+		{`{{= "}}" }} {{= '}' }}`, []string{`{{= "}}" }}`, `{{= '}' }}`}},
+		{`{{= "\"}}" }}`, []string{`{{= "\"}}" }}`}},
+		{`{{= "{\"a\":{\"b\":1}}" }}`, []string{`{{= "{\"a\":{\"b\":1}}" }}`}},
+		{"{{ = f({\n  a: 1, # }}\n}) }}", []string{"{{ = f({\n  a: 1, # }}\n}) }}"}},
+		{`{"a":{"b":{{= 1 }}}}`, []string{`{{= 1 }}`}},
+		{`{"a":{{= {b: 1}.b }}}`, []string{`{{= {b: 1}.b }}`}},
+		{`{{= 1 # two }} x }}`, []string{`{{= 1 # two }}`}},
+		{`{{= 1 # it's }}`, []string{`{{= 1 # it's }}`}},
+		{`{{= it's }} {{x}}`, []string{`{{= it's }}`, `{{x}}`}},
+		{`{{= f( }} {{x}}`, []string{`{{= f( }}`, `{{x}}`}},
+		{`{{= f(\"a\") }}`, []string{`{{= f(\"a\") }}`}},
+		{`{{= {a: {b: 1}} } }}`, []string{`{{= {a: {b: 1}}`}},
+		{`{{= a {{b}}`, []string{`{{= a {{b}}`}},
+		{`{{= "{{x}}" }}`, []string{`{{= "{{x}}`}},
+		{"\"{{= f({a: 1},\"\n\"{{x}}\"", []string{"{{x}}"}},
+		{`{{oops {{= {a: 1}.a }}`, []string{`{{= {a: 1}.a }}`}},
+		{`{{{{={}0}}`, []string{`{{={}0}}`}},
+		{"{{= \"a\x00}}\" }}", []string{"{{= \"a\x00}}"}},
+		{`{{=}}`, []string{`{{=}}`}},
+		{`{{= {a: 1} x`, nil},
+		{`{{= a } }}`, nil},
+		{`{{tok} {b}} }`, nil},
+		{`{{}}`, nil},
+	}
+	for _, tt := range tests {
+		var got []string
+		for _, ph := range Placeholders(tt.in) {
+			got = append(got, tt.in[ph[0]:ph[1]])
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("Placeholders(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestPlaceholderCursorEndAt(t *testing.T) {
+	const input = `a="{{" {{= "a" + "b" }} {{open`
+	var cur PlaceholderCursor
+	if got, ok := cur.EndAt(input, 0); ok {
+		t.Fatalf("EndAt(0) = %d, want not closed", got)
+	}
+	start := strings.Index(input, "{{=")
+	wantEnd := start + len(`{{= "a" + "b" }}`)
+	if got, ok := cur.EndAt(input, start); !ok || got != wantEnd {
+		t.Fatalf("EndAt(%d) = %d, %t, want %d", start, got, ok, wantEnd)
+	}
+	if got, ok := cur.EndAt(input, strings.Index(input, "{{open")); ok {
+		t.Fatalf("EndAt(unclosed) = %d, want not closed", got)
+	}
+	if got, ok := cur.EndAt(input, len(input)); ok {
+		t.Fatalf("EndAt(len) = %d, want not closed", got)
+	}
+}
+
+func TestPlaceholdersScanLinearly(t *testing.T) {
+	for _, unit := range []string{
+		"{{=", "{{='", `{{="`, `{{=\"`, `{{='"`, "{{=#", "{{={#", "{{=(", "{{='\x00", "{{= '\\'", "{{ x",
+		"\"{{= \"\n", "\"k\": \"{{= foo\",\n", "\"{{= f(\" (\n", "{{ \n",
+	} {
+		input := strings.Repeat(unit, 1<<16/len(unit)) + "}"
+		start := time.Now()
+		Placeholders(input)
+		if elapsed := time.Since(start); elapsed > time.Second {
+			t.Errorf("%q repeated took %s, want well under a second", unit, elapsed)
+		}
+	}
+}
+
+func FuzzPlaceholdersMatchNamePattern(f *testing.F) {
+	for _, seed := range []string{"{{a}} {{ b }}{{}}", "{{{x}}}", "{{a}b}} {{c}}", "{{a{{b}}"} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, text string) {
+		if strings.Contains(text, "=") {
+			t.Skip()
+		}
+		got, want := Placeholders(text), namePattern.FindAllStringIndex(text, -1)
+		if !slices.EqualFunc(got, want, slices.Equal) {
+			t.Fatalf("Placeholders(%q) = %v, want %v", text, got, want)
+		}
+	})
 }
 
 func TestUnclosedPlaceholdersLocated(t *testing.T) {
@@ -306,6 +403,15 @@ func TestPlaceholderScanner(t *testing.T) {
 		{[]string{"{{= a }"}, false},
 		{[]string{"{\n", "{= a"}, false},
 		{[]string{"{{}}= a"}, false},
+		{[]string{"{{= f({", "a: 1}"}, true},
+		{[]string{"{{= f({a: {b: 1}}", ", "}, true},
+		{[]string{"{{= f({a: 1}) }", "} x"}, false},
+		{[]string{`{{= "}`, `}`}, true},
+		{[]string{`{{= "}}" }}`}, false},
+		{[]string{"{{= a {", "{= b"}, true},
+		{[]string{"{{= a {{ b"}, false},
+		{[]string{`{{= "a`, ` {{ b`}, false},
+		{[]string{"{{= # {", "}{= b"}, false},
 	}
 	for _, tt := range tests {
 		var s PlaceholderScanner
@@ -318,35 +424,97 @@ func TestPlaceholderScanner(t *testing.T) {
 	}
 }
 
-func FuzzPlaceholderScannerMatchesPattern(f *testing.F) {
+func FuzzPlaceholderScansMatchLexer(f *testing.F) {
 	for _, seed := range []string{
 		"{{=\n  vars.get(\"a\")\n}}",
-		"{{ a {{= b }} {{= c",
+		"{{ a }} {{= f({b: {c: 1}}) }} {{= g({",
 		"{\n{= a",
-		"{{}}{{ \n= x}",
+		"{{}}{{ \n= '}}' }}",
 	} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, text string) {
+		if strings.ContainsAny(text, "\\#\r\x00") {
+			t.Skip()
+		}
+		want, open, ok := lexPlaceholders(text)
+		if !ok {
+			t.Skip()
+		}
+		if got := Placeholders(text); !open && !slices.EqualFunc(got, want, slices.Equal) {
+			t.Fatalf("Placeholders(%q) = %v, want %v", text, got, want)
+		}
 		var s PlaceholderScanner
-		var fed strings.Builder
 		for line := range strings.SplitAfterSeq(text, "\n") {
 			s.Feed(line)
-			fed.WriteString(line)
-			if got, want := s.InExpr(), referenceInExpr(fed.String()); got != want {
-				t.Fatalf("%q InExpr = %t, want %t", fed.String(), got, want)
-			}
+		}
+		if got := s.InExpr(); got != open {
+			t.Fatalf("%q InExpr = %t, want %t", text, got, open)
 		}
 	})
 }
 
-// referenceInExpr checks whether appending }} completes a {{= }} expression.
-func referenceInExpr(text string) bool {
-	ms := templateVarPattern.FindAllStringIndex(text+"}}", -1)
-	if len(ms) == 0 || ms[len(ms)-1][1] != len(text)+2 {
-		return false
+func lexPlaceholders(text string) (closed [][]int, open, ok bool) {
+	for off := 0; ; {
+		i := strings.Index(text[off:], "{{")
+		if i < 0 {
+			return closed, false, true
+		}
+		start := off + i
+		src := strings.TrimLeftFunc(text[start+2:], unicode.IsSpace)
+		if !strings.HasPrefix(src, "=") {
+			brace := strings.IndexByte(text[start+2:], '}')
+			if brace < 0 {
+				return closed, false, true
+			}
+			off = start + 2 + brace
+			if strings.Contains(text[start+2:off], "{{") {
+				return nil, false, false
+			}
+			if brace == 0 || !strings.HasPrefix(text[off:], "}}") {
+				off++
+				continue
+			}
+			off += 2
+			closed = append(closed, []int{start, off})
+			continue
+		}
+		expr := src[1:]
+		code := rts.MaskText(expr)
+		end := 0
+		for end < len(code) && (code[end] != '}' || rts.OpenGroup(expr[:end]) != 0) {
+			end++
+		}
+		if strings.Contains(expr[:end], "{{") {
+			return nil, false, false
+		}
+		if end == len(code) {
+			return closed, true, true
+		}
+		if !strings.HasPrefix(expr[end:], "}}") {
+			return nil, false, false
+		}
+		off = len(text) - len(expr) + end + 2
+		closed = append(closed, []int{start, off})
 	}
-	return strings.HasPrefix(strings.TrimSpace(text[ms[len(ms)-1][0]+2:]), "=")
+}
+
+func BenchmarkCompileTemplate(b *testing.B) {
+	plain := strings.Repeat(`{"id": 1, "name": "x"},`, 4096)
+	for _, bm := range []struct{ name, text string }{
+		{"url", "{{base}}/users/{{id}}?q={{= url.encode(q) }}"},
+		{"names", strings.Repeat(`{"id": "{{id}}", "at": "{{ at }}"},`, 1024)},
+		{"exprs", strings.Repeat(`{"id": {{= vars.get("id") }}},`, 1024)},
+		{"plain", plain},
+	} {
+		b.Run(bm.name, func(b *testing.B) {
+			b.SetBytes(int64(len(bm.text)))
+			b.ReportAllocs()
+			for b.Loop() {
+				CompileTemplate(bm.text)
+			}
+		})
+	}
 }
 
 func TestTemplateExprs(t *testing.T) {

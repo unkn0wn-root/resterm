@@ -206,18 +206,17 @@ func prepareGRPCRequest(
 			}
 			grpcReq.ImportPaths[i] = out
 		}
-		for k, vs := range req.Headers {
-			for i, v := range vs {
-				if req.Written.Header(k, v) {
-					continue
-				}
-				out, err := res.ExpandTemplatesAt(v, req.HeaderPos(k, v))
-				if err != nil {
-					return diag.WrapAsf(diag.ClassProtocol, err, "expand header %s", k)
-				}
-				req.Headers[k][i] = out
+		hdrs, err := req.ExpandHeaders(func(name, value string) (string, error) {
+			out, err := res.ExpandTemplatesAt(value, req.HeaderPos(name, value))
+			if err != nil {
+				return "", diag.WrapAsf(diag.ClassProtocol, err, "expand header %s", name)
 			}
+			return out, nil
+		})
+		if err != nil {
+			return err
 		}
+		req.Headers = hdrs
 	}
 
 	grpcReq.Target = normalizeGRPCTarget(strings.TrimSpace(grpcReq.Target), grpcReq)

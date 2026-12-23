@@ -27,7 +27,7 @@ func CheckMockBody(body string) (string, error) {
 		return "", errors.New("mock body has only line breaks")
 	}
 	lines := strings.Split(body, "\n")
-	_, isFile := bodyref.Parse(lines[0], bodyref.Options{Location: bodyref.Line})
+	_, isFile := bodyref.Parse(lines[0], false)
 	if isFile && str.AllBlank(lines[1:]) {
 		return "", errors.New("mock body looks like a file reference")
 	}

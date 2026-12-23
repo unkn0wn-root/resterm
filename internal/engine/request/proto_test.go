@@ -1,6 +1,7 @@
 package request
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -54,6 +55,23 @@ func TestPrepareGRPCRequestExpandsTemplKeepMsg(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("expected metadata to be expanded to %q", want)
+	}
+}
+
+func TestPrepareGRPCRequestExpandsOnlyDeclaredHeaders(t *testing.T) {
+	req := &restfile.Request{
+		Method:  "GRPC",
+		Headers: http.Header{"X-A": {"{{v}}"}},
+		GRPC:    &restfile.GRPCRequest{Target: "localhost:50051", FullMethod: "/pkg.Service/GetUser"},
+	}
+	req.AddWrittenHeader("x-a", "{{v}}")
+
+	res := vars.NewResolver(vars.NewMapProvider("env", map[string]string{"v": "val"}))
+	if err := prepareGRPCRequest(req, res, grpcx.Options{}); err != nil {
+		t.Fatalf("prepareGRPCRequest: %v", err)
+	}
+	if got := req.Headers.Values("X-A"); !slices.Equal(got, []string{"val", "{{v}}"}) {
+		t.Fatalf("X-A = %q, want val and the added text", got)
 	}
 }
 

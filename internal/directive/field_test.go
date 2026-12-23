@@ -70,7 +70,7 @@ func TestIsOption(t *testing.T) {
 func TestFieldSpans(t *testing.T) {
 	t.Parallel()
 
-	input := `"file edge" host=jump json={"a":"b c"} last==200 timeout="5 s" path=a\ b persist`
+	input := `"file edge" host=jump json={"a":"b c"} last==200 timeout="5 s" path=a\ b token={{= vars.get("t") ?? "a" }} {{= "k}z" }} persist`
 	want := []struct {
 		field string
 		key   string
@@ -81,6 +81,8 @@ func TestFieldSpans(t *testing.T) {
 		{field: "last==200"},
 		{field: `timeout="5 s"`, key: "timeout"},
 		{field: `path=a\ b`, key: "path"},
+		{field: `token={{= vars.get("t") ?? "a" }}`, key: "token"},
+		{field: `{{= "k}z" }}`},
 		{field: "persist"},
 	}
 

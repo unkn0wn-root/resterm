@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -361,26 +360,16 @@ func jsGlobalAPI(sc *vars.ScriptScope) map[string]any {
 }
 
 type preRequestAPI struct {
-	request requestView
+	// request follows the script's changes, except query parameters, which join the URL later.
+	request *restfile.Request
 	output  *prerequest.Output
 	vars    *vars.ScriptScope
 	expand  func(string) (string, error)
 }
 
-// Scripts read from a copy that is updated after each mutation. Query parameters
-// are excluded because they are merged into the URL after the scripts finish.
-// written marks values set at run time. Getters expand the others, which are
-// authored templates.
-type requestView struct {
-	method  string
-	url     string
-	headers http.Header
-	written restfile.Written
-}
-
 func newPreRequestAPI(output *prerequest.Output, input prerequest.Input) *preRequestAPI {
 	return &preRequestAPI{
-		request: newRequestView(input.Request),
+		request: cmp.Or(input.Request.Clone(), &restfile.Request{}),
 		output:  output,
 		vars: vars.NewScriptScope(vars.ScriptInput{
 			Variables: input.Variables,
@@ -390,16 +379,6 @@ func newPreRequestAPI(output *prerequest.Output, input prerequest.Input) *preReq
 		}, &output.Writes),
 		expand: input.Expand.Bind(&output.Writes),
 	}
-}
-
-func newRequestView(req *restfile.Request) requestView {
-	v := requestView{headers: make(http.Header)}
-	if req == nil {
-		return v
-	}
-	v.method, v.url, v.written = req.Method, req.URL, req.Written.Clone()
-	maps.Copy(v.headers, req.Headers.Clone())
-	return v
 }
 
 func (api *preRequestAPI) render(fn, text string) (string, error) {
@@ -416,35 +395,30 @@ func (api *preRequestAPI) render(fn, text string) (string, error) {
 func (api *preRequestAPI) requestAPI(at func() diag.Pos) map[string]any {
 	return map[string]any{
 		"getURL": func() (string, error) {
-			if api.request.written.URL {
-				return api.request.url, nil
+			if api.request.Written.URL {
+				return api.request.URL, nil
 			}
-			return api.render("getURL", api.request.url)
+			return api.render("getURL", api.request.URL)
 		},
 		"getMethod": func() string {
-			return api.request.method
+			return api.request.Method
 		},
 		"getHeader": func(name string) (string, error) {
-			v := api.request.headers.Get(name)
-			if api.request.written.Header(name, v) {
-				return v, nil
-			}
-			return api.render("getHeader", v)
+			return api.request.ExpandHeader(name, func(value string) (string, error) {
+				return api.render("getHeader", value)
+			})
 		},
 		"setHeader": func(name, value string) {
 			api.output.SetHeader(at(), name, value)
-			api.request.headers.Set(name, value)
-			api.request.written.SetHeader(name, value)
+			api.request.SetWrittenHeader(name, value)
 		},
 		"addHeader": func(name, value string) {
 			api.output.AddHeader(at(), name, value)
-			api.request.headers.Add(name, value)
-			api.request.written.AddHeader(name, value)
+			api.request.AddWrittenHeader(name, value)
 		},
 		"removeHeader": func(name string) {
 			api.output.DelHeader(name)
-			api.request.headers.Del(name)
-			api.request.written.Headers.Del(name)
+			api.request.DelHeader(name)
 		},
 		"setQueryParam": func(name, value string) {
 			api.output.SetQuery(at(), name, value)
@@ -452,13 +426,13 @@ func (api *preRequestAPI) requestAPI(at func() diag.Pos) map[string]any {
 		"setURL": func(url string) {
 			val := strings.TrimSpace(url)
 			api.output.SetURL(at(), val)
-			api.request.url = val
-			api.request.written.URL = true
+			api.request.URL = val
+			api.request.Written.URL = true
 		},
 		"setMethod": func(method string) {
 			val := str.UpperTrim(method)
 			api.output.Method = &val
-			api.request.method = val
+			api.request.Method = val
 		},
 		"setBody": func(body string) {
 			api.output.SetBody(at(), body)
