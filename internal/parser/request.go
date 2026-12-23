@@ -156,6 +156,7 @@ func (r *requestBuilder) build() *restfile.Request {
 			req.Body.Options = restfile.BodyOptions{
 				ExpandTemplates: r.body.options.ExpandTemplates,
 				ForceInline:     r.body.options.ForceInline,
+				Includes:        r.body.options.Includes,
 			}
 			r.applyReqSettings(req)
 			return req
@@ -173,11 +174,13 @@ func (r *requestBuilder) build() *restfile.Request {
 			req.Body.MimeType = mime
 		}
 	}
-	switch {
-	case req.UsesHTTPBody():
+	if req.UsesHTTPBody() {
 		req.Body.Options = r.body.options
-	case req.WebSocket != nil:
-		req.Body.Options.Includes = r.body.options.Includes
+	} else {
+		req.Body.Options = restfile.BodyOptions{
+			ForceInline: r.body.options.ForceInline,
+			Includes:    r.body.options.Includes,
+		}
 	}
 	r.applyHTTPBody(req)
 	r.applyReqSettings(req)
