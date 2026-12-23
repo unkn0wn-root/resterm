@@ -278,6 +278,33 @@ func TestSourceSyntaxTracksExprFromFirstBodyLine(t *testing.T) {
 	}
 }
 
+func TestSourceSyntaxIgnoresRejectedGraphQL(t *testing.T) {
+	const (
+		off = "# @body includes false\nPOST https://a.test\n\n< ./f\n"
+		on  = "# @body includes false\n# @graphql\nPOST https://a.test\n\n# @query < ./q\n"
+	)
+	tests := []struct {
+		head string
+		arg  string
+		want SourceLineKind
+	}{
+		{off, "bogus", SourceLineCode},
+		{off, "disabled", SourceLineCode},
+		{off, "", SourceLineLiteral},
+		{off, "true", SourceLineLiteral},
+		{on, "bogus", SourceLineCode},
+		{on, "true", SourceLineCode},
+		{on, "false", SourceLineLiteral},
+		{on, "disabled", SourceLineLiteral},
+	}
+	for _, tt := range tests {
+		lines := classifySource(tt.head + "# @graphql " + tt.arg + "\n@a=1")
+		if got := lines[len(lines)-1].Kind; got != tt.want {
+			t.Errorf("%q then @graphql %q: line kind = %v, want %v", tt.head, tt.arg, got, tt.want)
+		}
+	}
+}
+
 func TestSourceSyntaxHTTPBodyNeedsBlankLine(t *testing.T) {
 	lines := classifySource("# @body includes false\nPOST https://a.test\n{\"a\":1}\n@a=1")
 	for _, no := range []int{2, 3} {

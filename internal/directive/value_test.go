@@ -51,6 +51,27 @@ func TestParseSwitch(t *testing.T) {
 	}
 }
 
+func TestParseToggle(t *testing.T) {
+	tests := []struct {
+		args string
+		want bool
+		ok   bool
+	}{
+		{"", true, true},
+		{"on", true, true},
+		{" off ", false, true},
+		{"Disable", false, true},
+		{"disabled", false, true},
+		{"enabled", false, false},
+		{"off now", false, false},
+	}
+	for _, tt := range tests {
+		if got, ok := ParseToggle(tt.args); ok != tt.ok || got != tt.want {
+			t.Errorf("ParseToggle(%q) = (%t, %t), want (%t, %t)", tt.args, got, ok, tt.want, tt.ok)
+		}
+	}
+}
+
 func TestValueAndHasValue(t *testing.T) {
 	t.Parallel()
 

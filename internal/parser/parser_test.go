@@ -2030,6 +2030,18 @@ func TestBodyIncludesOffAgreesAcrossProtocols(t *testing.T) {
 			sent: true,
 		},
 		{
+			name: "graphql line that looks like a named file",
+			src:  "# @graphql\nPOST https://a.test\n\n@query < ./f\n@a=1\n",
+			body: "@query < ./f\n@a=1",
+			sent: true,
+		},
+		{
+			name: "grpc line that looks like a named file",
+			src:  "# @grpc a.B/C\nGRPC localhost:1\n\n@message < ./f\n@a=1\n",
+			body: "@message < ./f\n@a=1",
+			sent: true,
+		},
+		{
 			name: "graphql off without graphql on",
 			src:  "POST https://a.test\n\n< ./f\n# @graphql off\n@a=1\n",
 			file: "./f",

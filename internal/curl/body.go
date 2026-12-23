@@ -270,7 +270,7 @@ func hasIncludeLine(text string) bool {
 
 func hasFileRefLine(text string) bool {
 	for line := range eol.Lines(text) {
-		if _, ok := bodyref.Parse(line, bodyref.Options{Location: bodyref.Line}); ok {
+		if _, ok := bodyref.Parse(line, false); ok {
 			return true
 		}
 	}

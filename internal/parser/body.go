@@ -161,7 +161,7 @@ func (b *documentBuilder) handleBodyLine(ln line) {
 		return
 	}
 
-	if file, ok := parseHTTPBodyFile(ln.raw, b.request.body.options.ForceInline); ok {
+	if file, ok := bodyref.Parse(ln.raw, b.request.body.options.ForceInline); ok {
 		b.request.http.SetBodyFromFile(file)
 		return
 	}
@@ -185,13 +185,6 @@ func urlCol(raw string, afterMethod bool) int {
 		rest = str.TrimLeft(rest[i:])
 	}
 	return len(raw) - len(rest) + 1
-}
-
-func parseHTTPBodyFile(line string, forceInline bool) (string, bool) {
-	return bodyref.Parse(line, bodyref.Options{
-		Location:    bodyref.Line,
-		ForceInline: forceInline,
-	})
 }
 
 var bodyAliases = [][]string{
@@ -220,11 +213,13 @@ func (s *bodyState) setOptions(args string) error {
 func (s *bodyState) startPart(name directive.Name, args string) {
 	switch name {
 	case directive.GraphQL:
-		s.graphql = !directive.IsOff(args)
-		s.partFile = s.partFile && s.graphql
+		if on, ok := directive.ParseToggle(args); ok {
+			s.graphql = on
+			s.partFile = s.partFile && on
+		}
 	case directive.Query, directive.Variables:
 		if s.graphql {
-			_, s.partFile = parseHTTPBodyFile(args, false)
+			_, s.partFile = bodyref.Parse(args, false)
 		}
 	}
 }
@@ -235,7 +230,7 @@ func (s *bodyState) inGraphQL() bool {
 }
 
 func (s *bodyState) readLine(raw string) {
-	_, ok := parseHTTPBodyFile(raw, s.options.ForceInline)
+	_, ok := bodyref.Parse(raw, s.options.ForceInline)
 	if s.inGraphQL() {
 		s.partFile = s.partFile || ok
 	} else {

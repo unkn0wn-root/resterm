@@ -43,7 +43,7 @@ func (b *Builder) HandleDirective(name directive.Name, rest string) (handled, re
 
 		rest = strings.TrimSpace(rest)
 		if rest != "" {
-			if file, ok := bodyref.Parse(rest, bodyref.Options{Location: bodyref.Line}); ok {
+			if file, ok := bodyref.Parse(rest, false); ok {
 				b.variablesFile = file
 			} else {
 				b.variablesLines = append(b.variablesLines, rest)
@@ -60,7 +60,7 @@ func (b *Builder) HandleDirective(name directive.Name, rest string) (handled, re
 
 		rest = strings.TrimSpace(rest)
 		if rest != "" {
-			if file, ok := bodyref.Parse(rest, bodyref.Options{Location: bodyref.Line}); ok {
+			if file, ok := bodyref.Parse(rest, false); ok {
 				b.queryFile = file
 				return true, false, nil
 			}
@@ -72,20 +72,15 @@ func (b *Builder) HandleDirective(name directive.Name, rest string) (handled, re
 }
 
 func (b *Builder) toggle(rest string) (reset bool, err error) {
-	switch {
-	case rest == "":
-		b.enabled = true
-	case directive.IsOff(rest):
-		b.disable()
-		return true, nil
-	default:
-		on, ok := directive.ParseBool(rest)
-		if !ok {
-			return false, fmt.Errorf("invalid @graphql %q: expected true or false", rest)
-		}
-		b.enabled = on
+	on, ok := directive.ParseToggle(rest)
+	if !ok {
+		return false, fmt.Errorf("invalid @graphql %q: expected true or false", rest)
 	}
-	return false, nil
+	if !on {
+		b.disable()
+	}
+	b.enabled = on
+	return !on, nil
 }
 
 func (b *Builder) disable() {
@@ -103,7 +98,7 @@ func (b *Builder) HandleBodyLine(line string, forceInline bool) bool {
 		return false
 	}
 	if b.collectVariables {
-		if file, ok := bodyref.ParseBodyFile(line, forceInline); ok {
+		if file, ok := bodyref.Parse(line, forceInline); ok {
 			b.variablesFile = file
 			b.variablesLines = nil
 			return true
@@ -112,7 +107,7 @@ func (b *Builder) HandleBodyLine(line string, forceInline bool) bool {
 		return true
 	}
 
-	if file, ok := bodyref.ParseBodyFile(line, forceInline); ok {
+	if file, ok := bodyref.Parse(line, forceInline); ok {
 		b.queryFile = file
 		b.queryLines = nil
 		return true

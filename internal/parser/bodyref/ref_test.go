@@ -22,41 +22,12 @@ func TestParseBodyFileReference(t *testing.T) {
 		{in: "<./payload.xml", ok: false},
 		{in: "<", ok: false},
 		{in: "< ", ok: false},
+		{in: "@query < ./query.graphql", ok: false},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.in, func(t *testing.T) {
-			got, ok := Parse(tt.in, Options{Location: Line})
-			if ok != tt.ok || got != tt.want {
-				t.Fatalf("Parse(%q)=(%q,%v), want (%q,%v)", tt.in, got, ok, tt.want, tt.ok)
-			}
-		})
-	}
-}
-
-func TestParseEmbeddedBodyFileReference(t *testing.T) {
-	tests := []struct {
-		in   string
-		want string
-		ok   bool
-	}{
-		{in: "@body < ./payload.json", want: "./payload.json", ok: true},
-		{in: "@body\t<\t./payload.json", want: "./payload.json", ok: true},
-		{in: "@body < ./payload>v1.json", want: "./payload>v1.json", ok: true},
-		{in: "@body <soap:Envelope>", ok: false},
-		{in: "@body <./payload.json", ok: false},
-		{in: "@body< ./payload.json", ok: false},
-		{in: "@body text < ./payload.json", ok: false},
-		{in: "@{body} < ./payload.json", ok: false},
-		{in: "@1body < ./payload.json", ok: false},
-		{in: "@grpc-metadata < ./metadata.json", want: "./metadata.json", ok: true},
-		{in: "@body <", ok: false},
-		{in: "body < ./payload.json", ok: false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.in, func(t *testing.T) {
-			got, ok := Parse(tt.in, Options{Location: Inline})
+			got, ok := Parse(tt.in, false)
 			if ok != tt.ok || got != tt.want {
 				t.Fatalf("Parse(%q)=(%q,%v), want (%q,%v)", tt.in, got, ok, tt.want, tt.ok)
 			}
@@ -65,36 +36,8 @@ func TestParseEmbeddedBodyFileReference(t *testing.T) {
 }
 
 func TestParseForceInlineRejectsBodyReferences(t *testing.T) {
-	if got, ok := Parse("< ./payload.xml", Options{
-		Location:    Line,
-		ForceInline: true,
-	}); ok || got != "" {
+	if got, ok := Parse("< ./payload.xml", true); ok || got != "" {
 		t.Fatalf("expected forced inline body text, got (%q,%v)", got, ok)
-	}
-}
-
-func TestParseBodyFileChecksLineAndInlineForms(t *testing.T) {
-	tests := []struct {
-		name        string
-		in          string
-		forceInline bool
-		want        string
-		ok          bool
-	}{
-		{name: "line", in: "< ./payload.json", want: "./payload.json", ok: true},
-		{name: "inline", in: "@query < ./query.graphql", want: "./query.graphql", ok: true},
-		{name: "template head", in: "@{payload} < ./payload.json"},
-		{name: "compact", in: "<./payload.json"},
-		{name: "force inline", in: "< ./payload.json", forceInline: true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, ok := ParseBodyFile(tt.in, tt.forceInline)
-			if ok != tt.ok || got != tt.want {
-				t.Fatalf("ParseBodyFile(%q)=(%q,%v), want (%q,%v)", tt.in, got, ok, tt.want, tt.ok)
-			}
-		})
 	}
 }
 

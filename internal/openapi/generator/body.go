@@ -355,7 +355,7 @@ func unsafeBodyText(text string) (string, bool) {
 		if _, isInc := bodyref.IncludeLine(line); isInc {
 			return "file include line (@ path)", true
 		}
-		if _, isFile := bodyref.ParseBodyFile(line, false); isFile {
+		if _, isFile := bodyref.Parse(line, false); isFile {
 			return "file reference line (< path)", true
 		}
 	}

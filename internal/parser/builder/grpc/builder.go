@@ -165,7 +165,7 @@ func (b *Builder) HandleBodyLine(line string, forceInline bool) bool {
 		return false
 	}
 
-	if file, ok := bodyref.ParseBodyFile(line, forceInline); ok {
+	if file, ok := bodyref.Parse(line, forceInline); ok {
 		b.messageFromFile = file
 		b.messageLines = nil
 		return true

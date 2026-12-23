@@ -40,6 +40,13 @@ func IsOff(raw string) bool {
 	}
 }
 
+func ParseToggle(args string) (on, ok bool) {
+	if IsOff(args) {
+		return false, true
+	}
+	return ParseSwitch(args)
+}
+
 // Zero is valid because this parser is used for limits where zero means disabled.
 func ParseNonNegativeInt(raw string) (int, error) {
 	tr := strings.TrimSpace(raw)
