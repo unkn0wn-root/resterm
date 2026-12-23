@@ -417,3 +417,74 @@ func TestParseAPIKeyPlacement(t *testing.T) {
 		}
 	}
 }
+
+func TestParseAuthKeepsExpressionPlaceholdersWhole(t *testing.T) {
+	tests := []struct {
+		name string
+		line string
+		want map[string]string
+	}{
+		{
+			name: "bearer fallback string",
+			line: `# @auth bearer {{= vars.get("t") ?? "dev-token" }}`,
+			want: map[string]string{"token": `{{= vars.get("t") ?? "dev-token" }}`},
+		},
+		{
+			name: "bearer concat",
+			line: `# @auth bearer {{= "x-" + vars.get("t") }}`,
+			want: map[string]string{"token": `{{= "x-" + vars.get("t") }}`},
+		},
+		{
+			name: "bearer brace in string",
+			line: `# @auth bearer {{= "k}z" }}`,
+			want: map[string]string{"token": `{{= "k}z" }}`},
+		},
+		{
+			name: "basic username expression",
+			line: `# @auth basic {{= "a" + "b" }} secret`,
+			want: map[string]string{"username": `{{= "a" + "b" }}`, "password": "secret"},
+		},
+		{
+			name: "oauth2 prefixed expression",
+			line: `# @auth oauth2 token_url=https://id.example.com/{{= "tok" + "en" }} client_id={{= vars.get("id") ?? "demo" }}`,
+			want: map[string]string{
+				"token_url": `https://id.example.com/{{= "tok" + "en" }}`,
+				"client_id": `{{= vars.get("id") ?? "demo" }}`,
+			},
+		},
+		{
+			name: "quoted bearer value still strips outer quotes",
+			line: `# @auth bearer "my token"`,
+			want: map[string]string{"token": "my token"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := Parse("/ws/auth.http", []byte(tt.line+"\nGET https://example.com\n"))
+			if len(doc.Errors) != 0 || len(doc.Warnings) != 0 {
+				t.Fatalf("diagnostics = errors %v warnings %v, want none", doc.Errors, doc.Warnings)
+			}
+			if got := doc.Requests[0].Metadata.Auth.Params; !maps.Equal(got, tt.want) {
+				t.Fatalf("params = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestParseAuthUnclosedPlaceholderStillWarns(t *testing.T) {
+	for _, line := range []string{
+		`# @auth bearer {{= "k}z"`,
+		`# @auth bearer {{token`,
+	} {
+		doc := Parse("/ws/auth.http", []byte(line+"\nGET https://example.com\n"))
+		if len(doc.Warnings) != 1 || !strings.Contains(doc.Warnings[0].Message, "is not closed with }}") {
+			t.Fatalf("%s: warnings = %v, want an unclosed placeholder warning", line, doc.Warnings)
+		}
+	}
+
+	doc := Parse("/ws/auth.http", []byte("# @auth bearer {{= \"open\nGET https://example.com\n"))
+	if len(doc.Errors) != 1 || doc.Errors[0].Message != `@auth is missing a closing "\""` {
+		t.Fatalf("errors = %v, want unclosed quote error", doc.Errors)
+	}
+}

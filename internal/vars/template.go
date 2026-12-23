@@ -84,59 +84,75 @@ func CompileTemplate(input string) Template {
 	return Template{src: input, segs: segs}
 }
 
+// PlaceholderCursor finds the end of closed {{...}} placeholders starting at
+// caller-chosen offsets without rescanning ahead for closing braces.
+type PlaceholderCursor struct {
+	brace int
+}
+
+// EndAt returns the byte offset after the closing }} of a placeholder starting
+// at start, or 0 and false if input[start:] does not start a closed placeholder.
+// Callers must pass non-decreasing start offsets for the same input.
+func (c *PlaceholderCursor) EndAt(input string, start int) (end int, ok bool) {
+	if !strings.HasPrefix(input[start:], "{{") {
+		return 0, false
+	}
+	off := start + 2
+	if c.brace < off {
+		c.brace = braceFrom(input, off)
+	}
+	return placeholderEnd(input, off, c.brace)
+}
+
 // openings yields each {{ and the offset after its }}, or 0 when it is not closed.
 func openings(input string) iter.Seq2[int, int] {
 	return func(yield func(start, end int) bool) {
-		brace := 0
+		var cur PlaceholderCursor
 		for off := 0; ; {
 			i := strings.Index(input[off:], "{{")
 			if i < 0 {
 				return
 			}
 			start := off + i
-			off = start + 2
-			if brace < off {
-				brace = braceFrom(input, off)
-			}
-			end := placeholderEnd(input, off, brace)
+			end, _ := cur.EndAt(input, start)
 			if !yield(start, end) {
 				return
 			}
-			off = max(off, end)
+			off = max(start+2, end)
 		}
 	}
 }
 
 // brace is the offset of the first } at or after off.
-func placeholderEnd(input string, off, brace int) int {
+func placeholderEnd(input string, off, brace int) (int, bool) {
 	if brace == off || brace == len(input) {
-		return 0
+		return 0, false
 	}
-	if end := exprEnd(input, off); end > 0 {
-		return end
+	if end, ok := exprEnd(input, off); ok {
+		return end, true
 	}
 	// An invalid expression ends at the first }}, so evaluating it reports the error.
 	if strings.HasPrefix(input[brace:], "}}") {
-		return brace + 2
+		return brace + 2, true
 	}
-	return 0
+	return 0, false
 }
 
-func exprEnd(input string, off int) int {
+func exprEnd(input string, off int) (int, bool) {
 	src := strings.TrimLeftFunc(input[off:], unicode.IsSpace)
 	if !strings.HasPrefix(src, "=") {
-		return 0
+		return 0, false
 	}
 	var s ExprScanner
 	for i := len(input) - len(src) + 1; i < len(input); i++ {
 		switch s.ScanByte(input[i]) {
 		case ExprClosed:
-			return i + 1
+			return i + 1, true
 		case ExprInvalid:
-			return 0
+			return 0, false
 		}
 	}
-	return 0
+	return 0, false
 }
 
 type ExprState uint8

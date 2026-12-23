@@ -2,7 +2,9 @@ package directive
 
 import (
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestFields(t *testing.T) {
@@ -84,6 +86,80 @@ func TestFields(t *testing.T) {
 		{name: "two empty quoted tokens", input: `basic "" ""`, want: []string{"basic", "", ""}},
 		{name: "trailing quote after empty option value", input: `a=""" b`, want: []string{`a="`, "b"}},
 		{name: "brace after empty option value does not open group", input: `a=""{b c}`, want: []string{`a={b`, "c}"}},
+		{
+			name:  "placeholder keeps inner quotes and spaces",
+			input: `bearer {{= vars.get("t") ?? "dev-token" }}`,
+			want:  []string{"bearer", `{{= vars.get("t") ?? "dev-token" }}`},
+		},
+		{
+			name:  "placeholder keeps closing brace inside string",
+			input: `bearer {{= "k}z" }}`,
+			want:  []string{"bearer", `{{= "k}z" }}`},
+		},
+		{
+			name:  "placeholder joins adjacent text and placeholders",
+			input: `pre-{{= "a" + "b" }}-post {{= "c" }}{{= "d" }}`,
+			want:  []string{`pre-{{= "a" + "b" }}-post`, `{{= "c" }}{{= "d" }}`},
+		},
+		{
+			name:  "option value with placeholder and single-quoted brace",
+			input: `token_url=https://x/{{= "a" + "b" }} key={{= '}' }} next=1`,
+			want:  []string{`token_url=https://x/{{= "a" + "b" }}`, `key={{= '}' }}`, "next=1"},
+		},
+		{
+			name:  "parenthesis after placeholder does not open a call group",
+			input: `k={{x}}(a b)`,
+			want:  []string{"k={{x}}(a", "b)"},
+		},
+		{
+			name:  "outer quotes around placeholder are still stripped",
+			input: `bearer '{{= "a" + "b" }}' cmd="mycli {{= vars.get('t') }}"`,
+			want:  []string{"bearer", `{{= "a" + "b" }}`, `cmd=mycli {{= vars.get('t') }}`},
+		},
+		{
+			name:  "placeholder inside json group keeps group intact",
+			input: `json={"k": "{{= 'v' }}"} next=1`,
+			want:  []string{`json={"k": "{{= 'v' }}"}`, "next=1"},
+		},
+		{
+			name:  "unclosed placeholder does not swallow later fields",
+			input: `bearer {{open next token_url={{open client_id=demo token_url=https://{{open`,
+			want: []string{
+				"bearer",
+				"{{open",
+				"next",
+				"token_url={{open",
+				"client_id=demo",
+				"token_url=https://{{open",
+			},
+		},
+		{
+			name:  "quoted literal open braces do not poison later placeholder",
+			input: `basic "{{" {{= "a" + "b" }}`,
+			want:  []string{"basic", "{{", `{{= "a" + "b" }}`},
+		},
+		{
+			name:  "quoted open braces before option placeholder",
+			input: `a="{{" token_url=https://x/{{= "a" + "b" }}`,
+			want:  []string{"a={{", `token_url=https://x/{{= "a" + "b" }}`},
+		},
+		{
+			name:  "json open braces do not poison later placeholder",
+			input: `json={"k":"{{"} token=pre-{{= "a" + "b" }}`,
+			want:  []string{`json={"k":"{{"}`, `token=pre-{{= "a" + "b" }}`},
+		},
+		{
+			name:  "placeholder edge shapes and utf8",
+			input: `""{{= "a" }} {{= "a" }}"" a=""{{= "x" }} {{= "a" }}=b a<={{= "500ms" }} é{{= "å" }}ü`,
+			want: []string{
+				`{{= "a" }}`,
+				`{{= "a" }}""`,
+				`a={{= "x" }}`,
+				`{{= "a" }}=b`,
+				`a<={{= "500ms" }}`,
+				`é{{= "å" }}ü`,
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -146,6 +222,36 @@ func TestScanFieldsEscapes(t *testing.T) {
 			input: `p=x\`,
 			want:  []string{`p=x\`},
 		},
+		{
+			name:  "escaped opening brace is not a placeholder",
+			input: `p=\{{= "a" }}`,
+			want:  []string{"p={{=", "a", "}}"},
+		},
+		{
+			name:  "quoted escaped quotes around placeholder still decode",
+			input: `p="say \"{{= 'hi' }}\"" next=1`,
+			want:  []string{`p=say "{{= 'hi' }}"`, "next=1"},
+		},
+		{
+			name:  "unquoted placeholder keeps inner backslash escapes intact",
+			input: `p={{= "\"}}" }} next=1`,
+			want:  []string{`p={{= "\"}}" }}`, "next=1"},
+		},
+		{
+			name:  "escaped braces do not poison later placeholder",
+			input: `p=\{{ q=https://x/{{= "a" + "b" }}`,
+			want:  []string{"p={{", `q=https://x/{{= "a" + "b" }}`},
+		},
+		{
+			name:  "escaped brace right before placeholder",
+			input: `p=\{{{= "a" + "b" }}`,
+			want:  []string{`p={{{= "a" + "b" }}`},
+		},
+		{
+			name:  "escaped backslash before placeholder",
+			input: `p=\\{{= "a" + "b" }}`,
+			want:  []string{`p=\{{= "a" + "b" }}`},
+		},
 	}
 
 	for _, tt := range tests {
@@ -159,6 +265,15 @@ func TestScanFieldsEscapes(t *testing.T) {
 				t.Fatalf("scanFields(%q) = %#v, want %#v", tt.input, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestFieldsScanLinearly(t *testing.T) {
+	input := strings.Repeat("{{", 1<<19)
+	start := time.Now()
+	Fields(input)
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("Fields took %s, want well under a second", elapsed)
 	}
 }
 
@@ -179,6 +294,12 @@ func TestFieldOption(t *testing.T) {
 		{name: "open call", key: "client_secret", value: "Pa(ss", want: "client_secret='Pa(ss'"},
 		{name: "open bracket", key: "password", value: "[abc", want: "password='[abc'"},
 		{name: "spaces and both quote kinds", key: "scope", value: `say "hi" it's`},
+		{
+			name:  "placeholder with both quote kinds",
+			key:   "token",
+			value: `{{= vars.get("t") ?? 'dev' }}`,
+			want:  `token={{= vars.get("t") ?? 'dev' }}`,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -211,6 +332,11 @@ func TestFieldValue(t *testing.T) {
 		{name: "single quotes", value: `'secret'`, want: `"'secret'"`},
 		{name: "spaces and single quote", value: "it's secret", want: `"it's secret"`},
 		{name: "spaces and both quotes", value: `a 'b' "c"`},
+		{
+			name:  "placeholder with both quotes",
+			value: `{{= vars.get("t") ?? 'dev' }}`,
+			want:  `{{= vars.get("t") ?? 'dev' }}`,
+		},
 		{name: "newline", value: "a\nb"},
 	}
 	for _, tt := range tests {

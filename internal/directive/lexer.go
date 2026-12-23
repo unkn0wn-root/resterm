@@ -4,10 +4,12 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
-// Fields keeps quoted values together, as well as the bracketed JSON and the
-// call arguments that follow an equals sign.
+// Fields keeps quoted values, closed {{...}} placeholders, bracketed JSON, and
+// call arguments following an equals sign together.
 // Quotes used to group a value are not included in the returned field.
 func Fields(input string) []string {
 	return (&lexer{src: input}).collect()
@@ -67,6 +69,7 @@ type lexer struct {
 	// Windows path keep its separators. A trailing backslash stays as it is.
 	escapes bool
 
+	phs   vars.PlaceholderCursor
 	tok   strings.Builder
 	begun bool
 	start int
@@ -123,12 +126,24 @@ func (l *lexer) collect() []string {
 
 func (l *lexer) next() (token, bool) {
 	l.reset()
-	base := l.pos
 
-	for i, r := range l.src[base:] {
+	for i := l.pos; i < len(l.src); {
+		if l.field.topLevel() && strings.HasPrefix(l.src[i:], "{{") {
+			end, ok := l.phs.EndAt(l.src, i)
+			if !ok {
+				// A JSON object cannot start with "{{", so an unclosed placeholder
+				// after "=" stays plain text instead of swallowing later options.
+				end = i + len("{{")
+			}
+			l.begin(i)
+			l.tok.WriteString(l.src[i:end])
+			l.field.placeholder()
+			i = end
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(l.src[i:])
 		if !l.begun && !unicode.IsSpace(r) {
-			l.begun = true
-			l.start = base + i
+			l.begin(i)
 		}
 		switch l.field.feed(r, l.escapes) {
 		case fieldEscaped:
@@ -137,9 +152,10 @@ func (l *lexer) next() (token, bool) {
 		case fieldKeep:
 			l.tok.WriteRune(r)
 		case fieldEnd:
-			l.pos = base + i + utf8.RuneLen(r)
-			return token{val: l.tok.String(), start: l.start, end: base + i}, true
+			l.pos = i + size
+			return token{val: l.tok.String(), start: l.start, end: i}, true
 		}
+		i += size
 	}
 
 	l.pos = len(l.src)
@@ -150,6 +166,13 @@ func (l *lexer) next() (token, bool) {
 		return token{}, false
 	}
 	return token{val: l.tok.String(), start: l.start, end: len(l.src)}, true
+}
+
+func (l *lexer) begin(i int) {
+	if !l.begun {
+		l.begun = true
+		l.start = i
+	}
 }
 
 func (l *lexer) open() rune {
@@ -228,6 +251,17 @@ func (f *fieldScan) reset() {
 func (f *fieldScan) write(r rune) {
 	f.written = true
 	f.last = r
+}
+
+func (f *fieldScan) topLevel() bool {
+	return f.quote == 0 && len(f.closers) == 0 && !f.escaped
+}
+
+// A placeholder, closed or not, counts as one rune that a name cannot hold.
+// Nothing directly after it opens a quote, a group or a call.
+func (f *fieldScan) placeholder() {
+	f.name('{')
+	f.write('}')
 }
 
 func (f *fieldScan) closer() rune {

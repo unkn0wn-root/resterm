@@ -623,6 +623,11 @@ func TestOptionsOpen(t *testing.T) {
 		{name: "unclosed quoted value", input: `regex="^v`, want: '"'},
 		{name: "closed quoted value", input: `regex="^v[0-9]+$"`},
 		{name: "stray closer", input: `json=}`},
+		{name: "placeholder with single-quoted brace", input: `key={{= '{' }}`},
+		{name: "placeholder with single-quoted paren", input: `key={{= '(' }}`},
+		{name: "placeholder with single-quoted double quote", input: `key={{= 'a"b' }}`},
+		{name: "unclosed placeholder after equals", input: `key={{open next=1`},
+		{name: "unclosed placeholder with open quote", input: `key={{= "open`, want: '"'},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -656,16 +661,21 @@ func TestOptionsScannerMatchesOptionsOpenAtEveryChunkBoundary(t *testing.T) {
 		for cut := range len(input) + 1 {
 			var scan OptionsScanner
 			scan.Feed(input[:cut])
-			scan.Feed(input[cut:])
-			if got, want := scan.Closer(), OptionsOpen(input); got != want {
+			moved := scan
+			moved.Feed(input[cut:])
+			if got, want := moved.Closer(), OptionsOpen(input); got != want {
 				t.Fatalf("chunks [%q, %q] closed with %q, whole read gives %q", input[:cut], input[cut:], got, want)
 			}
 
 			var open OptionsScanner
 			open.FeedOpen(input[:cut])
-			open.FeedOpen(input[cut:])
-			if got, want := open.Closer(), scan.Closer(); got != want {
-				t.Fatalf("FeedOpen chunks [%q, %q] closed with %q, Feed gives %q", input[:cut], input[cut:], got, want)
+			movedOpen := open
+			movedOpen.FeedOpen(input[cut:])
+			if got, want := movedOpen.Closer(), moved.Closer(); got != want {
+				t.Fatalf(
+					"FeedOpen chunks [%q, %q] closed with %q, Feed gives %q",
+					input[:cut], input[cut:], got, want,
+				)
 			}
 		}
 	}
@@ -777,6 +787,8 @@ func TestFieldsOpen(t *testing.T) {
 		{name: "open array", input: `command argv=["gh","auth"`, want: ']'},
 		{name: "backslash before the quote", input: `bearer x cmd="C:\tools\"`},
 		{name: "template", input: `bearer {{token}}`},
+		{name: "unclosed placeholder with open quote after equals", input: `token_url={{= "open`, want: '"'},
+		{name: "unclosed placeholder after equals", input: `token_url={{open client_id=demo`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1032,6 +1044,8 @@ func TestParseSetting(t *testing.T) {
 		{input: `proxy "http://p"`, want: map[string]string{"proxy": `"http://p"`}},
 		{input: "timeout=", want: map[string]string{"timeout": ""}},
 		{input: `Name="a b" insecure`, want: map[string]string{"name": "a b", "insecure": "true"}, bare: "insecure"},
+		{input: `foo {{= "a" + "b" }}`, want: map[string]string{"foo": `{{= "a" + "b" }}`}},
+		{input: `foo={{= "a" + "b" }}`, want: map[string]string{"foo": `{{= "a" + "b" }}`}},
 	}
 
 	for _, tt := range tests {

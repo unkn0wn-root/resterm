@@ -819,3 +819,34 @@ GET https://example.com/
 		t.Fatalf("request range = %+v, want 3..6", rg)
 	}
 }
+
+func TestParseMultilineMatchUnclosedPlaceholderDoesNotPanic(t *testing.T) {
+	src := `# @mock method=GET path=/x
+# @match headers={{= "open
+# more text
+HTTP/1.1 200 OK
+
+ok
+`
+	doc := Parse("continue.http", []byte(src))
+	want := `@match is missing a closing "\""`
+	found := false
+	for _, err := range doc.Errors {
+		if err.Message == want {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("errors = %+v, want %q", doc.Errors, want)
+	}
+	if len(doc.Mocks) != 1 || len(doc.Mocks[0].Responses) != 1 || doc.Mocks[0].Responses[0].Status != 200 {
+		t.Fatalf("mocks = %+v, want mock with 200 response", doc.Mocks)
+	}
+
+	var syntax SourceSyntax
+	syntax.Classify(src)
+	if syntax.Len() == 0 {
+		t.Fatal("expected SourceSyntax to classify lines without panicking")
+	}
+}

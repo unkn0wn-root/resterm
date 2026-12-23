@@ -303,6 +303,25 @@ func TestPlaceholderEndsOutsideGroups(t *testing.T) {
 	}
 }
 
+func TestPlaceholderCursorEndAt(t *testing.T) {
+	const input = `a="{{" {{= "a" + "b" }} {{open`
+	var cur PlaceholderCursor
+	if got, ok := cur.EndAt(input, 0); ok {
+		t.Fatalf("EndAt(0) = %d, want not closed", got)
+	}
+	start := strings.Index(input, "{{=")
+	wantEnd := start + len(`{{= "a" + "b" }}`)
+	if got, ok := cur.EndAt(input, start); !ok || got != wantEnd {
+		t.Fatalf("EndAt(%d) = %d, %t, want %d", start, got, ok, wantEnd)
+	}
+	if got, ok := cur.EndAt(input, strings.Index(input, "{{open")); ok {
+		t.Fatalf("EndAt(unclosed) = %d, want not closed", got)
+	}
+	if got, ok := cur.EndAt(input, len(input)); ok {
+		t.Fatalf("EndAt(len) = %d, want not closed", got)
+	}
+}
+
 func TestPlaceholdersScanLinearly(t *testing.T) {
 	for _, unit := range []string{
 		"{{=", "{{='", `{{="`, `{{=\"`, `{{='"`, "{{=#", "{{={#", "{{=(", "{{='\x00", "{{= '\\'", "{{ x",
