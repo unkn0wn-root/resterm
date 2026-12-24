@@ -1,7 +1,6 @@
 package openapi_test
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,7 +12,6 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/openapi/model"
 	restparser "github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
-	"github.com/unkn0wn-root/resterm/internal/restwriter"
 )
 
 func TestMergeIntoBufferDeduplicatesVarsAndWarnsOnConflict(t *testing.T) {
@@ -110,7 +108,7 @@ func mergeTestDocument(t *testing.T, mode generator.Mode) *restfile.Document {
 	return res.Document
 }
 
-func TestMergeIntoBufferRejectsBlockSwallowedByOpenComment(t *testing.T) {
+func TestMergeIntoBufferRejectsOpenComment(t *testing.T) {
 	t.Parallel()
 
 	for _, mode := range []generator.Mode{generator.ModeRequests, generator.ModeMocks} {
@@ -121,8 +119,8 @@ func TestMergeIntoBufferRejectsBlockSwallowedByOpenComment(t *testing.T) {
 			"/* note\n",
 		} {
 			_, err := openapi.MergeIntoBuffer("a.http", existing, doc, openapi.MergeOptions{})
-			if !errors.Is(err, restwriter.ErrMissingItem) || !strings.Contains(err.Error(), "unclosed /* comment") {
-				t.Errorf("mode=%s existing=%q: err = %v, want the open comment refusal", mode, existing, err)
+			if err == nil || !strings.Contains(err.Error(), "block comment missing */") {
+				t.Errorf("mode=%s existing=%q: err = %v, want the open comment", mode, existing, err)
 			}
 		}
 	}

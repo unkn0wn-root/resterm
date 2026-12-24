@@ -2911,6 +2911,130 @@ GET https://example.com/next
 	}
 }
 
+func TestParseBlockCommentMissingEnd(t *testing.T) {
+	const next = "### B\nGET https://example.com/b\n"
+	for _, tt := range []struct {
+		name string
+		src  string
+		line int
+		urls int
+	}{
+		{name: "one line", src: "/* note */\n" + next, urls: 1},
+		{name: "several lines", src: "/**\n * @name b\n */\nGET https://example.com/b\n", urls: 1},
+		{name: "hides a request", src: "GET https://example.com/a\n\n/*\n" + next + "*/\n", urls: 1},
+		{name: "in a body", src: "POST https://example.com/a\n\na\n/* c */\nb\n" + next, urls: 2},
+		{name: "workflow", src: next + "\n###\n/* @workflow w\n * @step using=B\n */\n", urls: 1},
+		{name: "mock", src: "/* @mock method=GET path=/m */\nHTTP/1.1 200 OK\n\nok\n" + next, urls: 1},
+		{name: "open in a script", src: next + "\n> {%\n/* note\n%}\n" + next, urls: 2},
+		{name: "open in a mock header", src: "# @mock method=GET path=/m\nHTTP/1.1 200 OK\nX-A: /*\n\nok\n" + next, urls: 1},
+		{name: "open in a mock body", src: "# @mock method=GET path=/m\nHTTP/1.1 200 OK\n\n/* ok\n" + next, urls: 1},
+
+		{name: "open above requests", src: "/* note\n" + next, line: 1},
+		{name: "open after a request", src: "GET https://example.com/a\n\n/* note\n * more\n" + next, line: 3, urls: 1},
+		{name: "open without a line break", src: next + "/*", line: 3, urls: 1},
+		{name: "shared star", src: "/*/\n" + next, line: 1},
+		{name: "open again", src: "/* a */\n/* b\n" + next, line: 2},
+		{name: "open in a body", src: "POST https://example.com/a\n\na\n/* c\nb\n", line: 4, urls: 1},
+		{name: "open workflow", src: "### W\n/*\n * @workflow w\n * @step using=B\n" + next, line: 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := Parse("comment.http", []byte(tt.src))
+			if len(doc.Requests) != tt.urls {
+				t.Errorf("requests = %d, want %d", len(doc.Requests), tt.urls)
+			}
+			if tt.line == 0 {
+				if len(doc.Errors) != 0 {
+					t.Fatalf("unexpected errors: %v", doc.Errors)
+				}
+				return
+			}
+			if len(doc.Errors) != 1 || doc.Errors[0].Message != "block comment missing */" ||
+				doc.Errors[0].Span.Start.Line != tt.line {
+				t.Fatalf("errors = %v, want the open comment at line %d", doc.Errors, tt.line)
+			}
+		})
+	}
+}
+
+func TestParseMockInBlockComment(t *testing.T) {
+	const response = "HTTP/1.1 200 OK\n\n/* kept */\n"
+	for _, tt := range []struct {
+		name string
+		src  string
+		err  string
+	}{
+		{name: "one line", src: "/* @mock method=GET path=/m */\n# @match query={\"a\":\"1\"}\n"},
+		{name: "several lines", src: "/**\n * @mock method=GET path=/m\n * @match query={\"a\":\"1\"}\n */\n"},
+		{name: "text below", src: "/**\n * @mock method=GET path=/m\n * a note\n * @match query={\n *   \"a\": \"1\"\n * }\n */\n\n"},
+		{name: "separator in the comment", src: "# @mock method=GET path=/m\n/*\n###\n * @match query={\"a\":\"1\"}\n */\n"},
+		{name: "below the mock", src: "# @mock method=GET path=/m\n/* note */\n/*\n * @match query={\"a\":\"1\"}\n */\n"},
+
+		{
+			name: "other directive",
+			src:  "/**\n * @mock method=GET path=/m\n * @match query={\"a\":\"1\"}\n * @name m\n */\n",
+			err:  "directive @name is not valid before a mock response",
+		},
+		{
+			name: "other directive below the mock",
+			src:  "# @mock method=GET path=/m\n/* @match query={\"a\":\"1\"} */\n/* @name m */\n",
+			err:  "directive @name is not valid before a mock response",
+		},
+		{
+			name: "no response",
+			src:  "/**\n * @mock method=GET path=/m\n * @match query={\"a\":\"1\"}\n */\nok\n",
+			err:  "expected an HTTP response status line in @mock block",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := Parse("mock.http", []byte(tt.src+response+"### B\nGET https://example.com/b\n"))
+			var got string
+			if len(doc.Errors) > 0 {
+				got = doc.Errors[0].Message
+			}
+			if got != tt.err || len(doc.Errors) > 1 {
+				t.Fatalf("errors = %v, want %q", doc.Errors, tt.err)
+			}
+			if len(doc.Requests) != 1 || len(doc.Mocks) != 1 {
+				t.Fatalf("requests = %d, mocks = %d, want one of each", len(doc.Requests), len(doc.Mocks))
+			}
+			mk := doc.Mocks[0]
+			if len(mk.Match.Query) != 1 {
+				t.Errorf("match = %v, want the query rule", mk.Match.Query)
+			}
+			if len(mk.Responses) != 1 || mk.Responses[0].Body.Text != "/* kept */" {
+				t.Errorf("responses = %+v, want the comment in the body kept", mk.Responses)
+			}
+		})
+	}
+
+	const sequence = "# @mock method=GET path=/m sequence=s\nHTTP/1.1 200 OK\n---\n"
+	doc := Parse("mock.http", []byte(sequence+"/* note */\nHTTP/1.1 201 Created\n"))
+	if len(doc.Errors) != 0 || len(doc.Mocks) != 1 || len(doc.Mocks[0].Responses) != 2 {
+		t.Errorf("comment in a sequence: errors = %v, mocks = %+v", doc.Errors, doc.Mocks)
+	}
+
+	doc = Parse("mock.http", []byte("# @mock method=GET path=/m\n/*\n * note\n */\n### B\n"))
+	if len(doc.Errors) != 1 || doc.Errors[0].Span.Start.Line != 4 || doc.Mocks[0].LineRange.End != 4 {
+		t.Errorf("mock that ends with a comment: errors = %+v, lines = %+v", doc.Errors, doc.Mocks[0].LineRange)
+	}
+
+	for _, tt := range []struct {
+		src  string
+		line int
+	}{
+		{"/* @mock method=GET path=/m\nHTTP/1.1 200 OK\n", 1},
+		{"# @mock method=GET path=/m\n/* note\nHTTP/1.1 200 OK\n", 2},
+		{sequence + "/* note\nHTTP/1.1 201 Created\n", 4},
+	} {
+		doc := Parse("mock.http", []byte(tt.src))
+		if !slices.ContainsFunc(doc.Errors, func(e restfile.ParseDiagnostic) bool {
+			return e.Message == "block comment missing */" && e.Span.Start.Line == tt.line && e.Mock
+		}) {
+			t.Errorf("%q: errors = %v, want the open comment at line %d", tt.src, doc.Errors, tt.line)
+		}
+	}
+}
+
 func TestParseScriptBlockUnicodeWhitespaceStart(t *testing.T) {
 	src := "# @script test\n" +
 		">\u00A0{%\n" +

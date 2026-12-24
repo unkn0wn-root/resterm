@@ -1,7 +1,6 @@
 package restwriter
 
 import (
-	"errors"
 	"strings"
 	"testing"
 
@@ -57,24 +56,24 @@ func TestCheckResponseSequence(t *testing.T) {
 	}
 }
 
-func TestCheckContentErrorClass(t *testing.T) {
+func TestCheckRequestContentRejectsChanges(t *testing.T) {
 	orig := testRequest()
 	got := orig.Clone()
 	got.Body.Text = ""
-	if !errors.Is(CheckRequestContent(got, orig), ErrInlineBody) {
-		t.Fatal("should allow a fixture retry")
+	if CheckRequestContent(got, orig) == nil {
+		t.Fatal("lost inline body accepted")
 	}
 	orig.Body = restfile.BodySource{FilePath: "expected.body"}
 	got.Body.FilePath = "other.body"
-	if err := CheckRequestContent(got, orig); err == nil || errors.Is(err, ErrInlineBody) {
+	if CheckRequestContent(got, orig) == nil {
 		t.Fatal("changed reference must fail")
 	}
 	none := testRequest()
 	none.Body = restfile.BodySource{}
 	got = none.Clone()
 	got.Body.FilePath = "added.body"
-	if err := CheckRequestContent(got, none); err == nil || errors.Is(err, ErrInlineBody) {
-		t.Fatal("a body that was not written must not allow a fixture retry")
+	if CheckRequestContent(got, none) == nil {
+		t.Fatal("added body file accepted")
 	}
 	got = orig.Clone()
 	got.Metadata.AuthDisabled = true
@@ -135,7 +134,7 @@ func TestAppendCheckReportsChangesWithoutValues(t *testing.T) {
 		t.Fatalf("expected the position of the changed global without its value, got %v", err)
 	}
 	_, err = check.Verify("### b\nGET https://example.org/b\n")
-	if !errors.Is(err, ErrMissingItem) || !strings.Contains(err.Error(), "global") {
+	if err == nil || !strings.Contains(err.Error(), "missing after append: global") {
 		t.Fatalf("lost global with unchanged request count: %v", err)
 	}
 }

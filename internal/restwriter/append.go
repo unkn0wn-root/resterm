@@ -11,9 +11,6 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
-// ErrMissingItem reports a request, mock or binding lost during an append.
-var ErrMissingItem = errors.New("content missing after append")
-
 // AppendCheck verifies an append to a parsed snapshot. Added holds the
 // generated blocks after any renames and removal of duplicate declarations.
 // Keep both snapshots unchanged while trying different separators. The caller
@@ -67,8 +64,6 @@ func (c AppendCheck) check(after *restfile.Document) error {
 	if err := checkDocumentDeclarations(after, b, a); err != nil {
 		return err
 	}
-	// An open comment can both hide a block and extend the last request.
-	// Report the missing block first.
 	for i, old := range b.Requests {
 		now := after.Requests[i]
 		// A separator can add structural blank lines. Actual body bytes
@@ -116,7 +111,7 @@ func sameFileSettings(got, before, added map[string]string) bool {
 
 func checkCount(kind string, got, want int) error {
 	if got < want {
-		return fmt.Errorf("%w: %s count is %d, expected %d", ErrMissingItem, kind, got, want)
+		return fmt.Errorf("content missing after append: %s count is %d, expected %d", kind, got, want)
 	}
 	if got > want {
 		return fmt.Errorf("unexpected %s %d after append", kind, want+1)

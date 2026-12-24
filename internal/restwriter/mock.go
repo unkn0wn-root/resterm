@@ -198,14 +198,15 @@ func (w mockWriter) writeStatusLine(status int) {
 // inline one has to be checked against what the parser will accept when it
 // reads the block back. At most one of the two is returned.
 func (w mockWriter) responseBody(resp restfile.MockResponse) (file, body string, err error) {
-	if file = strings.TrimSpace(resp.Body.FilePath); file != "" {
-		return file, "", nil
-	}
-	if resp.Body.Text == "" {
+	file = strings.TrimSpace(resp.Body.FilePath)
+	if file == "" && resp.Body.Text == "" {
 		return "", "", nil
 	}
 	if !restfile.ResponseAllowsBody(resp.Status) {
 		return "", "", fmt.Errorf("status %d cannot have a response body", resp.Status)
+	}
+	if file != "" {
+		return file, "", nil
 	}
 	body, err = CheckMockBody(resp.Body.Text)
 	if err != nil {

@@ -178,12 +178,9 @@ func (b *builder) addMock(e Entry) (string, bool) {
 func (b *builder) render(doc *restfile.Document, dst *restfile.BodySource, data []byte, fixture string) error {
 	if len(data) > 0 && inlinable(data) {
 		dst.Text = string(data)
-		switch text, err := renderBlock(doc); {
-		case err == nil:
+		if text, err := renderBlock(doc); err == nil {
 			b.blocks = append(b.blocks, text)
 			return nil
-		case !errors.Is(err, restwriter.ErrInlineBody):
-			return err
 		}
 		dst.Text = ""
 	}

@@ -48,7 +48,6 @@ func (b *documentBuilder) checkMockOptions(d parsedDirective, vals directive.Opt
 
 type mockBuilder struct {
 	startLine            int
-	endLine              int
 	title                string
 	method               string
 	path                 string
@@ -99,10 +98,8 @@ func (b *documentBuilder) startMock(d parsedDirective) {
 		"method", "path", "name", "sequence", "sequence-key", "default", "latency", "interpolate",
 	)
 
-	line := d.lines.Start
 	m := &mockBuilder{
-		startLine: line,
-		endLine:   line,
+		startLine: d.lines.Start,
 		title:     b.pendingTitle,
 		method:    strings.ToUpper(vals.Get("method")),
 		path:      vals.Get("path"),
@@ -193,7 +190,6 @@ func (b *documentBuilder) handleMockBlockLine(ln line) {
 		return
 	}
 
-	m.endLine = ln.no
 	if m.sequence != "" && restfile.IsMockSequenceDelimiter(ln.text) {
 		m.delimLine = ln.no
 		if !m.started() {
@@ -219,10 +215,7 @@ func (m *mockBuilder) parsePreamble(b *documentBuilder, ln line) {
 	if ln.text == "" {
 		return
 	}
-	if c, ok := ln.comment(); ok {
-		if d, ok := b.readDirective(ln.no, c); ok {
-			m.declare(b, d)
-		}
+	if b.handleBlockComment(ln) || b.handleCommentLine(ln) {
 		return
 	}
 
@@ -391,7 +384,7 @@ func canonHeaderMatcher(name string) (string, error) {
 	return http.CanonicalHeaderKey(name), nil
 }
 
-func (b *documentBuilder) flushMock() {
+func (b *documentBuilder) flushMock(line int) {
 	if b.mock == nil {
 		return
 	}
@@ -400,10 +393,10 @@ func (b *documentBuilder) flushMock() {
 		b.addMockError(m.delimLine, "@mock sequence ends with a dangling delimiter")
 	}
 	if m.started() || len(m.responses) == 0 {
-		m.finishResponse(b, m.endLine)
+		m.finishResponse(b, line)
 	}
 	if m.sequence != "" && len(m.responses) < 2 {
-		b.addMockError(m.endLine, "@mock sequence must define at least two responses")
+		b.addMockError(line, "@mock sequence must define at least two responses")
 	}
 	b.doc.Mocks = append(b.doc.Mocks, &restfile.Mock{
 		Title:                m.title,
@@ -418,7 +411,7 @@ func (b *documentBuilder) flushMock() {
 		Expectation:          m.expectation,
 		Responses:            m.responses,
 		DisableInterpolation: m.disableInterpolation,
-		LineRange:            restfile.LineRange{Start: m.startLine, End: m.endLine},
+		LineRange:            restfile.LineRange{Start: m.startLine, End: line},
 	})
 	b.mock = nil
 }

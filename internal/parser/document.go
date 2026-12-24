@@ -29,6 +29,7 @@ type documentBuilder struct {
 	pendingTitle         string
 	file                 fileScope
 	inBlock              bool
+	blockStartLine       int
 	inScriptBlock        bool
 	scriptBlockStartLine int
 }
@@ -163,15 +164,15 @@ func (b *documentBuilder) processLine(no int, raw, term string) {
 	ln := makeLine(no, raw, term)
 	b.closeOpenDirective(ln)
 
-	if b.mock != nil {
-		b.handleMockBlockLine(ln)
-		return
-	}
-
 	if b.inBlock {
 		if b.handleBlockComment(ln) {
 			return
 		}
+	}
+
+	if b.mock != nil {
+		b.handleMockBlockLine(ln)
+		return
 	}
 
 	if b.inScriptBlock {
@@ -215,7 +216,7 @@ func (b *documentBuilder) handleSeparator(ln line) bool {
 	if !ln.isSeparator() {
 		return false
 	}
-	b.flushMock()
+	b.flushMock(ln.no - 1)
 	if b.workflow != nil {
 		b.flushWorkflow(ln.no - 1)
 	}
@@ -350,7 +351,6 @@ func (b *documentBuilder) flushRequest(next directive.Name) {
 
 	b.inRequest = false
 	b.request = nil
-	b.inBlock = false
 }
 
 func (b *documentBuilder) flushWorkflow(line int) {
@@ -370,11 +370,15 @@ func (b *documentBuilder) flushWorkflow(line int) {
 	b.workflow = nil
 }
 
-func (b *documentBuilder) finish() {
+func (b *documentBuilder) finish(line int) {
+	if b.inBlock {
+		// The comment can hide a mock.
+		b.addMockError(b.blockStartLine, "block comment missing */")
+	}
 	if cut := b.reader.abandon(); cut != nil {
 		b.failOpenDirective(cut)
 	}
-	b.flushMock()
+	b.flushMock(line)
 	b.flushRequest("")
 	b.flushWorkflow(0)
 	b.file.flushSettings(b.doc)

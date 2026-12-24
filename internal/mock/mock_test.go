@@ -123,6 +123,22 @@ HTTP/1.1 201 Created`,
 			source: "# @mock method=GET path=/x\nHTTP/1.1 200 OK\nContent-Length: 2\n\nok",
 			want:   "managed by the HTTP server",
 		},
+		{
+			name:   "open comment around the mock",
+			source: "/* @mock method=GET path=/x",
+			want:   "bad.http:1: block comment missing */",
+		},
+		{
+			name: "open comment between mocks",
+			source: `# @mock method=GET path=/x
+HTTP/1.1 200 OK
+###
+/* note
+###
+# @mock method=GET path=/y
+HTTP/1.1 200 OK`,
+			want: "bad.http:4: block comment missing */",
+		},
 	}
 
 	for _, test := range tests {

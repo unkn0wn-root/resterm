@@ -1,23 +1,30 @@
 package recorder
 
 import (
-	"errors"
 	"strings"
 	"testing"
 
 	"github.com/unkn0wn-root/resterm/internal/parser"
-	"github.com/unkn0wn-root/resterm/internal/restwriter"
 )
 
-func TestAppendRejectsUnclosedComment(t *testing.T) {
+func TestParseOverlayRejectsOpenComment(t *testing.T) {
+	const want = "Fix them first: parse error at line 3: block comment missing */"
+	src := "### a\nGET https://example.org/a\n/* unfinished\n"
+	if doc, err := ParseOverlay("buffer.http", src); err == nil || !strings.Contains(err.Error(), want) || doc != nil {
+		t.Fatalf("ParseOverlay() = %v, %v, want %q", doc, err, want)
+	}
+
+	before, err := ParseOverlay("buffer.http", src+"*/\n")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, mode := range []Mode{Requests, Mocks, Both} {
 		p := buildExport(t, []Entry{textEntry(1, "/x", "hello")}, ExportOptions{Mode: mode})
-		for _, src := range []string{"/* unfinished\n", "### a\nGET https://example.org/a\n/* unfinished\n"} {
-			got, err := p.AppendTo(parser.Parse("buffer.http", []byte(src)))
-			if !errors.Is(err, restwriter.ErrMissingItem) || !strings.Contains(err.Error(), "unclosed /* comment") ||
-				got != nil {
-				t.Fatalf("hidden %s in %q: got %v, want the open comment refusal", mode, src, err)
-			}
+		if _, err := p.AppendTo(before); err != nil {
+			t.Errorf("append %s below a closed comment: %v", mode, err)
+		}
+		if got, err := p.AppendTo(parser.Parse("buffer.http", []byte(src))); err == nil || got != nil {
+			t.Errorf("append %s below an open comment = %v, %v, want an error", mode, got, err)
 		}
 	}
 }
@@ -47,7 +54,7 @@ func BenchmarkAppendBuffer(b *testing.B) {
 }
 
 func TestBodyReadAsDeclarationStillUsesFixture(t *testing.T) {
-	for _, body := range []string{"-- @const k v\n", "/* @global token sample */\nx\n"} {
+	for _, body := range []string{"-- @const k v\n", "/* @global token sample */\nx\n", "x\n/* c\n", "/* c"} {
 		p := buildExport(t, []Entry{textEntry(1, "/pets", body)}, ExportOptions{Mode: Requests})
 		if len(p.Excluded) != 0 || len(p.Fixtures) != 1 || string(p.Fixtures[0].Data) != body {
 			t.Fatalf("body lost, exclusions %v", p.Excluded)

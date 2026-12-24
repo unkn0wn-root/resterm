@@ -6,7 +6,7 @@ A `.http` or `.rest` file holds requests, with a method, URL, headers, and an op
 
 - Begin each request with a line that starts with `###`. Everything up to the next separator belongs to the same request.
 - Lines prefixed with `#`, `//`, or `--` are treated as comments. Metadata directives live inside these comment blocks.
-- A block comment starts with `/*` at the beginning of a line and ends at `*/`. Directives inside it are read like any other comment, and a leading `*` on each line is skipped, so a `/** ... */` block with `* @name login` lines works.
+- A block comment starts with `/*` at the beginning of a line and ends at `*/`. Directives inside it are read like any other comment, and a leading `*` on each line is skipped, so a `/** ... */` block with `* @name login` lines works. A block comment that is never closed is a parse error.
 - A standalone comment whose content starts with `@name` is treated as a directive.
 - At file or request scope, an unknown directive is ignored with a warning. A known directive used in the wrong place is handled the same way.
 - Between `@workflow` and the next request, an unknown directive is a parse error. This catches mistakes such as `@stpe` that would otherwise remove a workflow step. Directives attached to requests are still request-scoped, even when a workflow runs those requests. A request directive such as `@name` or `@grpc-proto`, a `>` script line, or a line of plain text starts the next request, so a later `@step`, `@if`, or `@switch` before the request line is a parse error. Blank lines and plain comments keep the workflow open.

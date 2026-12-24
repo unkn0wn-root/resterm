@@ -35,17 +35,15 @@ func Parse(path string, data []byte) *restfile.Document {
 	}
 
 	if err := scanner.Err(); err != nil {
-		if builder.mock != nil {
-			builder.mock.endLine = lineNumber + 1
-		}
+		lineNumber++
 		msg := fmt.Sprintf("parse error: %v", err)
 		if errors.Is(err, bufio.ErrTooLong) {
 			msg = fmt.Sprintf("parse error: line exceeds %d bytes", maxLine)
 		}
-		builder.addError(lineNumber+1, msg)
+		builder.addError(lineNumber, msg)
 	}
 
-	builder.finish()
+	builder.finish(lineNumber)
 
 	return doc
 }

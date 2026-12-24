@@ -127,24 +127,46 @@ func TestTUIRecordRejectsStaleExport(t *testing.T) {
 	}
 }
 
+func TestTUIRecordFailedExportRemovesFixtures(t *testing.T) {
+	m := newMockTestModel(t, "")
+	recordTestTraffic(t, m)
+	dir := filepath.Dir(m.currentFile)
+	msg := m.exportRecording(recorder.Mocks, nil)().(recordExportMsg)
+	if msg.err != nil {
+		t.Fatal(msg.err)
+	}
+	msg.abort()
+	m.record.exporting = false
+
+	other := "# @mock method=GET path=/users name=" + msg.plan.Exported[0].Names[0] + "\nHTTP/1.1 204 No Content\n"
+	if err := os.WriteFile(filepath.Join(dir, "other.http"), []byte(other), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	msg = m.exportRecording(recorder.Mocks, nil)().(recordExportMsg)
+	if msg.err == nil || !strings.Contains(msg.err.Error(), "is already used at") {
+		t.Fatalf("export error = %v, want the repeated mock name", msg.err)
+	}
+	if len(msg.plan.Fixtures) != 1 {
+		t.Fatalf("fixtures = %d, want 1", len(msg.plan.Fixtures))
+	}
+	if _, err := os.Stat(filepath.Join(dir, msg.plan.Fixtures[0].Path)); !os.IsNotExist(err) {
+		t.Fatal("failed export left a fixture")
+	}
+}
+
 func TestTUIRecordRejectsHiddenMock(t *testing.T) {
 	m := newMockTestModel(t, "/* unfinished\n")
 	recordTestTraffic(t, m)
 	before, revision, dirty := m.editor.Value(), m.editor.Revision(), m.dirty
-	msg := m.exportRecording(recorder.Mocks, nil)().(recordExportMsg)
-	if msg.err == nil || !strings.Contains(msg.err.Error(), "comment") {
-		t.Fatalf("expected an open comment warning, got %v", msg.err)
+	status, ok := statusMsgFromCmd(m.exportRecording(recorder.Mocks, nil))
+	if !ok || status.level != statusWarn || !strings.Contains(status.text, "block comment missing */") {
+		t.Fatalf("expected an open comment warning, got %+v", status)
 	}
-	_ = m.handleRecordExport(msg)
 	if m.editor.Value() != before || m.editor.Revision() != revision || m.dirty != dirty || m.record.exporting {
 		t.Fatal("failed export changed the editor or left the recorder busy")
 	}
-	if !m.hasUnexportedRecordings() || len(msg.plan.Fixtures) != 1 {
+	if !m.hasUnexportedRecordings() {
 		t.Fatal("failed export must retain the capture for retry")
-	}
-	path := filepath.Join(filepath.Dir(m.currentFile), msg.plan.Fixtures[0].Path)
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatal("failed export left a fixture")
 	}
 }
 

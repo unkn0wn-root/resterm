@@ -11,20 +11,10 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
-// ErrInlineBody reports a changed inline body. A caller with the original
-// bytes can try a fixture and must check the whole result again.
-var ErrInlineBody = errors.New("inline body changed when parsed")
-
 var errChanged = errors.New("generated content changed when parsed")
 
-func checkBody(got, want restfile.BodySource) error {
-	if got.Text == want.Text && got.FilePath == want.FilePath {
-		return nil
-	}
-	if want.FilePath == "" && want.Text != "" {
-		return ErrInlineBody
-	}
-	return errChanged
+func sameBody(got, want restfile.BodySource) bool {
+	return got.Text == want.Text && got.FilePath == want.FilePath
 }
 
 // SameVariable compares a parsed binding with the value the writer emits.
@@ -40,8 +30,8 @@ func CheckRequestContent(got, want *restfile.Request) error {
 	if got == nil || want == nil {
 		return errChanged
 	}
-	if err := checkBody(got.Body, want.Body); err != nil {
-		return err
+	if !sameBody(got.Body, want.Body) {
+		return errChanged
 	}
 	m, w := got.Metadata, want.Metadata
 	if got.Method != want.Method || got.URL != want.URL || m.Name != w.Name {
@@ -97,10 +87,8 @@ func CheckMock(got, want *restfile.Mock) error {
 	}
 	for i, response := range want.Responses {
 		r := got.Responses[i]
-		if err := checkBody(r.Body, response.Body); err != nil {
-			return err
-		}
-		if r.Status != response.Status || !maps.EqualFunc(r.Headers, response.Headers, slices.Equal) {
+		if !sameBody(r.Body, response.Body) || r.Status != response.Status ||
+			!maps.EqualFunc(r.Headers, response.Headers, slices.Equal) {
 			return errChanged
 		}
 	}

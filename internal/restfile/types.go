@@ -910,8 +910,8 @@ type ParseDiagnostic struct {
 	Message string
 	Span    diag.Span
 	Labels  []diag.Label
-	// Mock marks @mock/@match errors so the mock compiler can reject a
-	// document without matching on message text.
+	// Mock marks an error in a mock, or one that can hide a mock, so the mock
+	// compiler can reject a document without matching on message text.
 	Mock bool
 }
 

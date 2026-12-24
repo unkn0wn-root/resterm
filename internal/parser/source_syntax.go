@@ -163,10 +163,10 @@ func (s *sourceScan) classify(ln line) SourceLine {
 	s.reader.close(ln, s.inBlock)
 
 	switch {
-	case s.mock.active:
-		return s.mockLine(ln)
 	case s.inBlock:
 		return s.blockCommentLine(ln, false)
+	case s.mock.active:
+		return s.mockLine(ln)
 	case s.inScript:
 		return s.scriptBlockLine(ln)
 	}
@@ -191,11 +191,7 @@ func (s *sourceScan) classify(ln line) SourceLine {
 	}
 
 	if c, ok := ln.comment(); ok {
-		syntax, call, ok := s.commentLine(ln, c)
-		if ok {
-			s.applyDirective(call)
-		}
-		return syntax
+		return s.commentLine(ln, c)
 	}
 
 	if body, col, ok := ln.cutScriptMarker(); ok {
@@ -258,12 +254,7 @@ func (s *sourceScan) blockCommentLine(ln line, opening bool) SourceLine {
 	if c.text == "" {
 		return sourceComment(ln, c, SourceLineComment, 0)
 	}
-
-	syntax, call, ok := s.commentLine(ln, c)
-	if ok {
-		s.applyDirective(call)
-	}
-	return syntax
+	return s.commentLine(ln, c)
 }
 
 func (s *sourceScan) scriptBlockLine(ln line) SourceLine {
@@ -316,10 +307,11 @@ func (s *sourceScan) mockPreambleLine(ln line) SourceLine {
 	if ln.text == "" {
 		return SourceLine{}
 	}
-	// Preamble directives are classified but do not change surrounding state.
+	if ln.isBlockCommentStart() {
+		return s.blockCommentLine(ln, true)
+	}
 	if c, ok := ln.comment(); ok {
-		syntax, _, _ := s.commentLine(ln, c)
-		return syntax
+		return s.commentLine(ln, c)
 	}
 	if status, recognized, err := parseMockStatusLine(ln.text); recognized && err == nil && status != 0 {
 		s.mock.hasStatus = true
@@ -368,7 +360,7 @@ func (s *sourceScan) observeHeader(raw string) {
 	}
 }
 
-func (s *sourceScan) commentLine(ln line, c commentText) (SourceLine, directive.Call, bool) {
+func (s *sourceScan) commentLine(ln line, c commentText) SourceLine {
 	result := s.reader.read(ln.no, c)
 	var syntax SourceLine
 	switch result.kind {
@@ -377,22 +369,23 @@ func (s *sourceScan) commentLine(ln line, c commentText) (SourceLine, directive.
 	case directiveReadContinued, directiveReadContinuationCompleted:
 		syntax = sourceDirectiveValue(ln, c, result)
 	case directiveReadMark:
-		return sourceComment(ln, c, SourceLineDirective, directive.ArgNone), directive.Call{}, false
+		return sourceComment(ln, c, SourceLineDirective, directive.ArgNone)
 	default:
-		return sourceComment(ln, c, SourceLineComment, 0), directive.Call{}, false
+		return sourceComment(ln, c, SourceLineComment, 0)
 	}
 
 	d, done := result.completed()
 	if !done {
 		syntax.ScriptArgs = result.open.scriptArgs()
-		return syntax, directive.Call{}, false
+		return syntax
 	}
 	syntax.ScriptArgs = d.scriptArgs()
 	// A later line can turn a capture into a template.
 	for no := d.lines.Start; no < d.lines.End; no++ {
 		s.lines[no-1].ScriptArgs = syntax.ScriptArgs
 	}
-	return syntax, d.Call, true
+	s.applyDirective(d.Call)
+	return syntax
 }
 
 func sourceDirectiveLine(ln line, c commentText, owner directive.Name) SourceLine {
@@ -419,6 +412,11 @@ func argKind(name directive.Name) directive.ArgKind {
 }
 
 func (s *sourceScan) applyDirective(call directive.Call) {
+	// An open mock takes every directive.
+	if s.mock.active {
+		return
+	}
+
 	// @workflow can close an open request; other directives cannot.
 	if call.Name == directive.Workflow {
 		if s.effectOf(call, false).startsWorkflow {
