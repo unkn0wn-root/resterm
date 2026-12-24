@@ -273,7 +273,7 @@ Scopes:
 | `scope` | No | - | Space-separated scopes to request. |
 | `audience` | No | - | Target API audience (for example, Auth0). |
 | `resource` | No | - | Resource indicator (for example, Azure AD). |
-| `client_auth` | No | `basic` | How to send credentials: `basic` (Authorization header) or `body` (form fields). Falls back to `body` automatically for public clients. |
+| `client_auth` | No | `basic` | How to send credentials: `basic` (Authorization header) or `body` (form fields). Any other value is an error. Falls back to `body` automatically for public clients. |
 | `header` | No | `Authorization` | Which header receives the token. Use this when an API expects tokens in a custom header like `X-Access-Token`. |
 | `username` | For password | - | Resource owner username (only for `grant=password`). |
 | `password` | For password | - | Resource owner password (only for `grant=password`). |

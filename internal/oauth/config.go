@@ -63,7 +63,8 @@ func (cfg Config) Resolved() Config {
 	return cfg
 }
 
-// Validate reports a missing setting that every token request of the grant needs.
+// Validate reports a missing setting or an unsupported client_auth before any
+// token request is made.
 func (cfg Config) Validate() error {
 	cfg = cfg.Resolved()
 	if cfg.TokenURL == "" {
@@ -78,7 +79,24 @@ func (cfg Config) Validate() error {
 	if needsID && cfg.ClientID == "" {
 		return diag.New(diag.ClassAuth, "@auth oauth2 requires client_id")
 	}
-	return nil
+	_, err := cfg.clientAuth()
+	return err
+}
+
+// clientAuth reports how a resolved config sends the client credentials.
+func (cfg Config) clientAuth() (string, error) {
+	switch cfg.ClientAuth {
+	case ClientAuthBody:
+		return ClientAuthBody, nil
+	case "", ClientAuthBasic:
+		if cfg.ClientSecret == "" && (cfg.ClientAuth == "" || cfg.GrantType == GrantAuthorizationCode) {
+			return ClientAuthBody, nil
+		}
+		return ClientAuthBasic, nil
+	default:
+		// The value is lowercased by now, so masking would miss a secret in it.
+		return "", diag.Newf(diag.ClassAuth, "unsupported client_auth. Use %s or %s", ClientAuthBasic, ClientAuthBody)
+	}
 }
 
 func normalizeFields(fn func(string) string, fields ...*string) {

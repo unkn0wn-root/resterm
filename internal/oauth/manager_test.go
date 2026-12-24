@@ -833,6 +833,66 @@ func TestManagerRefreshUsesTheFetchClientAuth(t *testing.T) {
 	}
 }
 
+func TestManagerRefusesUnknownClientAuth(t *testing.T) {
+	const want = "unsupported client_auth. Use basic or body"
+	mgr := NewManager(nil)
+	mgr.SetRequestFunc(func(context.Context, *restfile.Request, httpx.Options) (*httpx.Response, error) {
+		t.Error("token request sent without credentials")
+		return nil, errors.New("unexpected request")
+	})
+	cfg := Config{
+		TokenURL:     "https://auth.local/token",
+		ClientID:     "client",
+		ClientSecret: "secret",
+		ClientAuth:   "header",
+	}
+	if _, err := mgr.Token(t.Context(), "dev", cfg, httpx.Options{}, false); err == nil ||
+		diag.ClassOf(err) != diag.ClassAuth || !strings.Contains(err.Error(), want) {
+		t.Errorf("Token() error = %v, want %q", err, want)
+	}
+	if _, err := mgr.refreshToken(t.Context(), cfg, "refresh", httpx.Options{}); err == nil ||
+		!strings.Contains(err.Error(), want) {
+		t.Errorf("refreshToken() error = %v, want %q", err, want)
+	}
+}
+
+func TestManagerRestoreDropsUnknownClientAuth(t *testing.T) {
+	expired := time.Now().Add(-time.Hour)
+	var entries []SnapshotEntry
+	var want []string
+	for _, auth := range []string{"none", "post", "", "basic", " Body "} {
+		for _, grant := range []string{GrantClientCredentials, GrantPassword, GrantAuthorizationCode} {
+			for _, cacheKey := range []string{"", "github"} {
+				for _, token := range []Token{
+					{AccessToken: "token-1"},
+					{AccessToken: "token-1", Expiry: expired},
+					{AccessToken: "token-1", RefreshToken: "refresh-1", Expiry: expired},
+				} {
+					key := fmt.Sprintf("login-%02d", len(entries))
+					entries = append(entries, SnapshotEntry{
+						Key:    key,
+						Config: Config{ClientAuth: auth, GrantType: grant, CacheKey: cacheKey},
+						Token:  token,
+					})
+					if auth != "none" && auth != "post" {
+						want = append(want, key)
+					}
+				}
+			}
+		}
+	}
+
+	mgr := NewManager(nil)
+	mgr.Restore(entries)
+	var got []string
+	for _, entry := range mgr.Snapshot() {
+		got = append(got, entry.Key)
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("restored %v, want %v", got, want)
+	}
+}
+
 // ClearIf works off the environment recorded when the token was stored, so a
 // selective reset can drop one workspace's tokens without touching another's.
 func TestManagerClearIfDropsMatchingEnvironments(t *testing.T) {

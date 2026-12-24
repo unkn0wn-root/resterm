@@ -252,6 +252,11 @@ func (m *Manager) Restore(entries []SnapshotEntry) {
 		if strings.TrimSpace(token.AccessToken) == "" {
 			continue
 		}
+		// Up to v1.20.0 any client_auth was stored. Drop such a login, so the next
+		// request logs in again.
+		if _, err := cfg.clientAuth(); err != nil {
+			continue
+		}
 		m.cache[key] = &cacheEntry{cfg: cfg, token: token, env: entry.Env}
 	}
 }
@@ -507,18 +512,21 @@ func (m *Manager) requestToken(
 		}
 	}
 
-	authMode := cfg.clientAuth()
+	mode, err := cfg.clientAuth()
+	if err != nil {
+		return Token{}, err
+	}
 
 	switch grant {
 	case GrantClientCredentials:
-		if authMode.useBody {
+		if mode == ClientAuthBody {
 			form.Set("client_id", cfg.ClientID)
 			form.Set("client_secret", cfg.ClientSecret)
 		}
 	case GrantPassword:
 		form.Set("username", cfg.Username)
 		form.Set("password", cfg.Password)
-		if authMode.useBody {
+		if mode == ClientAuthBody {
 			form.Set("client_id", cfg.ClientID)
 			form.Set("client_secret", cfg.ClientSecret)
 		}
@@ -534,11 +542,11 @@ func (m *Manager) requestToken(
 		if cfg.CodeVerifier != "" {
 			form.Set("code_verifier", cfg.CodeVerifier)
 		}
-		if authMode.useBody || cfg.ClientSecret == "" {
+		if mode == ClientAuthBody {
 			if cfg.ClientID != "" {
 				form.Set("client_id", cfg.ClientID)
 			}
-			if cfg.ClientSecret != "" && authMode.useBody {
+			if cfg.ClientSecret != "" {
 				form.Set("client_secret", cfg.ClientSecret)
 			}
 		}
@@ -549,7 +557,7 @@ func (m *Manager) requestToken(
 	headers := make(http.Header)
 	headers.Set("Content-Type", "application/x-www-form-urlencoded")
 	headers.Set("Accept", "application/json")
-	if authMode.useHeader && cfg.ClientID != "" {
+	if mode == ClientAuthBasic && cfg.ClientID != "" {
 		credentials := cfg.ClientID + ":" + cfg.ClientSecret
 		encoded := base64.StdEncoding.EncodeToString([]byte(credentials))
 		headers.Set("Authorization", "Basic "+encoded)
@@ -579,26 +587,6 @@ func (m *Manager) requestToken(
 	return token, nil
 }
 
-type clientAuthMode struct {
-	useHeader bool
-	useBody   bool
-}
-
-func (cfg Config) clientAuth() clientAuthMode {
-	mode := cmp.Or(cfg.ClientAuth, ClientAuthBasic)
-	useHeader := mode == ClientAuthBasic
-	if useHeader && cfg.ClientSecret == "" &&
-		(cfg.ClientAuth == "" || cfg.GrantType == GrantAuthorizationCode) {
-		useHeader = false
-		mode = ClientAuthBody
-	}
-
-	return clientAuthMode{
-		useHeader: useHeader,
-		useBody:   mode == ClientAuthBody,
-	}
-}
-
 func (m *Manager) refreshToken(
 	ctx context.Context,
 	cfg Config,
@@ -608,6 +596,10 @@ func (m *Manager) refreshToken(
 	cfg = cfg.Resolved()
 	if refresh == "" {
 		return Token{}, diag.New(diag.ClassAuth, "missing refresh token")
+	}
+	mode, err := cfg.clientAuth()
+	if err != nil {
+		return Token{}, err
 	}
 
 	form := url.Values{}
@@ -631,7 +623,7 @@ func (m *Manager) refreshToken(
 	headers := make(http.Header)
 	headers.Set("Content-Type", "application/x-www-form-urlencoded")
 	headers.Set("Accept", "application/json")
-	if cfg.clientAuth().useHeader && cfg.ClientID != "" {
+	if mode == ClientAuthBasic && cfg.ClientID != "" {
 		credentials := cfg.ClientID + ":" + cfg.ClientSecret
 		encoded := base64.StdEncoding.EncodeToString([]byte(credentials))
 		headers.Set("Authorization", "Basic "+encoded)
