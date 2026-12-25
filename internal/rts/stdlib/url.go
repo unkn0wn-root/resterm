@@ -2,6 +2,7 @@ package stdlib
 
 import (
 	"net/url"
+	"strings"
 
 	"github.com/unkn0wn-root/resterm/internal/rts"
 )
@@ -26,7 +27,8 @@ func urlEncode(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) {
 	if err != nil {
 		return rts.Null(), err
 	}
-	return rts.Str(url.QueryEscape(s)), nil
+	// QueryEscape writes a space as "+", which a path reads as a plus sign.
+	return rts.Str(strings.ReplaceAll(url.QueryEscape(s), "+", "%20")), nil
 }
 
 func urlDecode(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) {

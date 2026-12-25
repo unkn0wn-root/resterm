@@ -60,6 +60,9 @@ func (b *documentBuilder) handleMultipartBodyLine(ln line) bool {
 		!b.request.multipart.bodyLine(ln.text) {
 		return false
 	}
+	if msg := b.request.body.source().add(false); msg != "" {
+		b.addWarning(ln.no, msg)
+	}
 	b.request.http.AppendBodyLine(ln.no, ln.raw, ln.eol)
 	b.appendLine(ln.raw)
 	return true
@@ -127,7 +130,7 @@ func (b *documentBuilder) handleHeaderLine(ln line) bool {
 		// header-shaped line to the active protocol before diagnosing it as a
 		// request header.
 		if b.request.protoBodyLine(ln.raw) {
-			b.request.body.readLine(ln.raw)
+			b.readBodyLine(ln)
 			b.request.markHeadersDone()
 			b.appendLine(ln.raw)
 			return true
@@ -146,7 +149,7 @@ func (b *documentBuilder) handleHeaderLine(ln line) bool {
 		// after the request line as well as protobuf JSON without a blank line.
 		// The block also ends the header span, so a later query line such as a
 		// GraphQL alias is never read back as a header.
-		b.request.body.readLine(ln.raw)
+		b.readBodyLine(ln)
 		b.request.markHeadersDone()
 		b.appendLine(ln.raw)
 		return true
@@ -155,8 +158,14 @@ func (b *documentBuilder) handleHeaderLine(ln line) bool {
 	return true
 }
 
+func (b *documentBuilder) readBodyLine(ln line) {
+	if msg := b.request.body.readLine(ln.raw); msg != "" {
+		b.addWarning(ln.no, msg)
+	}
+}
+
 func (b *documentBuilder) handleBodyLine(ln line) {
-	b.request.body.readLine(ln.raw)
+	b.readBodyLine(ln)
 	if b.request.protoBodyLine(ln.raw) {
 		return
 	}
@@ -194,11 +203,43 @@ var bodyAliases = [][]string{
 
 // bodyState decides which body lines are sent. The document parser and the editor scan share it.
 type bodyState struct {
-	options  restfile.BodyOptions
-	grpc     bool
-	graphql  bool
-	file     bool
-	partFile bool
+	options restfile.BodyOptions
+	grpc    bool
+	graphql bool
+	whole   bodySource
+	part    bodySource
+}
+
+const (
+	warnBodyTextAndFile = "body has both text and a file, and only one of them is sent. Keep one"
+	warnBodyFiles       = "body has more than one file, and only one of them is sent. Keep one"
+)
+
+// bodySource is what gives a body, or one part of a GraphQL body, its content.
+type bodySource uint8
+
+const (
+	bodyEmpty bodySource = iota
+	bodyText
+	bodyFile
+	bodyMixed // a file next to text or another file
+)
+
+// add returns a warning for the first line that competes with an earlier one.
+func (s *bodySource) add(file bool) string {
+	switch {
+	case *s == bodyEmpty && file:
+		*s = bodyFile
+	case *s == bodyEmpty:
+		*s = bodyText
+	case *s == bodyFile && file:
+		*s = bodyMixed
+		return warnBodyFiles
+	case *s == bodyFile, *s == bodyText && file:
+		*s = bodyMixed
+		return warnBodyTextAndFile
+	}
+	return ""
 }
 
 func (s *bodyState) setOptions(args string) error {
@@ -215,11 +256,17 @@ func (s *bodyState) startPart(name directive.Name, args string) {
 	case directive.GraphQL:
 		if on, ok := directive.ParseToggle(args); ok {
 			s.graphql = on
-			s.partFile = s.partFile && on
+			if !on {
+				s.part = bodyEmpty
+			}
 		}
 	case directive.Query, directive.Variables:
 		if s.graphql {
-			_, s.partFile = bodyref.Parse(args, false)
+			s.part = bodyEmpty
+			if args != "" {
+				_, file := bodyref.Parse(args, false)
+				s.part.add(file)
+			}
 		}
 	}
 }
@@ -229,22 +276,23 @@ func (s *bodyState) inGraphQL() bool {
 	return s.graphql && !s.grpc
 }
 
-func (s *bodyState) readLine(raw string) {
-	_, ok := bodyref.Parse(raw, s.options.ForceInline)
+func (s *bodyState) source() *bodySource {
 	if s.inGraphQL() {
-		s.partFile = s.partFile || ok
-	} else {
-		s.file = s.file || ok
+		return &s.part
 	}
+	return &s.whole
+}
+
+// readLine returns a warning when raw keeps another part of the body from being sent.
+func (s *bodyState) readLine(raw string) string {
+	_, file := bodyref.Parse(raw, s.options.ForceInline)
+	return s.source().add(file)
 }
 
 // Lines after a body file are not sent, so they can still set variables.
 func (s *bodyState) sendsVariableLines() bool {
-	file := s.file
-	if s.inGraphQL() {
-		file = s.partFile
-	}
-	return !file && s.options.Includes == restfile.BodyIncludesDisabled
+	src := *s.source()
+	return src != bodyFile && src != bodyMixed && s.options.Includes == restfile.BodyIncludesDisabled
 }
 
 func parseBodyOptions(opts restfile.BodyOptions, args string) (restfile.BodyOptions, error) {

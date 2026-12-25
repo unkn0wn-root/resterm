@@ -9,10 +9,15 @@ import (
 	"strings"
 
 	"github.com/unkn0wn-root/resterm/internal/curl"
+	"github.com/unkn0wn-root/resterm/internal/eol"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
+	"github.com/unkn0wn-root/resterm/internal/restwriter"
 )
 
 const errWriterNotConfigured = "curlimport: writer not configured"
+
+var errBody = errors.New("a request file cannot hold this body unchanged. " +
+	"Save the text in a file and pass that, for example with --data-binary @file")
 
 type DocumentWriter interface {
 	WriteDocument(ctx context.Context, doc *restfile.Document, dst string, opts WriterOptions) error
@@ -60,14 +65,43 @@ func buildDoc(cmd string) (*restfile.Document, []string, error) {
 			return nil, nil, fmt.Errorf("curl command %d: %w", i+1, err)
 		}
 		for _, item := range res {
-			if item.Req != nil {
-				reqs = append(reqs, item.Req)
-			}
 			warn = append(warn, item.Warn...)
+			if item.Req == nil {
+				continue
+			}
+			if text := emptyBlankLines(item.Req.Body.Text); text != item.Req.Body.Text {
+				item.Req.Body.Text = text
+				warn = append(warn, "blank lines in the body are sent without their spaces")
+			}
+			err := restwriter.CheckRequest(item.Req)
+			if errors.Is(err, restwriter.ErrBodyChanged) {
+				err = errBody
+			}
+			if err != nil {
+				return nil, nil, fmt.Errorf("curl command %d: %w", i+1, err)
+			}
+			reqs = append(reqs, item.Req)
 		}
 	}
 	warn = uniqSorted(warn)
 	return &restfile.Document{Requests: reqs}, warn, nil
+}
+
+// emptyBlankLines drops the spaces of lines that hold nothing else, because a
+// request file does not keep them. A body of only such lines stays, so the
+// check refuses it.
+func emptyBlankLines(text string) string {
+	if strings.TrimSpace(text) == "" {
+		return text
+	}
+	var b strings.Builder
+	for line, term := range eol.Lines(text) {
+		if strings.Trim(line, " \t") != "" {
+			b.WriteString(line)
+		}
+		b.WriteString(term)
+	}
+	return b.String()
 }
 
 func buildHeader(base, cmd string, warn []string) string {

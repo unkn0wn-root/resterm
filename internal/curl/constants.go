@@ -13,6 +13,7 @@ var promptPrefixes = []string{"$", "%", ">", "!"}
 
 const (
 	headerContentType    = "Content-Type"
+	headerAccept         = "Accept"
 	headerAcceptEncoding = "Accept-Encoding"
 	headerAuthorization  = "Authorization"
 	headerUserAgent      = "User-Agent"

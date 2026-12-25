@@ -269,11 +269,11 @@ Scopes:
 | `auth_url` | For auth code | - | Authorization endpoint. Required when `grant=authorization_code`. |
 | `client_id` | Yes | - | Your application's client ID. Optional for `grant=password`, and for `grant=client_credentials` with a `client_assertion`. |
 | `client_secret` | No | - | Client secret (omit for public clients using PKCE). |
-| `grant` | No | `client_credentials` | Grant type: `client_credentials`, `password`, or `authorization_code`. |
+| `grant` | No | `client_credentials` | Grant type: `client_credentials`, `password`, or `authorization_code`. Any other value is an error. |
 | `scope` | No | - | Space-separated scopes to request. |
 | `audience` | No | - | Target API audience (for example, Auth0). |
 | `resource` | No | - | Resource indicator (for example, Azure AD). |
-| `client_auth` | No | `basic` | How to send credentials: `basic` (Authorization header) or `body` (form fields). Falls back to `body` automatically for public clients. |
+| `client_auth` | No | `basic` | How to send credentials: `basic` (Authorization header) or `body` (form fields). Any other value is an error. Falls back to `body` automatically for public clients. |
 | `header` | No | `Authorization` | Which header receives the token. Use this when an API expects tokens in a custom header like `X-Access-Token`. |
 | `username` | For password | - | Resource owner username (only for `grant=password`). |
 | `password` | For password | - | Resource owner password (only for `grant=password`). |

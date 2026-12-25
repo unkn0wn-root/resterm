@@ -1,8 +1,11 @@
 package curl
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -214,7 +217,7 @@ func TestParseCommandDataRawSegments(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if req.Body.Text != "alpha\nbeta" {
+	if req.Body.Text != "alpha&beta" {
 		t.Fatalf("unexpected raw body %q", req.Body.Text)
 	}
 }
@@ -416,24 +419,24 @@ func TestParseCommandEmptyData(t *testing.T) {
 		ctype  []string
 		body   string
 	}{
-		{"curl --data= https://example.com", "POST", nil, ""},
-		{"curl -d ' ' https://example.com", "POST", nil, " "},
+		{"curl --data= https://example.com", "POST", form, ""},
+		{"curl -d ' ' https://example.com", "POST", form, " "},
 		{"curl --json= https://example.com", "POST", json, ""},
 		{"curl --data-urlencode= https://example.com", "POST", form, ""},
 		{"curl -G --data-urlencode= https://example.com", "GET", nil, ""},
-		{"curl -d x --data= https://example.com", "POST", nil, "x"},
-		{"curl --data= -d x https://example.com", "POST", nil, "x"},
+		{"curl -d x --data= https://example.com", "POST", form, "x&"},
+		{"curl --data= -d x https://example.com", "POST", form, "x"},
 		{`curl --json= --json '{"a":1}' https://example.com`, "POST", json, `{"a":1}`},
 		{"curl -G --data= --data= https://example.com", "GET", nil, ""},
-		{"curl -d '' https://example.com", "POST", nil, ""},
-		{"curl -X POST -d '' https://example.com", "POST", nil, ""},
-		{"curl --data-raw '' https://example.com", "POST", nil, ""},
-		{"curl --data-binary '' https://example.com", "POST", nil, ""},
+		{"curl -d '' https://example.com", "POST", form, ""},
+		{"curl -X POST -d '' https://example.com", "POST", form, ""},
+		{"curl --data-raw '' https://example.com", "POST", form, ""},
+		{"curl --data-binary '' https://example.com", "POST", form, ""},
 		{"curl --json '' https://example.com", "POST", json, ""},
 		{"curl --data-urlencode '' https://example.com", "POST", form, ""},
 		{"curl -G -d '' https://example.com", "GET", nil, ""},
-		{"curl -d x -d '' https://example.com", "POST", nil, "x"},
-		{"curl -d '' -d x https://example.com", "POST", nil, "x"},
+		{"curl -d x -d '' https://example.com", "POST", form, "x&"},
+		{"curl -d '' -d x https://example.com", "POST", form, "x"},
 		{`curl --json '' --json '{"a":1}' https://example.com`, "POST", json, `{"a":1}`},
 		{"curl -G -d '' -d '' https://example.com", "GET", nil, ""},
 	} {
@@ -450,6 +453,85 @@ func TestParseCommandEmptyData(t *testing.T) {
 		}
 		if req.Body.Text != tt.body || req.Body.FilePath != "" {
 			t.Errorf("%s: body = %q, file = %q, want %q", tt.cmd, req.Body.Text, req.Body.FilePath, tt.body)
+		}
+	}
+}
+
+// Every row is what curl 8.7.1 sends.
+func TestParseCommandDataRules(t *testing.T) {
+	form := http.Header{"Content-Type": {"application/x-www-form-urlencoded"}}
+	json := http.Header{"Content-Type": {"application/json"}, "Accept": {"application/json"}}
+	for _, tt := range []struct {
+		args   string
+		method string
+		query  string
+		hdr    http.Header
+		body   string
+		file   string
+	}{
+		{args: "-d alpha -d beta", hdr: form, body: "alpha&beta"},
+		{args: "--data-binary a --data-binary b", hdr: form, body: "a&b"},
+		{args: "--data-ascii a --data-raw @b", hdr: form, body: "a&@b"},
+		{args: "--data-raw $'a\\nb' -d c", hdr: form, body: "a\nb&c"},
+		{args: "-d a -d '' -d b", hdr: form, body: "a&&b"},
+		{args: "--data-urlencode 'a=b c' --data-urlencode ''", hdr: form, body: "a=b+c&"},
+		{args: `-d '{"a":1}'`, hdr: form, body: `{"a":1}`},
+		{args: "-X PUT -d a", method: "PUT", hdr: form, body: "a"},
+		{args: "-d @a.txt", hdr: form, file: "a.txt"},
+		{args: "--data-binary @a.txt", hdr: form, file: "a.txt"},
+		{args: "-T a.txt", method: "PUT", file: "a.txt"},
+		{args: "-d a -d b -H 'content-type: text/plain'", hdr: http.Header{"Content-Type": {"text/plain"}}, body: "a&b"},
+		{args: "-H 'Content-Type:' -d a", hdr: http.Header{"Content-Type": {""}}, body: "a"},
+		{args: "-G -d a -d ''", method: "GET", query: "?a&"},
+
+		{args: `--json '{"a":1}'`, hdr: json, body: `{"a":1}`},
+		{args: "--json '[1,' --json '2]'", hdr: json, body: "[1,2]"},
+		{args: "-d a --json b", hdr: json, body: "ab"},
+		{args: "--json a -d b", hdr: json, body: "a&b"},
+		{args: "--json @a.json", hdr: json, file: "a.json"},
+		{
+			args: "-H 'Content-Type: text/plain' --json 1",
+			hdr:  http.Header{"Content-Type": {"text/plain"}, "Accept": {"application/json"}},
+			body: "1",
+		},
+		{
+			args: "-H 'Content-Type:' --json 1",
+			hdr:  http.Header{"Content-Type": {""}, "Accept": {"application/json"}},
+			body: "1",
+		},
+		{args: "-G --json a --json b", method: "GET", query: "?ab", hdr: json},
+		{
+			args: "--json 1 -H 'Content-Type: application/vnd.api+json' -H 'Accept: text/plain'",
+			hdr:  http.Header{"Content-Type": {"application/vnd.api+json"}, "Accept": {"text/plain"}},
+			body: "1",
+		},
+	} {
+		req, err := ParseCommand("curl https://example.com " + tt.args)
+		if err != nil {
+			t.Errorf("%s: %v", tt.args, err)
+			continue
+		}
+		if want := cmp.Or(tt.method, "POST"); req.Method != want || req.URL != "https://example.com"+tt.query {
+			t.Errorf("%s: request = %s %s, want %s with query %q", tt.args, req.Method, req.URL, want, tt.query)
+		}
+		if !maps.EqualFunc(req.Headers, tt.hdr, slices.Equal) {
+			t.Errorf("%s: headers = %q, want %q", tt.args, req.Headers, tt.hdr)
+		}
+		if req.Body.Text != tt.body || req.Body.FilePath != tt.file {
+			t.Errorf(
+				"%s: body = %q, file = %q, want %q, %q",
+				tt.args,
+				req.Body.Text,
+				req.Body.FilePath,
+				tt.body,
+				tt.file,
+			)
+		}
+	}
+	for _, args := range []string{"-d @a.txt -d b", "-d a -d @b.txt", "-d a -F b=1", "-F a=1 --json 1",
+		"-d @a.txt -d @b.txt", "--json @a.txt --json @b.txt", "-d @a.txt -T b.txt", "-T a.txt -d @b.txt", "-T a.txt -d b", "-T a.txt -T b.txt"} {
+		if _, err := ParseCommand("curl https://example.com " + args); err == nil {
+			t.Errorf("%s: imported a body that curl refuses or joins from files", args)
 		}
 	}
 }
@@ -707,7 +789,7 @@ func TestParseCommandOneURL(t *testing.T) {
 		"curl --url " + a + " --url " + b,
 		"curl -d x=1 " + a + " " + b,
 	} {
-		want := `curl command has a second URL "https://b.test". Use one curl command per URL`
+		want := "curl command has a second URL. Use one curl command per URL"
 		if _, err := ParseCommand(cmd); err == nil || err.Error() != want {
 			t.Errorf("%s: err = %v, want %q", cmd, err, want)
 		}
@@ -1131,9 +1213,10 @@ func TestParseCommandDataURLEncodeAndMixedData(t *testing.T) {
 			ctype: "application/x-www-form-urlencoded",
 		},
 		{
-			name: "json with ampersand is not corrupted as form data",
-			cmd:  `curl -d '{"a":"x&y","b":"1 = 2"}' https://example.com`,
-			want: `{"a":"x&y","b":"1 = 2"}`,
+			name:  "json with ampersand is sent as written",
+			cmd:   `curl -d '{"a":"x&y","b":"1 = 2"}' https://example.com`,
+			want:  `{"a":"x&y","b":"1 = 2"}`,
+			ctype: "application/x-www-form-urlencoded",
 		},
 		{
 			name:  "bare flag in -d is not given trailing equals",
@@ -1151,13 +1234,13 @@ func TestParseCommandDataURLEncodeAndMixedData(t *testing.T) {
 			name:  "leading space before @ in -d stays literal and disables includes",
 			cmd:   `curl -d ' @/etc/hosts' https://example.com`,
 			want:  " @/etc/hosts",
-			ctype: "",
+			ctype: "application/x-www-form-urlencoded",
 		},
 		{
 			name:  "leading space before @ in --data-binary stays literal",
 			cmd:   `curl --data-binary ' @/etc/hosts' https://example.com`,
 			want:  " @/etc/hosts",
-			ctype: "",
+			ctype: "application/x-www-form-urlencoded",
 		},
 		{
 			name:  "explicit empty Content-Type is not overwritten",

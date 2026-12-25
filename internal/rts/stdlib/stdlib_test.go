@@ -623,6 +623,32 @@ func TestStdlibEncoding(t *testing.T) {
 	}
 }
 
+func TestURLEncode(t *testing.T) {
+	ctx := testCtx()
+	for in, want := range map[string]string{
+		"":            "",
+		"plain-1.2_~": "plain-1.2_~",
+		"a b":         "a%20b",
+		" a  b ":      "%20a%20%20b%20",
+		"a+b":         "a%2Bb",
+		"a%20b":       "a%2520b",
+		"a/b?c=d&e#f": "a%2Fb%3Fc%3Dd%26e%23f",
+		"Malmö":       "Malm%C3%B6",
+		"a\nb":        "a%0Ab",
+	} {
+		q := strconv.Quote(in)
+		if v := evalExprCtx(t, ctx, "url.encode("+q+")"); v.K != rts.VStr || v.S != want {
+			t.Errorf("url.encode(%q) = %q, want %q", in, v.S, want)
+		}
+		if v := evalExprCtx(t, ctx, "url.decode(url.encode("+q+")) == "+q); v.K != rts.VBool || !v.B {
+			t.Errorf("url.decode does not restore %q", in)
+		}
+	}
+	if v := evalExprCtx(t, ctx, `url.decode("a+b")`); v.S != "a b" {
+		t.Errorf(`url.decode("a+b") = %q, want "a b"`, v.S)
+	}
+}
+
 func TestStdlibTypes(t *testing.T) {
 	ctx := rts.NewCtx(context.Background(), rts.Limits{MaxStr: 1024, MaxList: 1024, MaxDict: 1024})
 	v := evalExprCtx(t, ctx, "num(\"1.5\")")

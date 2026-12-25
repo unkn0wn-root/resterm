@@ -125,7 +125,7 @@
     ]
   },
   "_examples/curl-import.http": {
-    "sha256": "7fd48bb8c37b79cda1f6cc748b05eb5b88b911f053ddd4ae35baa15e1e914b04",
+    "sha256": "8d5eeba2668200bad9684c08a5c2a53650bcfe94c1d22bbfc2589feef408e593",
     "requests": [
       {
         "line": 6,

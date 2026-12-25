@@ -1938,6 +1938,7 @@ func TestBodyIncludesOffKeepsVariableLines(t *testing.T) {
 		body string
 		file string
 		vars []string
+		warn int
 	}{
 		{name: "only line", src: "# @body includes false\n" + head + "\n@a=1\n", body: "@a=1"},
 		{
@@ -1965,6 +1966,13 @@ func TestBodyIncludesOffKeepsVariableLines(t *testing.T) {
 			vars: []string{"a"},
 		},
 		{
+			name: "after text and a body file",
+			src:  "# @body includes=false\n" + head + "\nx\n< ./p.json\n@a=1\n",
+			file: "./p.json",
+			vars: []string{"a"},
+			warn: 1,
+		},
+		{
 			name: "option after the line",
 			src:  head + "\nx\n@a=1\n# @body includes false\n",
 			body: "x",
@@ -1982,7 +1990,7 @@ func TestBodyIncludesOffKeepsVariableLines(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			doc := Parse("includes.http", []byte(tt.src))
-			if len(doc.Requests) != 1 || len(doc.Errors) != 0 || len(doc.Warnings) != 0 {
+			if len(doc.Requests) != 1 || len(doc.Errors) != 0 || len(doc.Warnings) != tt.warn {
 				t.Fatalf("requests = %d, errors = %v, warnings = %v", len(doc.Requests), doc.Errors, doc.Warnings)
 			}
 			req := doc.Requests[0]
@@ -2908,6 +2916,206 @@ GET https://example.com/next
 	}
 	if doc.Errors[0].Message != "script block missing %}" {
 		t.Fatalf("unexpected error message: %q", doc.Errors[0].Message)
+	}
+}
+
+func TestParseBodyWithTextAndFile(t *testing.T) {
+	const (
+		post  = "POST https://example.com/x\n\n"
+		gql   = "# @graphql\n" + post
+		grpc  = "# @grpc a.B/C\nGRPC localhost:1\n\n"
+		parts = "POST https://example.com/x\nContent-Type: multipart/form-data; boundary=b\n\n--b\n" +
+			"Content-Disposition: form-data; name=\"f\"\n\n< ./f\n--b\n" +
+			"Content-Disposition: form-data; name=\"t\"\n\nhi\n--b--\n"
+		both  = "body has both text and a file, and only one of them is sent. Keep one"
+		files = "body has more than one file, and only one of them is sent. Keep one"
+	)
+	for _, tt := range []struct {
+		name string
+		src  string
+		line int
+		want string
+	}{
+		{name: "text then file", src: post + "a\n< ./f\n", line: 4, want: both},
+		{name: "file then text", src: post + "< ./f\n\na\n", line: 5, want: both},
+		{name: "file then lines", src: post + "< ./f\na\nb\n< ./g\n", line: 4, want: both},
+		{name: "two files", src: post + "< ./f\n< ./g\n", line: 4, want: files},
+		{name: "file then include", src: post + "< ./f\n@ ./g\n", line: 4, want: both},
+		{name: "grpc file then text", src: grpc + "< ./f\n{}\n", line: 5, want: both},
+		{name: "grpc text then file", src: grpc + "{}\n< ./f\n", line: 5, want: both},
+		{name: "grpc without a blank line", src: "# @grpc a.B/C\nGRPC localhost:1\n{}\n< ./f\n", line: 4, want: both},
+		{name: "grpc two files", src: grpc + "< ./f\n< ./g\n", line: 5, want: files},
+		{name: "graphql two files", src: gql + "< ./f\n< ./g\n", line: 5, want: files},
+		{name: "graphql query", src: gql + "query { a }\n< ./f\n", line: 5, want: both},
+		{name: "graphql query directive", src: "# @graphql\n# @query < ./f\n" + post + "query { a }\n", line: 5, want: both},
+		{name: "graphql on the next line", src: "# @graphql\n# @query < ./f\nPOST https://example.com/x\nquery { a }\n", line: 4, want: both},
+		{name: "graphql alias on the next line", src: "# @graphql\n# @query < ./f\nPOST https://example.com/x\n{ a: b }\n", line: 4, want: both},
+		{name: "graphql variables", src: gql + "query { a }\n\n# @variables\n< ./f\n{}\n", line: 8, want: both},
+		{name: "graphql variables directive", src: gql + "query { a }\n\n# @variables {}\n< ./f\n", line: 7, want: both},
+
+		{name: "text", src: post + "a\n\nb\n"},
+		{name: "text with include", src: post + "a\n@ ./f\nb\n"},
+		{name: "file", src: post + "\n< ./f\n\n# note\n\n@z = 1\n\n> {%\nlet a = 1\n%}\n\n"},
+		{name: "file between spaces", src: post + "  \n< ./f\n\t\n"},
+		{name: "inline", src: "# @body inline\n" + post + "< ./f\na\n< ./g\n"},
+		{name: "xml", src: post + "<a>\n<b/>\n</a>\n"},
+		{name: "multipart", src: parts},
+		{name: "multipart then file", src: parts + "< ./g\n", line: 13, want: both},
+		{
+			name: "file then multipart",
+			src:  strings.Replace(parts, "\n\n--b\n", "\n\n< ./g\n--b\n", 1),
+			line: 5,
+			want: both,
+		},
+		{name: "graphql file then multipart", src: "# @graphql\n# @query < ./q\n" + parts, line: 6, want: both},
+		{name: "grpc file", src: grpc + "< ./f\n"},
+		{name: "graphql files", src: gql + "< ./f\n\n# @variables\n< ./g\n"},
+		{name: "graphql file and text", src: gql + "< ./f\n\n# @variables\n{}\n"},
+		{name: "graphql text and file", src: gql + "query { a }\n\n# @variables < ./f\n"},
+		{name: "graphql replaced", src: gql + "< ./f\n\n# @query\nquery { a }\n"},
+		{name: "graphql off", src: "# @graphql\n# @query < ./f\n# @graphql false\n" + post + "a\n"},
+		{name: "separate requests", src: post + "a\n\n###\n" + post + "< ./f\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := Parse("body.http", []byte(tt.src))
+			if len(doc.Errors) != 0 {
+				t.Fatalf("unexpected errors: %v", doc.Errors)
+			}
+			if tt.want == "" {
+				if len(doc.Warnings) != 0 {
+					t.Fatalf("unexpected warnings: %v", doc.Warnings)
+				}
+				return
+			}
+			if len(doc.Warnings) != 1 || doc.Warnings[0].Message != tt.want ||
+				doc.Warnings[0].Span.Start.Line != tt.line {
+				t.Fatalf("warnings = %v, want %q at line %d", doc.Warnings, tt.want, tt.line)
+			}
+		})
+	}
+}
+
+func TestParseBlockCommentMissingEnd(t *testing.T) {
+	const next = "### B\nGET https://example.com/b\n"
+	for _, tt := range []struct {
+		name string
+		src  string
+		line int
+		urls int
+	}{
+		{name: "one line", src: "/* note */\n" + next, urls: 1},
+		{name: "several lines", src: "/**\n * @name b\n */\nGET https://example.com/b\n", urls: 1},
+		{name: "hides a request", src: "GET https://example.com/a\n\n/*\n" + next + "*/\n", urls: 1},
+		{name: "in a body", src: "POST https://example.com/a\n\na\n/* c */\nb\n" + next, urls: 2},
+		{name: "workflow", src: next + "\n###\n/* @workflow w\n * @step using=B\n */\n", urls: 1},
+		{name: "mock", src: "/* @mock method=GET path=/m */\nHTTP/1.1 200 OK\n\nok\n" + next, urls: 1},
+		{name: "open in a script", src: next + "\n> {%\n/* note\n%}\n" + next, urls: 2},
+		{name: "open in a mock header", src: "# @mock method=GET path=/m\nHTTP/1.1 200 OK\nX-A: /*\n\nok\n" + next, urls: 1},
+		{name: "open in a mock body", src: "# @mock method=GET path=/m\nHTTP/1.1 200 OK\n\n/* ok\n" + next, urls: 1},
+
+		{name: "open above requests", src: "/* note\n" + next, line: 1},
+		{name: "open after a request", src: "GET https://example.com/a\n\n/* note\n * more\n" + next, line: 3, urls: 1},
+		{name: "open without a line break", src: next + "/*", line: 3, urls: 1},
+		{name: "shared star", src: "/*/\n" + next, line: 1},
+		{name: "open again", src: "/* a */\n/* b\n" + next, line: 2},
+		{name: "open in a body", src: "POST https://example.com/a\n\na\n/* c\nb\n", line: 4, urls: 1},
+		{name: "open workflow", src: "### W\n/*\n * @workflow w\n * @step using=B\n" + next, line: 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := Parse("comment.http", []byte(tt.src))
+			if len(doc.Requests) != tt.urls {
+				t.Errorf("requests = %d, want %d", len(doc.Requests), tt.urls)
+			}
+			if tt.line == 0 {
+				if len(doc.Errors) != 0 {
+					t.Fatalf("unexpected errors: %v", doc.Errors)
+				}
+				return
+			}
+			if len(doc.Errors) != 1 || doc.Errors[0].Message != "block comment missing */" ||
+				doc.Errors[0].Span.Start.Line != tt.line {
+				t.Fatalf("errors = %v, want the open comment at line %d", doc.Errors, tt.line)
+			}
+		})
+	}
+}
+
+func TestParseMockInBlockComment(t *testing.T) {
+	const response = "HTTP/1.1 200 OK\n\n/* kept */\n"
+	for _, tt := range []struct {
+		name string
+		src  string
+		err  string
+	}{
+		{name: "one line", src: "/* @mock method=GET path=/m */\n# @match query={\"a\":\"1\"}\n"},
+		{name: "several lines", src: "/**\n * @mock method=GET path=/m\n * @match query={\"a\":\"1\"}\n */\n"},
+		{name: "text below", src: "/**\n * @mock method=GET path=/m\n * a note\n * @match query={\n *   \"a\": \"1\"\n * }\n */\n\n"},
+		{name: "separator in the comment", src: "# @mock method=GET path=/m\n/*\n###\n * @match query={\"a\":\"1\"}\n */\n"},
+		{name: "below the mock", src: "# @mock method=GET path=/m\n/* note */\n/*\n * @match query={\"a\":\"1\"}\n */\n"},
+
+		{
+			name: "other directive",
+			src:  "/**\n * @mock method=GET path=/m\n * @match query={\"a\":\"1\"}\n * @name m\n */\n",
+			err:  "directive @name is not valid before a mock response",
+		},
+		{
+			name: "other directive below the mock",
+			src:  "# @mock method=GET path=/m\n/* @match query={\"a\":\"1\"} */\n/* @name m */\n",
+			err:  "directive @name is not valid before a mock response",
+		},
+		{
+			name: "no response",
+			src:  "/**\n * @mock method=GET path=/m\n * @match query={\"a\":\"1\"}\n */\nok\n",
+			err:  "expected an HTTP response status line in @mock block",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := Parse("mock.http", []byte(tt.src+response+"### B\nGET https://example.com/b\n"))
+			var got string
+			if len(doc.Errors) > 0 {
+				got = doc.Errors[0].Message
+			}
+			if got != tt.err || len(doc.Errors) > 1 {
+				t.Fatalf("errors = %v, want %q", doc.Errors, tt.err)
+			}
+			if len(doc.Requests) != 1 || len(doc.Mocks) != 1 {
+				t.Fatalf("requests = %d, mocks = %d, want one of each", len(doc.Requests), len(doc.Mocks))
+			}
+			mk := doc.Mocks[0]
+			if len(mk.Match.Query) != 1 {
+				t.Errorf("match = %v, want the query rule", mk.Match.Query)
+			}
+			if len(mk.Responses) != 1 || mk.Responses[0].Body.Text != "/* kept */" {
+				t.Errorf("responses = %+v, want the comment in the body kept", mk.Responses)
+			}
+		})
+	}
+
+	const sequence = "# @mock method=GET path=/m sequence=s\nHTTP/1.1 200 OK\n---\n"
+	doc := Parse("mock.http", []byte(sequence+"/* note */\nHTTP/1.1 201 Created\n"))
+	if len(doc.Errors) != 0 || len(doc.Mocks) != 1 || len(doc.Mocks[0].Responses) != 2 {
+		t.Errorf("comment in a sequence: errors = %v, mocks = %+v", doc.Errors, doc.Mocks)
+	}
+
+	doc = Parse("mock.http", []byte("# @mock method=GET path=/m\n/*\n * note\n */\n### B\n"))
+	if len(doc.Errors) != 1 || doc.Errors[0].Span.Start.Line != 4 || doc.Mocks[0].LineRange.End != 4 {
+		t.Errorf("mock that ends with a comment: errors = %+v, lines = %+v", doc.Errors, doc.Mocks[0].LineRange)
+	}
+
+	for _, tt := range []struct {
+		src  string
+		line int
+	}{
+		{"/* @mock method=GET path=/m\nHTTP/1.1 200 OK\n", 1},
+		{"# @mock method=GET path=/m\n/* note\nHTTP/1.1 200 OK\n", 2},
+		{sequence + "/* note\nHTTP/1.1 201 Created\n", 4},
+	} {
+		doc := Parse("mock.http", []byte(tt.src))
+		if !slices.ContainsFunc(doc.Errors, func(e restfile.ParseDiagnostic) bool {
+			return e.Message == "block comment missing */" && e.Span.Start.Line == tt.line && e.Mock
+		}) {
+			t.Errorf("%q: errors = %v, want the open comment at line %d", tt.src, doc.Errors, tt.line)
+		}
 	}
 }
 

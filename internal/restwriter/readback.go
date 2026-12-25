@@ -3,28 +3,50 @@ package restwriter
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
 
+	"github.com/unkn0wn-root/resterm/internal/http/header"
 	"github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
-// ErrInlineBody reports a changed inline body. A caller with the original
-// bytes can try a fixture and must check the whole result again.
-var ErrInlineBody = errors.New("inline body changed when parsed")
+// ErrBodyChanged reports a body that a request file reads back as something else.
+var ErrBodyChanged = errors.New("body has lines a request file reads as syntax")
 
 var errChanged = errors.New("generated content changed when parsed")
 
-func checkBody(got, want restfile.BodySource) error {
-	if got.Text == want.Text && got.FilePath == want.FilePath {
-		return nil
+// CheckRequest writes req and reads it back, so a request that a file cannot
+// hold is refused before it is saved.
+func CheckRequest(req *restfile.Request) error {
+	if _, err := CheckInlineBody(req.Body.Text); err != nil {
+		return fmt.Errorf("%w: %w", ErrBodyChanged, err)
 	}
-	if want.FilePath == "" && want.Text != "" {
-		return ErrInlineBody
+	for name := range req.Headers {
+		if !header.Valid(name) {
+			return errors.New("a header name is not valid")
+		}
 	}
-	return errChanged
+	text, err := Render(&restfile.Document{Requests: []*restfile.Request{req}}, Options{})
+	if err != nil {
+		return err
+	}
+	doc := parser.Parse("", []byte(text))
+	switch {
+	case len(doc.Requests) != 1:
+		return fmt.Errorf("a request file cannot send this %s request", req.Method)
+	case doc.Requests[0].Body.Text != req.Body.Text:
+		return ErrBodyChanged
+	case len(doc.Errors) > 0:
+		return errChanged
+	}
+	return CheckRequestContent(doc.Requests[0], req)
+}
+
+func sameBody(got, want restfile.BodySource) bool {
+	return got.Text == want.Text && got.FilePath == want.FilePath
 }
 
 // SameVariable compares a parsed binding with the value the writer emits.
@@ -40,8 +62,8 @@ func CheckRequestContent(got, want *restfile.Request) error {
 	if got == nil || want == nil {
 		return errChanged
 	}
-	if err := checkBody(got.Body, want.Body); err != nil {
-		return err
+	if !sameBody(got.Body, want.Body) {
+		return errChanged
 	}
 	m, w := got.Metadata, want.Metadata
 	if got.Method != want.Method || got.URL != want.URL || m.Name != w.Name {
@@ -97,10 +119,8 @@ func CheckMock(got, want *restfile.Mock) error {
 	}
 	for i, response := range want.Responses {
 		r := got.Responses[i]
-		if err := checkBody(r.Body, response.Body); err != nil {
-			return err
-		}
-		if r.Status != response.Status || !maps.EqualFunc(r.Headers, response.Headers, slices.Equal) {
+		if !sameBody(r.Body, response.Body) || r.Status != response.Status ||
+			!maps.EqualFunc(r.Headers, response.Headers, slices.Equal) {
 			return errChanged
 		}
 	}

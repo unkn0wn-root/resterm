@@ -39,8 +39,8 @@ Core helpers are the general functions, such as `len`, `str`, and `append`. Help
 - `rts.encoding.hex.decode(x)` decodes a hex string.
 - `rts.encoding.base64url.encode(x)` encodes a string to base64url (no padding).
 - `rts.encoding.base64url.decode(x)` decodes a base64url string.
-- `rts.url.encode(x)` percent-encodes a string for use in a URL.
-- `rts.url.decode(x)` decodes a percent-encoded string.
+- `rts.url.encode(x)` percent-encodes a string for use in a URL path or query. A space becomes `%20`.
+- `rts.url.decode(x)` decodes a percent-encoded string. A `+` becomes a space.
 
 ## Time helpers
 

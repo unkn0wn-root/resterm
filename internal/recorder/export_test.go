@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -190,6 +191,52 @@ func TestExportExcludesOnlyUnsupportedOutput(t *testing.T) {
 		}
 		if len(p.Exported) == 0 || p.Exported[len(p.Exported)-1].ID != 2 {
 			t.Fatal("valid companion recording was not exported")
+		}
+	}
+}
+
+func TestExportExcludesBodyTheStatusForbids(t *testing.T) {
+	for _, tt := range []struct {
+		body     string
+		excluded bool
+	}{
+		{body: ""},
+		{body: "form cleared", excluded: true},
+		{body: "\x00\xff", excluded: true},
+	} {
+		reset := textEntry(1, "/reset", "")
+		reset.Status, reset.Response.Body = http.StatusResetContent, []byte(tt.body)
+		out := newTestOutput(t)
+		p := buildExport(t, []Entry{reset, textEntry(2, "/valid", "ok")}, ExportOptions{Mode: Mocks, Path: out.path})
+		if got := len(p.Excluded) == 1 && p.Excluded[0].ID == 1; got != tt.excluded {
+			t.Errorf("body %q: excluded = %+v, want %t", tt.body, p.Excluded, tt.excluded)
+		}
+		if len(p.Fixtures) != 0 {
+			t.Errorf("body %q: fixtures = %+v, want none", tt.body, p.Fixtures)
+		}
+		if err := out.Append(t.Context(), p); err != nil {
+			t.Errorf("body %q: %v", tt.body, err)
+		}
+	}
+}
+
+func TestValidateMocksNamesTheBrokenFile(t *testing.T) {
+	dir := t.TempDir()
+	p := buildExport(
+		t,
+		[]Entry{textEntry(1, "/a", "ok")},
+		ExportOptions{Mode: Mocks, Path: filepath.Join(dir, "rec.http")},
+	)
+	for _, tt := range []struct{ notes, want string }{
+		{notes: "GET https://example.com/a\n\n/* todo */\n"},
+		{notes: "GET https://example.com/a\n\n/* todo\n", want: "notes.http:3: block comment missing */"},
+	} {
+		if err := os.WriteFile(filepath.Join(dir, "notes.http"), []byte(tt.notes), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := ValidateMocks(mock.Sources{Path: dir}, p.Document)
+		if (err == nil) != (tt.want == "") || err != nil && !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%q: error = %v, want %q", tt.notes, err, tt.want)
 		}
 	}
 }

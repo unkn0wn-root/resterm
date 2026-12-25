@@ -190,6 +190,34 @@ func TestWorkflowStepResultPreservesSourceTarget(t *testing.T) {
 	}
 }
 
+func TestRunHidesSecretInUnsupportedOAuthOption(t *testing.T) {
+	const secret = "Kx7QmPz9TvLw2RbN"
+	for option, want := range map[string]string{
+		"client_auth": "unsupported client_auth. Use basic or body",
+		"grant":       "unsupported grant. Use client_credentials, password or authorization_code",
+	} {
+		t.Run(option, func(t *testing.T) {
+			dir := t.TempDir()
+			file := filepath.Join(dir, "auth.http")
+			src := "# @file-secret mode " + secret + "\n" +
+				"# @auth oauth2 token_url=http://127.0.0.1:9/token client_id=app " + option + "={{mode}}\n" +
+				"GET http://127.0.0.1:9/items\n"
+			if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+				t.Fatalf("write file: %v", err)
+			}
+			rep, err := RunContext(t.Context(), Options{FilePath: file, WorkspaceRoot: dir})
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			for format, text := range reportOutputs(t, rep) {
+				if !strings.Contains(text, want) || strings.Contains(strings.ToLower(text), strings.ToLower(secret)) {
+					t.Errorf("%s report must hold %q and no secret:\n%s", format, want, text)
+				}
+			}
+		})
+	}
+}
+
 func TestRunMasksSecretsInEffectiveTargets(t *testing.T) {
 	const secret = "s3 cr+t/v=l"
 	dir := t.TempDir()

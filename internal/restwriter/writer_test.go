@@ -355,6 +355,9 @@ func TestRenderHeaderKeepsLinesComments(t *testing.T) {
 			"# Warning: /x\n## @const baseUrl http://127.0.0.1:18482#\n",
 		},
 		{"Warning: /x\r@baseUrl http://127.0.0.1:18482", "# Warning: /x\n## @baseUrl http://127.0.0.1:18482\n"},
+		{"\x01@const a 1", "## @const a 1\n"},
+		{"\x01 \ufffd@const a 1\xff", "## @const a 1\n"},
+		{"\x7f", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.in, func(t *testing.T) {

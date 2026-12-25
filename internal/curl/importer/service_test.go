@@ -2,10 +2,15 @@ package importer
 
 import (
 	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
@@ -92,5 +97,107 @@ func TestImportWarnsAboutIgnoredShellText(t *testing.T) {
 	}
 	if req := doc.Requests[0]; req.URL != "https://a.test" || req.Body.Text != "a=1" {
 		t.Errorf("first request = %s with body %q", req.URL, req.Body.Text)
+	}
+}
+
+func TestGenerateHTTPFileRefusesChangedRequest(t *testing.T) {
+	const body = "a request file cannot hold this body unchanged"
+	for _, tt := range []struct{ cmd, want string }{
+		{"--data-raw '/* active */\nSELECT 1'", body},
+		{"--data-raw '/* open'", body},
+		{"-d 'SELECT 1\n-- active\nFROM users'", body},
+		{"--data-binary '# Title\n\nText'", body},
+		{"--json '// a\n{}'", body},
+		{"-d '> a'", body},
+		{"-d 'a\n### B\nGET https://b.test'", body},
+		{"-d 'a\n# @auth command argv=[\"date\"]'", body},
+		{"--data-raw $'a\\r# @auth command argv=[\"date\"]'", body},
+		{"--data-raw $'a\\n\\x01# @auth command argv=[\"date\"]'", body},
+		{"--data-raw 'a\n\f\nb'", body},
+		{"--data-raw 'a\n \u00a0\nb'", body},
+		{"--data-raw 'a\r\n\r\r\nb'", body},
+		{"--data-raw ' '", body},
+		{"-d '\n'", body},
+		{"--form-string 'a=### b'", body},
+		{"--next https://c.test -d '# a'", body},
+		{"-H 'X-A;'", "a header name is not valid"},
+		{"-X PURGE", "a request file cannot send this PURGE request"},
+	} {
+		dst := filepath.Join(t.TempDir(), "out.http")
+		svc := Service{Writer: NewFileWriter()}
+		err := svc.GenerateHTTPFile(
+			t.Context(),
+			"curl https://a.test\ncurl https://b.test "+tt.cmd,
+			dst,
+			WriterOptions{},
+		)
+		if err == nil || !strings.HasPrefix(err.Error(), "curl command 2: "+tt.want) {
+			t.Errorf("%s: error = %v, want %q", tt.cmd, err, tt.want)
+		}
+		if _, err := os.Stat(dst); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s: a file was written", tt.cmd)
+		}
+	}
+}
+
+func TestGenerateHTTPFileErrorsHideValues(t *testing.T) {
+	const secret = "tok_live_7Hd4"
+	for _, cmd := range []string{
+		"-X PURGE 'https://ada:" + secret + "@api.test/x'",
+		"-X QUERY 'https://api.test/x?api_key=" + secret + "'",
+		"https://api.test -H 'Authorization Bearer " + secret + "'",
+		"https://api.test -H 'X-Api-Key=" + secret + "'",
+		"https://api.test -d '# @auth bearer " + secret + "'",
+		"'https://api.test?api_key=" + secret + "\n'x",
+		"https://api.test -H 'Authorization: Bearer " + secret + "\nx'",
+		"https://api.test -b 'session=" + secret + "\nx'",
+		"https://api.test -x 'http://ada:" + secret + "@proxy.test\nx'",
+		"https://api.test -d '@" + secret + "\nx'",
+		"-H Authorization: Bearer " + secret + " https://api.test",
+	} {
+		svc := Service{Writer: NewFileWriter()}
+		err := svc.GenerateHTTPFile(t.Context(), "curl "+cmd, filepath.Join(t.TempDir(), "out.http"), WriterOptions{})
+		if err == nil || strings.Contains(err.Error(), secret) {
+			t.Errorf("%s: error = %v, want one without the secret", cmd, err)
+		}
+	}
+}
+
+func TestGenerateHTTPFileKeepsBody(t *testing.T) {
+	const blank = "Warning: blank lines in the body are sent without their spaces"
+	for _, tt := range []struct {
+		cmd, want string
+		file      string
+		warn      bool
+	}{
+		{cmd: "--json '\n{\n\n  \"a\": \"# b\"\n}\n'", want: "\n{\n\n  \"a\": \"# b\"\n}\n"},
+		{cmd: "--json '\n  {\n  \n  \"a\": 1\n  }\n  '", want: "\n  {\n\n  \"a\": 1\n  }\n", warn: true},
+		{cmd: "-d 'a=1\r\n\t\r\nb=2'", want: "a=1\r\n\r\nb=2", warn: true},
+		{cmd: "-d 'a\nb  \n\n c '", want: "a\nb  \n\n c "},
+		{cmd: "-d 'a # b /* c'", want: "a # b /* c"},
+		{cmd: "-d a=1 -d b=2", want: "a=1&b=2"},
+		{cmd: "--data-raw '< a'", want: "< a"},
+		{cmd: "-d @a.json", file: "a.json"},
+		{cmd: "-I"},
+	} {
+		dst := filepath.Join(t.TempDir(), "out.http")
+		cmd := "curl https://a.test " + tt.cmd + "\ncurl https://b.test"
+		svc := Service{Writer: NewFileWriter()}
+		if err := svc.GenerateHTTPFile(t.Context(), cmd, dst, WriterOptions{}); err != nil {
+			t.Errorf("%s: %v", tt.cmd, err)
+			continue
+		}
+		data, err := os.ReadFile(dst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc := parser.Parse(dst, data)
+		if len(doc.Requests) != 2 || strings.Contains(string(data), blank) != tt.warn {
+			t.Errorf("%s: want 2 requests and warning %t in:\n%s", tt.cmd, tt.warn, data)
+			continue
+		}
+		if got := doc.Requests[0].Body; got.Text != tt.want || got.FilePath != tt.file {
+			t.Errorf("%s: body = %q, file = %q, want %q, %q", tt.cmd, got.Text, got.FilePath, tt.want, tt.file)
+		}
 	}
 }

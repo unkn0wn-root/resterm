@@ -24,9 +24,13 @@ Most curl flags have a direct equivalent:
 | `-k`, `-x`, `-L`, `-m` | The `http-insecure`, `proxy`, `followredirects`, and `timeout` settings. |
 | `--cacert`, `--cert`, `--key` | The `http-root-cas`, `http-client-cert`, and `http-client-key` settings. |
 
+Several data flags are joined with `&`, and a `--json` value is added without a separator. A file, as in `-d @body.json`, cannot be combined with other data. Resterm sends it as it is, while curl removes the line breaks for `-d`. The data is sent as a form (`application/x-www-form-urlencoded`), even when it looks like JSON, and `--json` sets `Content-Type` and `Accept` to `application/json`. A `-H` header with the same name wins.
+
+A body has to stay the same in a request file. If a line would read as a comment, script or directive there, the import stops and writes nothing. That is a line that starts with `#`, `//`, `--`, `/*` or `>`, also after spaces. In a multipart body only `###` counts. A body of only spaces, or with control characters, is refused too. Save the text in a file next to the request file and use `--data-binary @file`. Lines of only spaces become empty lines, with a warning.
+
 `-A ''` becomes an empty `User-Agent:` header, so the request sends no User-Agent, as curl does. Several `-b` values are joined into one `Cookie` header, as curl does. A `-b` value without `=` names a cookie file, as in curl, and the file is not read.
 
-Other flags, such as `--retry`, `--connect-timeout`, `--max-redirs`, `-v`, `-o`, and `--http2`, are ignored. The generated file starts with a comment that names the Resterm version, then the original command under `Source:`, then a warning for each ignored flag, each cookie file, and shell text that is not part of the request.
+Other flags, such as `--retry`, `--connect-timeout`, `--max-redirs`, `-v`, `-o`, and `--http2`, are ignored. The generated file starts with a comment that names the Resterm version, then the original command under `Source:`, then a warning for each ignored flag, each cookie file, blank lines that lost their spaces, and shell text that is not part of the request.
 
 Such text is a redirect like `> out.json`, or anything after the command, like `| jq .`, `&& echo done`, or a `# comment`. A command with two URLs is an error, so use one curl command per URL.
 

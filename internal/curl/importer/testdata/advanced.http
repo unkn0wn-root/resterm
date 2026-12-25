@@ -59,6 +59,7 @@ X-Flag: yes
 
 ### POST https://api.example.com/json
 POST https://api.example.com/json
+Accept: application/json
 Content-Type: application/json
 X-Json: 1
 

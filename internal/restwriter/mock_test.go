@@ -200,6 +200,25 @@ func TestRenderRejectsUnsafeMockBodies(t *testing.T) {
 	}
 }
 
+func TestRenderMockStatusWithoutBody(t *testing.T) {
+	for _, status := range []int{http.StatusNoContent, http.StatusResetContent, http.StatusNotModified} {
+		for _, tt := range []struct {
+			body restfile.BodySource
+			ok   bool
+		}{
+			{ok: true},
+			{body: restfile.BodySource{Text: "a"}},
+			{body: restfile.BodySource{FilePath: "a.txt"}},
+		} {
+			mock := &restfile.Mock{Responses: []restfile.MockResponse{{Status: status, Body: tt.body}}}
+			_, err := Render(&restfile.Document{Mocks: []*restfile.Mock{mock}}, Options{})
+			if (err == nil) != tt.ok {
+				t.Errorf("status %d, body %+v: error = %v", status, tt.body, err)
+			}
+		}
+	}
+}
+
 func TestCheckMockBody(t *testing.T) {
 	for _, body := range []string{"", " ", "\t", " \n", "\n ", "\n a", "a\n\n", "\n\nhi"} {
 		if got, err := CheckMockBody(body); err != nil || got != body {

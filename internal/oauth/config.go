@@ -63,7 +63,8 @@ func (cfg Config) Resolved() Config {
 	return cfg
 }
 
-// Validate reports a missing setting that every token request of the grant needs.
+// Validate reports a missing setting or an unsupported option before any token
+// request is made.
 func (cfg Config) Validate() error {
 	cfg = cfg.Resolved()
 	if cfg.TokenURL == "" {
@@ -72,13 +73,47 @@ func (cfg Config) Validate() error {
 			"@auth oauth2 requires token_url (include it once per cache_key to seed the cache)",
 		)
 	}
+	if err := cfg.checkGrant(); err != nil {
+		return err
+	}
 	// A client assertion identifies the client by itself (RFC 7521, section 4.2).
 	needsID := cfg.GrantType == GrantAuthorizationCode ||
 		cfg.GrantType == GrantClientCredentials && cfg.Extra["client_assertion"] == ""
 	if needsID && cfg.ClientID == "" {
 		return diag.New(diag.ClassAuth, "@auth oauth2 requires client_id")
 	}
-	return nil
+	_, err := cfg.clientAuth()
+	return err
+}
+
+func (cfg Config) checkGrant() error {
+	switch cfg.GrantType {
+	case GrantClientCredentials, GrantPassword, GrantAuthorizationCode:
+		return nil
+	default:
+		// The value is lowercased by now, so masking would miss a secret in it.
+		return diag.Newf(
+			diag.ClassAuth,
+			"unsupported grant. Use %s, %s or %s",
+			GrantClientCredentials, GrantPassword, GrantAuthorizationCode,
+		)
+	}
+}
+
+// clientAuth reports how a resolved config sends the client credentials.
+func (cfg Config) clientAuth() (string, error) {
+	switch cfg.ClientAuth {
+	case ClientAuthBody:
+		return ClientAuthBody, nil
+	case "", ClientAuthBasic:
+		if cfg.ClientSecret == "" && (cfg.ClientAuth == "" || cfg.GrantType == GrantAuthorizationCode) {
+			return ClientAuthBody, nil
+		}
+		return ClientAuthBasic, nil
+	default:
+		// The value is lowercased by now, so masking would miss a secret in it.
+		return "", diag.Newf(diag.ClassAuth, "unsupported client_auth. Use %s or %s", ClientAuthBasic, ClientAuthBody)
+	}
 }
 
 func normalizeFields(fn func(string) string, fields ...*string) {

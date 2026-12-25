@@ -16,15 +16,18 @@ func ValidateMocks(src mock.Sources, doc *restfile.Document) error {
 		return nil
 	}
 	if _, err := mock.Load(src, doc); err != nil {
-		return errors.New("recorded mocks conflict with the document or cannot load their fixtures")
+		return fmt.Errorf("recorded mocks cannot be loaded: %w", err)
 	}
 	return nil
 }
 
 func ParseOverlay(path, text string) (*restfile.Document, error) {
 	doc := parser.Parse(path, []byte(text))
-	if parser.Check(doc) != nil {
-		return nil, errors.New("recording cannot be inserted into a document with parse errors")
+	if err := parser.Check(doc); err != nil {
+		return nil, fmt.Errorf(
+			"recording cannot be inserted into a document with parse errors. Fix them first: %w",
+			err,
+		)
 	}
 	return doc, nil
 }
@@ -46,18 +49,10 @@ func (p *Plan) AppendTo(before *restfile.Document) (*restfile.Document, error) {
 		}
 		return nil, errors.New("recording cannot be inserted into the document")
 	}
-	var missing error
 	for _, joint := range joints(existing) {
-		after, err := check.Verify(existing + joint + p.Text)
-		if err == nil {
+		if after, err := check.Verify(existing + joint + p.Text); err == nil {
 			return after, nil
 		}
-		if errors.Is(err, restwriter.ErrMissingItem) {
-			missing = err
-		}
-	}
-	if missing != nil {
-		return nil, fmt.Errorf("%w. Check for an unclosed /* comment and retry", missing)
 	}
 	return nil, errors.New("appending the recording would change existing content. End the file with ### and retry")
 }

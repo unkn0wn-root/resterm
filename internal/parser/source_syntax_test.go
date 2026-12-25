@@ -349,18 +349,69 @@ func TestSourceSyntaxMockAgreesWithParser(t *testing.T) {
 		prefixes = append(prefixes, tag, tag+" value", "###\n"+tag, "###\n"+tag+" value")
 	}
 
-	for no, prefix := range prefixes {
-		source := prefix
-		if source != "" {
-			source += "\n"
+	mocks := []string{
+		"# @mock method=GET path=/health\n",
+		"/* @mock method=GET path=/health */\n",
+		"/**\n * @mock method=GET path=/health\n * @match query={\"a\":\"1\"}\n */\n",
+	}
+	for _, prefix := range prefixes {
+		if prefix != "" {
+			prefix += "\n"
 		}
-		source += "# @mock method=GET path=/health\nHTTP/1.1 200 OK\n\n# body marker\n"
+		for _, mock := range mocks {
+			source := prefix + mock + "HTTP/1.1 200 OK\n\n# body marker\n"
 
-		body := strings.Count(source, "\n") - 1
-		got := classifySource(source)[body].Kind
-		mocked := len(Parse("agree.http", []byte(source)).Mocks) == 1
-		if (got == SourceLineLiteral) != mocked {
-			t.Fatalf("case %d: body kind = %v, parser found mock = %v", no, got, mocked)
+			body := strings.Count(source, "\n") - 1
+			got := classifySource(source)[body].Kind
+			mocked := len(Parse("agree.http", []byte(source)).Mocks) == 1
+			if (got == SourceLineLiteral) != mocked {
+				t.Fatalf("%q: body kind = %v, parser found mock = %v", source, got, mocked)
+			}
+		}
+	}
+}
+
+func TestSourceSyntaxMockInBlockComment(t *testing.T) {
+	src := "/**\n * @mock method=GET path=/health\n * @match query={\"a\":\"1\"}\n */\nHTTP/1.1 200 OK\n\n# body\n"
+	assertSourceKinds(t, classifySource(src)[:7], []SourceLineKind{
+		SourceLineComment,
+		SourceLineDirective,
+		SourceLineDirective,
+		SourceLineComment,
+		SourceLineLiteral,
+		SourceLineLiteral,
+		SourceLineLiteral,
+	})
+}
+
+func TestSourceSyntaxBlockCommentBelowMock(t *testing.T) {
+	src := "# @mock method=GET path=/health\n/*\n * @match query={\"a\":\"1\"}\n */\nHTTP/1.1 200 OK\n\n/* body\n"
+	assertSourceKinds(t, classifySource(src)[:7], []SourceLineKind{
+		SourceLineDirective,
+		SourceLineComment,
+		SourceLineDirective,
+		SourceLineComment,
+		SourceLineLiteral,
+		SourceLineLiteral,
+		SourceLineLiteral,
+	})
+
+	src = "# @mock method=GET path=/health\n/* open\nHTTP/1.1 200 OK\n"
+	assertSourceKinds(t, classifySource(src)[1:3], []SourceLineKind{SourceLineComment, SourceLineComment})
+}
+
+// The first @mock wins, so its sequence option decides how the response lines read.
+func TestSourceSyntaxSecondMockInBlockComment(t *testing.T) {
+	const tail = " */\nHTTP/1.1 200 OK\n\na\n---\n# c\n"
+	for _, tt := range []struct {
+		src  string
+		want SourceLineKind
+	}{
+		{"/**\n * @mock method=GET path=/a\n * @mock method=GET path=/b sequence=s\n" + tail, SourceLineLiteral},
+		{"/**\n * @mock method=GET path=/a sequence=s\n * @mock method=GET path=/b\n" + tail, SourceLineComment},
+	} {
+		if got := classifySource(tt.src)[8].Kind; got != tt.want {
+			t.Errorf("%q: line 9 kind = %v, want %v", tt.src, got, tt.want)
 		}
 	}
 }
