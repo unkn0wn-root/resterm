@@ -194,6 +194,7 @@ func TestRunHidesSecretInUnsupportedOAuthOption(t *testing.T) {
 	const secret = "Kx7QmPz9TvLw2RbN"
 	for option, want := range map[string]string{
 		"client_auth": "unsupported client_auth. Use basic or body",
+		"grant":       "unsupported grant. Use client_credentials, password or authorization_code",
 	} {
 		t.Run(option, func(t *testing.T) {
 			dir := t.TempDir()

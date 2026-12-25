@@ -551,7 +551,12 @@ func (m *Manager) requestToken(
 			}
 		}
 	default:
-		return Token{}, diag.Newf(diag.ClassAuth, "unsupported oauth2 grant type: %s", grant)
+		// The value is lowercased by now, so masking would miss a secret in it.
+		return Token{}, diag.Newf(
+			diag.ClassAuth,
+			"unsupported grant. Use %s, %s or %s",
+			GrantClientCredentials, GrantPassword, GrantAuthorizationCode,
+		)
 	}
 
 	headers := make(http.Header)
