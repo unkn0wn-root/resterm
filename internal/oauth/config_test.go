@@ -18,6 +18,10 @@ func TestConfigValidate(t *testing.T) {
 			cfg:  Config{TokenURL: url, GrantType: GrantAuthorizationCode, Extra: assertion},
 			want: "@auth oauth2 requires client_id",
 		},
+		"unknown grant": {
+			cfg:  Config{TokenURL: url, GrantType: "implicit"},
+			want: "unsupported grant. Use client_credentials, password or authorization_code",
+		},
 		"client auth basic": {cfg: Config{TokenURL: url, ClientID: "id", ClientAuth: " BASIC "}},
 		"client auth body":  {cfg: Config{TokenURL: url, ClientID: "id", ClientAuth: "Body"}},
 		"client auth header": {

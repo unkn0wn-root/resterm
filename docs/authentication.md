@@ -269,7 +269,7 @@ Scopes:
 | `auth_url` | For auth code | - | Authorization endpoint. Required when `grant=authorization_code`. |
 | `client_id` | Yes | - | Your application's client ID. Optional for `grant=password`, and for `grant=client_credentials` with a `client_assertion`. |
 | `client_secret` | No | - | Client secret (omit for public clients using PKCE). |
-| `grant` | No | `client_credentials` | Grant type: `client_credentials`, `password`, or `authorization_code`. |
+| `grant` | No | `client_credentials` | Grant type: `client_credentials`, `password`, or `authorization_code`. Any other value is an error. |
 | `scope` | No | - | Space-separated scopes to request. |
 | `audience` | No | - | Target API audience (for example, Auth0). |
 | `resource` | No | - | Resource indicator (for example, Azure AD). |

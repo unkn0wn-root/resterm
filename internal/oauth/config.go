@@ -63,8 +63,8 @@ func (cfg Config) Resolved() Config {
 	return cfg
 }
 
-// Validate reports a missing setting or an unsupported client_auth before any
-// token request is made.
+// Validate reports a missing setting or an unsupported option before any token
+// request is made.
 func (cfg Config) Validate() error {
 	cfg = cfg.Resolved()
 	if cfg.TokenURL == "" {
@@ -72,6 +72,9 @@ func (cfg Config) Validate() error {
 			diag.ClassAuth,
 			"@auth oauth2 requires token_url (include it once per cache_key to seed the cache)",
 		)
+	}
+	if err := cfg.checkGrant(); err != nil {
+		return err
 	}
 	// A client assertion identifies the client by itself (RFC 7521, section 4.2).
 	needsID := cfg.GrantType == GrantAuthorizationCode ||
@@ -81,6 +84,20 @@ func (cfg Config) Validate() error {
 	}
 	_, err := cfg.clientAuth()
 	return err
+}
+
+func (cfg Config) checkGrant() error {
+	switch cfg.GrantType {
+	case GrantClientCredentials, GrantPassword, GrantAuthorizationCode:
+		return nil
+	default:
+		// The value is lowercased by now, so masking would miss a secret in it.
+		return diag.Newf(
+			diag.ClassAuth,
+			"unsupported grant. Use %s, %s or %s",
+			GrantClientCredentials, GrantPassword, GrantAuthorizationCode,
+		)
+	}
 }
 
 // clientAuth reports how a resolved config sends the client credentials.

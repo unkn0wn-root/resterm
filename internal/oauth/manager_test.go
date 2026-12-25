@@ -833,7 +833,7 @@ func TestManagerRefreshUsesTheFetchClientAuth(t *testing.T) {
 	}
 }
 
-func TestManagerRefusesUnknownClientAuth(t *testing.T) {
+func TestManagerRefusesUnsupportedOptions(t *testing.T) {
 	const want = "unsupported client_auth. Use basic or body"
 	mgr := NewManager(nil)
 	mgr.SetRequestFunc(func(context.Context, *restfile.Request, httpx.Options) (*httpx.Response, error) {
@@ -854,27 +854,33 @@ func TestManagerRefusesUnknownClientAuth(t *testing.T) {
 		!strings.Contains(err.Error(), want) {
 		t.Errorf("refreshToken() error = %v, want %q", err, want)
 	}
+
+	cfg.ClientAuth, cfg.GrantType = "", "implicit"
+	if _, err := mgr.Token(t.Context(), "dev", cfg, httpx.Options{}, false); err == nil ||
+		diag.ClassOf(err) != diag.ClassAuth || !strings.Contains(err.Error(), "unsupported grant.") {
+		t.Errorf("Token() error = %v, want an unsupported grant", err)
+	}
 }
 
-func TestManagerRestoreDropsUnknownClientAuth(t *testing.T) {
+func TestManagerRestoreDropsUnsupportedOptions(t *testing.T) {
 	expired := time.Now().Add(-time.Hour)
 	var entries []SnapshotEntry
 	var want []string
 	for _, auth := range []string{"none", "post", "", "basic", " Body "} {
-		for _, grant := range []string{GrantClientCredentials, GrantPassword, GrantAuthorizationCode} {
+		for _, grant := range []string{"", GrantClientCredentials, " Password ", GrantAuthorizationCode, "implicit"} {
 			for _, cacheKey := range []string{"", "github"} {
 				for _, token := range []Token{
 					{AccessToken: "token-1"},
 					{AccessToken: "token-1", Expiry: expired},
 					{AccessToken: "token-1", RefreshToken: "refresh-1", Expiry: expired},
 				} {
-					key := fmt.Sprintf("login-%02d", len(entries))
+					key := fmt.Sprintf("login-%03d", len(entries))
 					entries = append(entries, SnapshotEntry{
 						Key:    key,
 						Config: Config{ClientAuth: auth, GrantType: grant, CacheKey: cacheKey},
 						Token:  token,
 					})
-					if auth != "none" && auth != "post" {
+					if auth != "none" && auth != "post" && grant != "implicit" {
 						want = append(want, key)
 					}
 				}

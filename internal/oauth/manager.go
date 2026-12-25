@@ -252,9 +252,9 @@ func (m *Manager) Restore(entries []SnapshotEntry) {
 		if strings.TrimSpace(token.AccessToken) == "" {
 			continue
 		}
-		// Up to v1.20.0 any client_auth was stored. Drop such a login, so the next
-		// request logs in again.
-		if _, err := cfg.clientAuth(); err != nil {
+		// Up to v1.20.0 any grant and client_auth were stored. Drop such a login,
+		// so the next request logs in again.
+		if _, err := cfg.clientAuth(); err != nil || cfg.checkGrant() != nil {
 			continue
 		}
 		m.cache[key] = &cacheEntry{cfg: cfg, token: token, env: entry.Env}
@@ -493,6 +493,9 @@ func (m *Manager) requestToken(
 	opts httpx.Options,
 ) (Token, error) {
 	cfg = cfg.Resolved()
+	if err := cfg.checkGrant(); err != nil {
+		return Token{}, err
+	}
 	grant := cfg.GrantType
 
 	form := url.Values{}
@@ -550,13 +553,6 @@ func (m *Manager) requestToken(
 				form.Set("client_secret", cfg.ClientSecret)
 			}
 		}
-	default:
-		// The value is lowercased by now, so masking would miss a secret in it.
-		return Token{}, diag.Newf(
-			diag.ClassAuth,
-			"unsupported grant. Use %s, %s or %s",
-			GrantClientCredentials, GrantPassword, GrantAuthorizationCode,
-		)
 	}
 
 	headers := make(http.Header)
