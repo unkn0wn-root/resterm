@@ -14,6 +14,8 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
+
+	"github.com/unkn0wn-root/resterm/internal/restwriter"
 )
 
 func TestHorizontalAutoScroll(t *testing.T) {
@@ -2477,5 +2479,21 @@ func TestSetSelectionRangeCountsRunes(t *testing.T) {
 	}
 	if allocs := testing.AllocsPerRun(10, func() { m.SetSelectionRange(0, total) }); allocs != 0 {
 		t.Fatalf("SetSelectionRange allocs = %.0f, want 0", allocs)
+	}
+}
+
+// The editor drops some characters when it opens a file. A generated body that
+// holds one would read differently there, so the writer has to refuse it.
+func TestWriterRefusesCharactersTheEditorDrops(t *testing.T) {
+	ta := newTextArea()
+	for r := range unicode.MaxRune + 1 {
+		in := "a" + string(r) + "#"
+		ta.SetValue(in)
+		if ta.Value() == in || r == '\t' {
+			continue
+		}
+		if _, err := restwriter.CheckInlineBody(in); err == nil {
+			t.Errorf("%U: the editor holds %q", r, ta.Value())
+		}
 	}
 }

@@ -3,15 +3,47 @@ package restwriter
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
 
+	"github.com/unkn0wn-root/resterm/internal/http/header"
 	"github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
+// ErrBodyChanged reports a body that a request file reads back as something else.
+var ErrBodyChanged = errors.New("body has lines a request file reads as syntax")
+
 var errChanged = errors.New("generated content changed when parsed")
+
+// CheckRequest writes req and reads it back, so a request that a file cannot
+// hold is refused before it is saved.
+func CheckRequest(req *restfile.Request) error {
+	if _, err := CheckInlineBody(req.Body.Text); err != nil {
+		return fmt.Errorf("%w: %w", ErrBodyChanged, err)
+	}
+	for name := range req.Headers {
+		if !header.Valid(name) {
+			return errors.New("a header name is not valid")
+		}
+	}
+	text, err := Render(&restfile.Document{Requests: []*restfile.Request{req}}, Options{})
+	if err != nil {
+		return err
+	}
+	doc := parser.Parse("", []byte(text))
+	switch {
+	case len(doc.Requests) != 1:
+		return fmt.Errorf("a request file cannot send this %s request", req.Method)
+	case doc.Requests[0].Body.Text != req.Body.Text:
+		return ErrBodyChanged
+	case len(doc.Errors) > 0:
+		return errChanged
+	}
+	return CheckRequestContent(doc.Requests[0], req)
+}
 
 func sameBody(got, want restfile.BodySource) bool {
 	return got.Text == want.Text && got.FilePath == want.FilePath

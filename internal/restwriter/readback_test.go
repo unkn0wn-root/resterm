@@ -1,6 +1,7 @@
 package restwriter
 
 import (
+	"net/http"
 	"strings"
 	"testing"
 
@@ -194,5 +195,57 @@ func TestAppendCheckGuardsDeclarationsAndSettings(t *testing.T) {
 	}
 	if _, err := (AppendCheck{}).Verify(tail); err == nil || !strings.Contains(err.Error(), "before and added") {
 		t.Fatalf("expected clear invalid-input error, got %v", err)
+	}
+}
+
+func TestCheckRequest(t *testing.T) {
+	body := func(text string) *restfile.Request {
+		return &restfile.Request{Method: "POST", URL: "https://api.test/x", Body: restfile.BodySource{Text: text}}
+	}
+	variable := body("@a = 1")
+	variable.Body.Options.Includes = restfile.BodyIncludesDisabled
+	header := func(name string) *restfile.Request {
+		return &restfile.Request{Method: "GET", URL: "https://api.test/x", Headers: http.Header{name: {"1"}}}
+	}
+	const changed = "body has lines a request file reads as syntax"
+	for name, tt := range map[string]struct {
+		req  *restfile.Request
+		want string
+	}{
+		"no body":               {req: header("X-A")},
+		"json":                  {req: body("\n{\n  \"a\": 1\n}\n")},
+		"file":                  {req: &restfile.Request{Method: "PUT", URL: "https://api.test/x", Body: restfile.BodySource{FilePath: "a.bin"}}},
+		"variable as text":      {req: variable},
+		"variable":              {req: body("@a = 1"), want: changed},
+		"comment":               {req: body("a\n-- b"), want: changed},
+		"open block comment":    {req: body("/* a"), want: changed},
+		"directive":             {req: body("a\n# @auth command argv=[\"date\"]"), want: changed},
+		"second request":        {req: body("a\n\n### B\nGET https://api.test/b"), want: changed + ": body contains a request separator"},
+		"crlf and tab":          {req: body("a\r\n\tb")},
+		"carriage return":       {req: body("a\r# @auth command argv=[\"date\"]"), want: changed + ": body contains control or replacement characters"},
+		"control character":     {req: body("a\n\x01# @auth command argv=[\"date\"]"), want: changed + ": body contains control or replacement characters"},
+		"replacement character": {req: body("a\n\ufffd# @auth command argv=[\"date\"]"), want: changed + ": body contains control or replacement characters"},
+		"invalid utf-8":         {req: body("a\n\xff# b"), want: changed + ": body is not valid UTF-8"},
+		"only spaces":           {req: body(" "), want: changed},
+		"line break in header": {
+			req:  &restfile.Request{Method: "GET", URL: "https://api.test/x", Headers: http.Header{"X-A": {"1\n2"}}},
+			want: `writer: header "X-A: 1\n2" has a line break`,
+		},
+		"bad header name":    {req: header("X-A;"), want: "a header name is not valid"},
+		"header as variable": {req: header("@a"), want: "a header name is not valid"},
+		"method": {
+			req:  &restfile.Request{Method: "PURGE", URL: "https://api.test/x"},
+			want: "a request file cannot send this PURGE request",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got string
+			if err := CheckRequest(tt.req); err != nil {
+				got = err.Error()
+			}
+			if got != tt.want {
+				t.Fatalf("CheckRequest() = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }

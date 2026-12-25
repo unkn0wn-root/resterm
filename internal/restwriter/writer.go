@@ -135,14 +135,19 @@ func Render(doc *restfile.Document, opts Options) (string, error) {
 }
 
 // Header text can carry spec text, so a line that reads as a directive gets a
-// second # to stay a comment.
+// second # to stay a comment. A character the editor drops could hide one.
 func renderHeader(b *output, text string) {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return
 	}
 	for line := range strings.FieldsFuncSeq(text, isLineBreak) {
-		line = strings.TrimSpace(line)
+		line = strings.TrimSpace(strings.Map(func(r rune) rune {
+			if editorDrops(r) {
+				return -1
+			}
+			return r
+		}, line))
 		if line == "" {
 			continue
 		}

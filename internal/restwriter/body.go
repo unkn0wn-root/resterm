@@ -7,7 +7,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/parser/bodyref"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/str"
@@ -47,8 +46,8 @@ func CheckInlineBody(body string) (string, error) {
 			return "", errors.New("body contains a line longer than the parser limit")
 		case strings.HasPrefix(strings.TrimSpace(line), "###"):
 			return "", errors.New("body contains a request separator")
-		case strings.ContainsFunc(line, isBodyControl):
-			return "", errors.New("body contains control characters")
+		case strings.ContainsFunc(line, editorDrops):
+			return "", errors.New("body contains control or replacement characters")
 		}
 	}
 	return body, nil
@@ -72,19 +71,14 @@ func CheckRequestBody(body, contentType string) (string, error) {
 	if contentType != "" {
 		req.Headers.Set("Content-Type", contentType)
 	}
-	text, err := Render(&restfile.Document{Requests: []*restfile.Request{req}}, Options{})
-	if err != nil {
+	if err := CheckRequest(req); err != nil {
 		return "", err
-	}
-	doc := parser.Parse("", []byte(text))
-	if parser.Check(doc) != nil || len(doc.Requests) != 1 ||
-		doc.Requests[0].Body.Text != body {
-		return "", errors.New("body has lines a request file reads as syntax")
 	}
 	return body, nil
 }
 
-// A tab is the one control character a body may carry through the parser.
-func isBodyControl(r rune) bool {
-	return unicode.IsControl(r) && r != '\t'
+// editorDrops reports a character that the editor removes, or turns into a line
+// break, when it opens a file. The rest of the line could then read as syntax.
+func editorDrops(r rune) bool {
+	return r == utf8.RuneError || unicode.IsControl(r) && r != '\t'
 }
