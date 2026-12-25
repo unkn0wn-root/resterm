@@ -39,7 +39,6 @@ var defs = map[string]*optDef{
 	"data-json":       {key: "data-json", kind: optVal, fn: optJSON},
 	"data":            {key: "data", kind: optVal, fn: optData},
 	"data-raw":        {key: "data-raw", kind: optVal, fn: optDataRaw},
-	"data-binary":     {key: "data-binary", kind: optVal, fn: optDataBin},
 	"data-urlencode":  {key: "data-urlencode", kind: optVal, fn: optDataURL},
 	"form":            {key: "form", kind: optVal, fn: optForm},
 	"form-string":     {key: "form-string", kind: optVal, fn: optFormStr},
@@ -117,7 +116,7 @@ var longDefs = map[string]*optDef{
 	"data-ascii":            defs["data"],
 	"data-urlencode":        defs["data-urlencode"],
 	"data-raw":              defs["data-raw"],
-	"data-binary":           defs["data-binary"],
+	"data-binary":           defs["data"],
 	"form":                  defs["form"],
 	"form-string":           defs["form-string"],
 	"upload-file":           defs["upload-file"],
@@ -272,23 +271,17 @@ func optURL(st *segState, val string) error {
 }
 
 func optJSON(st *segState, val string) error {
-	if err := st.body.addBinary(val); err != nil {
-		return err
-	}
-	ensureJSONHeader(st.hdr)
-	return nil
+	st.flagHdr.Set(headerContentType, mimeJSON)
+	st.flagHdr.Set(headerAccept, mimeJSON)
+	return st.body.addJSON(val)
 }
 
 func optData(st *segState, val string) error {
-	return st.body.addData(val, true)
+	return st.body.addData(val)
 }
 
 func optDataRaw(st *segState, val string) error {
 	return st.body.addRaw(val)
-}
-
-func optDataBin(st *segState, val string) error {
-	return st.body.addBinary(val)
 }
 
 func optDataURL(st *segState, val string) error {
@@ -308,7 +301,7 @@ func optUp(st *segState, val string) error {
 		st.m = "PUT"
 		st.exp = true
 	}
-	return st.body.addFile(val)
+	return st.body.addFile(bodyKindUpload, val)
 }
 
 func optGet(st *segState, _ string) error {

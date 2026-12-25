@@ -29,12 +29,6 @@ func ParseCommands(command string) ([]*restfile.Request, error) {
 	return reqs, nil
 }
 
-func ensureJSONHeader(h http.Header) {
-	if h.Get(headerContentType) == "" {
-		h.Set(headerContentType, mimeJSON)
-	}
-}
-
 func addHeader(h http.Header, raw string) {
 	name, value := splitHeader(raw)
 	if name != "" {

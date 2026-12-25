@@ -24,6 +24,8 @@ Most curl flags have a direct equivalent:
 | `-k`, `-x`, `-L`, `-m` | The `http-insecure`, `proxy`, `followredirects`, and `timeout` settings. |
 | `--cacert`, `--cert`, `--key` | The `http-root-cas`, `http-client-cert`, and `http-client-key` settings. |
 
+Several data flags are joined with `&`, and a `--json` value is added without a separator. A file, as in `-d @body.json`, cannot be combined with other data. The data is sent as a form (`application/x-www-form-urlencoded`), even when it looks like JSON, and `--json` sets `Content-Type` and `Accept` to `application/json`. A `-H` header with the same name wins.
+
 `-A ''` becomes an empty `User-Agent:` header, so the request sends no User-Agent, as curl does. Several `-b` values are joined into one `Cookie` header, as curl does. A `-b` value without `=` names a cookie file, as in curl, and the file is not read.
 
 Other flags, such as `--retry`, `--connect-timeout`, `--max-redirs`, `-v`, `-o`, and `--http2`, are ignored. The generated file starts with a comment that names the Resterm version, then the original command under `Source:`, then a warning for each ignored flag, each cookie file, and shell text that is not part of the request.

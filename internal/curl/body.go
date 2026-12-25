@@ -23,7 +23,8 @@ const (
 	bodyKindNone bodyKind = iota
 	bodyKindData
 	bodyKindMultipart
-	bodyKindFile
+	bodyKindFile   // a file given to a data flag
+	bodyKindUpload // the file given to -T
 )
 
 type partMode uint8
@@ -46,11 +47,10 @@ type multipartPart struct {
 }
 
 type bodyBuilder struct {
-	kind    bodyKind
-	data    []string
-	hasForm bool
-	multi   []multipartPart
-	file    string
+	kind  bodyKind
+	data  strings.Builder
+	multi []multipartPart
+	file  string
 }
 
 func (k bodyKind) String() string {
@@ -63,6 +63,8 @@ func (k bodyKind) String() string {
 		return "multipart"
 	case bodyKindFile:
 		return "file"
+	case bodyKindUpload:
+		return "upload"
 	default:
 		return "unknown"
 	}
@@ -83,48 +85,38 @@ func (b *bodyBuilder) ensureKind(kind bodyKind) error {
 	return nil
 }
 
-func (b *bodyBuilder) addData(val string, guess bool) error {
-	if guess {
-		if path, ok := strings.CutPrefix(val, "@"); ok {
-			return b.addFile(path)
-		}
-	}
-	if err := b.ensureKind(bodyKindData); err != nil {
-		return err
-	}
-	if guess && looksLikeForm(val) {
-		b.hasForm = true
-	}
-	if val != "" {
-		b.data = append(b.data, val)
-	}
-	return nil
-}
-
-func (b *bodyBuilder) addBinary(val string) error {
+func (b *bodyBuilder) addData(val string) error {
 	if path, ok := strings.CutPrefix(val, "@"); ok {
-		return b.addFile(path)
+		return b.addFile(bodyKindFile, path)
 	}
 	return b.addRaw(val)
 }
 
 func (b *bodyBuilder) addRaw(val string) error {
+	return b.addText("&", val)
+}
+
+func (b *bodyBuilder) addJSON(val string) error {
+	if path, ok := strings.CutPrefix(val, "@"); ok {
+		return b.addFile(bodyKindFile, path)
+	}
+	return b.addText("", val)
+}
+
+func (b *bodyBuilder) addText(sep, val string) error {
 	if err := b.ensureKind(bodyKindData); err != nil {
 		return err
 	}
-	if val != "" {
-		b.data = append(b.data, val)
+	if b.data.Len() > 0 {
+		b.data.WriteString(sep)
 	}
+	b.data.WriteString(val)
 	return nil
 }
 
 // addURLEncoded encodes the content of [name]=content as curl does. To curl, "@"
 // names a file only when raw has no "=".
 func (b *bodyBuilder) addURLEncoded(raw string) error {
-	if err := b.ensureKind(bodyKindData); err != nil {
-		return err
-	}
-	b.hasForm = true
 	name, val, ok := strings.Cut(raw, "=")
 	switch {
 	case !ok && strings.Contains(raw, "@"):
@@ -136,10 +128,7 @@ func (b *bodyBuilder) addURLEncoded(raw string) error {
 	if name != "" {
 		data = name + "=" + data
 	}
-	if data != "" {
-		b.data = append(b.data, data)
-	}
-	return nil
+	return b.addRaw(data)
 }
 
 func (b *bodyBuilder) addFormPart(raw string, literal bool, warn *WarningCollector) error {
@@ -154,15 +143,17 @@ func (b *bodyBuilder) addFormPart(raw string, literal bool, warn *WarningCollect
 	return nil
 }
 
-func (b *bodyBuilder) addFile(path string) error {
+func (b *bodyBuilder) addFile(kind bodyKind, path string) error {
 	clean := strings.TrimSpace(path)
 	if clean == "" {
 		return fmt.Errorf("empty body file reference")
 	}
-	if b.kind != bodyKindNone && b.kind != bodyKindFile {
-		return fmt.Errorf("file body conflicts with other data")
+	if err := b.ensureKind(kind); err != nil {
+		return err
 	}
-	b.kind = bodyKindFile
+	if b.file != "" {
+		return fmt.Errorf("conflicting body flags: cannot use more than one file")
+	}
 	b.file = clean
 	return nil
 }
@@ -176,10 +167,10 @@ func (b *bodyBuilder) query() (string, error) {
 	case bodyKindNone:
 		return "", nil
 	case bodyKindData:
-		return strings.Join(b.data, "&"), nil
+		return b.data.String(), nil
 	case bodyKindMultipart:
 		return "", fmt.Errorf("multipart body cannot be mapped to query")
-	case bodyKindFile:
+	case bodyKindFile, bodyKindUpload:
 		return "", fmt.Errorf("file body cannot be mapped to query")
 	default:
 		return "", nil
@@ -192,18 +183,16 @@ func (b *bodyBuilder) apply(req *restfile.Request, headers http.Header) error {
 		return nil
 	}
 
+	// --json sets its own type.
+	if _, ok := headers[headerContentType]; !ok && (b.kind == bodyKindData || b.kind == bodyKindFile) {
+		headers.Set(headerContentType, mimeFormURLEncoded)
+	}
+
 	switch b.kind {
-	case bodyKindFile:
+	case bodyKindFile, bodyKindUpload:
 		req.Body = restfile.BodySource{FilePath: b.file}
 	case bodyKindData:
-		sep := "\n"
-		if b.hasForm {
-			sep = "&"
-			if _, ok := headers[headerContentType]; !ok {
-				headers.Set(headerContentType, mimeFormURLEncoded)
-			}
-		}
-		text := strings.Join(b.data, sep)
+		text := b.data.String()
 		req.Body = restfile.BodySource{Text: text}
 		if hasIncludeLine(text) {
 			req.Body.Options.Includes = restfile.BodyIncludesDisabled
@@ -242,21 +231,6 @@ func (b *bodyBuilder) apply(req *restfile.Request, headers http.Header) error {
 func hasTemplatedMediaType(ct string) bool {
 	before, after, ok := strings.Cut(ct, "{{")
 	return ok && !strings.Contains(before, ";") && strings.Contains(after, "}}")
-}
-
-func looksLikeForm(v string) bool {
-	if strings.ContainsAny(v, "\n\r") {
-		return false
-	}
-	s := strings.TrimSpace(v)
-	if s == "" {
-		return false
-	}
-	switch s[0] {
-	case '{', '[', '<':
-		return false
-	}
-	return strings.ContainsAny(v, "&=")
 }
 
 func hasIncludeLine(text string) bool {

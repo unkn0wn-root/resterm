@@ -52,7 +52,11 @@ func TestRenderCurlOutputParsesBack(t *testing.T) {
 		{"curl -A '' -H 'User-Agent: x' https://example.com", "GET", http.Header{"User-Agent": {"x"}}},
 		{"curl -e '' -b '' https://example.com", "GET", nil},
 		{"curl -b a=1 -b b=2 -b jar.txt https://example.com", "GET", http.Header{"Cookie": {"a=1;b=2"}}},
-		{"curl -d '' https://example.com", "POST", nil},
+		{
+			"curl -d '' https://example.com",
+			"POST",
+			http.Header{"Content-Type": {"application/x-www-form-urlencoded"}},
+		},
 	} {
 		doc, _, err := buildDoc(tt.cmd)
 		if err != nil {
