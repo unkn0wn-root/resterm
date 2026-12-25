@@ -229,7 +229,7 @@ func TestCheckRequest(t *testing.T) {
 		"only spaces":           {req: body(" "), want: changed},
 		"line break in header": {
 			req:  &restfile.Request{Method: "GET", URL: "https://api.test/x", Headers: http.Header{"X-A": {"1\n2"}}},
-			want: `writer: header "X-A: 1\n2" has a line break`,
+			want: "writer: header has a line break",
 		},
 		"bad header name":    {req: header("X-A;"), want: "a header name is not valid"},
 		"header as variable": {req: header("@a"), want: "a header name is not valid"},

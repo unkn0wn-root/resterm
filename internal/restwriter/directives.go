@@ -39,10 +39,11 @@ func (o *output) closeBody() {
 }
 
 // oneLine records a field with a line break, which would end the field early
-// and turn the rest into a line of its own.
+// and turn the rest into a line of its own. The error leaves out the value,
+// because it can be a secret.
 func (o *output) oneLine(field, s string) {
 	if o.err == nil && strings.ContainsFunc(s, isLineBreak) {
-		o.err = fmt.Errorf("writer: %s %q has a line break", field, s)
+		o.err = fmt.Errorf("writer: %s has a line break", field)
 	}
 }
 
