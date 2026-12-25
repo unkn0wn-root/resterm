@@ -2,7 +2,6 @@ package curl
 
 import (
 	"errors"
-	"fmt"
 	"maps"
 	"net/http"
 	"net/url"
@@ -134,7 +133,8 @@ func applyOpt(st *segState, opt Opt) error {
 
 func (st *segState) setURL(val string) error {
 	if st.url != "" {
-		return fmt.Errorf("curl command has a second URL %q. Use one curl command per URL", val)
+		// The value can be a token, as after -H without quotes.
+		return errors.New("curl command has a second URL. Use one curl command per URL")
 	}
 	st.url = val
 	return nil

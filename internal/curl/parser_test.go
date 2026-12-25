@@ -789,7 +789,7 @@ func TestParseCommandOneURL(t *testing.T) {
 		"curl --url " + a + " --url " + b,
 		"curl -d x=1 " + a + " " + b,
 	} {
-		want := `curl command has a second URL "https://b.test". Use one curl command per URL`
+		want := "curl command has a second URL. Use one curl command per URL"
 		if _, err := ParseCommand(cmd); err == nil || err.Error() != want {
 			t.Errorf("%s: err = %v, want %q", cmd, err, want)
 		}

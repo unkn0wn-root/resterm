@@ -153,6 +153,7 @@ func TestGenerateHTTPFileErrorsHideValues(t *testing.T) {
 		"https://api.test -b 'session=" + secret + "\nx'",
 		"https://api.test -x 'http://ada:" + secret + "@proxy.test\nx'",
 		"https://api.test -d '@" + secret + "\nx'",
+		"-H Authorization: Bearer " + secret + " https://api.test",
 	} {
 		svc := Service{Writer: NewFileWriter()}
 		err := svc.GenerateHTTPFile(t.Context(), "curl "+cmd, filepath.Join(t.TempDir(), "out.http"), WriterOptions{})
