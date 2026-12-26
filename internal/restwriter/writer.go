@@ -448,15 +448,14 @@ func formatOrderedParams(params map[string]string, ordered []string) ([]string, 
 
 	var extra []string
 	for key, raw := range params {
-		lower := strings.ToLower(strings.ReplaceAll(key, "-", "_"))
-		if _, ok := seen[lower]; ok {
+		if _, ok := seen[key]; ok {
 			continue
 		}
 		val := strings.TrimSpace(raw)
 		if val == "" {
 			continue
 		}
-		part, err := formatAuthParam(lower, val)
+		part, err := formatAuthParam(key, val)
 		if err != nil {
 			return nil, err
 		}

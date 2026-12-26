@@ -285,6 +285,37 @@ func TestParseCommandAuthAcceptsEveryOption(t *testing.T) {
 	}
 }
 
+func TestParseAuthReadsADashAsAnUnderscore(t *testing.T) {
+	dash := strings.NewReplacer("_", "-")
+	for _, src := range []string{
+		"oauth2 token_url=https://auth.test/t client_id=app client_secret=s client_auth=body redirect_uri=u " +
+			"cache_key=k code_verifier=v code_challenge_method=plain login_hint=ada",
+		"oauth2 cache_key=k",
+		"command cmd=mycli format=json token_path=a type_path=b expiry_path=c expires_in_path=d cache_key=k",
+		"command cache_key=k",
+	} {
+		want, err := parseAuthSpec(authFields(src))
+		if err != nil || want == nil {
+			t.Fatalf("parseAuthSpec(%q) = %+v, %v", src, want, err)
+		}
+		got, err := parseAuthSpec(authFields(dash.Replace(src)))
+		if err != nil || got == nil || !maps.Equal(got.Params, want.Params) {
+			t.Errorf("parseAuthSpec(%q) = %+v, %v, want %v", dash.Replace(src), got, err, want.Params)
+		}
+	}
+}
+
+func TestParseAuthRejectsBothFormsOfAnOption(t *testing.T) {
+	const want = `@auth options "client-auth", "client_auth" are the same option`
+	for _, opts := range []string{"client_auth=body client-auth=basic", "client-auth=basic client_auth=body"} {
+		src := "# @auth oauth2 token_url=https://auth.test/t client_id=app " + opts + "\nGET https://api.test\n"
+		doc := Parse("a.http", []byte(src))
+		if len(doc.Errors) != 1 || doc.Errors[0].Message != want {
+			t.Errorf("%s: errors = %v, want %q", opts, doc.Errors, want)
+		}
+	}
+}
+
 func TestParseCacheKeyOnlyCommandStaysValid(t *testing.T) {
 	src := "# @auth file command cache_key=gh\n\n### r\n# @auth command cache_key=gh\nGET https://example.com\n"
 	doc := Parse("/ws/api.http", []byte(src))

@@ -285,6 +285,8 @@ Scopes:
 
 Any other `key=value` pairs are sent as extra form parameters to both the authorization and token endpoints.
 
+In every `@auth` option name, a dash is the same as an underscore, so `client-auth=body` means `client_auth=body`. Using both forms of one option is an error.
+
 ### How token caching works
 
 Resterm caches tokens per environment and `cache_key`. When a request needs a token:

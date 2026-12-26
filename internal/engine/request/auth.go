@@ -614,12 +614,12 @@ func oauthExtraParams(auth *restfile.AuthSpec, res *vars.Resolver) (map[string]s
 	}
 	out := make(map[string]string)
 	var firstErr error
-	for _, rawKey := range slices.Sorted(maps.Keys(auth.Params)) {
-		rawValue := auth.Params[rawKey]
-		if isKnownOAuthParam(strings.ToLower(rawKey)) || strings.TrimSpace(rawValue) == "" {
+	for _, key := range slices.Sorted(maps.Keys(auth.Params)) {
+		raw := auth.Params[key]
+		if isKnownOAuthParam(key) || strings.TrimSpace(raw) == "" {
 			continue
 		}
-		value, err := expandAuthParam(res, auth, rawKey, rawValue)
+		value, err := expandAuthParam(res, auth, key, raw)
 		if err != nil {
 			firstErr = vars.PreferStructural(firstErr, err)
 			continue
@@ -627,7 +627,7 @@ func oauthExtraParams(auth *restfile.AuthSpec, res *vars.Resolver) (map[string]s
 		if value == "" {
 			continue
 		}
-		out[strings.ToLower(strings.ReplaceAll(rawKey, "-", "_"))] = value
+		out[key] = value
 	}
 	if firstErr != nil {
 		return nil, firstErr

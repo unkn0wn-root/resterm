@@ -371,36 +371,35 @@ func authName(scope directive.Scope, fields []directive.Field) (string, error) {
 
 // Reject bare words so an unquoted cmd=gh auth token cannot silently run gh.
 // Report spacing errors first for options such as cmd = x.
-func authOptionFields(fields []directive.Field) (directive.Options, error) {
+func authOptionFields(fields []directive.Field) (map[string]string, error) {
 	opts, err := directive.OptionFields(directive.Auth, fields)
 	if err != nil {
-		return directive.Options{}, err
+		return nil, err
 	}
 	for _, f := range fields {
 		if f.Positional() {
-			return directive.Options{}, fmt.Errorf(
+			return nil, fmt.Errorf(
 				"@auth expects key=value options but got %q. Quote a value that has spaces",
 				f.Value,
 			)
 		}
 	}
-	return opts, nil
+	return restfile.AuthParams(maps.Collect(opts.All()))
 }
 
 func parseAuthUse(fields []directive.Field) (*restfile.AuthSpec, error) {
-	opts, err := authOptionFields(fields)
+	params, err := authOptionFields(fields)
 	if err != nil {
 		return nil, err
 	}
-	name := opts.Pop("use")
+	name := params["use"]
+	delete(params, "use")
 	switch {
 	case name == "":
 		return nil, errors.New("@auth use= requires a profile name")
 	case !validProfileName(name):
 		return nil, fmt.Errorf("@auth use name %q is invalid", name)
 	}
-	params := make(map[string]string)
-	opts.CopyTo(params)
 	spec := &restfile.AuthSpec{Use: name, Params: params}
 	if bad := spec.UnknownParams(); len(bad) > 0 {
 		return nil, fmt.Errorf(
@@ -453,11 +452,10 @@ func parseAuthSpec(fields []directive.Field) (*restfile.AuthSpec, error) {
 		if len(fields) < 2 {
 			return nil, nil
 		}
-		opts, err := authOptionFields(fields[1:])
-		if err != nil {
+		var err error
+		if params, err = authOptionFields(fields[1:]); err != nil {
 			return nil, err
 		}
-		opts.CopyTo(params)
 		if params["token_url"] == "" && params["cache_key"] == "" {
 			return nil, nil
 		}
@@ -465,13 +463,12 @@ func parseAuthSpec(fields []directive.Field) (*restfile.AuthSpec, error) {
 		if len(fields) < 2 {
 			return nil, nil
 		}
-		opts, err := authOptionFields(fields[1:])
-		if err != nil {
+		var err error
+		if params, err = authOptionFields(fields[1:]); err != nil {
 			return nil, err
 		}
 		// authName reads the name. It names the definition and is not a command option.
-		opts.Pop("name")
-		opts.CopyTo(params)
+		delete(params, "name")
 		if params["cmd"] == "" && params["argv"] == "" && params["cache_key"] == "" {
 			return nil, nil
 		}

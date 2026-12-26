@@ -896,8 +896,7 @@ func (e *Engine) parseApplyAuth(
 	if v.K != rts.VDict {
 		return nil, applyErr("auth", "expects dict")
 	}
-	var typ string
-	pm := make(map[string]string)
+	opts := make(map[string]string, len(v.M))
 	for k, val := range v.M {
 		key := applyKey(k)
 		if key == "" {
@@ -907,15 +906,17 @@ func (e *Engine) parseApplyAuth(
 		if err != nil {
 			return nil, err
 		}
-		if key == "type" {
-			typ = strings.ToLower(strings.TrimSpace(s))
-			continue
-		}
-		pm[key] = s
+		opts[k] = s
 	}
-	if strings.TrimSpace(typ) == "" {
+	pm, err := restfile.AuthParams(opts)
+	if err != nil {
+		return nil, applyErr("auth", err.Error())
+	}
+	typ := str.LowerTrim(pm["type"])
+	if typ == "" {
 		return nil, applyErr("auth", "requires type")
 	}
+	delete(pm, "type")
 	if len(pm) == 0 {
 		pm = nil
 	}

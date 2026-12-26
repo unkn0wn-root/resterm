@@ -8,6 +8,7 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/directive"
+	"github.com/unkn0wn-root/resterm/internal/str"
 )
 
 // A value holds the form as it was written, so it may be an alias or a form
@@ -135,6 +136,26 @@ func (a *AuthSpec) Resolve(p AuthProfile) *AuthSpec {
 	maps.Copy(out.Params, p.Spec.Params)
 	maps.Copy(out.Params, a.Params)
 	return &out
+}
+
+// AuthParams folds case and treats dashes as underscores except in flags.
+func AuthParams(opts map[string]string) (map[string]string, error) {
+	params := make(map[string]string, len(opts))
+	written := make(map[string]string, len(opts))
+	for _, key := range slices.Sorted(maps.Keys(opts)) {
+		name := str.LowerTrim(key)
+		if !strings.HasPrefix(name, "-") {
+			name = strings.ReplaceAll(name, "-", "_")
+		}
+		switch {
+		case strings.TrimSpace(params[name]) == "":
+			written[name] = key
+			params[name] = opts[key]
+		case strings.TrimSpace(opts[key]) != "":
+			return nil, &directive.AliasConflictError{Directive: directive.Auth, Keys: []string{written[name], key}}
+		}
+	}
+	return params, nil
 }
 
 // UnknownParams returns the keys this auth does not accept, sorted. Only

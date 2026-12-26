@@ -473,6 +473,31 @@ GET https://example.test/patch
 	}
 }
 
+func TestApplyAuthOptionNames(t *testing.T) {
+	rig := newNamedAuthRig(t, map[string]string{
+		"api.http": `### Dash
+# @apply {auth: {type: "command", cmd: "mycli", "token-path": "access", format: "json"}}
+GET https://example.test/dash
+
+### Both
+# @apply {auth: {type: "command", cmd: "mycli", "cache-key": "one", cache_key: "two"}}
+GET https://example.test/both
+`,
+	})
+	doc := rig.doc(t, "api.http")
+	rig.run(t, doc, 0, "dev", ExecModeSend)
+	if got := rig.seen.TokenPath; got != "access" {
+		t.Errorf("token path = %q, want access", got)
+	}
+
+	rig.sent = nil
+	res := rig.run(t, doc, 1, "dev", ExecModeSend)
+	const want = `"cache-key", "cache_key" are the same option`
+	if res.Err == nil || !strings.Contains(res.Err.Error(), want) || rig.sent != nil {
+		t.Errorf("error = %v, sent = %v, want %q and no request", res.Err, rig.sent != nil, want)
+	}
+}
+
 func authStageHas(res engine.RequestResult, status xplain.StageStatus, summary string) bool {
 	if res.Explain == nil {
 		return false
