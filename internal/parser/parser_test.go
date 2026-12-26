@@ -7047,6 +7047,68 @@ func TestParseTraceRepeatedTarget(t *testing.T) {
 	}
 }
 
+func TestGraphQLKeepsTheTextOrTheFile(t *testing.T) {
+	const head = "# @graphql\nPOST https://example.com/graphql\n\n"
+	for _, tt := range []struct {
+		name, lines string
+		text, file  string
+	}{
+		{name: "text", lines: "{a}\n", text: "{a}"},
+		{name: "file", lines: "< ./f\n", file: "./f"},
+		{name: "file and blank lines", lines: "< ./f\n\n  \n", file: "./f"},
+		{name: "file then text", lines: "< ./f\n{a}\n", text: "{a}"},
+		{name: "file, blank line and text", lines: "< ./f\n\n{a}\n", text: "{a}"},
+		{name: "text then file", lines: "{a}\n< ./f\n", file: "./f"},
+		{name: "two files", lines: "< ./e\n< ./f\n", file: "./f"},
+		{name: "file, text and file", lines: "< ./e\n{a}\n< ./f\n", file: "./f"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			parse := func(src string) *restfile.GraphQLBody {
+				doc := Parse("a.http", []byte(src))
+				if len(doc.Requests) != 1 || len(doc.Errors) != 0 {
+					t.Fatalf("requests = %d, errors = %v", len(doc.Requests), doc.Errors)
+				}
+				return doc.Requests[0].Body.GraphQL
+			}
+			query := restfile.GraphQLBody{Query: tt.text, QueryFile: tt.file}
+			for _, src := range []string{head + tt.lines, head + "# @query\n" + tt.lines} {
+				if got := *parse(src); got != query {
+					t.Errorf("%q: got %+v, want %+v", src, got, query)
+				}
+			}
+			variables := restfile.GraphQLBody{Query: "{q}", Variables: tt.text, VariablesFile: tt.file}
+			if got := *parse(head + "{q}\n# @variables\n" + tt.lines); got != variables {
+				t.Errorf("variables: got %+v, want %+v", got, variables)
+			}
+			if first, rest, ok := strings.Cut(tt.lines, "\n"); ok && strings.HasPrefix(first, "<") {
+				if got := *parse(head + "{q}\n# @variables " + first + "\n" + rest); got != variables {
+					t.Errorf("@variables line: got %+v, want %+v", got, variables)
+				}
+			}
+		})
+	}
+}
+
+func TestGraphQLQueryDirectiveReplacesTheTextAboveIt(t *testing.T) {
+	const head = "# @graphql\nPOST https://example.com/graphql\n\n"
+	for _, tt := range []struct {
+		lines string
+		want  restfile.GraphQLBody
+	}{
+		{"{a}\n# @query\n{b}\n", restfile.GraphQLBody{Query: "{b}"}},
+		{"{a}\n# @query < ./f\n", restfile.GraphQLBody{QueryFile: "./f"}},
+		{"< ./f\n# @query {b}\n", restfile.GraphQLBody{Query: "{b}"}},
+	} {
+		doc := Parse("a.http", []byte(head+tt.lines))
+		if len(doc.Requests) != 1 || len(doc.Errors) != 0 {
+			t.Fatalf("%q: requests = %d, errors = %v", tt.lines, len(doc.Requests), doc.Errors)
+		}
+		if got := *doc.Requests[0].Body.GraphQL; got != tt.want {
+			t.Errorf("%q: got %+v, want %+v", tt.lines, got, tt.want)
+		}
+	}
+}
+
 // A feature that collects raw lines has to claim them before the header block
 // does. Written straight after the method line, the content used to land in a
 // header named after whatever preceded the first colon, and the directive was

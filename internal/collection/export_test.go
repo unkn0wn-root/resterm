@@ -828,6 +828,27 @@ func TestExportFailsOnMissingRequiredFile(t *testing.T) {
 	}
 }
 
+func TestExportNeedsOnlyTheGraphQLFilesThatAreSent(t *testing.T) {
+	const missing = "referenced file not found"
+	for lines, want := range map[string]string{
+		"< ./gone.graphql\n{ a }\n":                           "",
+		"{ a }\n# @variables < ./gone.json\n{\"id\":1}\n":     "",
+		"{ a }\n< ./gone.graphql\n":                           missing,
+		"< ./gone.graphql\n\n":                                missing,
+		"< ./gone.graphql\n{ a }\n# @variables < ./gone.json": missing,
+	} {
+		ws := t.TempDir()
+		writeFile(t, ws, "api.http", "# @graphql\nPOST https://example.com\n\n"+lines)
+		_, err := ExportBundle(t.Context(), ExportOptions{
+			Workspace: ws,
+			OutDir:    filepath.Join(t.TempDir(), "bundle"),
+		})
+		if (err != nil) != (want != "") || (err != nil && !strings.Contains(err.Error(), want)) {
+			t.Errorf("%q: error = %v, want %q", lines, err, want)
+		}
+	}
+}
+
 func TestExportBundleResolvesUseModuleAliasesAndExternalRTSShadows(t *testing.T) {
 	ws := t.TempDir()
 	writeFile(t, ws, "json.rts", "module helpers\nexport fn id(x) { return x }\n")
