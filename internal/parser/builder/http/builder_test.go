@@ -33,6 +33,16 @@ func TestParseRequestLine(t *testing.T) {
 		{line: "http://example.com/a http/foo", method: "GET", url: "http://example.com/a http/foo"},
 		{line: "http://example.com HTTP/1.1", method: "GET", url: "http://example.com", ver: version.V11},
 		{line: "GET http://example.com HTTP/2", method: "GET", url: "http://example.com", ver: version.V2},
+		{
+			line:   `GET {{base}}/{{= url.encode("a  b") }}`,
+			method: "GET",
+			url:    `{{base}}/{{= url.encode("a  b") }}`,
+		},
+		{line: "GET \t /a  b?q=c   d \t HTTP/1.1 ", method: "GET", url: "/a  b?q=c   d", ver: version.V11},
+		{line: "GET /a\u00a0HTTP/1.1", method: "GET", url: "/a", ver: version.V11},
+		{line: "GET /a\tb", method: "GET", url: "/a\tb"},
+		{line: `"https://example.com/a  b"`, method: "GET", url: "https://example.com/a  b"},
+		{line: "ws://example.com/a  b HTTP/1.1", method: "GET", url: "ws://example.com/a  b", ver: version.V11},
 	}
 	for _, tc := range cases {
 		ml, ok, err := ParseRequestLine(tc.line)
@@ -50,7 +60,7 @@ func TestParseRequestLine(t *testing.T) {
 }
 
 func TestParseRequestLineIgnoresNonRequests(t *testing.T) {
-	for _, line := range []string{"example.com", "we dropped HTTP/1.0", "{{base}}/two"} {
+	for _, line := range []string{"", "GET", "GET HTTP/1.1", "example.com", "we dropped HTTP/1.0", "{{base}}/two"} {
 		ml, ok, err := ParseRequestLine(line)
 		if err != nil {
 			t.Fatalf("ParseRequestLine(%q): %v", line, err)

@@ -309,6 +309,23 @@ func TestParseMethodLineKeepsNonVersionTail(t *testing.T) {
 	}
 }
 
+func TestParseGRPCTargetKeepsItsText(t *testing.T) {
+	for line, want := range map[string]string{
+		`GRPC  {{= env.get("a  b") }}:443 `: `{{= env.get("a  b") }}:443`,
+		"grpc\tlocalhost:50051":             "localhost:50051",
+		"GRPC localhost:50051 HTTP/1.1":     "localhost:50051 HTTP/1.1",
+	} {
+		doc := Parse("a.http", []byte("# @grpc a.B/C\n"+line+"\n"))
+		if len(doc.Requests) != 1 || len(doc.Errors) != 0 {
+			t.Fatalf("%q: requests = %d, errors = %v", line, len(doc.Requests), doc.Errors)
+		}
+		req := doc.Requests[0]
+		if req.Method != "GRPC" || req.URL != want || req.GRPC.Target != want {
+			t.Errorf("%q: %s %q, target %q, want %q", line, req.Method, req.URL, req.GRPC.Target, want)
+		}
+	}
+}
+
 func TestHTTPVersionSettingOverridesRequestLine(t *testing.T) {
 	src := `GET https://example.com HTTP/1.1
 # @setting http-version 2

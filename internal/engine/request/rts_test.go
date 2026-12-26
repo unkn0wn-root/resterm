@@ -1126,6 +1126,24 @@ func TestDirectiveErrorPointsAtTheFileColumn(t *testing.T) {
 	}
 }
 
+func TestURLErrorPointsAtTheFileColumn(t *testing.T) {
+	for line, want := range map[string]string{
+		"GET http://example.test/{{= nope }}":                           "env_ref.http:1:29",
+		"GET    http://example.test/a   b/{{= nope }}":                  "env_ref.http:1:38",
+		`GET http://example.test/{{= url.encode("a  b") }}/{{= nope }}`: "env_ref.http:1:55",
+	} {
+		doc, req := parseDoc(t, line+"\n")
+		eng, _ := newStubEngine(t)
+		res, err := eng.ExecuteWith(doc, req, envWith(t, "dev", nil), ExecOptions{})
+		if err != nil {
+			t.Fatalf("ExecuteWith() error = %v", err)
+		}
+		if res.Err == nil || !strings.Contains(res.Err.Error(), want+":") {
+			t.Errorf("%q: error = %v, want it at %s", line, res.Err, want)
+		}
+	}
+}
+
 func TestRTSWritesNumbersInFullIntoTheRequest(t *testing.T) {
 	doc, req := parseDoc(t, `### one
 # @apply {headers: {"X-Apply": 1000000}, query: {apply: 1234567.89}}

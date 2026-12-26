@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/http/version"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/str"
@@ -33,26 +34,19 @@ func ParseMethodLine(line string) (ml MethodLine, ok bool, err error) {
 		return MethodLine{}, false, nil
 	}
 
-	fields := strings.Fields(line)
-	if len(fields) < 2 {
-		return MethodLine{}, false, nil
-	}
-
-	urlFields, ver, err := version.SplitToken(fields[1:])
-	if err != nil {
+	method, target := directive.CutToken(line)
+	url, ver, err := version.CutToken(target)
+	if err != nil || url == "" {
 		return MethodLine{}, false, err
 	}
-	if len(urlFields) == 0 {
-		return MethodLine{}, false, nil
-	}
 
-	method := str.UpperTrim(fields[0])
+	method = strings.ToUpper(method)
 	if method == "WS" || method == "WSS" {
 		method = stdhttp.MethodGet
 	}
 	return MethodLine{
 		Method:  method,
-		URL:     strings.Join(urlFields, " "),
+		URL:     url,
 		Version: ver,
 	}, true, nil
 }
@@ -76,15 +70,10 @@ var (
 )
 
 func parseURLLine(line string, schemes []string) (MethodLine, bool, error) {
-	fields := strings.Fields(line)
-	if len(fields) == 0 {
-		return MethodLine{}, false, nil
-	}
-
-	urlFields, ver, err := version.SplitToken(fields)
+	url, ver, err := version.CutToken(line)
 	// Check the scheme before reporting a version error so prose ending in
 	// HTTP/<number> is not mistaken for a request.
-	url := unwrapMatchingQuotes(strings.Join(urlFields, " "))
+	url = unwrapMatchingQuotes(url)
 	if !hasScheme(url, schemes) {
 		return MethodLine{}, false, nil
 	}

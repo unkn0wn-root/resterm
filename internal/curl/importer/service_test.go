@@ -102,6 +102,7 @@ func TestImportWarnsAboutIgnoredShellText(t *testing.T) {
 
 func TestGenerateHTTPFileRefusesChangedRequest(t *testing.T) {
 	const body = "a request file cannot hold this body unchanged"
+	const badURL = "the URL has control or replacement characters"
 	for _, tt := range []struct{ cmd, want string }{
 		{"--data-raw '/* active */\nSELECT 1'", body},
 		{"--data-raw '/* open'", body},
@@ -122,6 +123,9 @@ func TestGenerateHTTPFileRefusesChangedRequest(t *testing.T) {
 		{"--next https://c.test -d '# a'", body},
 		{"-H 'X-A;'", "a header name is not valid"},
 		{"-X PURGE", "a request file cannot send this PURGE request"},
+		{"--next $'https://c.test/?q=a\\tb'", badURL},
+		{"--next 'https://c.test/?q=a\ufffdb'", badURL},
+		{"--next 'https://c.test/?q=a\xffb'", badURL},
 	} {
 		dst := filepath.Join(t.TempDir(), "out.http")
 		svc := Service{Writer: NewFileWriter()}
@@ -145,6 +149,7 @@ func TestGenerateHTTPFileErrorsHideValues(t *testing.T) {
 	for _, cmd := range []string{
 		"-X PURGE 'https://ada:" + secret + "@api.test/x'",
 		"-X QUERY 'https://api.test/x?api_key=" + secret + "'",
+		"$'https://api.test/x?api_key=" + secret + "\\t'",
 		"https://api.test -H 'Authorization Bearer " + secret + "'",
 		"https://api.test -H 'X-Api-Key=" + secret + "'",
 		"https://api.test -d '# @auth bearer " + secret + "'",
