@@ -1,9 +1,12 @@
 package rts
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 )
+
+const bom = "\ufeff"
 
 // File is one text that RTS code is read from, such as a module or the
 // document that holds a script block. Every position read from the text points
@@ -14,10 +17,9 @@ type File struct {
 	src  []byte
 }
 
-// NewFile returns the File for src read from path. src must not change after
-// the call.
+// NewFile skips a leading BOM and retains src. Callers must leave src unchanged.
 func NewFile(path string, src []byte) *File {
-	return &File{path: path, src: src}
+	return &File{path: path, src: bytes.TrimPrefix(src, []byte(bom))}
 }
 
 // Pos returns the position at line and col in f.

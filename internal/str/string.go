@@ -6,6 +6,8 @@ import (
 	"unicode"
 )
 
+const BOM = "\ufeff"
+
 func TrimLeft(s string) string {
 	return strings.TrimLeftFunc(s, unicode.IsSpace)
 }

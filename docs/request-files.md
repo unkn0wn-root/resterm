@@ -1,6 +1,6 @@
 # Request file anatomy
 
-A `.http` or `.rest` file holds requests, with a method, URL, headers, and an optional body for each one. Comments can hold directives that name a request, set options, or add tests.
+A `.http` or `.rest` file holds requests, with a method, URL, headers, and an optional body for each one. Comments can hold directives that name a request, set options, or add tests. Resterm skips a byte order mark at the start of a file, and the editor saves the file without it.
 
 ## Separators and comments
 

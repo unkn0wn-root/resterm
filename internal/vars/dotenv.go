@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
+	"github.com/unkn0wn-root/resterm/internal/str"
 )
 
 const (
@@ -69,6 +70,9 @@ func parseDotEnv(r io.Reader, path string) (map[string]string, error) {
 		// matching typical dotenv and keeping cycles obvious
 		lineNumber++
 		line := scanner.Text()
+		if lineNumber == 1 {
+			line = strings.TrimPrefix(line, str.BOM)
+		}
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") {
 			continue

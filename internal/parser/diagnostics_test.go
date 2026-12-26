@@ -2,6 +2,7 @@ package parser
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
+	"github.com/unkn0wn-root/resterm/internal/str"
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
@@ -347,5 +349,36 @@ func TestArgFieldsFollowContinuedArguments(t *testing.T) {
 	second, _ := d.locate(directive.UnknownOption(directive.SSE, "bb"))
 	if second.Start.Line != 2 || second.Start.Col != 3 {
 		t.Fatalf("second span = %+v, want 2:3", second)
+	}
+}
+
+func TestParseSkipsAByteOrderMark(t *testing.T) {
+	const request = "### B\nGET https://b.test\n"
+	for _, src := range []string{
+		"/*\nGET https://hidden.test\n*/\n" + request,
+		"# @auth bearer tok\nGET https://a.test\n",
+		"# @const p abc\n" + request,
+		"@p = abc\r\n" + request,
+		"GET https://a.test\n",
+		request,
+		"# @nmae typo\n" + request,
+		"# @auth oauth2 token_url=u client_id=a client-id=b\n" + request,
+		"",
+	} {
+		got, want := Parse("a.http", []byte(str.BOM+src)), Parse("a.http", []byte(src))
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%q: the mark changed the document:\n%+v\nwant\n%+v", src, got, want)
+		}
+	}
+}
+
+func TestParseKeepsAByteOrderMarkInTheText(t *testing.T) {
+	doc := Parse("a.http", []byte("POST https://a.test\n\na\n"+str.BOM+"b\n"))
+	if len(doc.Requests) != 1 || doc.Requests[0].Body.Text != "a\n"+str.BOM+"b" {
+		t.Errorf("requests = %+v, want the mark in the body", doc.Requests)
+	}
+	src := str.BOM + "GET https://a.test\n"
+	if doc := Parse("a.http", []byte(str.BOM+src)); string(doc.Raw) != src {
+		t.Errorf("text = %q, want only one mark removed", doc.Raw)
 	}
 }

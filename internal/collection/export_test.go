@@ -17,6 +17,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/protocol/grpcx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
+	"github.com/unkn0wn-root/resterm/internal/str"
 )
 
 func TestExportBundleCollectsDepsAndEnvTemplate(t *testing.T) {
@@ -179,6 +180,20 @@ func TestExportBundlePrefersExistingEnvExample(t *testing.T) {
 	}
 	if string(got) != string(want) {
 		t.Fatalf("env example should be copied as-is\ngot:  %s\nwant: %s", got, want)
+	}
+}
+
+func TestExportReadsAnEnvironmentFileWithAByteOrderMark(t *testing.T) {
+	ws := t.TempDir()
+	writeFile(t, ws, "api.http", "GET https://example.com\n")
+	writeFile(t, ws, "resterm.env.json", str.BOM+`{"dev":{"token":"Kx7QmPz9TvLw2RbN"}}`)
+	out := filepath.Join(t.TempDir(), "bundle")
+	if _, err := ExportBundle(t.Context(), ExportOptions{Workspace: ws, OutDir: out}); err != nil {
+		t.Fatalf("ExportBundle: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(out, "resterm.env.example.json"))
+	if err != nil || !strings.Contains(string(got), `"token"`) || strings.Contains(string(got), "Kx7QmPz9TvLw2RbN") {
+		t.Errorf("template = %s, %v, want the name without its value", got, err)
 	}
 }
 

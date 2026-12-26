@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
+	"github.com/unkn0wn-root/resterm/internal/str"
 )
 
 func TestIsDotEnvPath(t *testing.T) {
@@ -137,5 +138,45 @@ func TestLoadEnvironmentFileDotEnvDuplicateWorkspace(t *testing.T) {
 	}
 	if diag.ClassOf(err) != diag.ClassParse {
 		t.Fatalf("expected parse error, got %v", err)
+	}
+}
+
+func TestLoadEnvironmentFileSkipsAByteOrderMark(t *testing.T) {
+	for _, tt := range []struct{ name, src, env string }{
+		{".env", "API=v1\nB=2\n", "default"},
+		{"named.env", "workspace=dev\nAPI=v1\n", "dev"},
+		{"resterm.env.json", `{"dev":{"API":"v1"}}`, "dev"},
+	} {
+		path := filepath.Join(t.TempDir(), tt.name)
+		if err := os.WriteFile(path, []byte(str.BOM+tt.src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cat, err := LoadEnvironmentFile(path)
+		if err != nil {
+			t.Errorf("%s: %v", tt.name, err)
+			continue
+		}
+		if got := resolveValues(t, cat, tt.env)["API"]; got != "v1" {
+			t.Errorf("%s: API = %q, want v1", tt.name, got)
+		}
+	}
+}
+
+func TestLoadEnvironmentFileKeepsALaterByteOrderMark(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".env")
+	src := "A=1\nB=x" + str.BOM + "y\n" + str.BOM + "C=3\n"
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cat, err := LoadEnvironmentFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vals := resolveValues(t, cat, "default")
+	if got := vals["B"]; got != "x"+str.BOM+"y" {
+		t.Errorf("B = %q, want the mark kept", got)
+	}
+	if got, ok := vals["C"]; ok {
+		t.Errorf("C = %q, want the mark kept in the name", got)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/eol"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
+	"github.com/unkn0wn-root/resterm/internal/str"
 )
 
 // eol.ScanLines retains line endings, so reserve CRLF separately from the
@@ -20,6 +21,7 @@ const (
 )
 
 func Parse(path string, data []byte) *restfile.Document {
+	data = bytes.TrimPrefix(data, []byte(str.BOM))
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	scanner.Buffer(make([]byte, 0, 1024), maxScanToken)
 	scanner.Split(eol.ScanLines)
