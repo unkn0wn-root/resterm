@@ -4,10 +4,10 @@ import (
 	"crypto/tls"
 	"net"
 	"net/http"
-	"net/url"
 	"time"
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
+	"github.com/unkn0wn-root/resterm/internal/http/proxy"
 	"github.com/unkn0wn-root/resterm/internal/http/version"
 	"github.com/unkn0wn-root/resterm/internal/tlsconfig"
 	"github.com/unkn0wn-root/resterm/internal/tunnel"
@@ -72,14 +72,9 @@ func applyProxy(transport *http.Transport, opts Options) error {
 		return nil
 	}
 
-	proxyURL, err := url.Parse(opts.ProxyURL)
+	proxyURL, err := proxy.Parse(opts.ProxyURL)
 	if err != nil {
-		return diag.WrapAs(
-			diag.ClassProtocol,
-			err,
-			"parse proxy url",
-			diag.WithComponent(diag.ComponentHTTP),
-		)
+		return diag.New(diag.ClassProtocol, err.Error(), diag.WithComponent(diag.ComponentHTTP))
 	}
 	transport.Proxy = http.ProxyURL(proxyURL)
 	return nil

@@ -462,8 +462,8 @@ func TestRunMasksSecretProxyPassword(t *testing.T) {
 			t.Fatalf("write report: %v", err)
 		}
 	}
-	if strings.Contains(out.String(), pass) || !strings.Contains(out.String(), redact.Mask) {
-		t.Fatalf("reports must mask the proxy password:\n%s", out.String())
+	if strings.Contains(out.String(), pass) || !strings.Contains(out.String(), "invalid proxy (use a URL") {
+		t.Fatalf("reports must leave out the proxy password:\n%s", out.String())
 	}
 
 	if es := readHistory(t, stateDir); len(es) != 1 || es[0].RequestName != "valid" {

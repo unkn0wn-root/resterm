@@ -3,7 +3,6 @@ package httpx
 import (
 	"errors"
 	"fmt"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -12,6 +11,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/http/origin"
+	"github.com/unkn0wn-root/resterm/internal/http/proxy"
 	"github.com/unkn0wn-root/resterm/internal/http/version"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/str"
@@ -96,8 +96,8 @@ func ApplyOptionSettings(opts *Options, settings map[string]string) error {
 	// An empty proxy reads as "not set". Anything else has to be a URL the
 	// transport can dial, or it fails much later with a bare dial error.
 	if val, ok := settingValue(norm, optionSettingProxy); ok && strings.TrimSpace(val) != "" {
-		if u, err := url.Parse(val); err != nil || u.Scheme == "" || u.Host == "" {
-			return invalidSetting(optionSettingProxy, val, "a URL such as http://host:8080")
+		if _, err := proxy.Parse(val); err != nil {
+			return diag.New(diag.ClassProtocol, err.Error(), diag.WithComponent(diag.ComponentHTTP))
 		}
 		opts.ProxyURL = val
 	}
