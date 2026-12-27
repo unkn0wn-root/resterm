@@ -1,6 +1,9 @@
 package grpcx
 
 import (
+	"bytes"
+	"encoding/json"
+
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -33,13 +36,21 @@ func (c codec) resolver() protojsonResolver {
 	return fallbackResolver{first: c.types, second: protoregistry.GlobalTypes}
 }
 
+// Use json.Indent because protojson spacing varies between builds.
 func (c codec) marshal(msg proto.Message) ([]byte, error) {
 	opts := protojson.MarshalOptions{
-		Multiline:       true,
 		EmitUnpopulated: true,
 		Resolver:        c.resolver(),
 	}
-	return opts.Marshal(msg)
+	data, err := opts.Marshal(msg)
+	if err != nil {
+		return nil, err
+	}
+	var out bytes.Buffer
+	if err := json.Indent(&out, data, "", "  "); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
 }
 
 type protojsonResolver interface {
