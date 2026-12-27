@@ -165,7 +165,7 @@ func (b *Builder) handleStep(rest string) error {
 	}
 	b.on = true
 
-	act, rem := directive.CutToken(t)
+	act, rem := str.CutField(t)
 	if act == "" {
 		return errors.New("@ws requires an action")
 	}
@@ -249,7 +249,7 @@ func parseWSClose(rest string, step *restfile.WebSocketStep) error {
 		step.Code = wsCloseOK
 		return nil
 	}
-	codeTok, tail := directive.CutToken(rest)
+	codeTok, tail := str.CutField(rest)
 	if codeTok == "" {
 		step.Code = wsCloseOK
 		return nil

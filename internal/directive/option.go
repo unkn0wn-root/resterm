@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/unkn0wn-root/resterm/internal/str"
 )
 
 // Options stores parsed directive options and tracks conflicting aliases.
@@ -249,7 +251,7 @@ func OptionFields(name Name, fields []Field) (Options, error) {
 
 // ListsOptions reports whether input is key=value options rather than one key and its value.
 func ListsOptions(input string) bool {
-	key, val := CutToken(input)
+	key, val := str.CutField(input)
 	return strings.Contains(key, "=") || noKey(val)
 }
 

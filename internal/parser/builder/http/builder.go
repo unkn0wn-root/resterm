@@ -5,7 +5,6 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/http/version"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/str"
@@ -34,7 +33,7 @@ func ParseMethodLine(line string) (ml MethodLine, ok bool, err error) {
 		return MethodLine{}, false, nil
 	}
 
-	method, target := directive.CutToken(line)
+	method, target := str.CutField(line)
 	url, ver, err := version.CutToken(target)
 	if err != nil || url == "" {
 		return MethodLine{}, false, err

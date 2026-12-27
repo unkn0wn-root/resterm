@@ -3,6 +3,8 @@ package directive
 import (
 	"strings"
 	"unicode"
+
+	"github.com/unkn0wn-root/resterm/internal/str"
 )
 
 // Call keeps the normalized source spelling as well as its canonical name.
@@ -56,20 +58,9 @@ func IsArgSep(r rune) bool {
 	return r == ':' || unicode.IsSpace(r)
 }
 
-// CutToken splits off the first whitespace separated token and leaves it
-// unchanged for callers where case and punctuation matter.
-func CutToken(text string) (string, string) {
-	tr := strings.TrimSpace(text)
-	i := strings.IndexFunc(tr, unicode.IsSpace)
-	if i < 0 {
-		return tr, ""
-	}
-	return tr[:i], strings.TrimSpace(tr[i:])
-}
-
 // CutKey prepares the first token for lookup by lowercasing it and dropping a
 // trailing colon.
 func CutKey(text string) (string, string) {
-	tok, rest := CutToken(text)
+	tok, rest := str.CutField(text)
 	return strings.ToLower(strings.TrimRight(tok, ":")), rest
 }

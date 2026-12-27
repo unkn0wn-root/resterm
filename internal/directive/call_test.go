@@ -171,34 +171,6 @@ func TestParseTreatsUnicodeSpaceAsSeparator(t *testing.T) {
 	}
 }
 
-func TestCutToken(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name  string
-		input string
-		tok   string
-		rest  string
-	}{
-		{name: "two tokens", input: "  File Office  ", tok: "File", rest: "Office"},
-		{name: "single token", input: "office", tok: "office"},
-		{name: "case and colon kept", input: "Name: value", tok: "Name:", rest: "value"},
-		{name: "empty"},
-		{name: "blank", input: " \t "},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			tok, rest := CutToken(tt.input)
-			if tok != tt.tok || rest != tt.rest {
-				t.Fatalf("CutToken(%q) = (%q, %q), want (%q, %q)",
-					tt.input, tok, rest, tt.tok, tt.rest)
-			}
-		})
-	}
-}
-
 func TestCutKey(t *testing.T) {
 	t.Parallel()
 

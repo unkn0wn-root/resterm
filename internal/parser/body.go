@@ -71,7 +71,7 @@ func (b *documentBuilder) handleMultipartBodyLine(ln line) bool {
 func (b *documentBuilder) handleMethodLine(ln line) bool {
 	if grpcbuilder.IsMethodLine(ln.raw) {
 		b.ensureRequest(ln.no)
-		method, target := directive.CutToken(ln.raw)
+		method, target := str.CutField(ln.raw)
 		b.request.http.SetMethodAndURL(strings.ToUpper(method), target)
 		b.request.body.grpc = true
 		b.locateURL(ln, urlCol(ln.raw, true))

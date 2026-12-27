@@ -9,6 +9,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/rts"
+	"github.com/unkn0wn-root/resterm/internal/str"
 )
 
 func (b *documentBuilder) handleDescriptionLine(ln line) bool {
@@ -272,7 +273,7 @@ func captureMode(expr string) restfile.CaptureExprMode {
 
 func cutCapture(rest string) (scope, name, expr string) {
 	scope, rem := directive.CutKey(rest)
-	name, rem = directive.CutToken(rem)
+	name, rem = str.CutField(rem)
 	return scope, name, cutAssign(rem)
 }
 

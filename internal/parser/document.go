@@ -15,6 +15,7 @@ import (
 	ssebuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/sse"
 	wsbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/websocket"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
+	"github.com/unkn0wn-root/resterm/internal/str"
 )
 
 type documentBuilder struct {
@@ -393,7 +394,7 @@ func (b *documentBuilder) finish(line int) {
 }
 
 func (b *documentBuilder) startWorkflow(d parsedDirective) error {
-	nameToken, remainder := directive.CutToken(d.Args)
+	nameToken, remainder := str.CutField(d.Args)
 	if nameToken == "" || strings.Contains(nameToken, "=") {
 		return errors.New("@workflow name missing")
 	}

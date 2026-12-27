@@ -13,6 +13,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/nettrace"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/rts"
+	"github.com/unkn0wn-root/resterm/internal/str"
 	"github.com/unkn0wn-root/resterm/internal/tracebudget"
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
@@ -135,8 +136,8 @@ func parsePatchSpec(rest string, line int) (restfile.PatchProfile, error) {
 }
 
 func cutPatch(rest string) (scope, name, expr string) {
-	scope, rem := directive.CutToken(rest)
-	name, rem = directive.CutToken(rem)
+	scope, rem := str.CutField(rest)
+	name, rem = str.CutField(rem)
 	return scope, name, cutAssign(rem)
 }
 
