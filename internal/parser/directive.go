@@ -270,7 +270,7 @@ type authDirective struct {
 	Disable bool
 }
 
-var errAuthSpec = errors.New("@auth requires a valid auth spec")
+var errAuthSpec = errors.New("@auth requires a type and a value, such as bearer {{token}}")
 
 func parseAuthDirective(rest string) (authDirective, error) {
 	dir := authDirective{Scope: directive.ScopeRequest}
@@ -279,10 +279,8 @@ func parseAuthDirective(rest string) (authDirective, error) {
 		return dir, errAuthSpec
 	}
 
-	explicitScope := false
 	if scope, ok := directive.ParseScope(fields[0].Value); ok {
 		dir.Scope = scope
-		explicitScope = true
 		fields = fields[1:]
 		if len(fields) == 0 {
 			return dir, fmt.Errorf("@auth %s scope requires an auth spec", scope.String())
@@ -322,16 +320,6 @@ func parseAuthDirective(rest string) (authDirective, error) {
 	spec, err := parseAuthSpec(fields)
 	if err != nil {
 		return dir, err
-	}
-	// A named definition needs its own command; it cannot rely on a prior cache entry.
-	if dir.Name != "" && spec != nil && spec.Params["cmd"] == "" && spec.Params["argv"] == "" {
-		return dir, fmt.Errorf("@auth command %s requires cmd or argv", dir.Name)
-	}
-	if spec == nil {
-		if explicitScope {
-			return dir, fmt.Errorf("@auth %s scope requires a valid auth spec", dir.Scope.String())
-		}
-		return dir, errAuthSpec
 	}
 	dir.Spec = spec
 	return dir, nil
@@ -418,72 +406,64 @@ func parseAuthUse(fields []directive.Field) (*restfile.AuthSpec, error) {
 // option value, so scope="read write" would read back as scope=read plus an
 // unrelated bare word.
 func parseAuthSpec(fields []directive.Field) (*restfile.AuthSpec, error) {
-	if len(fields) == 0 {
-		return nil, nil
-	}
 	authType := restfile.AuthKind(fields[0].Value).Canonical()
 	params := make(map[string]string)
 	switch authType {
 	case restfile.AuthBasic, restfile.AuthDigest:
-		if len(fields) >= 3 {
-			params["username"] = fields[1].Value
-			params["password"] = joinValues(fields[2:])
+		if len(fields) < 3 {
+			return nil, fmt.Errorf("@auth %s requires a username and a password", authType)
 		}
+		params["username"] = fields[1].Value
+		params["password"] = joinValues(fields[2:])
 	case restfile.AuthBearer:
-		if len(fields) >= 2 {
-			if tok := joinValues(fields[1:]); tok != "" {
-				params["token"] = tok
-			}
+		tok := joinValues(fields[1:])
+		if tok == "" {
+			return nil, errors.New("@auth bearer requires a token")
 		}
+		params["token"] = tok
 	case restfile.AuthAPIKey:
-		if len(fields) >= 4 {
-			place := fields[1].Value
-			if _, ok := restfile.ParseAPIKeyPlacement(place); !ok && !vars.HasPlaceholder(place) {
-				return nil, fmt.Errorf("@auth apikey placement %q is not supported. Use header or query", place)
-			}
-			if fields[2].Value != "" {
-				if val := joinValues(fields[3:]); val != "" {
-					params["placement"] = strings.ToLower(place)
-					params["name"] = fields[2].Value
-					params["value"] = val
-				}
-			}
+		if len(fields) < 4 || fields[2].Value == "" || joinValues(fields[3:]) == "" {
+			return nil, errors.New("@auth apikey requires a placement, a name and a value")
 		}
+		place := fields[1].Value
+		if _, ok := restfile.ParseAPIKeyPlacement(place); !ok && !vars.HasPlaceholder(place) {
+			return nil, fmt.Errorf("@auth apikey placement %q is not supported. Use header or query", place)
+		}
+		params["placement"] = strings.ToLower(place)
+		params["name"] = fields[2].Value
+		params["value"] = joinValues(fields[3:])
 	case restfile.AuthOAuth2:
-		if len(fields) < 2 {
-			return nil, nil
-		}
 		var err error
 		if params, err = authOptionFields(fields[1:]); err != nil {
 			return nil, err
 		}
 		if params["token_url"] == "" && params["cache_key"] == "" {
-			return nil, nil
+			return nil, errors.New("@auth oauth2 requires token_url or cache_key")
 		}
 	case restfile.AuthCommand:
-		if len(fields) < 2 {
-			return nil, nil
-		}
 		var err error
 		if params, err = authOptionFields(fields[1:]); err != nil {
 			return nil, err
 		}
 		// authName reads the name. It names the definition and is not a command option.
+		name := params["name"]
 		delete(params, "name")
-		if params["cmd"] == "" && params["argv"] == "" && params["cache_key"] == "" {
-			return nil, nil
+		switch {
+		case params["cmd"] != "" || params["argv"] != "":
+		case name != "":
+			// A named command must work even with an empty cache.
+			return nil, fmt.Errorf("@auth command %s requires cmd or argv", name)
+		case params["cache_key"] == "":
+			return nil, errors.New("@auth command requires cmd, argv or cache_key")
 		}
 	default:
-		if len(fields) >= 2 && fields[0].Value != "" {
-			if val := joinValues(fields[1:]); val != "" {
-				params["header"] = fields[0].Value
-				params["value"] = val
-				authType = restfile.AuthHeader
-			}
+		val := joinValues(fields[1:])
+		if fields[0].Value == "" || val == "" {
+			return nil, errAuthSpec
 		}
-	}
-	if len(params) == 0 {
-		return nil, nil
+		params["header"] = fields[0].Value
+		params["value"] = val
+		authType = restfile.AuthHeader
 	}
 	spec := &restfile.AuthSpec{Type: authType, Params: params}
 	if bad := spec.UnknownParams(); len(bad) > 0 {

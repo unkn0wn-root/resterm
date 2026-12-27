@@ -203,6 +203,11 @@ func TestParseAuthProfileErrors(t *testing.T) {
 			want: `@auth is missing a closing "'"`,
 		},
 		{
+			name: "named definition without a command or cache key",
+			src:  "# @auth file command name=gh timeout=5s\n",
+			want: "@auth command gh requires cmd or argv",
+		},
+		{
 			name: "named definition without a command",
 			src:  "# @auth file command name=gh cache_key=gh\n",
 			want: "@auth command gh requires cmd or argv",
@@ -417,10 +422,51 @@ func TestParseSpacedAuthKeepsItsPlace(t *testing.T) {
 	}
 }
 
+func TestParseAuthNamesTheMissingPart(t *testing.T) {
+	const typ = "@auth requires a type and a value, such as bearer {{token}}"
+	for args, want := range map[string]string{
+		"basic":                       "@auth basic requires a username and a password",
+		"basic ana":                   "@auth basic requires a username and a password",
+		"digest ana":                  "@auth digest requires a username and a password",
+		"bearer":                      "@auth bearer requires a token",
+		`bearer ""`:                   "@auth bearer requires a token",
+		"apikey header X-Key":         "@auth apikey requires a placement, a name and a value",
+		`apikey header "" k`:          "@auth apikey requires a placement, a name and a value",
+		`apikey header X-Key ""`:      "@auth apikey requires a placement, a name and a value",
+		"oauth2":                      "@auth oauth2 requires token_url or cache_key",
+		"oauth2 token_urll=https://x": "@auth oauth2 requires token_url or cache_key",
+		"command":                     "@auth command requires cmd, argv or cache_key",
+		"command timeout=5s":          "@auth command requires cmd, argv or cache_key",
+		"X-Key":                       typ,
+		`X-Key ""`:                    typ,
+		`"" v`:                        typ,
+
+		"basic ana pass":        "",
+		`basic "" ""`:           "",
+		"digest ana pass":       "",
+		"bearer t":              "",
+		"apikey header X-Key k": "",
+		"oauth2 cache_key=k":    "",
+		"command cache_key=k":   "",
+		"X-Key v":               "",
+	} {
+		for _, scope := range []string{"", "file ", "global "} {
+			doc := Parse("/ws/api.http", []byte("# @auth "+scope+args+"\nGET https://example.com\n"))
+			got := ""
+			if len(doc.Errors) > 0 {
+				got = doc.Errors[0].Message
+			}
+			if got != want || len(doc.Errors) > 1 {
+				t.Errorf("@auth %s%s: errors = %v, want %q", scope, args, doc.Errors, want)
+			}
+		}
+	}
+}
+
 func TestParseRejectsDigestAsCustomHeader(t *testing.T) {
 	src := "### h\n# @auth Digest sha-256=abc\nGET https://example.com/h\n"
 	doc := Parse("/ws/api.http", []byte(src))
-	if len(doc.Errors) != 1 || !strings.Contains(doc.Errors[0].Message, "requires a valid auth spec") {
+	if len(doc.Errors) != 1 || doc.Errors[0].Message != "@auth digest requires a username and a password" {
 		t.Fatalf("errors = %v, want the Digest header line rejected", doc.Errors)
 	}
 	if h := doc.Requests[0].Metadata.Auth; h == nil || h.Err == nil {

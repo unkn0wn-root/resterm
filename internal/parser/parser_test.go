@@ -6077,17 +6077,17 @@ func TestParseBrokenDirectiveLeavesTheSlotFree(t *testing.T) {
 		},
 		{
 			name: "auth has no spec", first: "@auth", then: "@auth bearer good",
-			want:  "@auth requires a valid auth spec",
+			want:  "@auth requires a type and a value, such as bearer {{token}}",
 			check: wantAuth("bearer"),
 		},
 		{
 			name: "auth scheme has no operand", first: "@auth bearer", then: "@auth bearer good",
-			want:  "@auth requires a valid auth spec",
+			want:  "@auth bearer requires a token",
 			check: wantAuth("bearer"),
 		},
 		{
 			name: "auth is a single unknown token", first: "@auth unsupported", then: "@auth bearer good",
-			want:  "@auth requires a valid auth spec",
+			want:  "@auth requires a type and a value, such as bearer {{token}}",
 			check: wantAuth("bearer"),
 		},
 		{
