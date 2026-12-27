@@ -10,6 +10,7 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/directive"
+	"github.com/unkn0wn-root/resterm/internal/redact"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/str"
 	"github.com/unkn0wn-root/resterm/internal/vars"
@@ -212,6 +213,27 @@ func TestCheckQuotesOtherLines(t *testing.T) {
 		err := Check(Parse("api.http", []byte(line+"\nGET https://api.example.eu/orders\n")))
 		if out := diag.Render(err); !strings.Contains(out, " | "+line+"\n") {
 			t.Errorf("error does not quote %q:\n%s", line, out)
+		}
+	}
+}
+
+func TestCheckMasksDeclaredSecrets(t *testing.T) {
+	const pod = "orders-7c9f.internal.example.eu"
+	for decl, masked := range map[string]bool{
+		"# @file-secret pod " + pod:    true,
+		"# @global-secret pod " + pod:  true,
+		"# @request-secret pod " + pod: true,
+		"# @file pod " + pod:           false,
+	} {
+		src := decl + "\n# @k8s pod=" + pod + " port=80 port=81\nGET https://api.example.eu/orders\n"
+		err := Check(Parse("api.http", []byte(src)))
+		shown := pod
+		if masked {
+			shown = redact.Mask
+		}
+		out := err.Error() + "\n" + diag.Render(err)
+		if strings.Contains(out, pod) == masked || !strings.Contains(out, " | # @k8s pod="+shown+" port=80 port=81\n") {
+			t.Errorf("%s: masked = %t, want %t:\n%s", decl, !masked, masked, out)
 		}
 	}
 }

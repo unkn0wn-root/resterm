@@ -8,9 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/parser"
-	"github.com/unkn0wn-root/resterm/internal/redact"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
@@ -77,7 +75,7 @@ func (src *RunSource) Read(in io.Reader) error {
 func ParseRunDoc(src RunSource) (*restfile.Document, error) {
 	doc := parser.Parse(src.Path, src.Data)
 	if err := parser.Check(doc); err != nil {
-		return nil, diag.Redact(err, redact.New(doc.SecretValues()...).Text)
+		return nil, err
 	}
 	return doc, nil
 }

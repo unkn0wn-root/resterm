@@ -298,4 +298,4 @@ Append `-secret` (`global-secret`, `file-secret`, `request-secret`) to mask stor
 
 Secret values are masked in errors, script failures, and failed test output before those messages reach the response pane, workflow summaries, or workflow history. A value remains masked for the rest of the run if it is deleted, replaced with a public value, or produced by a script or capture that later fails.
 
-Their source excerpts show the request file with secret values masked. `resterm run` also masks the secret values a file declares in parse errors and in the list of requests it prints. History stores a snippet of each response body with secret values masked, and `@no-log` leaves it out.
+Their source excerpts show the request file with secret values masked. Parse errors, and the list of requests `resterm run` prints, also mask the secret values a file declares. A parse error on a line that can hold a secret, such as `@auth` or `@ssh`, gives the line and column without quoting the line, and so does a script error in `@apply` or `@patch`. History stores a snippet of each response body with secret values masked, and `@no-log` leaves it out.

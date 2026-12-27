@@ -218,6 +218,26 @@ Content-Type: application/json
 	}
 }
 
+func TestExportMasksDeclaredSecretsInParseErrors(t *testing.T) {
+	const pod = "orders-7c9f.internal.example.eu"
+	ws := t.TempDir()
+	writeFile(
+		t,
+		ws,
+		"requests.http",
+		"# @file-secret pod "+pod+"\n# @k8s pod="+pod+" port=80 port=81\nGET https://api.example.eu/orders\n",
+	)
+
+	_, err := ExportBundle(t.Context(), ExportOptions{Workspace: ws, OutDir: filepath.Join(t.TempDir(), "bundle")})
+	if err == nil {
+		t.Fatal("expected a parse error")
+	}
+	out := err.Error() + "\n" + diag.Render(err)
+	if strings.Contains(out, pod) || !strings.Contains(out, " | # @k8s pod=••• port=80 port=81") {
+		t.Fatalf("error does not mask the declared secret:\n%s", out)
+	}
+}
+
 func TestExportBundleRejectsMissingDependency(t *testing.T) {
 	ws := t.TempDir()
 	writeFile(t, ws, "requests.http", `
