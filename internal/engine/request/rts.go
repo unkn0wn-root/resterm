@@ -691,7 +691,8 @@ func (e *Engine) parseApplyPatch(
 		return applyPatch{}, applyErr("", "expects dict")
 	}
 	var p applyPatch
-	for k, val := range v.M {
+	for _, k := range slices.Sorted(maps.Keys(v.M)) {
+		val := v.M[k]
 		switch key := applyKey(k); key {
 		case "method":
 			s, err := e.applyScalar(ctx, pos, val, "method")
@@ -846,7 +847,8 @@ func (e *Engine) parseApplyQuery(
 	// query.merge and request.setQueryParam do. Case, surrounding whitespace,
 	// and the empty key are all data the URL can carry.
 	out := make(map[string]*string)
-	for key, val := range v.M {
+	for _, key := range slices.Sorted(maps.Keys(v.M)) {
+		val := v.M[key]
 		if val.K == rts.VNull {
 			out[key] = nil
 			continue
@@ -897,12 +899,12 @@ func (e *Engine) parseApplyAuth(
 		return nil, applyErr("auth", "expects dict")
 	}
 	opts := make(map[string]string, len(v.M))
-	for k, val := range v.M {
+	for _, k := range slices.Sorted(maps.Keys(v.M)) {
 		key := applyKey(k)
 		if key == "" {
 			return nil, applyErr("auth", "expects non-empty key")
 		}
-		s, err := e.applyScalar(ctx, pos, val, "auth."+key)
+		s, err := e.applyScalar(ctx, pos, v.M[k], "auth."+key)
 		if err != nil {
 			return nil, err
 		}
