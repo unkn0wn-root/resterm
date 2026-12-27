@@ -131,8 +131,8 @@ func (b *documentBuilder) report(d parsedDirective, err error) {
 func isWarning(err error) bool {
 	var unknown *directive.UnknownOptionsError
 	var quoted *directive.QuotedOptionError
-	var script *scriptFieldError
-	return errors.As(err, &unknown) || errors.As(err, &quoted) || errors.As(err, &script)
+	var field *fieldError
+	return errors.As(err, &unknown) || errors.As(err, &quoted) || errors.As(err, &field)
 }
 
 func withoutWarnings(err error) error {

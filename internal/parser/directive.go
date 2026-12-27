@@ -91,15 +91,12 @@ func parseApplyUses(raw string) ([]string, error) {
 			return nil, fmt.Errorf("@apply has an empty use token")
 		}
 		k, v, ok := strings.Cut(p, "=")
-		if !ok {
-			return nil, fmt.Errorf("@apply token %q must be use=<name>", p)
-		}
-		if !strings.EqualFold(strings.TrimSpace(k), "use") {
-			return nil, fmt.Errorf("@apply token %q must be use=<name>", p)
+		if !ok || !strings.EqualFold(strings.TrimSpace(k), "use") {
+			return nil, errors.New("@apply use= accepts only use=<name> after a comma")
 		}
 		n := strings.TrimSpace(directive.TrimQuotes(v))
 		if !validProfileName(n) {
-			return nil, fmt.Errorf("@apply use name %q is invalid", n)
+			return nil, errors.New("@apply use= requires a valid profile name")
 		}
 		us = append(us, n)
 	}
@@ -121,7 +118,7 @@ func parsePatchSpec(rest string, line int) (restfile.PatchProfile, error) {
 		return restfile.PatchProfile{}, fmt.Errorf("@patch scope must be file or global")
 	}
 	if !validProfileName(n) {
-		return restfile.PatchProfile{}, fmt.Errorf("@patch name %q is invalid", n)
+		return restfile.PatchProfile{}, errors.New("@patch requires a valid profile name")
 	}
 	if ex == "" {
 		return restfile.PatchProfile{}, fmt.Errorf("@patch %q expression missing", n)
@@ -367,10 +364,7 @@ func authOptionFields(fields []directive.Field) (map[string]string, error) {
 	}
 	for _, f := range fields {
 		if f.Positional() {
-			return nil, fmt.Errorf(
-				"@auth expects key=value options but got %q. Quote a value that has spaces",
-				f.Value,
-			)
+			return nil, fieldErr(f, "@auth expects key=value options. Quote a value that has spaces")
 		}
 	}
 	return restfile.AuthParams(maps.Collect(opts.All()))
@@ -427,7 +421,7 @@ func parseAuthSpec(fields []directive.Field) (*restfile.AuthSpec, error) {
 		}
 		place := fields[1].Value
 		if _, ok := restfile.ParseAPIKeyPlacement(place); !ok && !vars.HasPlaceholder(place) {
-			return nil, fmt.Errorf("@auth apikey placement %q is not supported. Use header or query", place)
+			return nil, fieldErr(fields[1], "@auth apikey placement is not supported. Use header or query")
 		}
 		params["placement"] = strings.ToLower(place)
 		params["name"] = fields[2].Value

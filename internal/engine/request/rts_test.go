@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -662,12 +664,13 @@ func TestRequestErrorShowsItsMessageOnce(t *testing.T) {
 		get = "GET https://example.com/items"
 		msg = `json.get(value[, path]) invalid path "a[*]": invalid array index "*"`
 	)
+	// at is the expected line number. Zero means no excerpt.
 	tests := []struct {
 		name  string
 		lines []string
 		at    int
 	}{
-		{"apply", []string{`# @apply {headers: {"X": json.get(1, "a[*]")}}`, get}, 1},
+		{"apply", []string{`# @apply {headers: {"X": json.get(1, "a[*]")}}`, get}, 0},
 		{"when", []string{`# @when json.get(1, "a[*]")`, get}, 1},
 		{"capture", []string{`# @capture request first json.get(1, "a[*]")`, get}, 1},
 		{"rts pre-request", []string{"# @rts pre-request", `> let x = json.get(1, "a[*]")`, get}, 2},
@@ -685,8 +688,50 @@ func TestRequestErrorShowsItsMessageOnce(t *testing.T) {
 				t.Fatal("expected the request to fail")
 			}
 			out := diag.Render(res.Err)
-			if strings.Count(out, msg) != 1 || !strings.Contains(out, " | "+tt.lines[tt.at-1]) {
-				t.Fatalf("rendered error does not show the message once under its line:\n%s", out)
+			if strings.Count(out, msg) != 1 {
+				t.Fatalf("rendered error does not show the message once:\n%s", out)
+			}
+			if tt.at == 0 && strings.Contains(out, " | ") ||
+				tt.at > 0 && !strings.Contains(out, " | "+tt.lines[tt.at-1]) {
+				t.Fatalf("rendered error quotes the wrong line, want line %d:\n%s", tt.at, out)
+			}
+		})
+	}
+}
+
+func TestApplyErrorsDoNotQuoteTheirLine(t *testing.T) {
+	const (
+		token = "Kx7QmPz9TvLw2RbN"
+		get   = "GET https://api.example.eu/orders\n"
+	)
+	dir := t.TempDir()
+	if err := os.WriteFile(
+		filepath.Join(dir, "sign.rts"),
+		[]byte("module sign\n\nexport fn it(v) {\n  return nope + v\n}\n"),
+		0o644,
+	); err != nil {
+		t.Fatalf("write module: %v", err)
+	}
+	for name, tt := range map[string]struct{ src, at, quoted string }{
+		"syntax":    {`# @apply {headers: {"Authorization": "Bearer ` + token + `"} x}` + "\n" + get, "api.http:1:65", ""},
+		"undefined": {`# @apply {auth: {type: "bearer", token: "` + token + `" + nope}}` + "\n" + get, "api.http:1:62", ""},
+		"two lines": {"# @apply {\n" + `#   headers: {"X-Key": "` + token + `" + nope}}` + "\n" + get, "api.http:2:45", ""},
+		"patch":     {`# @patch file p {headers: {"X-Key": "` + token + `" + nope}}` + "\n# @apply use=p\n" + get, "api.http:1:58", ""},
+		"module":    {"# @use ./sign.rts\n" + `# @apply {headers: {"X-Key": sign.it("` + token + `")}}` + "\n" + get, "sign.rts:4:10", "  return nope + v"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			doc := parser.Parse(filepath.Join(dir, "api.http"), []byte(tt.src))
+			eng, _ := newStubEngine(t)
+			res, err := eng.ExecuteWith(doc, doc.Requests[0], testEnv(""), ExecOptions{})
+			if err != nil || res.Err == nil {
+				t.Fatalf("ExecuteWith() = %v, request error %v, want a failed request", err, res.Err)
+			}
+			out := diag.Render(res.Err)
+			if strings.Contains(out, token) || !strings.Contains(out, tt.at+"\n") {
+				t.Errorf("error shows the token or does not point at %s:\n%s", tt.at, out)
+			}
+			if strings.Contains(out, " | ") != (tt.quoted != "") || !strings.Contains(out, tt.quoted) {
+				t.Errorf("error does not quote only %q:\n%s", tt.quoted, out)
 			}
 		})
 	}

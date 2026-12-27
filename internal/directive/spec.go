@@ -27,6 +27,8 @@ const (
 // directives that collect the lines below them must leave it unset.
 //
 // Continues is explicit because one ArgKind may use different grammars.
+//
+// Secret marks lines that diagnostics must never quote.
 type Spec struct {
 	Name          Name
 	Aliases       []Name
@@ -35,6 +37,7 @@ type Spec struct {
 	Repeat        Repeat
 	Continues     Continuation
 	ValueRequired bool
+	Secret        bool
 	Resets        []Name
 	Topic         string
 }
@@ -108,10 +111,25 @@ var specs = []Spec{
 		Summary: "Configure authentication (basic, bearer, etc.)",
 		Args:    ArgToken,
 		Repeat:  Once,
+		Secret:  true,
 		Topic:   "authentication",
 	},
-	{Name: Setting, Summary: "Set options (transport/TLS/etc.)", Args: ArgSetting, Repeat: Many, Topic: "transport"},
-	{Name: Settings, Summary: "Set multiple options on one line", Args: ArgOptions, Repeat: Many, Topic: "transport"},
+	{
+		Name:    Setting,
+		Summary: "Set options (transport/TLS/etc.)",
+		Args:    ArgSetting,
+		Repeat:  Many,
+		Secret:  true,
+		Topic:   "transport",
+	},
+	{
+		Name:    Settings,
+		Summary: "Set multiple options on one line",
+		Args:    ArgOptions,
+		Repeat:  Many,
+		Secret:  true,
+		Topic:   "transport",
+	},
 	{Name: Timeout, Summary: "Override the request timeout", Args: ArgToken, Repeat: Once, Topic: "transport"},
 	{
 		Name:          Body,
@@ -123,11 +141,32 @@ var specs = []Spec{
 	},
 	{Name: Var, Summary: "Declare a request-scoped variable", Args: ArgText, Repeat: Many, Topic: "variables"},
 	{Name: Request, Summary: "Define a request-scoped variable", Args: ArgText, Repeat: Many, Topic: "variables"},
-	{Name: RequestSecret, Summary: "Define a secret request variable", Args: ArgText, Repeat: Many, Topic: "variables"},
+	{
+		Name:    RequestSecret,
+		Summary: "Define a secret request variable",
+		Args:    ArgText,
+		Repeat:  Many,
+		Secret:  true,
+		Topic:   "variables",
+	},
 	{Name: File, Summary: "Define a file-scoped variable", Args: ArgText, Repeat: Many, Topic: "variables"},
-	{Name: FileSecret, Summary: "Define a secret file variable", Args: ArgText, Repeat: Many, Topic: "variables"},
+	{
+		Name:    FileSecret,
+		Summary: "Define a secret file variable",
+		Args:    ArgText,
+		Repeat:  Many,
+		Secret:  true,
+		Topic:   "variables",
+	},
 	{Name: Global, Summary: "Define or override a global variable", Args: ArgText, Repeat: Many, Topic: "variables"},
-	{Name: GlobalSecret, Summary: "Define a secret global variable", Args: ArgText, Repeat: Many, Topic: "variables"},
+	{
+		Name:    GlobalSecret,
+		Summary: "Define a secret global variable",
+		Args:    ArgText,
+		Repeat:  Many,
+		Secret:  true,
+		Topic:   "variables",
+	},
 	{Name: Const, Summary: "Define a reusable constant", Args: ArgText, Repeat: Many, Topic: "variables"},
 	{
 		Name:          Run,
@@ -158,6 +197,7 @@ var specs = []Spec{
 		Args:      ArgText,
 		Repeat:    Many,
 		Continues: ContinueExpr,
+		Secret:    true,
 		Topic:     "rts",
 	},
 	{
@@ -166,6 +206,7 @@ var specs = []Spec{
 		Args:      ArgText,
 		Repeat:    Many,
 		Continues: ContinueExpr,
+		Secret:    true,
 		Topic:     "rts",
 	},
 	{
@@ -244,7 +285,7 @@ var specs = []Spec{
 		Topic:   "comparison",
 	},
 	// SSH and K8s parse their scope before checking for duplicates.
-	{Name: SSH, Summary: "Send request via SSH jump host", Args: ArgOptions, Repeat: Many, Topic: "ssh"},
+	{Name: SSH, Summary: "Send request via SSH jump host", Args: ArgOptions, Repeat: Many, Secret: true, Topic: "ssh"},
 	{
 		Name:    K8s,
 		Summary: "Send request via Kubernetes port-forward",
@@ -371,6 +412,7 @@ var specs = []Spec{
 		Args:          ArgText,
 		Repeat:        Many,
 		ValueRequired: true,
+		Secret:        true,
 		Topic:         "grpc",
 	},
 	{Name: SSE, Summary: "Enable Server-Sent Events streaming", Args: ArgOptions, Repeat: Many, Topic: "streaming"},
@@ -410,6 +452,12 @@ func (n Name) DeclaredOnce() bool {
 func (n Name) ValueRequired() bool {
 	spec, ok := index[n]
 	return ok && spec.ValueRequired
+}
+
+// HoldsSecret covers unknown directives too, in case @auth was misspelled.
+func (n Name) HoldsSecret() bool {
+	spec, ok := index[n]
+	return !ok || spec.Secret
 }
 
 // Resets returns the directive names cleared when this feature is disabled.

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/http/header"
 	"github.com/unkn0wn-root/resterm/internal/mock"
@@ -1127,7 +1128,7 @@ func (e *Engine) runRTSApply(
 				expand:  sc.expand,
 			})
 			if err != nil {
-				return err
+				return diag.HideExcerpt(err, ex.ps.Path())
 			}
 			patch, err := e.parseApplyPatch(ctx, ex.ps, val)
 			if err != nil {

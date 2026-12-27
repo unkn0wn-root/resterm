@@ -10,19 +10,6 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
-type scriptFieldError struct {
-	msg        string
-	start, end int
-}
-
-func (e *scriptFieldError) Error() string {
-	return e.msg
-}
-
-func fieldErr(f directive.Field, msg string) error {
-	return &scriptFieldError{msg: msg, start: f.Start, end: f.End}
-}
-
 func (b *documentBuilder) flushScriptIfNeeded(ln line) {
 	if b.inRequest && b.request != nil && !ln.hasScriptMarker() {
 		b.request.flushPendingScript()
@@ -179,7 +166,7 @@ func parseScriptSpec(rest string) (restfile.ScriptKind, restfile.ScriptLang, err
 				k, val, _ := strings.Cut(f.Value, "=")
 				return f.Op == directive.OpEq && strings.EqualFold(k, key) && strings.TrimSpace(val) == v
 			})
-			errs = append(errs, &scriptFieldError{
+			errs = append(errs, &fieldError{
 				msg:   fmt.Sprintf("@script language %q is not supported. Use js or rts", v),
 				start: fields[i].ValueStart(),
 				end:   fields[i].End,

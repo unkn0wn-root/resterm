@@ -136,7 +136,7 @@ func reportItem(item restfile.ParseDiagnostic, severity diag.Severity, path stri
 
 	return diag.Diagnostic{
 		Class: diag.ClassParse, Component: diag.ComponentParser, Severity: severity,
-		Message: item.Message, Span: withPath(span, path), Labels: labels,
+		Message: item.Message, Span: withPath(span, path), Labels: labels, NoExcerpt: item.Secret,
 	}
 }
 
@@ -181,7 +181,7 @@ func (d parsedDirective) argumentSpan(start, end int) (diag.Span, bool) {
 }
 
 func (d parsedDirective) diagnostic(msg string, cause error) restfile.ParseDiagnostic {
-	item := restfile.ParseDiagnostic{Message: msg}
+	item := restfile.ParseDiagnostic{Message: msg, Secret: d.Name.HoldsSecret()}
 	item.Span, item.Labels = d.locate(cause)
 	return item
 }
@@ -220,12 +220,23 @@ func (f *argFields) add(d parsedDirective, start, end int) {
 	f.spans = append(f.spans, span)
 }
 
+type fieldError struct {
+	msg        string
+	start, end int
+}
+
+func (e *fieldError) Error() string { return e.msg }
+
+func fieldErr(f directive.Field, msg string) error {
+	return &fieldError{msg: msg, start: f.Start, end: f.End}
+}
+
 // Fall back to the directive name unless every option key maps to source text;
 // custom grammars may report normalized names that do not appear in the source.
 func (d parsedDirective) locate(cause error) (diag.Span, []diag.Label) {
-	var script *scriptFieldError
-	if errors.As(cause, &script) {
-		if span, ok := d.argumentSpan(script.start, script.end); ok {
+	var field *fieldError
+	if errors.As(cause, &field) {
+		if span, ok := d.argumentSpan(field.start, field.end); ok {
 			return span, nil
 		}
 		return d.nameSpan, nil

@@ -6262,7 +6262,7 @@ func TestParseGRPCMetadataRequiresAPair(t *testing.T) {
 		"# @grpc-metadata x-last: two\n"
 
 	doc := Parse("meta.http", []byte(src))
-	want := `invalid @grpc-metadata "missing-colon", use key: value`
+	want := "invalid @grpc-metadata, use key: value"
 	if len(doc.Errors) != 1 || doc.Errors[0].Message != want {
 		t.Fatalf("errors = %v, want exactly %q", doc.Errors, want)
 	}
@@ -6285,7 +6285,7 @@ func TestParseRejectedGRPCDirectiveDoesNotClaimTheRequest(t *testing.T) {
 		{
 			name: "metadata is not a pair",
 			line: "@grpc-metadata broken",
-			want: `invalid @grpc-metadata "broken", use key: value`,
+			want: "invalid @grpc-metadata, use key: value",
 		},
 		{
 			name: "metadata written bare",
@@ -7135,10 +7135,8 @@ func TestHeaderNameThatIsNotAFieldNameIsReported(t *testing.T) {
 	src := "GET https://example.com\nX Token: raw\nX-Ok: yes\n{{hdr}}: v\n"
 	doc := Parse("hdr.http", []byte(src))
 
-	want := []string{
-		`header name "X Token" is not an HTTP field name`,
-		`header name "{{hdr}}" is not an HTTP field name`,
-	}
+	const msg = "invalid header name. Write Name: value, or put a blank line before the body"
+	want := []string{msg, msg}
 	if len(doc.Errors) != len(want) {
 		t.Fatalf("errors = %v, want %d", doc.Errors, len(want))
 	}

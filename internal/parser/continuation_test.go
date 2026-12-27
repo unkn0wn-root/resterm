@@ -383,7 +383,7 @@ func TestParseContinuationIgnoresBracketsOutsideTheExpression(t *testing.T) {
 
 	t.Run("apply profile name", func(t *testing.T) {
 		doc := Parse("continue.http", []byte("# @apply use=jsonApi(\nGET https://example.com/\n"))
-		if len(doc.Errors) != 1 || !strings.Contains(doc.Errors[0].Message, `use name "jsonApi(" is invalid`) {
+		if len(doc.Errors) != 1 || doc.Errors[0].Message != "@apply use= requires a valid profile name" {
 			t.Fatalf("errors = %+v", doc.Errors)
 		}
 	})

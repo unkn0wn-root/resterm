@@ -72,7 +72,7 @@ func itemLines(rep Report, it Diagnostic) []Line {
 		ls = append(ls, Line{Kind: LineLoc, Text: "--> " + loc})
 	}
 	at := excerptPos(it)
-	if src, ok := lineText(sourceFor(it, rep), at.Line); ok {
+	if src, ok := lineText(sourceFor(it, rep), at.Line); ok && !it.NoExcerpt {
 		width := max(len(strconv.Itoa(it.Span.Start.Line)), 4)
 		bar := strings.Repeat(" ", width) + " |"
 		ls = append(

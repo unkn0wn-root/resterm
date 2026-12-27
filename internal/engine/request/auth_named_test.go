@@ -294,7 +294,7 @@ GET https://example.test/none
 			"@auth line was rejected (" + filepath.Join(rig.ws, "api.http") + ":4): @auth use= accepts only",
 		},
 		{"named definition", api, 1, "@auth line was rejected (" + defs + ":1): @auth command gh requires cmd or argv"},
-		{"inherited file line", broken, 0, `got "write"`},
+		{"inherited file line", broken, 0, "Quote a value that has spaces"},
 	}
 	for _, tt := range refused {
 		for _, mode := range []ExecMode{ExecModeSend, ExecModePreview} {
@@ -331,7 +331,7 @@ func TestRejectedGlobalAuthBlocksInheritance(t *testing.T) {
 		},
 		// A rejected line keeps its name, but it may still have been meant as the default.
 		"# @auth global command gh name=other argv=[\"gh\",\"auth\",\"token\"]\n": {
-			`╰─> @auth expects key=value options but got "gh". Quote a value that has spaces`,
+			"╰─> @auth expects key=value options. Quote a value that has spaces",
 		},
 		"# @auth global oauth2 token_url = http://x/t client_id<=y\n": {
 			`├─> @auth option "token_url" has spaces around =. Write it as key=value`,

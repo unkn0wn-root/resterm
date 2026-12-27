@@ -144,7 +144,7 @@ func parseMetadata(name directive.Name, rest string) (restfile.MetadataPair, err
 	before, after, ok := strings.Cut(rest, ":")
 	key := strings.TrimSpace(before)
 	if !ok || key == "" {
-		return restfile.MetadataPair{}, fmt.Errorf("invalid %s %q, use key: value", name.Tag(), rest)
+		return restfile.MetadataPair{}, fmt.Errorf("invalid %s, use key: value", name.Tag())
 	}
 	return restfile.MetadataPair{Key: key, Value: strings.TrimSpace(after)}, nil
 }
