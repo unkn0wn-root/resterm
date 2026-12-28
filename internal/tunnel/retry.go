@@ -5,10 +5,16 @@ import (
 	"time"
 
 	"github.com/unkn0wn-root/resterm/internal/delay"
+	"github.com/unkn0wn-root/resterm/internal/diag"
 )
 
+// OpenRetry opens a tunnel in up to attempts tries. When none works, the error
+// is a route failure that starts with op. The cause stays as text because its
+// class would outrank route and read as if the target failed. Timeouts and
+// local causes keep their class.
 func OpenRetry[S any](
 	ctx context.Context,
+	op string,
 	attempts int,
 	pause time.Duration,
 	open func(context.Context) (S, error),
@@ -38,6 +44,11 @@ func OpenRetry[S any](
 				return zero, err
 			}
 		}
+	}
+
+	switch diag.ClassOf(lastErr) {
+	case diag.ClassNetwork, diag.ClassTLS, diag.ClassProtocol, diag.ClassUnknown:
+		return zero, diag.Newf(diag.ClassRoute, "%s: %s", op, diag.Headline(lastErr))
 	}
 	return zero, lastErr
 }

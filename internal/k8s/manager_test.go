@@ -2,10 +2,13 @@ package k8s
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"io"
+	"io/fs"
 	"net"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/unkn0wn-root/resterm/internal/diag"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -740,6 +744,31 @@ func TestDialRetry(t *testing.T) {
 
 	if starts.Load() != 2 {
 		t.Fatalf("expected 2 starts with retry, got %d", starts.Load())
+	}
+}
+
+func TestDialReportsWhyThePortForwardDidNotOpen(t *testing.T) {
+	refused := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
+	for name, tt := range map[string]struct {
+		cause error
+		want  diag.Class
+	}{
+		"api refused":           {refused, diag.ClassRoute},
+		"api certificate":       {x509.UnknownAuthorityError{}, diag.ClassRoute},
+		"api answered 403":      {errBoom, diag.ClassRoute},
+		"api is not http":       {errors.New(`malformed HTTP response "SSH-2.0"`), diag.ClassRoute},
+		"pod did not get ready": {context.DeadlineExceeded, diag.ClassTimeout},
+		"missing file":          {&fs.PathError{Op: "open", Path: "ca.pem", Err: fs.ErrNotExist}, diag.ClassFilesystem},
+	} {
+		m := NewManager()
+		m.start = func(context.Context, execConfig, loadSettings) (*session, error) { return nil, tt.cause }
+		_, err := m.DialContext(t.Context(), podConfig("api", 8080), "tcp", "")
+		if got := diag.Classes(err); !slices.Equal(got, []diag.Class{tt.want}) {
+			t.Errorf("%s: classes = %v, want only %s: %v", name, got, tt.want, err)
+		}
+		if !strings.Contains(err.Error(), tt.cause.Error()) {
+			t.Errorf("%s: error %q does not name the cause %q", name, err, tt.cause)
+		}
 	}
 }
 

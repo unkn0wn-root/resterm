@@ -5662,6 +5662,15 @@ func TestRunReportsTunnelFailuresAsRoute(t *testing.T) {
 	}
 	_, port, _ := net.SplitHostPort(addr)
 	jump := "# @ssh host=127.0.0.1 port=" + port + " user=ops password=pw strict_hostkey=false\n"
+	kube := filepath.Join(t.TempDir(), "kube.yaml")
+	if err := os.WriteFile(kube, []byte(`{
+		"clusters": [{"name": "c", "cluster": {"server": "http://`+addr+`"}}],
+		"contexts": [{"name": "x", "context": {"cluster": "c"}}],
+		"current-context": "x"
+	}`), 0o600); err != nil {
+		t.Fatalf("write kubeconfig: %v", err)
+	}
+	cluster := "# @k8s pod=api port=80 kubeconfig=" + kube + "\n"
 
 	for name, req := range map[string]string{
 		"http":      "GET http://" + addr + "\n",
@@ -5676,6 +5685,7 @@ func TestRunReportsTunnelFailuresAsRoute(t *testing.T) {
 			exit int
 		}{
 			{down: "jump host", meta: jump, want: runfail.CodeRoute, exit: runfail.ExitRoute},
+			{down: "cluster", meta: cluster, want: runfail.CodeRoute, exit: runfail.ExitRoute},
 			{down: "server", want: runfail.CodeNetwork, exit: runfail.ExitNetwork},
 		} {
 			t.Run(name+" with the "+tt.down+" down", func(t *testing.T) {

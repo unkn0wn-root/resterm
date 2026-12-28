@@ -148,7 +148,7 @@ func (m *Manager) connect(
 		delay = defaultDialRetryDelay
 	}
 
-	return tunnel.OpenRetry(ctx, cfg.Retries+1, delay,
+	return tunnel.OpenRetry(ctx, "open port-forward", cfg.Retries+1, delay,
 		func(ctx context.Context) (*session, error) {
 			return m.start(ctx, cfg, load)
 		})
