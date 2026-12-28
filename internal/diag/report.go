@@ -84,6 +84,7 @@ type StackFrame struct {
 
 // Diagnostic is one diagnostic entry in a report.
 type Diagnostic struct {
+	ID        ID
 	Class     Class
 	Component Component
 	Severity  Severity

@@ -3,6 +3,7 @@ package diag
 import (
 	"cmp"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -10,6 +11,10 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/termtext"
 )
+
+// maxLocations is the most location lines a repeated diagnostic prints. When it
+// has more, the last line is a range for the rest.
+const maxLocations = 6
 
 type LineKind string
 
@@ -45,11 +50,16 @@ func Lines(rep Report) []Line {
 		return nil
 	}
 	var out []Line
-	for i, it := range rep.Items {
-		if i > 0 {
+	for items := rep.Items; len(items) > 0; {
+		n := 1
+		for n < len(items) && repeats(items[n-1], items[n]) {
+			n++
+		}
+		if len(out) > 0 {
 			out = append(out, Line{Kind: LineBlank})
 		}
-		out = append(out, itemLines(rep, it)...)
+		out = append(out, itemLines(rep, items[:n])...)
+		items = items[n:]
 	}
 	// Escape all report text before rendering. Row leaves existing escapes unchanged.
 	for i := range out {
@@ -58,7 +68,33 @@ func Lines(rep Report) []Line {
 	return out
 }
 
-func itemLines(rep Report, it Diagnostic) []Line {
+// repeats reports whether next is the same problem on the line after prev. An
+// excerpt, a cause, or a stack belongs to one position, so a diagnostic with any
+// of them is printed on its own.
+func repeats(prev, next Diagnostic) bool {
+	if prev.ID == "" || prev.ID != next.ID {
+		return false
+	}
+
+	a, b := prev.Span.Start, next.Span.Start
+	if a.Line <= 0 || a.Path != b.Path || a.Line+1 != b.Line {
+		return false
+	}
+
+	return prev.Class == next.Class &&
+		prev.Severity == next.Severity &&
+		prev.Message == next.Message &&
+		slices.Equal(prev.Notes, next.Notes) &&
+		bare(prev) && bare(next)
+}
+
+func bare(it Diagnostic) bool {
+	return it.NoExcerpt && len(it.Chain) == 0 && len(it.Frames) == 0
+}
+
+// itemLines prints the first item and the positions of the ones that repeat it.
+func itemLines(rep Report, items []Diagnostic) []Line {
+	it := items[0]
 	sev := severityOrError(it.Severity)
 	msg := it.Message
 	if msg == "" {
@@ -68,11 +104,9 @@ func itemLines(rep Report, it Diagnostic) []Line {
 	head := string(sev) + "[" + string(class) + "]"
 	ls := []Line{{Kind: LineHead, Text: head + ": " + msg}}
 
-	if loc := it.Span.Start.String(); loc != "" {
-		ls = append(ls, Line{Kind: LineLoc, Text: "--> " + loc})
-	}
+	ls = append(ls, locationLines(items)...)
 	at := excerptPos(it)
-	if src, ok := lineText(sourceFor(it, rep), at.Line); ok && !it.NoExcerpt {
+	if src, ok := lineText(sourceFor(it, rep), at.Line); ok {
 		width := max(len(strconv.Itoa(it.Span.Start.Line)), 4)
 		bar := strings.Repeat(" ", width) + " |"
 		ls = append(
@@ -116,6 +150,24 @@ func itemLines(rep Report, it Diagnostic) []Line {
 			}
 			ls = append(ls, Line{Kind: LineStack, Text: "  at " + name})
 		}
+	}
+	return ls
+}
+
+func locationLines(items []Diagnostic) []Line {
+	shown := items
+	if len(items) > maxLocations {
+		shown = items[:maxLocations-1]
+	}
+	var ls []Line
+	for _, it := range shown {
+		if loc := it.Span.Start.String(); loc != "" {
+			ls = append(ls, Line{Kind: LineLoc, Text: "--> " + loc})
+		}
+	}
+	if rest := items[len(shown):]; len(rest) > 0 {
+		from, to := rest[0].Span.Start.Line, rest[len(rest)-1].Span.Start.Line
+		ls = append(ls, Line{Kind: LineLoc, Text: fmt.Sprintf("    and lines %d to %d", from, to)})
 	}
 	return ls
 }
@@ -200,8 +252,12 @@ func excerptPos(d Diagnostic) Pos {
 }
 
 // The report's source is the text of the report's path, and a span without a
-// path is in that file.
+// path is in that file. A diagnostic that hides its line has no source, so the
+// file is not read, masked, or copied for it.
 func sourceFor(it Diagnostic, rep Report) []byte {
+	if it.NoExcerpt {
+		return nil
+	}
 	if len(it.Source) > 0 {
 		return it.Source
 	}

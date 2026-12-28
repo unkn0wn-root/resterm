@@ -213,6 +213,44 @@ func TestCheckDoesNotQuoteLinesThatHoldSecrets(t *testing.T) {
 	}
 }
 
+func TestCheckPrintsBadHeadersInARowOnce(t *testing.T) {
+	const (
+		post = "POST https://api.example.eu/orders\nAccept: application/json\n"
+		head = "error[parse]: invalid header name. Write Name: value, or put a blank line before the body\n"
+	)
+	for name, tt := range map[string]struct {
+		src    string
+		errors int
+		want   string
+	}{
+		"two headers": {
+			post + "X-Region eu-west\nX-Tenant acme\n", 2,
+			head + "--> api.http:3:1\n--> api.http:4:1\n" +
+				"note: Fix these 2 request file parse errors before running.",
+		},
+		"header between": {
+			post + "X-Region eu-west\nX-Ok: yes\nX-Tenant acme\n", 2,
+			head + "--> api.http:3:1\nnote: Fix these 2 request file parse errors before running.\n\n" +
+				head + "--> api.http:5:1\nnote: Fix these 2 request file parse errors before running.",
+		},
+		"long body": {
+			post + "{\n  \"a\": 1,\n  \"b\": 2,\n  \"c\": 3,\n  \"d\": 4,\n  \"e\": 5\n}\n", 7,
+			head + "--> api.http:3:1\n--> api.http:4:3\n--> api.http:5:3\n--> api.http:6:3\n--> api.http:7:3\n" +
+				"    and lines 8 to 9\nnote: Fix these 7 request file parse errors before running.",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			doc := Parse("api.http", []byte(tt.src))
+			if got := diag.Render(Check(doc)); got != tt.want {
+				t.Errorf("Render() =\n%s\nwant\n%s", got, tt.want)
+			}
+			if got, _ := diag.NewOverlay(Diagnostics(doc)).Counts(); got != tt.errors {
+				t.Errorf("editor errors = %d, want one for each line, %d", got, tt.errors)
+			}
+		})
+	}
+}
+
 func TestQuotedOptionWarningLeavesOutTheValue(t *testing.T) {
 	const token = "Kx7QmPz9TvLw2RbN"
 	doc := Parse("api.http", []byte("# @ssh host=h \"password="+token+"\"\nGET https://api.example.eu/orders\n"))

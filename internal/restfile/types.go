@@ -907,6 +907,7 @@ type WorkflowForEach struct {
 // Span and Labels use one-based lines and UTF-8 byte columns with exclusive
 // ends. A span without columns covers its whole line.
 type ParseDiagnostic struct {
+	ID      diag.ID
 	Message string
 	Span    diag.Span
 	Labels  []diag.Label

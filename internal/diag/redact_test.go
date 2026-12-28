@@ -111,6 +111,16 @@ func TestRedactTwiceKeepsTheCaretUnderTheSpan(t *testing.T) {
 	assertCaretUnder(t, redacted, "{{missing}}")
 }
 
+func TestRedactLocatesOnlyShownExcerpts(t *testing.T) {
+	for hidden, want := range map[bool]int{false: 3, true: 0} {
+		rep := reportAt("POST https://api.example.eu\n\n{{missing}}\n", "{{missing}}")
+		rep.Items[0].NoExcerpt = hidden
+		if got := rep.Redact(maskSecrets("secret")).Items[0].SourceLine; got != want {
+			t.Errorf("hidden=%t: SourceLine = %d, want %d", hidden, got, want)
+		}
+	}
+}
+
 func FuzzRedactKeepsTheCaretUnderTheSpan(f *testing.F) {
 	const want = "{{missing}}"
 	f.Add("POST /x\n\nalpha beta "+want+"\n", "alpha")

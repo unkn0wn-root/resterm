@@ -59,6 +59,12 @@ func (c Class) KnownOr(fallback Class) Class {
 	return fallback
 }
 
+// ID names the problem a diagnostic reports, so code does not have to match its
+// message. The package that reports the problem declares the ID. Diagnostics with
+// the same ID and text on lines in a row are printed once, unless they quote the
+// source line.
+type ID string
+
 // Component identifies where a diagnostic originated.
 type Component string
 
