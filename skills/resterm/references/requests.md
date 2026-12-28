@@ -66,7 +66,7 @@ To reuse one generated value inside a request, declare it: `# @request trace.id 
 
 - `# @when <expression>` runs the request only when the expression is true. `# @skip-if <expression>` skips it when true. A skipped request has `status` `skip` and a `skipReason`. These run before the request, so use `last` for the previous response, not `response`.
 - `# @poll every=500ms timeout=30s until=response.json().status == "done"` repeats the request until the condition holds. `until` must come last.
-- `# @retry count=3` retries after a network error or timeout. Add `# @retry-when contains([429, 503], response.statusCode)` to retry on a status, and `# @retry-backoff exponential(100ms, 2s) jitter=20%` to set the delay. Be careful with requests that change data, because the server may have handled an attempt whose response was lost.
+- `# @retry count=3` retries after a network error, a tunnel host that could not be reached, or a timeout. Add `# @retry-when contains([429, 503], response.statusCode)` to retry on a status, and `# @retry-backoff exponential(100ms, 2s) jitter=20%` to set the delay. Be careful with requests that change data, because the server may have handled an attempt whose response was lost.
 - Options are `key=value` with no spaces around `=`, and each option may appear once.
 
 ## Workflows

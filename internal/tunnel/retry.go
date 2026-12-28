@@ -2,11 +2,17 @@ package tunnel
 
 import (
 	"context"
+	"errors"
+	"io"
 	"time"
 
 	"github.com/unkn0wn-root/resterm/internal/delay"
 	"github.com/unkn0wn-root/resterm/internal/diag"
 )
+
+// ErrUnreachable matches a tunnel that did not open because its host did not
+// answer or hung up.
+var ErrUnreachable = errors.New("tunnel host unreachable")
 
 // OpenRetry opens a tunnel in up to attempts tries. When none works, the error
 // is a route failure that starts with op. The cause stays as text because its
@@ -46,9 +52,21 @@ func OpenRetry[S any](
 		}
 	}
 
-	switch diag.ClassOf(lastErr) {
+	class := diag.ClassOf(lastErr)
+	switch class {
 	case diag.ClassNetwork, diag.ClassTLS, diag.ClassProtocol, diag.ClassUnknown:
-		return zero, diag.Newf(diag.ClassRoute, "%s: %s", op, diag.Headline(lastErr))
+	default:
+		return zero, lastErr
 	}
-	return zero, lastErr
+
+	err := diag.Newf(diag.ClassRoute, "%s: %s", op, diag.Headline(lastErr))
+	if class == diag.ClassNetwork || errors.Is(lastErr, io.EOF) || errors.Is(lastErr, io.ErrUnexpectedEOF) {
+		return zero, unreachable{err}
+	}
+	return zero, err
 }
+
+type unreachable struct{ error }
+
+func (e unreachable) Unwrap() error      { return e.error }
+func (unreachable) Is(target error) bool { return target == ErrUnreachable }

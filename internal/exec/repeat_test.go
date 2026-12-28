@@ -3,6 +3,7 @@ package exec
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net"
@@ -16,6 +17,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/scriptapi"
+	"github.com/unkn0wn-root/resterm/internal/tunnel"
 )
 
 func TestRunHTTPPollsUntilPredicateMatches(t *testing.T) {
@@ -102,6 +104,43 @@ func TestRunHTTPRetriesTransientAttemptErrors(t *testing.T) {
 			t.Fatalf("retry duration = %s, want 300ms", got)
 		}
 	})
+}
+
+func TestRunHTTPRetriesByErrorClass(t *testing.T) {
+	open := func(cause error) error {
+		_, err := tunnel.OpenRetry(t.Context(), "open ssh tunnel", 1, 0,
+			func(context.Context) (struct{}, error) { return struct{}{}, cause })
+		return err
+	}
+	for name, tt := range map[string]struct {
+		err  error
+		want int
+	}{
+		"network":              {diag.New(diag.ClassNetwork, "no answer"), 3},
+		"timeout":              {diag.New(diag.ClassTimeout, "no answer"), 3},
+		"tunnel host down":     {open(&net.OpError{Op: "dial", Err: errors.New("connection refused")}), 3},
+		"tunnel host hangs up": {open(fmt.Errorf("ssh: handshake failed: %w", io.EOF)), 3},
+		"tunnel login fails":   {open(errors.New("ssh: unable to authenticate")), 1},
+		"tunnel config":        {diag.New(diag.ClassRoute, "load kubeconfig"), 1},
+		"tls":                  {diag.New(diag.ClassTLS, "no answer"), 1},
+		"protocol":             {diag.New(diag.ClassProtocol, "no answer"), 1},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			attempts := 0
+			result := Runner{}.RunHTTP(HTTPInput{
+				Client: repeatTestClient(func(*http.Request) (*http.Response, error) {
+					attempts++
+					return nil, tt.err
+				}),
+				Context:          t.Context(),
+				Req:              repeatTestRequest(&restfile.RetrySpec{Count: 2}),
+				EffectiveTimeout: time.Second,
+			})
+			if attempts != tt.want || !errors.Is(result.Err, tt.err) {
+				t.Errorf("%s: %d attempts ending in %v, want %d", name, attempts, result.Err, tt.want)
+			}
+		})
+	}
 }
 
 func TestRunHTTPResponseRetryHonorsRetryAfter(t *testing.T) {

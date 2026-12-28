@@ -12,8 +12,8 @@ The first request is sent right away. `every` defaults to `1s`, and `timeout`
 defaults to `30s`. `until` must come last because its RestermScript expression
 uses the rest of the directive.
 
-Use `@retry` to try a request again after a network error, timeout, or a response
-that matches `@retry-when`:
+Use `@retry` to try a request again after a network error, a tunnel host that
+could not be reached, a timeout, or a response that matches `@retry-when`:
 
 ```http
 # @retry count=4
@@ -23,10 +23,12 @@ POST {{base.url}}/jobs
 ```
 
 `count` is the number of retries after the first attempt, so this example allows
-five attempts. Without `@retry-when`, Resterm retries only network errors and
-attempt timeouts. The backoff values shown above are the defaults. A valid
-`Retry-After` header can increase the delay before the next attempt. Resterm
-ignores an invalid value and shows one warning.
+five attempts. Without `@retry-when`, Resterm retries only network errors,
+SSH or Kubernetes tunnel hosts that could not be reached, and attempt timeouts.
+A tunnel that fails for another reason, such as a rejected login, is not tried
+again. The backoff values shown above are the defaults. A valid `Retry-After`
+header can increase the delay before the next attempt. Resterm ignores an
+invalid value and shows one warning.
 
 When `@poll` and `@retry` are used together, each poll gets the full retry count.
 Resterm runs captures, assertions, and response test scripts only after the last
