@@ -723,7 +723,7 @@ func TestStdlibTimeExtras(t *testing.T) {
 		t.Fatalf("expected nowUnix concat to match nowUnixString")
 	}
 	v = evalExprCtx(t, ctx, "time.nowUnixMs()")
-	ms := base.UnixNano() / int64(time.Millisecond)
+	ms := base.UnixMilli()
 	if v.K != rts.VNum || v.N != float64(ms) {
 		t.Fatalf("expected nowUnixMs")
 	}
@@ -742,6 +742,17 @@ func TestStdlibTimeExtras(t *testing.T) {
 	)
 	if v.K != rts.VNum || v.N != 1.25 {
 		t.Fatalf("expected time.parse fractional")
+	}
+	for value, want := range map[string]float64{
+		"2026-01-02T03:04:05.250Z": 1767323045.25,
+		"1969-12-31T23:59:59.500Z": -0.5,
+		"9999-12-31T00:00:00Z":     253402214400,
+		"0001-01-01T00:00:00Z":     -62135596800,
+	} {
+		v = evalExprCtx(t, ctx, `time.parse("2006-01-02T15:04:05Z07:00", "`+value+`")`)
+		if v.K != rts.VNum || v.N != want {
+			t.Errorf("time.parse(%s) = %v, want %v", value, v.N, want)
+		}
 	}
 	v = evalExprCtx(t, ctx, "time.formatUnix(0, \"2006-01-02\")")
 	if v.K != rts.VStr || v.S != "1970-01-01" {

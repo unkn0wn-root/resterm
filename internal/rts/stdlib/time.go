@@ -88,8 +88,7 @@ func timeNowUnixMs(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, erro
 		return rts.Null(), err
 	}
 
-	n := t.UnixNano() / int64(time.Millisecond)
-	return rts.Num(float64(n)), nil
+	return rts.Num(float64(t.UnixMilli())), nil
 }
 
 func timeFormat(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) {
@@ -129,7 +128,8 @@ func timeParse(ctx *rts.Ctx, pos rts.Pos, args []rts.Value) (rts.Value, error) {
 		return rts.Null(), rts.Errf(ctx, pos, "time parse failed")
 	}
 
-	sec := float64(t.UnixNano()) / float64(time.Second)
+	// UnixNano overflows after the year 2262 and loses digits as a float64.
+	sec := float64(t.Unix()) + float64(t.Nanosecond())/float64(nsSec)
 	return rts.Num(sec), nil
 }
 
