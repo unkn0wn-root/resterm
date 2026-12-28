@@ -937,10 +937,12 @@ func TestSessionKeyAllowlistUsesUnambiguousSeparator(t *testing.T) {
 
 func TestDialRejectsUnsupportedNetwork(t *testing.T) {
 	m := NewManager()
-	cfg := podConfig("api", 8080)
-	_, err := m.DialContext(context.Background(), cfg, "udp", "")
-	if err == nil {
-		t.Fatalf("expected unsupported network error")
+	m.start = func(_ context.Context, cfg execConfig, _ loadSettings) (*session, error) {
+		return stubSession(cfg, "127.0.0.1:18080"), nil
+	}
+	_, err := m.DialContext(t.Context(), podConfig("api", 8080), "udp", "")
+	if err == nil || !strings.Contains(err.Error(), "unsupported network") {
+		t.Fatalf("DialContext() error = %v, want unsupported network", err)
 	}
 }
 
