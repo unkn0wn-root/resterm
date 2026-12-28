@@ -2,6 +2,48 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [1.20.1](https://github.com/unkn0wn-root/resterm/compare/v1.20.0...v1.20.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **apply:** read keys in the same order on every run ([61f0ee0](https://github.com/unkn0wn-root/resterm/commit/61f0ee01d3b98d8a7d9d19cec474c933f502357b))
+* **apply:** send the last value of a Host or User-Agent list ([0ef5aa5](https://github.com/unkn0wn-root/resterm/commit/0ef5aa5802c378ea1eb6f12c085e5b09a6e597b5))
+* **auth:** read a dash in an option name as an underscore ([8e75689](https://github.com/unkn0wn-root/resterm/commit/8e75689bf1bebf9fb4f4b0a15d15608e8a7bff7e))
+* **auth:** say what a rejected [@auth](https://github.com/auth) line is missing ([0043d66](https://github.com/unkn0wn-root/resterm/commit/0043d66200955369be6cbb55ec95a36283d0c862))
+* **capture:** keep reading until an expression closes ([4441f15](https://github.com/unkn0wn-root/resterm/commit/4441f15dd6547b385d59d83df3be9d9488c7da6f))
+* **curl:** import a urlencoded name that starts with @ ([2a1101e](https://github.com/unkn0wn-root/resterm/commit/2a1101ec452243de973284eeb850ce53335a5db1))
+* **curl:** join and label data the way curl does ([54a7fb7](https://github.com/unkn0wn-root/resterm/commit/54a7fb7628569948f5b70ae7643d09c56ffc48dd))
+* **curl:** keep the value out of the second URL error ([910d1a1](https://github.com/unkn0wn-root/resterm/commit/910d1a125c325703891104a650e1f19c79621be2))
+* **curl:** refuse a body that a request file would change ([aea0ba0](https://github.com/unkn0wn-root/resterm/commit/aea0ba00138349107dd9a6e6d0d2600829b8c553))
+* **diag:** print repeated errors once [RST-479] ([#557](https://github.com/unkn0wn-root/resterm/issues/557)) ([798e109](https://github.com/unkn0wn-root/resterm/commit/798e109a98d93856300af8de06899b163fed64ee))
+* **directive:** keep closed placeholders whole when splitting fields ([e40cd3b](https://github.com/unkn0wn-root/resterm/commit/e40cd3bf27686e00ae48082bb09e71aa2b2ef5e9))
+* **graphql:** keep only the query or variables that are sent ([70242a7](https://github.com/unkn0wn-root/resterm/commit/70242a70b8378f3ade537f318ee03ee9c8105e43))
+* **grpc:** give response JSON the same spacing in every build ([eeb52b7](https://github.com/unkn0wn-root/resterm/commit/eeb52b79c16b6206285a3da6af30666848f75e2e))
+* **history:** keep body options for GraphQL, gRPC and WebSocket ([badcdc6](https://github.com/unkn0wn-root/resterm/commit/badcdc6b53da39444dd18fe5c21b6a9f3499192d))
+* **history:** keep GraphQL file references when the body is inline ([6d26789](https://github.com/unkn0wn-root/resterm/commit/6d26789094fa4e92f1e46b30e2730ea2b22e53ac))
+* **http:** escape the query of a followed redirect ([21d4dbf](https://github.com/unkn0wn-root/resterm/commit/21d4dbf953cccae540a7b1222e6de85a5f592ccf))
+* **oauth:** keep the value out of the unsupported grant error ([ab7bc34](https://github.com/unkn0wn-root/resterm/commit/ab7bc349d84cad6b91a1557762b3d268cc070465))
+* **oauth:** refuse an unknown client_auth ([2c22c66](https://github.com/unkn0wn-root/resterm/commit/2c22c66fd6e8d0a4306b28aa928f9e102fa3bda4))
+* **oauth:** refuse an unknown grant before any request ([96ffda9](https://github.com/unkn0wn-root/resterm/commit/96ffda9ec51070169df3b27e9a5378f9840ab067))
+* **parser,rts:** refuse dropped request lines and fix time.parse [RST-476] ([#553](https://github.com/unkn0wn-root/resterm/issues/553)) ([7c8f39a](https://github.com/unkn0wn-root/resterm/commit/7c8f39a5ea309717ff1f43079b2ef566bf2f344b))
+* **parser:** do not quote lines that can hold a secret in errors ([7d8c96b](https://github.com/unkn0wn-root/resterm/commit/7d8c96bff3fc6596152b80c97b77bc2fd7d9a83b))
+* **parser:** do not quote the line of an unclosed comment ([d3a48bf](https://github.com/unkn0wn-root/resterm/commit/d3a48bff2fa6ab40e86fd54cabb87fabcef97d18))
+* **parser:** keep [@name](https://github.com/name) < file lines as text when includes are off ([ffcd9f7](https://github.com/unkn0wn-root/resterm/commit/ffcd9f7add58e8812cbbfb9f2d760068b24db0bf))
+* **parser:** keep the spaces inside a request URL ([f0d64d4](https://github.com/unkn0wn-root/resterm/commit/f0d64d44db03c7d71c62021d4bd78359fffd5b17))
+* **parser:** mask declared secrets in every parse error ([2c17b4d](https://github.com/unkn0wn-root/resterm/commit/2c17b4d62877f10ed1ebb82ce9cabc88406bada2))
+* **parser:** report a block comment that is never closed ([56ce84e](https://github.com/unkn0wn-root/resterm/commit/56ce84e18d3d2d1fbc4718e0070c87498d0d2c6a))
+* **parser:** send variable lines when includes are off ([d02fc6e](https://github.com/unkn0wn-root/resterm/commit/d02fc6e59515ba47f61c774d59674afb35f8f908))
+* **parser:** skip a byte order mark at the start of a file ([920bf03](https://github.com/unkn0wn-root/resterm/commit/920bf03d2a4b4f15d2d4751e5f5ce79e42719a8a))
+* **parser:** warn when a body has both text and a file ([f3659fa](https://github.com/unkn0wn-root/resterm/commit/f3659fa70710af44dba768ce0cada81fae97fdcd))
+* **proxy:** do not print an invalid proxy URL in errors ([7a8f1c5](https://github.com/unkn0wn-root/resterm/commit/7a8f1c58e41c3947c1783abf3c699f880a0121dd))
+* **restwriter:** keep the value out of the line break error ([6d7c6a6](https://github.com/unkn0wn-root/resterm/commit/6d7c6a6500fafd31245f746de1965361f0eb0f0d))
+* **rts:** write a space as %20 in url.encode ([01c2935](https://github.com/unkn0wn-root/resterm/commit/01c2935faa1f989b341320765d868847f6c26fd8))
+* **run:** use the tunnel exit code for all protocols and Kubernetes [RST-477] ([#554](https://github.com/unkn0wn-root/resterm/issues/554)) ([9e0930e](https://github.com/unkn0wn-root/resterm/commit/9e0930e0aa6d35d29d7395caf45a7cf4987cd336))
+* **script:** keep file headers when a script adds one ([4762aff](https://github.com/unkn0wn-root/resterm/commit/4762affbaa1c1c1607177d9c96e2522a1c1b7ce8))
+* **ssh:** refuse loose words and keep values out of option errors ([0084705](https://github.com/unkn0wn-root/resterm/commit/00847052fa1515743538d64a4056991bd2ae1d9b))
+* **template:** allow } inside an expression ([0dfb6a8](https://github.com/unkn0wn-root/resterm/commit/0dfb6a81434fda6384436a3fcb2b7a255aeaebe5))
+
 ## [1.20.0](https://github.com/unkn0wn-root/resterm/compare/v1.19.0...v1.20.0) (2026-12-22)
 
 
