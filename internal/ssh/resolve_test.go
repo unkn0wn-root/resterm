@@ -45,12 +45,12 @@ func TestResolveUseInvalidProfileReportsDefinitionError(t *testing.T) {
 		},
 		{
 			src:  "# @ssh global jump host=h agent=maybe persist=sure\n",
-			want: "ssh profile \"jump\" is invalid: line 1: invalid @ssh agent: \"maybe\"\ninvalid @ssh persist: \"sure\"",
+			want: "ssh profile \"jump\" is invalid: line 1: invalid @ssh agent. Use true or false\ninvalid @ssh persist. Use true or false",
 			render: []string{
-				`error[unknown]: ssh profile "jump" is invalid: line 1: invalid @ssh agent: "maybe"; invalid @ssh persist: "sure"`,
+				`error[unknown]: ssh profile "jump" is invalid: line 1: invalid @ssh agent. Use true or false; invalid @ssh persist. Use true or false`,
 				`ssh profile "jump" is invalid: line 1`,
-				`├─> invalid @ssh agent: "maybe"`,
-				`╰─> invalid @ssh persist: "sure"`,
+				"├─> invalid @ssh agent. Use true or false",
+				"╰─> invalid @ssh persist. Use true or false",
 			},
 		},
 	}

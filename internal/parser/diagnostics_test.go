@@ -168,25 +168,31 @@ func TestCheckDoesNotQuoteLinesThatHoldSecrets(t *testing.T) {
 		src string
 		at  string
 	}{
-		"auth value with a space":  {"# " + oauth + " scope=read write\n" + get, "1:96"},
-		"auth option repeated":     {"# " + oauth + " scope=a scope=b\n" + get, "1:85"},
-		"auth without a type":      {"# @auth " + token + "\n" + get, "1:3"},
-		"auth without a user":      {"# @auth basic " + token + "\n" + get, "1:3"},
-		"auth secret after a word": {"# @auth oauth2 cache_key=k client_secret=my " + token + "\n" + get, "1:45"},
-		"auth key before name":     {"# @auth apikey " + token + " X-Key header\n" + get, "1:16"},
-		"auth quote left open":     {"# @auth bearer \"" + token + "\n" + get, "1:3"},
-		"auth declared twice":      {"# @auth bearer a\n# @auth bearer " + token + "\n" + get, "2:3"},
-		"auth in a block comment":  {"/**\n * " + oauth + " scope=read write\n */\n" + get, "2:97"},
-		"ssh":                      {"# @ssh host=h password=" + token + " user=a user=b\n" + get, "1:41"},
-		"settings":                 {"# @settings proxy=http://ana:" + token + "@proxy.example.eu timeout = 3s\n" + get, "1:64"},
-		"metadata":                 {"# @grpc-metadata authorization " + token + "\n" + get, "1:3"},
-		"apply left open":          {"# @apply {auth: {token: \"" + token + "\"}\n" + get, "1:3"},
-		"apply profile and dict":   {"# @apply use=json {auth: {token: \"" + token + "\"}}\n" + get, "1:3"},
-		"apply profile and word":   {"# @apply use=json, " + token + "\n" + get, "1:3"},
-		"patch without a name":     {"# @patch file {auth:{token:\"" + token + "\"}}\n" + get, "1:3"},
-		"header name":              {get + "X Api Key: " + token + "\n", "2:1"},
-		"form body as a header":    {"POST https://api.example.eu/token\nclient_secret=" + token + "&redirect_uri=https://app.example.eu/cb\n", "2:1"},
-		"misspelled in a workflow": {"# @workflow w\n# @atuh bearer " + token + "\n# @step s using=A\n", "2:3"},
+		"auth value with a space":   {"# " + oauth + " scope=read write\n" + get, "1:96"},
+		"auth option repeated":      {"# " + oauth + " scope=a scope=b\n" + get, "1:85"},
+		"auth without a type":       {"# @auth " + token + "\n" + get, "1:3"},
+		"auth without a user":       {"# @auth basic " + token + "\n" + get, "1:3"},
+		"auth secret after a word":  {"# @auth oauth2 cache_key=k client_secret=my " + token + "\n" + get, "1:45"},
+		"auth key before name":      {"# @auth apikey " + token + " X-Key header\n" + get, "1:16"},
+		"auth quote left open":      {"# @auth bearer \"" + token + "\n" + get, "1:3"},
+		"auth declared twice":       {"# @auth bearer a\n# @auth bearer " + token + "\n" + get, "2:3"},
+		"auth in a block comment":   {"/**\n * " + oauth + " scope=read write\n */\n" + get, "2:97"},
+		"ssh":                       {"# @ssh host=h password=" + token + " user=a user=b\n" + get, "1:41"},
+		"ssh password with a space": {"# @ssh host=h password=correct " + token + " user=a\n" + get, "1:32"},
+		"ssh word given twice":      {"# @ssh host=h password=" + token + " " + token + " " + token + "\n" + get, "1:41"},
+		"ssh field with no key":     {"# @ssh host=h password=a =" + token + "\n" + get, "1:26"},
+		"ssh password as a switch":  {"# @ssh host=h agent=" + token + "\n" + get, "1:3"},
+		"ssh other operator":        {"# @ssh host=h password<=" + token + "\n" + get, "1:15"},
+		"auth other operator":       {"# @auth oauth2 cache_key=k client_secret<=" + token + "\n" + get, "1:28"},
+		"settings":                  {"# @settings proxy=http://ana:" + token + "@proxy.example.eu timeout = 3s\n" + get, "1:64"},
+		"metadata":                  {"# @grpc-metadata authorization " + token + "\n" + get, "1:3"},
+		"apply left open":           {"# @apply {auth: {token: \"" + token + "\"}\n" + get, "1:3"},
+		"apply profile and dict":    {"# @apply use=json {auth: {token: \"" + token + "\"}}\n" + get, "1:3"},
+		"apply profile and word":    {"# @apply use=json, " + token + "\n" + get, "1:3"},
+		"patch without a name":      {"# @patch file {auth:{token:\"" + token + "\"}}\n" + get, "1:3"},
+		"header name":               {get + "X Api Key: " + token + "\n", "2:1"},
+		"form body as a header":     {"POST https://api.example.eu/token\nclient_secret=" + token + "&redirect_uri=https://app.example.eu/cb\n", "2:1"},
+		"misspelled in a workflow":  {"# @workflow w\n# @atuh bearer " + token + "\n# @step s using=A\n", "2:3"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := Check(Parse("api.http", []byte(tt.src)))
@@ -194,13 +200,25 @@ func TestCheckDoesNotQuoteLinesThatHoldSecrets(t *testing.T) {
 				t.Fatal("Check returned no error")
 			}
 			out := err.Error() + "\n" + diag.Render(err)
-			if strings.Contains(out, token) || strings.Contains(out, " | ") {
+			if strings.Contains(strings.ToLower(out), strings.ToLower(token)) || strings.Contains(out, " | ") {
 				t.Errorf("error quotes the line:\n%s", out)
 			}
 			if want := "--> api.http:" + tt.at + "\n"; !strings.Contains(out, want) {
 				t.Errorf("error does not point at %s:\n%s", tt.at, out)
 			}
 		})
+	}
+}
+
+func TestQuotedOptionWarningLeavesOutTheValue(t *testing.T) {
+	const token = "Kx7QmPz9TvLw2RbN"
+	doc := Parse("api.http", []byte("# @ssh host=h \"password="+token+"\"\nGET https://api.example.eu/orders\n"))
+	if err := Check(doc); err != nil {
+		t.Fatalf("Check() error = %v", err)
+	}
+	want := []string{`api.http:1: @ssh option "password" is quoted. Write it as password="value"`}
+	if got := WarningTexts(doc); !slices.Equal(got, want) {
+		t.Fatalf("WarningTexts() = %q, want %q", got, want)
 	}
 }
 

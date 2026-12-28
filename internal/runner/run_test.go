@@ -2621,7 +2621,7 @@ func TestRunMasksRejectedAuthProblems(t *testing.T) {
 	for name, masked := range map[string]bool{"secret": true, "no secret": false} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			defs := "# @auth global oauth2 token_url=http://127.0.0.1:1/t client_secret<=" + secret + " scope = read\n"
+			defs := "# @auth global oauth2 token_url=http://127.0.0.1:1/t client_id<=app " + secret + " = read\n"
 			if err := os.WriteFile(filepath.Join(dir, "defs.http"), []byte(defs), 0o644); err != nil {
 				t.Fatalf("write defs: %v", err)
 			}

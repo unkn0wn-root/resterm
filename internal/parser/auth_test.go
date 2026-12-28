@@ -92,7 +92,7 @@ func TestParseAuthNameReadsLikeOtherOptions(t *testing.T) {
 
 func TestParseAuthQuotedOptionIsAValue(t *testing.T) {
 	doc := Parse("/ws/api.http", []byte(`# @auth file command "name=gh" cmd=x`+"\n"))
-	want := "@auth expects key=value options. Quote a value that has spaces"
+	want := "@auth expects key=value options. Use quotes around a value that has spaces"
 	if len(doc.Errors) != 1 || doc.Errors[0].Message != want {
 		t.Fatalf("errors = %v, want %q", doc.Errors, want)
 	}
@@ -125,22 +125,22 @@ func TestParseAuthProfileErrors(t *testing.T) {
 		{
 			name: "use with a bare word",
 			src:  "### r\n# @auth use=gh extra\nGET https://example.com\n",
-			want: "@auth expects key=value options. Quote a value that has spaces",
+			want: "@auth expects key=value options. Use quotes around a value that has spaces",
 		},
 		{
 			name: "cmd with spaces and no quotes",
 			src:  "### r\n# @auth command cmd=printf token\nGET https://example.com\n",
-			want: "@auth expects key=value options. Quote a value that has spaces",
+			want: "@auth expects key=value options. Use quotes around a value that has spaces",
 		},
 		{
 			name: "cmd followed by a field with no key",
 			src:  "### r\n# @auth command cmd=whoami =ignored\nGET https://example.com\n",
-			want: `@auth option "=ignored" has spaces around =. Write it as key=value`,
+			want: `@auth option "=" has spaces around =. Write it as key=value`,
 		},
 		{
 			name: "oauth2 field with no key",
 			src:  "### r\n# @auth oauth2 token_url=https://id.example.com =ignored\nGET https://example.com\n",
-			want: `@auth option "=ignored" has spaces around =. Write it as key=value`,
+			want: `@auth option "=" has spaces around =. Write it as key=value`,
 		},
 		{
 			name: "cmd written with spaces around =",
@@ -190,7 +190,7 @@ func TestParseAuthProfileErrors(t *testing.T) {
 		{
 			name: "oauth2 value with spaces and no quotes",
 			src:  "### r\n# @auth oauth2 token_url=https://id.example.com scope=read write\nGET https://example.com\n",
-			want: "@auth expects key=value options. Quote a value that has spaces",
+			want: "@auth expects key=value options. Use quotes around a value that has spaces",
 		},
 		{
 			name: "unclosed double quote",
@@ -220,7 +220,7 @@ func TestParseAuthProfileErrors(t *testing.T) {
 		{
 			name: "bare word on a request",
 			src:  "### r\n# @auth command gh cmd=\"gh auth token\"\nGET https://example.com\n",
-			want: "@auth expects key=value options. Quote a value that has spaces",
+			want: "@auth expects key=value options. Use quotes around a value that has spaces",
 		},
 		{
 			name: "bare word on a file definition",
@@ -230,7 +230,7 @@ func TestParseAuthProfileErrors(t *testing.T) {
 		{
 			name: "bare word that cannot be a name",
 			src:  "# @auth file command g!h cmd=\"gh auth token\"\n",
-			want: "@auth expects key=value options. Quote a value that has spaces",
+			want: "@auth expects key=value options. Use quotes around a value that has spaces",
 		},
 		{
 			name: "name written with a space after =",

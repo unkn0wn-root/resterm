@@ -163,6 +163,15 @@ func (o Options) Unknown(name Name) error {
 	return UnknownOption(name, slices.DeleteFunc(o.Keys(), func(key string) bool { return o.missing[key] })...)
 }
 
+// Loose reports bare words left after parsing known options.
+func (o Options) Loose(name Name) error {
+	words := slices.DeleteFunc(o.Keys(), func(key string) bool { return !o.bare[key] || o.missing[key] })
+	if len(words) == 0 {
+		return nil
+	}
+	return &LooseWordsError{Directive: name, Words: words}
+}
+
 // Leftover reports alias conflicts, bare keys read as values, and unconsumed options.
 func (o Options) Leftover(name Name) error {
 	return errors.Join(o.Conflicts(name), o.Missing(name), o.Unknown(name))
@@ -389,13 +398,12 @@ func collectOptions(name Name, fields []Field, bareIsTrue bool) (Options, error)
 		case f.Op == OpEq:
 			rep.add(opts.put(key, val))
 		case f.Op != OpNone:
-			bad = append(bad, &OpOptionError{Directive: name, Key: key, Value: val, Op: f.Op})
+			bad = append(bad, &OpOptionError{Directive: name, Key: key, Op: f.Op})
 		case bareIsTrue:
 			// Reject quoted options here so "timeout=1s" cannot become a boolean key.
 			text := strings.TrimSpace(f.Value)
-			if op, _ := scanOp(text); op != OpNone {
-				k, v, _ := strings.Cut(text, op.String())
-				bad = append(bad, &QuotedOptionError{Directive: name, Key: k, Value: v, Op: op})
+			if op, at := scanOp(text); op != OpNone {
+				bad = append(bad, &QuotedOptionError{Directive: name, Key: text[:at]})
 			} else {
 				rep.add(opts.putBare(f.Value))
 			}
@@ -476,54 +484,52 @@ type SpacedOptionsError struct {
 }
 
 func (e *SpacedOptionsError) Error() string {
-	if len(e.Keys) == 1 {
+	keys := slices.Clone(e.Keys)
+	for i, key := range keys {
+		if noKey(key) { // The x in =x is a value.
+			keys[i] = OpEq.String()
+		}
+	}
+	if len(keys) == 1 {
 		return fmt.Sprintf(
 			"%s option %s has spaces around =. Write it as key=value",
 			e.Directive.Tag(),
-			quoteKeys(e.Keys),
+			quoteKeys(keys),
 		)
 	}
 	return fmt.Sprintf(
 		"%s options %s have spaces around =. Write them as key=value",
 		e.Directive.Tag(),
-		quoteKeys(e.Keys),
+		quoteKeys(keys),
 	)
 }
 
 // OpOptionError reports an option written with an operator other than =.
 type OpOptionError struct {
-	Directive  Name
-	Key, Value string
-	Op         Op
+	Directive Name
+	Key       string
+	Op        Op
 }
 
 func (e *OpOptionError) Error() string {
 	return fmt.Sprintf(
-		"%s option %q takes = instead of %s. Write it as %s=%s",
+		"%s option %q takes = instead of %s. Write it as %s=value",
 		e.Directive.Tag(),
 		e.Key,
 		e.Op,
 		e.Key,
-		e.Value,
 	)
 }
 
 // QuotedOptionError reports an option quoted as a whole, such as "timeout=1s",
 // in a directive that takes only options.
 type QuotedOptionError struct {
-	Directive  Name
-	Key, Value string
-	Op         Op
+	Directive Name
+	Key       string
 }
 
 func (e *QuotedOptionError) Error() string {
-	return fmt.Sprintf(
-		"%s option %q is quoted. Write it as %s=%s",
-		e.Directive.Tag(),
-		e.Key+e.Op.String()+e.Value,
-		e.Key,
-		Quote(e.Value),
-	)
+	return fmt.Sprintf(`%s option %q is quoted. Write it as %s="value"`, e.Directive.Tag(), e.Key, e.Key)
 }
 
 type RepeatedOptionsError struct {
@@ -566,6 +572,16 @@ func (r *repeats) add(key string) {
 func (r *repeats) err(name Name) error {
 	slices.Sort(*r)
 	return RepeatedOption(name, *r...)
+}
+
+// LooseWordsError keeps the words for highlighting. They may be part of a password.
+type LooseWordsError struct {
+	Directive Name
+	Words     []string
+}
+
+func (e *LooseWordsError) Error() string {
+	return e.Directive.Tag() + " contains text that is not an option. Use quotes around a value that has spaces"
 }
 
 type AliasConflictError struct {
@@ -613,6 +629,7 @@ func OptionKeys(err error) []string {
 	var missing *MissingValueError
 	var spaced *SpacedOptionsError
 	var op *OpOptionError
+	var loose *LooseWordsError
 	switch {
 	case errors.As(err, &unknown):
 		return unknown.Keys
@@ -626,6 +643,8 @@ func OptionKeys(err error) []string {
 		return conflict.Keys
 	case errors.As(err, &missing):
 		return missing.Keys
+	case errors.As(err, &loose):
+		return loose.Words
 	default:
 		return nil
 	}

@@ -364,7 +364,7 @@ func authOptionFields(fields []directive.Field) (map[string]string, error) {
 	}
 	for _, f := range fields {
 		if f.Positional() {
-			return nil, fieldErr(f, "@auth expects key=value options. Quote a value that has spaces")
+			return nil, fieldErr(f, "@auth expects key=value options. Use quotes around a value that has spaces")
 		}
 	}
 	return restfile.AuthParams(maps.Collect(opts.All()))
@@ -543,7 +543,7 @@ func applyTraceToken(spec *restfile.TraceSpec, f directive.Field) (string, error
 	val = strings.TrimSpace(val)
 	if kind, ok := tracebudget.NormalizePhase(key); ok {
 		if f.Op != directive.OpEq && f.Op != directive.OpLe {
-			return "", &directive.OpOptionError{Directive: directive.Trace, Key: key, Value: val, Op: f.Op}
+			return "", &directive.OpOptionError{Directive: directive.Trace, Key: key, Op: f.Op}
 		}
 		dur, err := positiveDuration("@trace "+key, val)
 		if err != nil {
@@ -563,7 +563,7 @@ func applyTraceToken(spec *restfile.TraceSpec, f directive.Field) (string, error
 		return "", directive.UnknownOption(directive.Trace, key)
 	}
 	if f.Op != directive.OpEq {
-		return "", &directive.OpOptionError{Directive: directive.Trace, Key: key, Value: val, Op: f.Op}
+		return "", &directive.OpOptionError{Directive: directive.Trace, Key: key, Op: f.Op}
 	}
 	if target == "enabled" {
 		on, ok := directive.ParseBool(val)

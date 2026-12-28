@@ -3418,8 +3418,8 @@ func TestParseBodyBadLineAppliesNothing(t *testing.T) {
 		{"inline <=true", spaced},
 		{"expand=true inline = true", spaced},
 		{"inline==true", `unknown @body option "inline==true"`},
-		{"inline<=true", `@body option "inline" takes = instead of <=. Write it as inline=true`},
-		{`"inline=true"`, `@body option "inline=true" is quoted. Write it as inline=true`},
+		{"inline<=true", `@body option "inline" takes = instead of <=. Write it as inline=value`},
+		{`"inline=true"`, `@body option "inline" is quoted. Write it as inline="value"`},
 		{"inline=true inline=true", `@body option "inline" is repeated`},
 		{"inline=true raw=true", `@body options "inline", "raw" are the same option`},
 		{"inline=false raw", `@body options "inline", "raw" are the same option`},
@@ -5324,9 +5324,9 @@ func TestParseTraceSettingWrittenWrong(t *testing.T) {
 		},
 		{
 			rest: "tolerance<=25ms",
-			err:  `@trace option "tolerance" takes = instead of <=. Write it as tolerance=25ms`,
+			err:  `@trace option "tolerance" takes = instead of <=. Write it as tolerance=value`,
 		},
-		{rest: "grace<=1s", err: `@trace option "grace" takes = instead of <=. Write it as grace=1s`},
+		{rest: "grace<=1s", err: `@trace option "grace" takes = instead of <=. Write it as grace=value`},
 		{rest: "dns<50ms", warn: `unknown @trace option "dns<50ms"`},
 		{rest: "total =", err: fmt.Sprintf(spaced, "total")},
 		{rest: "enabled = false", err: fmt.Sprintf(spaced, "enabled")},
@@ -5365,7 +5365,7 @@ func TestParseTraceBudgetOperators(t *testing.T) {
 			errs = append(errs, d.Message)
 		}
 		budget, want := time.Duration(0), []string{
-			fmt.Sprintf(`@trace option "dns" takes = instead of %s. Write it as dns=50ms`, op),
+			fmt.Sprintf(`@trace option "dns" takes = instead of %s. Write it as dns=value`, op),
 		}
 		if op == directive.OpEq || op == directive.OpLe {
 			budget, want = 50*time.Millisecond, nil

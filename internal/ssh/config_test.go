@@ -230,3 +230,18 @@ func TestPrepareExecConfigPreservesRawSecrets(t *testing.T) {
 		t.Fatalf("expected raw secrets to be preserved: %+v", execCfg.Config)
 	}
 }
+
+func TestNormalizeProfileErrorsLeaveOutTheValue(t *testing.T) {
+	const token = "Kx7QmPz9TvLw2RbN"
+	for opt, p := range map[string]restfile.SSHProfile{
+		"port":      {Host: "h", PortStr: token},
+		"timeout":   {Host: "h", TimeoutStr: token},
+		"keepalive": {Host: "h", KeepAliveStr: token},
+		"retries":   {Host: "h", RetriesStr: token},
+	} {
+		_, err := NormalizeProfile(p)
+		if err == nil || strings.Contains(err.Error(), token) || !strings.Contains(err.Error(), "ssh "+opt) {
+			t.Errorf("%s: error = %v, want it to name the option without the value", opt, err)
+		}
+	}
+}

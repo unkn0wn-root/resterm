@@ -294,7 +294,7 @@ GET https://example.test/none
 			"@auth line was rejected (" + filepath.Join(rig.ws, "api.http") + ":4): @auth use= accepts only",
 		},
 		{"named definition", api, 1, "@auth line was rejected (" + defs + ":1): @auth command gh requires cmd or argv"},
-		{"inherited file line", broken, 0, "Quote a value that has spaces"},
+		{"inherited file line", broken, 0, "Use quotes around a value that has spaces"},
 	}
 	for _, tt := range refused {
 		for _, mode := range []ExecMode{ExecModeSend, ExecModePreview} {
@@ -331,11 +331,11 @@ func TestRejectedGlobalAuthBlocksInheritance(t *testing.T) {
 		},
 		// A rejected line keeps its name, but it may still have been meant as the default.
 		"# @auth global command gh name=other argv=[\"gh\",\"auth\",\"token\"]\n": {
-			"╰─> @auth expects key=value options. Quote a value that has spaces",
+			"╰─> @auth expects key=value options. Use quotes around a value that has spaces",
 		},
 		"# @auth global oauth2 token_url = http://x/t client_id<=y\n": {
 			`├─> @auth option "token_url" has spaces around =. Write it as key=value`,
-			`╰─> @auth option "client_id" takes = instead of <=. Write it as client_id=y`,
+			`╰─> @auth option "client_id" takes = instead of <=. Write it as client_id=value`,
 		},
 	} {
 		rig := newNamedAuthRig(t, map[string]string{
@@ -367,11 +367,11 @@ func TestRejectedNamedDefinitionFailsClosed(t *testing.T) {
 	for def, problems := range map[string][]string{
 		"# @auth global command name=gh cmd=\"unterminated\n": {`╰─> @auth is missing a closing "\""`},
 		"# @auth global command name=gh =x\n": {
-			`╰─> @auth option "=x" has spaces around =. Write it as key=value`,
+			`╰─> @auth option "=" has spaces around =. Write it as key=value`,
 		},
 		"# @auth global command name=gh cmd = x ttl<=5m\n": {
 			`├─> @auth option "cmd" has spaces around =. Write it as key=value`,
-			`╰─> @auth option "ttl" takes = instead of <=. Write it as ttl=5m`,
+			`╰─> @auth option "ttl" takes = instead of <=. Write it as ttl=value`,
 		},
 	} {
 		rig := newNamedAuthRig(t, map[string]string{
