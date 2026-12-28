@@ -106,7 +106,7 @@ func itemLines(rep Report, items []Diagnostic) []Line {
 
 	ls = append(ls, locationLines(items)...)
 	at := excerptPos(it)
-	if src, ok := lineText(sourceFor(it, rep), at.Line); ok && !it.NoExcerpt {
+	if src, ok := lineText(sourceFor(it, rep), at.Line); ok {
 		width := max(len(strconv.Itoa(it.Span.Start.Line)), 4)
 		bar := strings.Repeat(" ", width) + " |"
 		ls = append(
@@ -252,8 +252,12 @@ func excerptPos(d Diagnostic) Pos {
 }
 
 // The report's source is the text of the report's path, and a span without a
-// path is in that file.
+// path is in that file. A diagnostic that hides its line has no source, so the
+// file is not read, masked, or copied for it.
 func sourceFor(it Diagnostic, rep Report) []byte {
+	if it.NoExcerpt {
+		return nil
+	}
 	if len(it.Source) > 0 {
 		return it.Source
 	}
