@@ -5650,3 +5650,50 @@ func TestRunInteractiveWebSocketProducesPerRequestReport(t *testing.T) {
 		}
 	})
 }
+
+func TestRunReportsTunnelFailuresAsRoute(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	addr := ln.Addr().String()
+	if err := ln.Close(); err != nil {
+		t.Fatalf("close listener: %v", err)
+	}
+	_, port, _ := net.SplitHostPort(addr)
+	jump := "# @ssh host=127.0.0.1 port=" + port + " user=ops password=pw strict_hostkey=false\n"
+
+	for name, req := range map[string]string{
+		"http":      "GET http://" + addr + "\n",
+		"sse":       "# @sse\nGET http://" + addr + "\n",
+		"websocket": "# @ws send hi\nGET ws://" + addr + "\n",
+	} {
+		for _, tt := range []struct {
+			down string
+			meta string
+			want runfail.Code
+			exit int
+		}{
+			{down: "jump host", meta: jump, want: runfail.CodeRoute, exit: runfail.ExitRoute},
+			{down: "server", want: runfail.CodeNetwork, exit: runfail.ExitNetwork},
+		} {
+			t.Run(name+" with the "+tt.down+" down", func(t *testing.T) {
+				dir := t.TempDir()
+				file := filepath.Join(dir, "a.http")
+				if err := os.WriteFile(file, []byte("### A\n"+tt.meta+req), 0o600); err != nil {
+					t.Fatalf("write file: %v", err)
+				}
+				rep, err := RunContext(t.Context(), Options{FilePath: file, WorkspaceRoot: dir})
+				if err != nil {
+					t.Fatalf("Run: %v", err)
+				}
+				if got := rep.Results[0].Failure; got.Code != tt.want {
+					t.Errorf("Failure = %+v, want code %s", got, tt.want)
+				}
+				if got := ExitCode(rep, runfail.ExitDetailed); got != tt.exit {
+					t.Errorf("exit code = %d, want %d", got, tt.exit)
+				}
+			})
+		}
+	}
+}

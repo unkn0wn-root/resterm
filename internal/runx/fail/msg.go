@@ -17,8 +17,8 @@ const (
 	messagePriorityTLS        = 30
 	messagePriorityAuth       = 40
 	messagePriorityFilesystem = 60
-	messagePriorityProtocol   = 70
-	messagePriorityRoute      = 80
+	messagePriorityRoute      = 70
+	messagePriorityProtocol   = 80
 )
 
 type messageClassifier struct {
