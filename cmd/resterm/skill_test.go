@@ -50,7 +50,7 @@ Print the resterm skill for coding agents.
 With --agent, install it where that agent reads skills. With --dir, install it in <dir>/resterm.
 
 Flags:
-  --agent string  Agent to install for: claude, codex (repeatable)
+  --agent string  Agent to install for: claude, codex, rovo (repeatable)
   --dir string    Skills directory to install the skill into
 `
 
@@ -67,7 +67,7 @@ Flags:
 		{
 			args: []string{"--agent", "cursor"},
 			code: cli.ExitUsage,
-			err:  `unknown agent "cursor". Use claude, codex, or --dir`,
+			err:  `unknown agent "cursor". Use claude, codex, rovo, or --dir`,
 		},
 		{args: []string{"--agent", "claude,codex"}, code: cli.ExitUsage},
 		{args: []string{"--agent", ""}, code: cli.ExitUsage},
@@ -115,6 +115,7 @@ func TestSkillInstall(t *testing.T) {
 		want      []string
 	}{
 		{name: "dir", args: []string{"--dir", "$HOME/a/b"}, want: []string{"a/b/resterm"}},
+		{name: "rovo", args: []string{"--agent", "rovo"}, want: []string{".rovo/skills/resterm"}},
 		{
 			name: "codex and claude",
 			args: []string{"--agent", "codex", "--agent", "claude"},

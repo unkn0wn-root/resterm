@@ -40,7 +40,7 @@ Resterm treats the file as the interface. A request is plain text in a `.http` o
 No account and no telemetry.
 
 > [!NOTE]
-> Resterm has no MCP server or built-in AI features. To help your LLM use Resterm, install the skill with `resterm skill --agent claude` or `resterm skill --agent codex`. See the [skill docs](https://resterm.app/docs/cli/skill/) for other agents. You can also point your agent at [`docs/`](docs/) or [resterm.app/docs](https://resterm.app/docs/).
+> Resterm has no MCP server or built-in AI features. To help your LLM use Resterm, install the skill with `resterm skill --agent claude`, `resterm skill --agent codex` or `resterm skill --agent rovo`. See the [skill docs](https://resterm.app/docs/cli/skill/) for other agents. You can also point your agent at [`docs/`](docs/) or [resterm.app/docs](https://resterm.app/docs/).
 
 ## Screenshots
 

@@ -19,6 +19,7 @@ import (
 var skillAgents = map[string]struct{ env, home string }{
 	"claude": {env: "CLAUDE_CONFIG_DIR", home: ".claude"},
 	"codex":  {home: ".agents"},
+	"rovo":   {home: ".rovo"},
 }
 
 var skillAgentNames = strings.Join(slices.Sorted(maps.Keys(skillAgents)), ", ")

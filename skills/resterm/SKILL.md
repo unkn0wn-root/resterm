@@ -160,4 +160,4 @@ With `--response`, each result also has a `response` object:
 - [references/run.md](references/run.md): every `resterm run` flag, the JSON report, masking, artifacts and saved state.
 - Mock servers, recording traffic, `init`, collections and the TUI are documented at https://resterm.app/docs/.
 
-This skill comes with Resterm. After you update Resterm, run `resterm skill --agent claude` or `resterm skill --agent codex` again, or `resterm skill --dir <dir>` if the skill lives in another folder.
+This skill comes with Resterm. After you update Resterm, run `resterm skill --agent claude`, `resterm skill --agent codex` or `resterm skill --agent rovo` again, or `resterm skill --dir <dir>` if the skill lives in another folder.
