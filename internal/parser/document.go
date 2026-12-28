@@ -373,8 +373,10 @@ func (b *documentBuilder) flushWorkflow(line int) {
 
 func (b *documentBuilder) finish(line int) {
 	if b.inBlock {
-		// The comment can hide a mock.
-		b.addMockError(b.blockStartLine, "block comment missing */")
+		// The opening line may contain a secret. The rest can hide a mock.
+		item := lineDiagnostic(b.blockStartLine, "block comment missing */")
+		item.Secret = true
+		b.pushMockError(item)
 	}
 	if cut := b.reader.abandon(); cut != nil {
 		b.failOpenDirective(cut)
