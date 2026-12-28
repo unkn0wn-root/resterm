@@ -192,6 +192,7 @@ func TestCheckDoesNotQuoteLinesThatHoldSecrets(t *testing.T) {
 		"patch without a name":      {"# @patch file {auth:{token:\"" + token + "\"}}\n" + get, "1:3"},
 		"header name":               {get + "X Api Key: " + token + "\n", "2:1"},
 		"form body as a header":     {"POST https://api.example.eu/token\nclient_secret=" + token + "&redirect_uri=https://app.example.eu/cb\n", "2:1"},
+		"body without a blank line": {"POST https://api.example.eu/token\n{\n\"client_secret\": \"" + token + "\"\n}\n", "2:1"},
 		"header without a colon":    {get + "Authorization Bearer " + token + "\n", "2:1"},
 		"comment left open":         {get + "\n/* @auth bearer " + token + "\n", "3:1"},
 		"header in an open comment": {get + "/* Authorization: Bearer " + token + "\n", "2:1"},

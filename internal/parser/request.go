@@ -1,9 +1,11 @@
 package parser
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
+	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/directive"
 	graphqlbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/graphql"
 	grpcbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/grpc"
@@ -35,6 +37,7 @@ type requestBuilder struct {
 	sse               *ssebuilder.Builder
 	websocket         *wsbuilder.Builder
 	body              bodyState
+	badHeaders        []restfile.LineRange
 	multipart         *multipartSpan
 	ssh               *restfile.SSHSpec
 	k8s               *restfile.K8sSpec
@@ -185,4 +188,27 @@ func (r *requestBuilder) build() *restfile.Request {
 	r.applyHTTPBody(req)
 	r.applyReqSettings(req)
 	return req
+}
+
+// addBadHeader keeps bad lines in a row together, because a missing blank line
+// turns every line of the body into a bad header.
+func (r *requestBuilder) addBadHeader(line int) {
+	if n := len(r.badHeaders); n > 0 && r.badHeaders[n-1].End == line-1 {
+		r.badHeaders[n-1].End = line
+		return
+	}
+	r.badHeaders = append(r.badHeaders, restfile.LineRange{Start: line, End: line})
+}
+
+func badHeaderDiagnostic(lines restfile.LineRange) restfile.ParseDiagnostic {
+	const fix = "Write Name: value, or put a blank line before the body"
+	item := lineDiagnostic(lines.Start, "invalid header name. "+fix)
+	item.Secret = true
+	if lines.End > lines.Start {
+		item.Message = fmt.Sprintf("lines %d to %d are not headers. %s", lines.Start, lines.End, fix)
+	}
+	for line := lines.Start + 1; line <= lines.End; line++ {
+		item.Labels = append(item.Labels, diag.Label{Span: diag.Span{Start: diag.Pos{Line: line}}})
+	}
+	return item
 }

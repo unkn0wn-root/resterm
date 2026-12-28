@@ -124,23 +124,21 @@ func Diagnostics(doc *restfile.Document) diag.Report {
 }
 
 func reportItem(item restfile.ParseDiagnostic, severity diag.Severity, path string, lines []string) diag.Diagnostic {
-	span := item.Span
-	if span.Start.Col == 0 {
-		span = lineSpan(lines, span.Start.Line)
-	}
-
 	labels := slices.Clone(item.Labels)
 	for i := range labels {
-		labels[i].Span = withPath(labels[i].Span, path)
+		labels[i].Span = sourceSpan(labels[i].Span, path, lines)
 	}
 
 	return diag.Diagnostic{
 		Class: diag.ClassParse, Component: diag.ComponentParser, Severity: severity,
-		Message: item.Message, Span: withPath(span, path), Labels: labels, NoExcerpt: item.Secret,
+		Message: item.Message, Span: sourceSpan(item.Span, path, lines), Labels: labels, NoExcerpt: item.Secret,
 	}
 }
 
-func withPath(span diag.Span, path string) diag.Span {
+func sourceSpan(span diag.Span, path string, lines []string) diag.Span {
+	if span.Start.Col == 0 {
+		span = lineSpan(lines, span.Start.Line)
+	}
 	span.Start.Path, span.End.Path = path, path
 	return span
 }

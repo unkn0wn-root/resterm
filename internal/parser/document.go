@@ -283,6 +283,9 @@ func (b *documentBuilder) flushRequest(next directive.Name) {
 		b.addError(b.scriptBlockStartLine, "script block missing %}")
 	}
 	b.endScriptBlock()
+	for _, lines := range b.request.badHeaders {
+		b.pushError(badHeaderDiagnostic(lines))
+	}
 
 	b.request.flushPendingScript()
 	b.finalizeRetry()

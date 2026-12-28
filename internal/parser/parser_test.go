@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/eol"
 	"github.com/unkn0wn-root/resterm/internal/http/version"
@@ -7187,6 +7188,64 @@ func TestLineThatIsNotAHeaderIsReported(t *testing.T) {
 			}
 			if !slices.Equal(got, want) {
 				t.Errorf("error lines = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestBadHeadersInARowAreOneError(t *testing.T) {
+	const post = "POST https://example.com\nAccept: application/json\n"
+	const bad = "invalid header name"
+	// Each error lists the start of its message, then the text it marks in the editor.
+	for name, tt := range map[string]struct {
+		src  string
+		want [][]string
+	}{
+		"one line": {post + "Accept\n", [][]string{{bad, "Accept"}}},
+		"two headers": {
+			post + "X-Region eu-west\nX-Tenant acme\n",
+			[][]string{{"lines 3 to 4 are not headers", "X-Region eu-west", "X-Tenant acme"}},
+		},
+		"body without a blank": {
+			post + "{\n  \"title\": \"foo\"\n}\n",
+			[][]string{{"lines 3 to 5 are not headers", "{", `"title": "foo"`, "}"}},
+		},
+		"blank inside the body": {
+			post + "{\n  \"a\": 1,\n\n  \"b\": 2\n}\n",
+			[][]string{{"lines 3 to 4 are not headers", "{", `"a": 1,`}},
+		},
+		"valid header between": {
+			post + "X Token: a\nX-Ok: b\nX-Region c\n",
+			[][]string{{bad, "X Token: a"}, {bad, "X-Region c"}},
+		},
+		"two requests": {
+			post + "{\n}\n###\n" + post + "[\n]\n",
+			[][]string{{"lines 3 to 4 are not headers", "{", "}"}, {"lines 8 to 9 are not headers", "[", "]"}},
+		},
+		"before another error": {
+			post + "{\n}\n# @body wrong=1\n",
+			[][]string{{"lines 3 to 4 are not headers", "{", "}"}, {`unknown @body option "wrong"`, "wrong"}},
+		},
+		"after another error": {
+			post + "# @body wrong=1\n{\n}\n",
+			[][]string{{`unknown @body option "wrong"`, "wrong"}, {"lines 4 to 5 are not headers", "{", "}"}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			doc := Parse("a.http", []byte(tt.src))
+			got := make([][]string, len(doc.Errors))
+			for i, e := range doc.Errors {
+				msg, _, _ := strings.Cut(e.Message, ". ")
+				got[i] = []string{msg}
+			}
+			overlay := diag.NewOverlay(Diagnostics(doc))
+			for i, line := range strings.Split(tt.src, "\n") {
+				for _, r := range overlay.Ranges(i) {
+					got[r.Item] = append(got[r.Item], line[r.Start:r.End])
+				}
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("errors = %q, want %q", got, tt.want)
 			}
 		})
 	}

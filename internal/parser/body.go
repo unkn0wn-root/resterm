@@ -129,9 +129,7 @@ func (b *documentBuilder) handleHeaderLine(ln line) bool {
 	}
 	// Header names are never expanded, so nothing later can rescue the line.
 	// A name is still recorded so the request stays what the file says.
-	item := lineDiagnostic(ln.no, "invalid header name. Write Name: value, or put a blank line before the body")
-	item.Secret = true
-	b.pushError(item)
+	b.request.addBadHeader(ln.no)
 	if name != "" {
 		b.request.http.AddHeader(name, value, ln.no, valueCol)
 	}
