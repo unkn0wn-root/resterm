@@ -34,6 +34,12 @@ func TestClassifyMessageContextSpecificRules(t *testing.T) {
 			code: CodeUnknown,
 		},
 		{
+			name: "generic tunnel under a protocol prefix",
+			fn:   classifyMessage,
+			msg:  "dial websocket: open ssh tunnel to bastion:22: handshake failed",
+			code: CodeRoute,
+		},
+		{
 			name: "generic profile is not filesystem",
 			fn:   classifyMessage,
 			msg:  "profile data unavailable",

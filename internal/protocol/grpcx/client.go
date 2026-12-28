@@ -104,12 +104,12 @@ func (c *Client) Execute(
 		parent = context.Background()
 	}
 
-	var tf tlsFailure
-	target, dialOpts, err := buildDial(gr, opt, &tf)
+	var cf connFailure
+	target, dialOpts, err := buildDial(gr, opt, &cf)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { err = tf.classify(err) }()
+	defer func() { err = cf.classify(err) }()
 
 	conn, err := c.dial(target, dialOpts)
 	if err != nil {

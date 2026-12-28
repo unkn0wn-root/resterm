@@ -49,6 +49,18 @@ func TestFromErrorTypedFailures(t *testing.T) {
 			exit: ExitFilesystem,
 		},
 		{
+			name: "tunnel under a protocol error",
+			err:  diag.WrapAs(diag.ClassProtocol, diag.New(diag.ClassRoute, "open ssh tunnel"), "dial websocket"),
+			code: CodeRoute,
+			exit: ExitRoute,
+		},
+		{
+			name: "network under a protocol error",
+			err:  diag.WrapAs(diag.ClassProtocol, diag.New(diag.ClassNetwork, "connection refused"), "dial websocket"),
+			code: CodeNetwork,
+			exit: ExitNetwork,
+		},
+		{
 			name: "script",
 			err:  diag.WrapAs(diag.ClassScript, errors.New("boom"), "pre-request"),
 			code: CodeScript,

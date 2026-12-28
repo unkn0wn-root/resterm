@@ -2,10 +2,13 @@ package k8s
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"io"
+	"io/fs"
 	"net"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/unkn0wn-root/resterm/internal/diag"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -743,6 +747,31 @@ func TestDialRetry(t *testing.T) {
 	}
 }
 
+func TestDialReportsWhyThePortForwardDidNotOpen(t *testing.T) {
+	refused := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
+	for name, tt := range map[string]struct {
+		cause error
+		want  diag.Class
+	}{
+		"api refused":           {refused, diag.ClassRoute},
+		"api certificate":       {x509.UnknownAuthorityError{}, diag.ClassRoute},
+		"api answered 403":      {errBoom, diag.ClassRoute},
+		"api is not http":       {errors.New(`malformed HTTP response "SSH-2.0"`), diag.ClassRoute},
+		"pod did not get ready": {context.DeadlineExceeded, diag.ClassTimeout},
+		"missing file":          {&fs.PathError{Op: "open", Path: "ca.pem", Err: fs.ErrNotExist}, diag.ClassFilesystem},
+	} {
+		m := NewManager()
+		m.start = func(context.Context, execConfig, loadSettings) (*session, error) { return nil, tt.cause }
+		_, err := m.DialContext(t.Context(), podConfig("api", 8080), "tcp", "")
+		if got := diag.Classes(err); !slices.Equal(got, []diag.Class{tt.want}) {
+			t.Errorf("%s: classes = %v, want only %s: %v", name, got, tt.want, err)
+		}
+		if !strings.Contains(err.Error(), tt.cause.Error()) {
+			t.Errorf("%s: error %q does not name the cause %q", name, err, tt.cause)
+		}
+	}
+}
+
 func TestDialRetryHonorsContextCancel(t *testing.T) {
 	m := NewManager()
 	m.retryDelay = time.Millisecond
@@ -908,10 +937,12 @@ func TestSessionKeyAllowlistUsesUnambiguousSeparator(t *testing.T) {
 
 func TestDialRejectsUnsupportedNetwork(t *testing.T) {
 	m := NewManager()
-	cfg := podConfig("api", 8080)
-	_, err := m.DialContext(context.Background(), cfg, "udp", "")
-	if err == nil {
-		t.Fatalf("expected unsupported network error")
+	m.start = func(_ context.Context, cfg execConfig, _ loadSettings) (*session, error) {
+		return stubSession(cfg, "127.0.0.1:18080"), nil
+	}
+	_, err := m.DialContext(t.Context(), podConfig("api", 8080), "udp", "")
+	if err == nil || !strings.Contains(err.Error(), "unsupported network") {
+		t.Fatalf("DialContext() error = %v, want unsupported network", err)
 	}
 }
 

@@ -16,8 +16,8 @@ import (
 // required when traffic is routed through an SSH/k8s tunnel dialer.
 const passthroughScheme = "passthrough:///"
 
-// failure records the TLS error of a connection that does not come up.
-func buildDial(gr *restfile.GRPCRequest, opt Options, failure *tlsFailure) (string, []grpc.DialOption, error) {
+// failure records why a connection does not come up.
+func buildDial(gr *restfile.GRPCRequest, opt Options, failure *connFailure) (string, []grpc.DialOption, error) {
 	sshOn := opt.SSH != nil && opt.SSH.Active()
 	k8sOn := opt.K8s != nil && opt.K8s.Active()
 	if tunnel.HasConflict(sshOn, k8sOn) {
@@ -42,12 +42,12 @@ func buildDial(gr *restfile.GRPCRequest, opt Options, failure *tlsFailure) (stri
 	if sshOn {
 		plan := opt.SSH
 		cfg := *plan.Config
-		dialOpts = append(dialOpts, tunnel.GRPCDialOption(tunnel.DialerFor(plan.Manager, cfg)))
+		dialOpts = append(dialOpts, tunnel.GRPCDialOption(failure.tunnelDialer(tunnel.DialerFor(plan.Manager, cfg))))
 	}
 	if k8sOn {
 		plan := opt.K8s
 		cfg := *plan.Config
-		dialOpts = append(dialOpts, tunnel.GRPCDialOption(tunnel.DialerFor(plan.Manager, cfg)))
+		dialOpts = append(dialOpts, tunnel.GRPCDialOption(failure.tunnelDialer(tunnel.DialerFor(plan.Manager, cfg))))
 	}
 	if gr.Authority != "" {
 		dialOpts = append(dialOpts, grpc.WithAuthority(gr.Authority))
@@ -99,7 +99,7 @@ func isSchemeChar(r rune) bool {
 		r == '.'
 }
 
-func buildTransportCredentials(opt Options, failure *tlsFailure) (credentials.TransportCredentials, error) {
+func buildTransportCredentials(opt Options, failure *connFailure) (credentials.TransportCredentials, error) {
 	cfg, err := tlsconfig.Build(tlsconfig.Files{
 		RootCAs:    opt.RootCAs,
 		ClientCert: opt.ClientCert,

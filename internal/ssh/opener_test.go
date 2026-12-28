@@ -62,3 +62,16 @@ func TestSessionOpenerKeepsSpecificClasses(t *testing.T) {
 		cancel()
 	}
 }
+
+func TestDialKeepsATargetFailureOutOfRoute(t *testing.T) {
+	for _, persist := range []bool{false, true} {
+		m := newTestManager(func(context.Context, execConfig) (sshClient, error) {
+			return &fakeClient{failDial: true}, nil
+		})
+		cfg := Config{Host: "bastion", Port: 22, User: "u", Pass: "p", Persist: persist}
+		_, err := m.DialContext(t.Context(), cfg, "tcp", "api:80")
+		if !errors.Is(err, errBoom) || slices.Contains(diag.Classes(err), diag.ClassRoute) {
+			t.Errorf("persist=%t: classes = %v, want no route: %v", persist, diag.Classes(err), err)
+		}
+	}
+}

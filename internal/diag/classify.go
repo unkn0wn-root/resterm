@@ -139,9 +139,9 @@ func classRank(class Class) int {
 		return 55
 	case ClassFilesystem:
 		return 60
-	case ClassProtocol:
-		return 70
 	case ClassRoute:
+		return 70
+	case ClassProtocol:
 		return 80
 	case ClassConfig, ClassParse, ClassHistory, ClassUI, ClassInternal:
 		return 90

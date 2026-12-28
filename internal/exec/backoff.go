@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"errors"
 	"math"
 	"net/http"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/delay"
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
+	"github.com/unkn0wn-root/resterm/internal/tunnel"
 )
 
 type retryAfterState uint8
@@ -26,6 +28,8 @@ func retriable(err error) bool {
 	switch diag.ClassOf(err) {
 	case diag.ClassNetwork, diag.ClassTimeout:
 		return true
+	case diag.ClassRoute:
+		return errors.Is(err, tunnel.ErrUnreachable)
 	default:
 		return false
 	}

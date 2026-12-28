@@ -329,6 +329,18 @@ func TestClassesReturnsWrappedAndJoinedClasses(t *testing.T) {
 	}
 }
 
+func TestClassOfJoinedErrorsPrefersTheTunnel(t *testing.T) {
+	protocol := diag.New(diag.ClassProtocol, "stream closed")
+	route := diag.New(diag.ClassRoute, "open ssh tunnel")
+	network := diag.New(diag.ClassNetwork, "connection refused")
+	if got := diag.ClassOf(errors.Join(protocol, route)); got != diag.ClassRoute {
+		t.Errorf("ClassOf(protocol, route) = %q, want %q", got, diag.ClassRoute)
+	}
+	if got := diag.ClassOf(errors.Join(route, network)); got != diag.ClassNetwork {
+		t.Errorf("ClassOf(route, network) = %q, want %q", got, diag.ClassNetwork)
+	}
+}
+
 func TestClassOfStopsAfterFirstClass(t *testing.T) {
 	err := diag.Join(
 		diag.ClassProtocol,

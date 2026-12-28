@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/tunnel"
 )
 
@@ -35,18 +34,11 @@ func (o sessionOpener) open(
 		delay = dialRetryDelay
 	}
 
-	cli, err := tunnel.OpenRetry(ctx, cfg.Retries+1, delay,
+	cli, err := tunnel.OpenRetry(ctx, "open ssh tunnel to "+cfg.addr(), cfg.Retries+1, delay,
 		func(ctx context.Context) (sshClient, error) {
 			return o.dial(ctx, cfg)
 		})
 	if err != nil {
-		// A refused connection or a rejected handshake is a route failure. The
-		// cause stays as text because its network class would outrank route and
-		// read as if the target failed. Timeouts and local causes keep their class.
-		switch diag.ClassOf(err) {
-		case diag.ClassNetwork, diag.ClassUnknown:
-			return nil, diag.Newf(diag.ClassRoute, "open ssh tunnel to %s: %s", cfg.addr(), diag.Headline(err))
-		}
 		return nil, err
 	}
 
