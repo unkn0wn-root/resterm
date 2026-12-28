@@ -7158,6 +7158,40 @@ func TestHeaderNameThatIsNotAFieldNameIsReported(t *testing.T) {
 	}
 }
 
+func TestLineThatIsNotAHeaderIsReported(t *testing.T) {
+	const get = "GET https://example.com\n"
+	for name, tt := range map[string]struct {
+		src  string
+		line int
+	}{
+		"missing colon":         {src: get + "Authorization Bearer abc\nX-Ok: yes\n", line: 2},
+		"single word":           {src: get + "Accept\n", line: 2},
+		"query on its own line": {src: get + "X-Ok: yes\n    ?page=2\n", line: 3},
+		"body without a blank":  {src: "POST https://example.com\nX-Ok: yes\nname=ana\n", line: 3},
+		"body after a blank":    {src: "POST https://example.com\nX-Ok: yes\n\nname=ana\n"},
+		"comment":               {src: get + "# note\n// note\nX-Ok: yes\n"},
+		"graphql query":         {src: "# @graphql\nPOST https://example.com\nquery { me }\n"},
+		"grpc message":          {src: "# @grpc a.B/C\nGRPC localhost:50051\n{\n}\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got []int
+			for _, e := range Parse("a.http", []byte(tt.src)).Errors {
+				if e.Message != "invalid header name. Write Name: value, or put a blank line before the body" {
+					t.Errorf("error = %q", e.Message)
+				}
+				got = append(got, e.Span.Start.Line)
+			}
+			var want []int
+			if tt.line > 0 {
+				want = []int{tt.line}
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("error lines = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
 func TestParseBodyLinesSkipComments(t *testing.T) {
 	src := "POST https://example.com\n\n{\n# note\n  \"token\": \"{{auth.token}}\"\n}\n"
 	doc := Parse("requests.http", []byte(src))

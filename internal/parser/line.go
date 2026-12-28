@@ -168,6 +168,17 @@ func (ln line) cutScriptMarker() (body string, col int, ok bool) {
 	return str.TrimRight(after), len(ln.raw) - len(after) + 1, true
 }
 
+// cutHeader splits a "Name: value" line. The name is empty without a colon, and
+// col is the 1-based column of the value.
+func (ln line) cutHeader() (name, value string, col int) {
+	name, value, ok := strings.Cut(ln.raw, ":")
+	if !ok {
+		return "", "", 0
+	}
+	col = len(ln.raw) - len(str.TrimLeft(value)) + 1
+	return strings.TrimSpace(name), strings.TrimSpace(value), col
+}
+
 // off is a byte offset in body.
 func cutInlineBlock(body string) (code string, off int, ok bool) {
 	rest, ok := strings.CutPrefix(str.TrimLeft(body), scriptOpen)
