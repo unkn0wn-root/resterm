@@ -5667,6 +5667,7 @@ func TestRunReportsTunnelFailuresAsRoute(t *testing.T) {
 		"http":      "GET http://" + addr + "\n",
 		"sse":       "# @sse\nGET http://" + addr + "\n",
 		"websocket": "# @ws send hi\nGET ws://" + addr + "\n",
+		"grpc":      "# @grpc pkg.Svc/Call\n# @grpc-plaintext true\nGRPC " + addr + "\n\n{}\n",
 	} {
 		for _, tt := range []struct {
 			down string
