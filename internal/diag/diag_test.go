@@ -93,6 +93,81 @@ func TestRenderCaretFollowsWideCharactersAndTabs(t *testing.T) {
 	}, "{{missing}}")
 }
 
+func badLines(lines ...int) []diag.Diagnostic {
+	var items []diag.Diagnostic
+	for _, line := range lines {
+		items = append(items, diag.Diagnostic{
+			ID:        "bad-line",
+			Class:     diag.ClassParse,
+			Message:   "bad line",
+			Span:      diag.Span{Start: diag.Pos{Line: line, Col: 3}},
+			NoExcerpt: true,
+			Notes:     []diag.Note{{Message: "fix it"}},
+		})
+	}
+	return items
+}
+
+func TestRenderPrintsRepeatedDiagnosticOnce(t *testing.T) {
+	for name, tt := range map[string]struct {
+		lines  []int
+		listed int
+		rest   string
+	}{
+		"one":        {lines: []int{4}, listed: 1},
+		"two":        {lines: []int{4, 5}, listed: 2},
+		"all listed": {lines: []int{4, 5, 6, 7, 8, 9}, listed: 6},
+		"range":      {lines: []int{4, 5, 6, 7, 8, 9, 10}, listed: 5, rest: "    and lines 9 to 10\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			want := "error[parse]: bad line\n"
+			for _, line := range tt.lines[:tt.listed] {
+				want += fmt.Sprintf("--> a.http:%d:3\n", line)
+			}
+			want += tt.rest + "note: fix it"
+			if got := diag.RenderReport(diag.Report{Path: "a.http", Items: badLines(tt.lines...)}); got != want {
+				t.Errorf("RenderReport() =\n%s\nwant\n%s", got, want)
+			}
+		})
+	}
+}
+
+func TestRenderKeepsDifferentDiagnosticsApart(t *testing.T) {
+	cause := []diag.ChainEntry{{Message: "timeout"}}
+	stack := []diag.StackFrame{{Name: "load"}}
+	for name, edit := range map[string]func(a, b *diag.Diagnostic){
+		"no id":              func(a, b *diag.Diagnostic) { a.ID, b.ID = "", "" },
+		"other id":           func(_, b *diag.Diagnostic) { b.ID = "worse-line" },
+		"other message":      func(_, b *diag.Diagnostic) { b.Message = "worse line" },
+		"other class":        func(_, b *diag.Diagnostic) { b.Class = diag.ClassConfig },
+		"other severity":     func(_, b *diag.Diagnostic) { b.Severity = diag.SeverityWarning },
+		"other note":         func(_, b *diag.Diagnostic) { b.Notes[0].Message = "fix this too" },
+		"other file":         func(_, b *diag.Diagnostic) { b.Span.Start.Path = "b.http" },
+		"no line":            func(a, b *diag.Diagnostic) { a.Span.Start, b.Span.Start.Line = diag.Pos{}, 1 },
+		"line between":       func(_, b *diag.Diagnostic) { b.Span.Start.Line = 3 },
+		"line before":        func(a, _ *diag.Diagnostic) { a.Span.Start.Line = 3 },
+		"same line":          func(_, b *diag.Diagnostic) { b.Span.Start = diag.Pos{Line: 1, Col: 9} },
+		"first source line":  func(a, _ *diag.Diagnostic) { a.NoExcerpt = false },
+		"second source line": func(_, b *diag.Diagnostic) { b.NoExcerpt = false },
+		"first cause":        func(a, _ *diag.Diagnostic) { a.Chain = cause },
+		"second cause":       func(_, b *diag.Diagnostic) { b.Chain = cause },
+		"first stack":        func(a, _ *diag.Diagnostic) { a.Frames = stack },
+		"second stack":       func(_, b *diag.Diagnostic) { b.Frames = stack },
+	} {
+		t.Run(name, func(t *testing.T) {
+			items := badLines(1, 2)
+			edit(&items[0], &items[1])
+			rep := diag.Report{Path: "a.http", Source: []byte("one\ntwo\nthree\n"), Items: items}
+			first, second := rep, rep
+			first.Items, second.Items = items[:1], items[1:]
+			want := diag.RenderReport(first) + "\n\n" + diag.RenderReport(second)
+			if got := diag.RenderReport(rep); got != want {
+				t.Errorf("RenderReport() =\n%s\nwant\n%s", got, want)
+			}
+		})
+	}
+}
+
 func TestRenderQuotesEachItemFromItsOwnFile(t *testing.T) {
 	a := diag.Report{Path: "a.http", Source: []byte("one\ntwo\nthree\n")}
 	b := diag.Report{Path: "b.rts", Source: []byte("uno\ndos\ntres\n")}

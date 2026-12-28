@@ -17,6 +17,8 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/str"
 )
 
+const idInvalidHeader diag.ID = "invalid-header"
+
 func (b *documentBuilder) handleBlankLine(ln line) bool {
 	if ln.text != "" {
 		return false
@@ -130,6 +132,7 @@ func (b *documentBuilder) handleHeaderLine(ln line) bool {
 	// Header names are never expanded, so nothing later can rescue the line.
 	// A name is still recorded so the request stays what the file says.
 	item := lineDiagnostic(ln.no, "invalid header name. Write Name: value, or put a blank line before the body")
+	item.ID = idInvalidHeader
 	item.Secret = true
 	b.pushError(item)
 	if name != "" {

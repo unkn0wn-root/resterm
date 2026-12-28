@@ -135,7 +135,7 @@ func reportItem(item restfile.ParseDiagnostic, severity diag.Severity, path stri
 	}
 
 	return diag.Diagnostic{
-		Class: diag.ClassParse, Component: diag.ComponentParser, Severity: severity,
+		ID: item.ID, Class: diag.ClassParse, Component: diag.ComponentParser, Severity: severity,
 		Message: item.Message, Span: withPath(span, path), Labels: labels, NoExcerpt: item.Secret,
 	}
 }
