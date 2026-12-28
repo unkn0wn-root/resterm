@@ -1,9 +1,13 @@
 package restfile
 
 import (
+	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/unkn0wn-root/resterm/internal/directive"
 )
 
 func TestOriginFormats(t *testing.T) {
@@ -61,6 +65,50 @@ func TestAuthSpecResolveLaysOverridesOnProfile(t *testing.T) {
 	}
 	if prof.Spec.Params["header"] != "X-Token" {
 		t.Fatalf("resolve must not change the profile, got %v", prof.Spec.Params)
+	}
+}
+
+func TestAuthParams(t *testing.T) {
+	got, err := AuthParams(map[string]string{
+		"client-auth":           "body",
+		"Client_ID":             "app",
+		"code-challenge_method": "s256",
+		"cache-key":             " ",
+		"cache_key":             "k",
+		"redirect-uri":          "u",
+		"redirect_uri":          " ",
+		"state":                 "",
+		"--user-name":           "ada",
+	})
+	want := map[string]string{
+		"client_auth":           "body",
+		"client_id":             "app",
+		"code_challenge_method": "s256",
+		"cache_key":             "k",
+		"redirect_uri":          "u",
+		"state":                 "",
+		"--user-name":           "ada",
+	}
+	if err != nil || !maps.Equal(got, want) {
+		t.Fatalf("AuthParams() = %v, %v, want %v", got, err, want)
+	}
+}
+
+func TestAuthParamsRejectsTwoFormsOfOneOption(t *testing.T) {
+	for _, keys := range [][]string{
+		{"client-secret", "client_secret"},
+		{"CLIENT_SECRET", "client_secret"},
+		{"code-challenge_method", "code_challenge-method"},
+	} {
+		got, err := AuthParams(map[string]string{keys[0]: "s3cr3t-one", keys[1]: "s3cr3t-two"})
+		var alias *directive.AliasConflictError
+		if got != nil || !errors.As(err, &alias) || !slices.Equal(alias.Keys, keys) {
+			t.Errorf("AuthParams(%v) = %v, %v, want an alias conflict", keys, got, err)
+			continue
+		}
+		if strings.Contains(err.Error(), "s3cr3t") {
+			t.Errorf("error shows a value: %v", err)
+		}
 	}
 }
 

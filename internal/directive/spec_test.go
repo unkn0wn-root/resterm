@@ -45,6 +45,33 @@ func TestValueRequired(t *testing.T) {
 	}
 }
 
+func TestHoldsSecret(t *testing.T) {
+	t.Parallel()
+
+	tests := map[Name]bool{
+		Auth:          true,
+		SSH:           true,
+		Apply:         true,
+		Patch:         true,
+		GRPCMetadata:  true,
+		Setting:       true,
+		Settings:      true,
+		RequestSecret: true,
+		FileSecret:    true,
+		GlobalSecret:  true,
+		"atuh":        true,
+		Assert:        false,
+		Match:         false,
+		K8s:           false,
+		When:          false,
+	}
+	for name, want := range tests {
+		if got := name.HoldsSecret(); got != want {
+			t.Errorf("%s.HoldsSecret() = %t, want %t", name.Tag(), got, want)
+		}
+	}
+}
+
 func TestSpecsResetOnlySingleDeclarationDirectives(t *testing.T) {
 	t.Parallel()
 

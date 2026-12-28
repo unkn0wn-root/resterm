@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/http/header"
 	"github.com/unkn0wn-root/resterm/internal/mock"
@@ -691,7 +692,8 @@ func (e *Engine) parseApplyPatch(
 		return applyPatch{}, applyErr("", "expects dict")
 	}
 	var p applyPatch
-	for k, val := range v.M {
+	for _, k := range slices.Sorted(maps.Keys(v.M)) {
+		val := v.M[k]
 		switch key := applyKey(k); key {
 		case "method":
 			s, err := e.applyScalar(ctx, pos, val, "method")
@@ -846,7 +848,8 @@ func (e *Engine) parseApplyQuery(
 	// query.merge and request.setQueryParam do. Case, surrounding whitespace,
 	// and the empty key are all data the URL can carry.
 	out := make(map[string]*string)
-	for key, val := range v.M {
+	for _, key := range slices.Sorted(maps.Keys(v.M)) {
+		val := v.M[key]
 		if val.K == rts.VNull {
 			out[key] = nil
 			continue
@@ -896,26 +899,27 @@ func (e *Engine) parseApplyAuth(
 	if v.K != rts.VDict {
 		return nil, applyErr("auth", "expects dict")
 	}
-	var typ string
-	pm := make(map[string]string)
-	for k, val := range v.M {
+	opts := make(map[string]string, len(v.M))
+	for _, k := range slices.Sorted(maps.Keys(v.M)) {
 		key := applyKey(k)
 		if key == "" {
 			return nil, applyErr("auth", "expects non-empty key")
 		}
-		s, err := e.applyScalar(ctx, pos, val, "auth."+key)
+		s, err := e.applyScalar(ctx, pos, v.M[k], "auth."+key)
 		if err != nil {
 			return nil, err
 		}
-		if key == "type" {
-			typ = strings.ToLower(strings.TrimSpace(s))
-			continue
-		}
-		pm[key] = s
+		opts[k] = s
 	}
-	if strings.TrimSpace(typ) == "" {
+	pm, err := restfile.AuthParams(opts)
+	if err != nil {
+		return nil, applyErr("auth", err.Error())
+	}
+	typ := str.LowerTrim(pm["type"])
+	if typ == "" {
 		return nil, applyErr("auth", "requires type")
 	}
+	delete(pm, "type")
 	if len(pm) == 0 {
 		pm = nil
 	}
@@ -1124,7 +1128,7 @@ func (e *Engine) runRTSApply(
 				expand:  sc.expand,
 			})
 			if err != nil {
-				return err
+				return diag.HideExcerpt(err, ex.ps.Path())
 			}
 			patch, err := e.parseApplyPatch(ctx, ex.ps, val)
 			if err != nil {

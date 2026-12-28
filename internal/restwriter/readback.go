@@ -29,6 +29,9 @@ func CheckRequest(req *restfile.Request) error {
 			return errors.New("a header name is not valid")
 		}
 	}
+	if strings.ContainsRune(req.URL, '\t') || strings.ContainsFunc(req.URL, editorDrops) {
+		return errors.New("the URL has control or replacement characters")
+	}
 	text, err := Render(&restfile.Document{Requests: []*restfile.Request{req}}, Options{})
 	if err != nil {
 		return err

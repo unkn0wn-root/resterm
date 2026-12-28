@@ -1,6 +1,7 @@
 package collection
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/unkn0wn-root/resterm/internal/str"
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
@@ -208,7 +210,7 @@ func buildEnvTemplate(rootAbs, rootReal string, env *envGuard) ([]byte, error) {
 
 func redactEnv(raw []byte, src string) ([]byte, error) {
 	var v any
-	if err := json.Unmarshal(raw, &v); err != nil {
+	if err := json.Unmarshal(bytes.TrimPrefix(raw, []byte(str.BOM)), &v); err != nil {
 		return nil, fmt.Errorf("parse env file %s: %w", src, err)
 	}
 	mask := redactEnvironment(v)

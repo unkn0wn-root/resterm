@@ -218,6 +218,57 @@ func TestRunHidesSecretInUnsupportedOAuthOption(t *testing.T) {
 	}
 }
 
+func TestRunSendsAndMasksClientSecret(t *testing.T) {
+	const secret = "Kx7QmPz9TvLw2RbN"
+	const opts = `token_url=http://auth.test/token client_id=app `
+	for name, auth := range map[string]string{
+		"underscore": "# @auth oauth2 " + opts + "client_secret=" + secret,
+		"dash":       "# @auth oauth2 " + opts + "client-secret=" + secret,
+		"apply": `# @apply {auth: {type: "oauth2", "token-url": "http://auth.test/token", client_id: "app", ` +
+			`"client-secret": "` + secret + `"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var user, pass string
+			client := newHTTPClientWithFactory(func(httpx.Options) (*http.Client, error) {
+				return &http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
+					body := `{"echo":"` + secret + `"}`
+					if req.URL.Host == "auth.test" {
+						user, pass, _ = req.BasicAuth()
+						body = `{"access_token":"at-1","token_type":"Bearer","expires_in":3600}`
+					}
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": {"application/json"}},
+						Body:       io.NopCloser(strings.NewReader(body)),
+						Request:    req,
+					}, nil
+				})}, nil
+			})
+			rep, err := RunContext(t.Context(), Options{
+				FilePath:    filepath.Join(t.TempDir(), "auth.http"),
+				FileContent: []byte(auth + "\nGET http://api.test/items\n"),
+				Client:      client,
+				Response:    true,
+			})
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if user != "app" || pass != secret {
+				t.Errorf("token request used %q, %q", user, pass)
+			}
+			outs := reportOutputs(t, rep)
+			if !strings.Contains(outs["json"], "echo") {
+				t.Errorf("report has no response:\n%s", outs["json"])
+			}
+			for format, text := range outs {
+				if strings.Contains(text, secret) {
+					t.Errorf("%s report shows the secret:\n%s", format, text)
+				}
+			}
+		})
+	}
+}
+
 func TestRunMasksSecretsInEffectiveTargets(t *testing.T) {
 	const secret = "s3 cr+t/v=l"
 	dir := t.TempDir()
@@ -411,8 +462,8 @@ func TestRunMasksSecretProxyPassword(t *testing.T) {
 			t.Fatalf("write report: %v", err)
 		}
 	}
-	if strings.Contains(out.String(), pass) || !strings.Contains(out.String(), redact.Mask) {
-		t.Fatalf("reports must mask the proxy password:\n%s", out.String())
+	if strings.Contains(out.String(), pass) || !strings.Contains(out.String(), "invalid proxy (use a URL") {
+		t.Fatalf("reports must leave out the proxy password:\n%s", out.String())
 	}
 
 	if es := readHistory(t, stateDir); len(es) != 1 || es[0].RequestName != "valid" {
@@ -2570,7 +2621,7 @@ func TestRunMasksRejectedAuthProblems(t *testing.T) {
 	for name, masked := range map[string]bool{"secret": true, "no secret": false} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			defs := "# @auth global oauth2 token_url=http://127.0.0.1:1/t client_secret<=" + secret + " scope = read\n"
+			defs := "# @auth global oauth2 token_url=http://127.0.0.1:1/t client_id<=app " + secret + " = read\n"
 			if err := os.WriteFile(filepath.Join(dir, "defs.http"), []byte(defs), 0o644); err != nil {
 				t.Fatalf("write defs: %v", err)
 			}

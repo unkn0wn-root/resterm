@@ -309,6 +309,23 @@ func TestParseMethodLineKeepsNonVersionTail(t *testing.T) {
 	}
 }
 
+func TestParseGRPCTargetKeepsItsText(t *testing.T) {
+	for line, want := range map[string]string{
+		`GRPC  {{= env.get("a  b") }}:443 `: `{{= env.get("a  b") }}:443`,
+		"grpc\tlocalhost:50051":             "localhost:50051",
+		"GRPC localhost:50051 HTTP/1.1":     "localhost:50051 HTTP/1.1",
+	} {
+		doc := Parse("a.http", []byte("# @grpc a.B/C\n"+line+"\n"))
+		if len(doc.Requests) != 1 || len(doc.Errors) != 0 {
+			t.Fatalf("%q: requests = %d, errors = %v", line, len(doc.Requests), doc.Errors)
+		}
+		req := doc.Requests[0]
+		if req.Method != "GRPC" || req.URL != want || req.GRPC.Target != want {
+			t.Errorf("%q: %s %q, target %q, want %q", line, req.Method, req.URL, req.GRPC.Target, want)
+		}
+	}
+}
+
 func TestHTTPVersionSettingOverridesRequestLine(t *testing.T) {
 	src := `GET https://example.com HTTP/1.1
 # @setting http-version 2
@@ -3401,8 +3418,8 @@ func TestParseBodyBadLineAppliesNothing(t *testing.T) {
 		{"inline <=true", spaced},
 		{"expand=true inline = true", spaced},
 		{"inline==true", `unknown @body option "inline==true"`},
-		{"inline<=true", `@body option "inline" takes = instead of <=. Write it as inline=true`},
-		{`"inline=true"`, `@body option "inline=true" is quoted. Write it as inline=true`},
+		{"inline<=true", `@body option "inline" takes = instead of <=. Write it as inline=value`},
+		{`"inline=true"`, `@body option "inline" is quoted. Write it as inline="value"`},
 		{"inline=true inline=true", `@body option "inline" is repeated`},
 		{"inline=true raw=true", `@body options "inline", "raw" are the same option`},
 		{"inline=false raw", `@body options "inline", "raw" are the same option`},
@@ -5307,9 +5324,9 @@ func TestParseTraceSettingWrittenWrong(t *testing.T) {
 		},
 		{
 			rest: "tolerance<=25ms",
-			err:  `@trace option "tolerance" takes = instead of <=. Write it as tolerance=25ms`,
+			err:  `@trace option "tolerance" takes = instead of <=. Write it as tolerance=value`,
 		},
-		{rest: "grace<=1s", err: `@trace option "grace" takes = instead of <=. Write it as grace=1s`},
+		{rest: "grace<=1s", err: `@trace option "grace" takes = instead of <=. Write it as grace=value`},
 		{rest: "dns<50ms", warn: `unknown @trace option "dns<50ms"`},
 		{rest: "total =", err: fmt.Sprintf(spaced, "total")},
 		{rest: "enabled = false", err: fmt.Sprintf(spaced, "enabled")},
@@ -5348,7 +5365,7 @@ func TestParseTraceBudgetOperators(t *testing.T) {
 			errs = append(errs, d.Message)
 		}
 		budget, want := time.Duration(0), []string{
-			fmt.Sprintf(`@trace option "dns" takes = instead of %s. Write it as dns=50ms`, op),
+			fmt.Sprintf(`@trace option "dns" takes = instead of %s. Write it as dns=value`, op),
 		}
 		if op == directive.OpEq || op == directive.OpLe {
 			budget, want = 50*time.Millisecond, nil
@@ -6060,17 +6077,17 @@ func TestParseBrokenDirectiveLeavesTheSlotFree(t *testing.T) {
 		},
 		{
 			name: "auth has no spec", first: "@auth", then: "@auth bearer good",
-			want:  "@auth requires a valid auth spec",
+			want:  "@auth requires a type and a value, such as bearer {{token}}",
 			check: wantAuth("bearer"),
 		},
 		{
 			name: "auth scheme has no operand", first: "@auth bearer", then: "@auth bearer good",
-			want:  "@auth requires a valid auth spec",
+			want:  "@auth bearer requires a token",
 			check: wantAuth("bearer"),
 		},
 		{
 			name: "auth is a single unknown token", first: "@auth unsupported", then: "@auth bearer good",
-			want:  "@auth requires a valid auth spec",
+			want:  "@auth requires a type and a value, such as bearer {{token}}",
 			check: wantAuth("bearer"),
 		},
 		{
@@ -6245,7 +6262,7 @@ func TestParseGRPCMetadataRequiresAPair(t *testing.T) {
 		"# @grpc-metadata x-last: two\n"
 
 	doc := Parse("meta.http", []byte(src))
-	want := `invalid @grpc-metadata "missing-colon", use key: value`
+	want := "invalid @grpc-metadata, use key: value"
 	if len(doc.Errors) != 1 || doc.Errors[0].Message != want {
 		t.Fatalf("errors = %v, want exactly %q", doc.Errors, want)
 	}
@@ -6268,7 +6285,7 @@ func TestParseRejectedGRPCDirectiveDoesNotClaimTheRequest(t *testing.T) {
 		{
 			name: "metadata is not a pair",
 			line: "@grpc-metadata broken",
-			want: `invalid @grpc-metadata "broken", use key: value`,
+			want: "invalid @grpc-metadata, use key: value",
 		},
 		{
 			name: "metadata written bare",
@@ -7030,6 +7047,68 @@ func TestParseTraceRepeatedTarget(t *testing.T) {
 	}
 }
 
+func TestGraphQLKeepsTheTextOrTheFile(t *testing.T) {
+	const head = "# @graphql\nPOST https://example.com/graphql\n\n"
+	for _, tt := range []struct {
+		name, lines string
+		text, file  string
+	}{
+		{name: "text", lines: "{a}\n", text: "{a}"},
+		{name: "file", lines: "< ./f\n", file: "./f"},
+		{name: "file and blank lines", lines: "< ./f\n\n  \n", file: "./f"},
+		{name: "file then text", lines: "< ./f\n{a}\n", text: "{a}"},
+		{name: "file, blank line and text", lines: "< ./f\n\n{a}\n", text: "{a}"},
+		{name: "text then file", lines: "{a}\n< ./f\n", file: "./f"},
+		{name: "two files", lines: "< ./e\n< ./f\n", file: "./f"},
+		{name: "file, text and file", lines: "< ./e\n{a}\n< ./f\n", file: "./f"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			parse := func(src string) *restfile.GraphQLBody {
+				doc := Parse("a.http", []byte(src))
+				if len(doc.Requests) != 1 || len(doc.Errors) != 0 {
+					t.Fatalf("requests = %d, errors = %v", len(doc.Requests), doc.Errors)
+				}
+				return doc.Requests[0].Body.GraphQL
+			}
+			query := restfile.GraphQLBody{Query: tt.text, QueryFile: tt.file}
+			for _, src := range []string{head + tt.lines, head + "# @query\n" + tt.lines} {
+				if got := *parse(src); got != query {
+					t.Errorf("%q: got %+v, want %+v", src, got, query)
+				}
+			}
+			variables := restfile.GraphQLBody{Query: "{q}", Variables: tt.text, VariablesFile: tt.file}
+			if got := *parse(head + "{q}\n# @variables\n" + tt.lines); got != variables {
+				t.Errorf("variables: got %+v, want %+v", got, variables)
+			}
+			if first, rest, ok := strings.Cut(tt.lines, "\n"); ok && strings.HasPrefix(first, "<") {
+				if got := *parse(head + "{q}\n# @variables " + first + "\n" + rest); got != variables {
+					t.Errorf("@variables line: got %+v, want %+v", got, variables)
+				}
+			}
+		})
+	}
+}
+
+func TestGraphQLQueryDirectiveReplacesTheTextAboveIt(t *testing.T) {
+	const head = "# @graphql\nPOST https://example.com/graphql\n\n"
+	for _, tt := range []struct {
+		lines string
+		want  restfile.GraphQLBody
+	}{
+		{"{a}\n# @query\n{b}\n", restfile.GraphQLBody{Query: "{b}"}},
+		{"{a}\n# @query < ./f\n", restfile.GraphQLBody{QueryFile: "./f"}},
+		{"< ./f\n# @query {b}\n", restfile.GraphQLBody{Query: "{b}"}},
+	} {
+		doc := Parse("a.http", []byte(head+tt.lines))
+		if len(doc.Requests) != 1 || len(doc.Errors) != 0 {
+			t.Fatalf("%q: requests = %d, errors = %v", tt.lines, len(doc.Requests), doc.Errors)
+		}
+		if got := *doc.Requests[0].Body.GraphQL; got != tt.want {
+			t.Errorf("%q: got %+v, want %+v", tt.lines, got, tt.want)
+		}
+	}
+}
+
 // A feature that collects raw lines has to claim them before the header block
 // does. Written straight after the method line, the content used to land in a
 // header named after whatever preceded the first colon, and the directive was
@@ -7056,10 +7135,8 @@ func TestHeaderNameThatIsNotAFieldNameIsReported(t *testing.T) {
 	src := "GET https://example.com\nX Token: raw\nX-Ok: yes\n{{hdr}}: v\n"
 	doc := Parse("hdr.http", []byte(src))
 
-	want := []string{
-		`header name "X Token" is not an HTTP field name`,
-		`header name "{{hdr}}" is not an HTTP field name`,
-	}
+	const msg = "invalid header name. Write Name: value, or put a blank line before the body"
+	want := []string{msg, msg}
 	if len(doc.Errors) != len(want) {
 		t.Fatalf("errors = %v, want %d", doc.Errors, len(want))
 	}

@@ -247,6 +247,34 @@ func TestApplyHoldsHeaderNamesToTheHeaderRule(t *testing.T) {
 	}
 }
 
+func TestApplyReadsKeysInTheSameOrder(t *testing.T) {
+	e := New(engcfg.Config{}, nil)
+	bad := rts.Dict(nil)
+	for _, tt := range []struct {
+		patch map[string]rts.Value
+		want  string
+	}{
+		{map[string]rts.Value{"url": bad, "method": bad, "headers": rts.Num(1)}, "headers"},
+		{map[string]rts.Value{"query": rts.Dict(map[string]rts.Value{"c": bad, "a": bad, "b": bad})}, "query.a"},
+		{map[string]rts.Value{"auth": rts.Dict(map[string]rts.Value{"c": bad, "a": bad, "b": bad})}, "auth.a"},
+	} {
+		for range 32 {
+			_, err := e.parseApplyPatch(t.Context(), rts.Pos{}, rts.Dict(tt.patch))
+			if err == nil || !strings.HasPrefix(err.Error(), "@apply "+tt.want+":") {
+				t.Fatalf("error = %v, want one for %s on every run", err, tt.want)
+			}
+		}
+	}
+
+	two := rts.Dict(map[string]rts.Value{"method": rts.Str("PUT"), "Method": rts.Str("PATCH")})
+	for range 32 {
+		p, err := e.parseApplyPatch(t.Context(), rts.Pos{}, two)
+		if err != nil || *p.out.Method != "PUT" {
+			t.Fatalf("method = %v, %v, want PUT on every run", p.out.Method, err)
+		}
+	}
+}
+
 // Query keys are exact strings, so a patch names a parameter the way
 // query.merge and request.setQueryParam do. @apply used to trim them and
 // refuse the empty key, which made the same name mean two things.

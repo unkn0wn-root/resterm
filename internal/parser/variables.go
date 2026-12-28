@@ -7,6 +7,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
+	"github.com/unkn0wn-root/resterm/internal/str"
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
@@ -92,7 +93,7 @@ func (b *documentBuilder) addScopedVariable(
 func (b *documentBuilder) handleScopedVariableDirective(d parsedDirective) directiveOutcome {
 	token, args := d.Name.String(), d.Args
 	if d.Name == directive.Var {
-		token, args = directive.CutToken(d.Args)
+		token, args = str.CutField(d.Args)
 		if token == "" {
 			return directiveIgnored
 		}

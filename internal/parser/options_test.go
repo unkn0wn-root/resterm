@@ -449,6 +449,7 @@ func TestTunnelErrorsKeepOptionFindings(t *testing.T) {
 		sshReq    = "@ssh requires host or use="
 		sshGlobal = "@ssh global scope requires host"
 		sshFile   = "@ssh file scope requires host"
+		sshLoose  = "@ssh contains text that is not an option. Use quotes around a value that has spaces"
 		k8sReq    = "@k8s requires target and port or use="
 		k8sGlobal = "@k8s global scope requires target and port"
 		k8sFile   = "@k8s file scope requires target and port"
@@ -492,7 +493,7 @@ func TestTunnelErrorsKeepOptionFindings(t *testing.T) {
 		{
 			name:  "ssh invalid options",
 			line:  "@ssh host=h agent=maybe persist=maybe userr=x",
-			errs:  []string{`invalid @ssh agent: "maybe"`, `invalid @ssh persist: "maybe"`},
+			errs:  []string{"invalid @ssh agent. Use true or false", "invalid @ssh persist. Use true or false"},
 			warns: []string{`unknown @ssh option "userr"`},
 		},
 		{
@@ -539,13 +540,33 @@ func TestTunnelErrorsKeepOptionFindings(t *testing.T) {
 		{
 			name:    "ssh global invalid option",
 			line:    "@ssh global prof host=h persist=maybe timeout",
-			errs:    []string{`invalid @ssh persist: "maybe"`, missing("@ssh", "timeout")},
+			errs:    []string{"invalid @ssh persist. Use true or false", missing("@ssh", "timeout")},
 			profile: "prof",
 		},
 		{
 			name:    "ssh global unknown option with a host",
 			line:    "@ssh global prof host=h userr=x",
 			warns:   []string{`unknown @ssh option "userr"`},
+			profile: "prof",
+		},
+		{
+			name: "ssh loose word",
+			line: "@ssh host=h password=correct horse agent=maybe",
+			errs: []string{sshLoose},
+		},
+		{
+			name: "ssh repeated loose word",
+			line: "@ssh host=h password=very very very horse",
+			errs: []string{sshLoose},
+		},
+		{
+			name: "ssh switches and a quoted password",
+			line: `@ssh host=h password="correct horse" agent strict_hostkey`,
+		},
+		{
+			name:    "ssh global loose word",
+			line:    "@ssh global prof host=h password=correct horse",
+			errs:    []string{sshLoose},
 			profile: "prof",
 		},
 		{
@@ -674,7 +695,7 @@ func TestTunnelErrorsKeepOptionFindings(t *testing.T) {
 			name:    "k8s global quoted port",
 			line:    `@k8s global prof pod=api "port=80"`,
 			errs:    []string{k8sGlobal},
-			warns:   []string{`@k8s option "port=80" is quoted. Write it as port=80`},
+			warns:   []string{`@k8s option "port" is quoted. Write it as port="value"`},
 			profile: "prof",
 		},
 		{
@@ -682,8 +703,14 @@ func TestTunnelErrorsKeepOptionFindings(t *testing.T) {
 			line: "@k8s global prof pod=api port=80 persist = false retries<=3",
 			errs: []string{
 				`@k8s option "persist" has spaces around =. Write it as key=value`,
-				`@k8s option "retries" takes = instead of <=. Write it as retries=3`,
+				`@k8s option "retries" takes = instead of <=. Write it as retries=value`,
 			},
+			profile: "prof",
+		},
+		{
+			name:    "k8s global loose word",
+			line:    "@k8s global prof pod=api port=80 api-2",
+			warns:   []string{`unknown @k8s option "api-2"`},
 			profile: "prof",
 		},
 		{
@@ -976,7 +1003,7 @@ func TestSettingAcceptsTheEqualsSpelling(t *testing.T) {
 // @settings accepts arbitrary keys, so quoted options need an explicit warning.
 func TestQuotedSettingWarns(t *testing.T) {
 	doc := Parse("/ws/api.http", []byte("# @settings \"timeout=1s\" retries=2\nGET https://example.com\n"))
-	want := `@settings option "timeout=1s" is quoted. Write it as timeout=1s`
+	want := `@settings option "timeout" is quoted. Write it as timeout="value"`
 	if len(doc.Errors) != 0 || len(doc.Warnings) != 1 || doc.Warnings[0].Message != want {
 		t.Fatalf("errors = %v, warnings = %v, want one warning %q", doc.Errors, doc.Warnings, want)
 	}
@@ -1029,11 +1056,11 @@ func TestOptionWrittenWithLessOrEqualIsAnError(t *testing.T) {
 		key  string
 		msg  string
 	}{
-		{1, "timeout", `@settings option "timeout" takes = instead of <=. Write it as timeout=1s`},
-		{2, "port", `@ssh option "port" takes = instead of <=. Write it as port=22`},
-		{3, "persist", `@k8s option "persist" takes = instead of <=. Write it as persist=false`},
+		{1, "timeout", `@settings option "timeout" takes = instead of <=. Write it as timeout=value`},
+		{2, "port", `@ssh option "port" takes = instead of <=. Write it as port=value`},
+		{3, "persist", `@k8s option "persist" takes = instead of <=. Write it as persist=value`},
 		{4, "retries", `@settings option "retries" has spaces around =. Write it as key=value`},
-		{7, "timeout", `@sse option "timeout" takes = instead of <=. Write it as timeout=1s`},
+		{7, "timeout", `@sse option "timeout" takes = instead of <=. Write it as timeout=value`},
 	}
 	if len(doc.Errors) != len(want) || len(doc.Warnings) != 0 {
 		t.Fatalf("errors = %v, warnings = %v, want %d errors", doc.Errors, doc.Warnings, len(want))

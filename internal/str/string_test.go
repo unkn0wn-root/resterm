@@ -2,6 +2,29 @@ package str
 
 import "testing"
 
+func TestCutField(t *testing.T) {
+	tests := map[string]struct {
+		in    string
+		field string
+		rest  string
+	}{
+		"two fields":           {in: "  File Office  ", field: "File", rest: "Office"},
+		"one field":            {in: "office", field: "office"},
+		"case and colon kept":  {in: "Name: value", field: "Name:", rest: "value"},
+		"spaces in rest kept":  {in: "GET \t /a  b\tc", field: "GET", rest: "/a  b\tc"},
+		"unicode space splits": {in: "a\u00a0b", field: "a", rest: "b"},
+		"blank":                {in: " \t "},
+		"empty":                {},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			if field, rest := CutField(tt.in); field != tt.field || rest != tt.rest {
+				t.Fatalf("CutField(%q) = %q, %q, want %q, %q", tt.in, field, rest, tt.field, tt.rest)
+			}
+		})
+	}
+}
+
 func TestFoldLines(t *testing.T) {
 	tests := map[string]struct {
 		in   string

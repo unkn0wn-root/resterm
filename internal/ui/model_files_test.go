@@ -11,6 +11,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/unkn0wn-root/resterm/internal/recorder"
+	"github.com/unkn0wn-root/resterm/internal/str"
 	"github.com/unkn0wn-root/resterm/internal/theme"
 	"github.com/unkn0wn-root/resterm/internal/watcher"
 )
@@ -795,4 +796,41 @@ func TestEditorKeepsLongFilesWhole(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "tabs.http")
 		check(t, open(path, "a\tb\r\nc"), path, "a    b\nc")
 	})
+}
+
+func TestEditorDropsAByteOrderMark(t *testing.T) {
+	const src = "# @auth bearer tok\nGET https://a.test\n"
+	dir := t.TempDir()
+	path := filepath.Join(dir, "req.http")
+	if err := os.WriteFile(path, []byte(str.BOM+src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	model := New(Config{WorkspaceRoot: dir, FilePath: path, InitialContent: str.BOM + src})
+	m := &model
+	check := func(when string) {
+		t.Helper()
+		if got := m.editor.Value(); got != src || m.dirty {
+			t.Errorf("%s: buffer = %q, dirty = %t, want the text without the mark", when, got, m.dirty)
+		}
+		if len(m.doc.Requests) != 1 || m.doc.Requests[0].Metadata.Auth == nil {
+			t.Errorf("%s: the @auth line was not read", when)
+		}
+	}
+	check("start")
+	m.openFile(path)
+	check("open")
+	m.reloadFileFromDisk()
+	check("reload")
+
+	m.editor.moveToBufferTop()
+	m.editor.InsertString("\n")
+	m.markDirty()
+	m.saveFile()
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(saved) != "\n"+src {
+		t.Errorf("saved %q, want %q", saved, "\n"+src)
+	}
 }

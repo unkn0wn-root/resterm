@@ -207,7 +207,9 @@ func TestCheckRequest(t *testing.T) {
 	header := func(name string) *restfile.Request {
 		return &restfile.Request{Method: "GET", URL: "https://api.test/x", Headers: http.Header{name: {"1"}}}
 	}
+	target := func(url string) *restfile.Request { return &restfile.Request{Method: "GET", URL: url} }
 	const changed = "body has lines a request file reads as syntax"
+	const badURL = "the URL has control or replacement characters"
 	for name, tt := range map[string]struct {
 		req  *restfile.Request
 		want string
@@ -231,8 +233,16 @@ func TestCheckRequest(t *testing.T) {
 			req:  &restfile.Request{Method: "GET", URL: "https://api.test/x", Headers: http.Header{"X-A": {"1\n2"}}},
 			want: "writer: header has a line break",
 		},
-		"bad header name":    {req: header("X-A;"), want: "a header name is not valid"},
-		"header as variable": {req: header("@a"), want: "a header name is not valid"},
+		"bad header name":       {req: header("X-A;"), want: "a header name is not valid"},
+		"header as variable":    {req: header("@a"), want: "a header name is not valid"},
+		"spaces in url":         {req: target("https://api.test/a  b?q=c   d")},
+		"version in url":        {req: target("https://api.test/a  HTTP/1.1"), want: errChanged.Error()},
+		"tab in url":            {req: target("https://api.test/a\tb"), want: badURL},
+		"line break in url":     {req: target("https://api.test/a\nX-A: b"), want: badURL},
+		"replacement in url":    {req: target("https://api.test/a\ufffdb"), want: badURL},
+		"invalid utf-8 in url":  {req: target("https://api.test/a\xffb"), want: badURL},
+		"other text in url":     {req: target("https://api.test/caf\u00e9\u00a0b")},
+		"trailing space in url": {req: target("https://api.test/a "), want: errChanged.Error()},
 		"method": {
 			req:  &restfile.Request{Method: "PURGE", URL: "https://api.test/x"},
 			want: "a request file cannot send this PURGE request",

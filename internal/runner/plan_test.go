@@ -362,7 +362,7 @@ func parityRunnerTests(src []scriptapi.TestResult) []scriptapi.TestResult {
 func TestBuildMasksDeclaredSecrets(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "d4.http")
-	src := "### A\n# @apply {query: {k: \"d4-s3c\"}\nGET https://api.example.com/x\n\n" +
+	src := "### A\n# @assert text.contains(\"d4-s3c\"\nGET https://api.example.com/x\n\n" +
 		"### B\n# @request-secret tok d4-s3c\nGET https://api.example.com/y\n"
 	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
 		t.Fatalf("write file: %v", err)

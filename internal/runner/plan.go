@@ -56,7 +56,7 @@ func Build(opts Options) (*Plan, error) {
 
 	doc := parser.Parse(path, data)
 	if err := parser.Check(doc); err != nil {
-		return nil, UsageError{err: diag.Redact(err, redact.New(doc.SecretValues()...).Text)}
+		return nil, UsageError{err: err}
 	}
 	warns := parser.WarningTexts(doc)
 

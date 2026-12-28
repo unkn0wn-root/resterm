@@ -95,9 +95,11 @@ type Diagnostic struct {
 	// the file position. Zero falls back to the corresponding Span.Start field.
 	SourceLine int
 	SourceCol  int
-	Notes      []Note
-	Chain      []ChainEntry
-	Frames     []StackFrame
+	// NoExcerpt hides the line even if a wrapper adds the source later.
+	NoExcerpt bool
+	Notes     []Note
+	Chain     []ChainEntry
+	Frames    []StackFrame
 }
 
 // Report is the structured diagnostic form used by renderers.

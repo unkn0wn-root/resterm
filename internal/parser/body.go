@@ -71,13 +71,8 @@ func (b *documentBuilder) handleMultipartBodyLine(ln line) bool {
 func (b *documentBuilder) handleMethodLine(ln line) bool {
 	if grpcbuilder.IsMethodLine(ln.raw) {
 		b.ensureRequest(ln.no)
-		fields := strings.Fields(ln.raw)
-		target := ""
-		if len(fields) > 1 {
-			target = strings.Join(fields[1:], " ")
-		}
-
-		b.request.http.SetMethodAndURL(strings.ToUpper(fields[0]), target)
+		method, target := str.CutField(ln.raw)
+		b.request.http.SetMethodAndURL(strings.ToUpper(method), target)
 		b.request.body.grpc = true
 		b.locateURL(ln, urlCol(ln.raw, true))
 		b.request.grpc.SetTarget(target)
@@ -139,7 +134,9 @@ func (b *documentBuilder) handleHeaderLine(ln line) bool {
 		// names are never expanded, so nothing later can rescue it. Report it
 		// here, where the line number points at the fix, and still record it so
 		// the request stays what the file says.
-		b.addError(ln.no, fmt.Sprintf("header name %q is not an HTTP field name", headerName))
+		item := lineDiagnostic(ln.no, "invalid header name. Write Name: value, or put a blank line before the body")
+		item.Secret = true
+		b.pushError(item)
 		if headerName != "" {
 			b.request.http.AddHeader(headerName, headerValue, ln.no, valueCol)
 		}

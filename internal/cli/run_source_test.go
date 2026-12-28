@@ -9,7 +9,7 @@ import (
 )
 
 func TestParseRunDocMasksDeclaredSecrets(t *testing.T) {
-	const bad = "# @apply {query: {k: \"d4-s3c\"}\n"
+	const bad = "# @assert text.contains(\"d4-s3c\"\n"
 	tests := []struct {
 		name   string
 		src    string
@@ -35,7 +35,7 @@ func TestParseRunDocMasksDeclaredSecrets(t *testing.T) {
 			if tt.masked == strings.Contains(shown, "d4-s3c") || tt.masked != strings.Contains(shown, "•••") {
 				t.Errorf("masked = %t, error:\n%s", tt.masked, shown)
 			}
-			if !strings.Contains(shown, "@apply is missing a closing") {
+			if !strings.Contains(shown, "@assert is missing a closing") {
 				t.Errorf("error lost its message:\n%s", shown)
 			}
 		})

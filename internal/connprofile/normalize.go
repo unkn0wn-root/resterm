@@ -30,7 +30,7 @@ func ParsePort(label string, target *int, raw string) error {
 
 	n, err := strconv.Atoi(val)
 	if err != nil || n <= 0 || n > 65535 {
-		return fmt.Errorf("invalid %s port: %q", label, val)
+		return fmt.Errorf("invalid %s port. Use a number from 1 to 65535", label)
 	}
 	*target = n
 	return nil
@@ -44,7 +44,7 @@ func ParseDuration(label string, target *time.Duration, raw string) error {
 
 	dur, ok := duration.Parse(val)
 	if !ok || dur < 0 {
-		return fmt.Errorf("invalid %s duration: %q", label, val)
+		return fmt.Errorf("invalid %s. Use a duration such as 30s", label)
 	}
 	*target = dur
 	return nil
@@ -58,7 +58,7 @@ func ParseRetries(label string, target *int, raw string) error {
 
 	n, err := strconv.Atoi(val)
 	if err != nil || n < 0 {
-		return fmt.Errorf("invalid %s retries: %q", label, val)
+		return fmt.Errorf("invalid %s retries. Use 0 or a higher number", label)
 	}
 	*target = n
 	return nil

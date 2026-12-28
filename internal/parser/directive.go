@@ -13,6 +13,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/nettrace"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/rts"
+	"github.com/unkn0wn-root/resterm/internal/str"
 	"github.com/unkn0wn-root/resterm/internal/tracebudget"
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
@@ -90,15 +91,12 @@ func parseApplyUses(raw string) ([]string, error) {
 			return nil, fmt.Errorf("@apply has an empty use token")
 		}
 		k, v, ok := strings.Cut(p, "=")
-		if !ok {
-			return nil, fmt.Errorf("@apply token %q must be use=<name>", p)
-		}
-		if !strings.EqualFold(strings.TrimSpace(k), "use") {
-			return nil, fmt.Errorf("@apply token %q must be use=<name>", p)
+		if !ok || !strings.EqualFold(strings.TrimSpace(k), "use") {
+			return nil, errors.New("@apply use= accepts only use=<name> after a comma")
 		}
 		n := strings.TrimSpace(directive.TrimQuotes(v))
 		if !validProfileName(n) {
-			return nil, fmt.Errorf("@apply use name %q is invalid", n)
+			return nil, errors.New("@apply use= requires a valid profile name")
 		}
 		us = append(us, n)
 	}
@@ -120,7 +118,7 @@ func parsePatchSpec(rest string, line int) (restfile.PatchProfile, error) {
 		return restfile.PatchProfile{}, fmt.Errorf("@patch scope must be file or global")
 	}
 	if !validProfileName(n) {
-		return restfile.PatchProfile{}, fmt.Errorf("@patch name %q is invalid", n)
+		return restfile.PatchProfile{}, errors.New("@patch requires a valid profile name")
 	}
 	if ex == "" {
 		return restfile.PatchProfile{}, fmt.Errorf("@patch %q expression missing", n)
@@ -135,8 +133,8 @@ func parsePatchSpec(rest string, line int) (restfile.PatchProfile, error) {
 }
 
 func cutPatch(rest string) (scope, name, expr string) {
-	scope, rem := directive.CutToken(rest)
-	name, rem = directive.CutToken(rem)
+	scope, rem := str.CutField(rest)
+	name, rem = str.CutField(rem)
 	return scope, name, cutAssign(rem)
 }
 
@@ -269,7 +267,7 @@ type authDirective struct {
 	Disable bool
 }
 
-var errAuthSpec = errors.New("@auth requires a valid auth spec")
+var errAuthSpec = errors.New("@auth requires a type and a value, such as bearer {{token}}")
 
 func parseAuthDirective(rest string) (authDirective, error) {
 	dir := authDirective{Scope: directive.ScopeRequest}
@@ -278,10 +276,8 @@ func parseAuthDirective(rest string) (authDirective, error) {
 		return dir, errAuthSpec
 	}
 
-	explicitScope := false
 	if scope, ok := directive.ParseScope(fields[0].Value); ok {
 		dir.Scope = scope
-		explicitScope = true
 		fields = fields[1:]
 		if len(fields) == 0 {
 			return dir, fmt.Errorf("@auth %s scope requires an auth spec", scope.String())
@@ -322,16 +318,6 @@ func parseAuthDirective(rest string) (authDirective, error) {
 	if err != nil {
 		return dir, err
 	}
-	// A named definition needs its own command; it cannot rely on a prior cache entry.
-	if dir.Name != "" && spec != nil && spec.Params["cmd"] == "" && spec.Params["argv"] == "" {
-		return dir, fmt.Errorf("@auth command %s requires cmd or argv", dir.Name)
-	}
-	if spec == nil {
-		if explicitScope {
-			return dir, fmt.Errorf("@auth %s scope requires a valid auth spec", dir.Scope.String())
-		}
-		return dir, errAuthSpec
-	}
 	dir.Spec = spec
 	return dir, nil
 }
@@ -371,36 +357,32 @@ func authName(scope directive.Scope, fields []directive.Field) (string, error) {
 
 // Reject bare words so an unquoted cmd=gh auth token cannot silently run gh.
 // Report spacing errors first for options such as cmd = x.
-func authOptionFields(fields []directive.Field) (directive.Options, error) {
+func authOptionFields(fields []directive.Field) (map[string]string, error) {
 	opts, err := directive.OptionFields(directive.Auth, fields)
-	if err != nil {
-		return directive.Options{}, err
-	}
-	for _, f := range fields {
-		if f.Positional() {
-			return directive.Options{}, fmt.Errorf(
-				"@auth expects key=value options but got %q. Quote a value that has spaces",
-				f.Value,
-			)
-		}
-	}
-	return opts, nil
-}
-
-func parseAuthUse(fields []directive.Field) (*restfile.AuthSpec, error) {
-	opts, err := authOptionFields(fields)
 	if err != nil {
 		return nil, err
 	}
-	name := opts.Pop("use")
+	for _, f := range fields {
+		if f.Positional() {
+			return nil, fieldErr(f, "@auth expects key=value options. Use quotes around a value that has spaces")
+		}
+	}
+	return restfile.AuthParams(maps.Collect(opts.All()))
+}
+
+func parseAuthUse(fields []directive.Field) (*restfile.AuthSpec, error) {
+	params, err := authOptionFields(fields)
+	if err != nil {
+		return nil, err
+	}
+	name := params["use"]
+	delete(params, "use")
 	switch {
 	case name == "":
 		return nil, errors.New("@auth use= requires a profile name")
 	case !validProfileName(name):
 		return nil, fmt.Errorf("@auth use name %q is invalid", name)
 	}
-	params := make(map[string]string)
-	opts.CopyTo(params)
 	spec := &restfile.AuthSpec{Use: name, Params: params}
 	if bad := spec.UnknownParams(); len(bad) > 0 {
 		return nil, fmt.Errorf(
@@ -418,74 +400,64 @@ func parseAuthUse(fields []directive.Field) (*restfile.AuthSpec, error) {
 // option value, so scope="read write" would read back as scope=read plus an
 // unrelated bare word.
 func parseAuthSpec(fields []directive.Field) (*restfile.AuthSpec, error) {
-	if len(fields) == 0 {
-		return nil, nil
-	}
 	authType := restfile.AuthKind(fields[0].Value).Canonical()
 	params := make(map[string]string)
 	switch authType {
 	case restfile.AuthBasic, restfile.AuthDigest:
-		if len(fields) >= 3 {
-			params["username"] = fields[1].Value
-			params["password"] = joinValues(fields[2:])
+		if len(fields) < 3 {
+			return nil, fmt.Errorf("@auth %s requires a username and a password", authType)
 		}
+		params["username"] = fields[1].Value
+		params["password"] = joinValues(fields[2:])
 	case restfile.AuthBearer:
-		if len(fields) >= 2 {
-			if tok := joinValues(fields[1:]); tok != "" {
-				params["token"] = tok
-			}
+		tok := joinValues(fields[1:])
+		if tok == "" {
+			return nil, errors.New("@auth bearer requires a token")
 		}
+		params["token"] = tok
 	case restfile.AuthAPIKey:
-		if len(fields) >= 4 {
-			place := fields[1].Value
-			if _, ok := restfile.ParseAPIKeyPlacement(place); !ok && !vars.HasPlaceholder(place) {
-				return nil, fmt.Errorf("@auth apikey placement %q is not supported. Use header or query", place)
-			}
-			if fields[2].Value != "" {
-				if val := joinValues(fields[3:]); val != "" {
-					params["placement"] = strings.ToLower(place)
-					params["name"] = fields[2].Value
-					params["value"] = val
-				}
-			}
+		if len(fields) < 4 || fields[2].Value == "" || joinValues(fields[3:]) == "" {
+			return nil, errors.New("@auth apikey requires a placement, a name and a value")
 		}
+		place := fields[1].Value
+		if _, ok := restfile.ParseAPIKeyPlacement(place); !ok && !vars.HasPlaceholder(place) {
+			return nil, fieldErr(fields[1], "@auth apikey placement is not supported. Use header or query")
+		}
+		params["placement"] = strings.ToLower(place)
+		params["name"] = fields[2].Value
+		params["value"] = joinValues(fields[3:])
 	case restfile.AuthOAuth2:
-		if len(fields) < 2 {
-			return nil, nil
-		}
-		opts, err := authOptionFields(fields[1:])
-		if err != nil {
+		var err error
+		if params, err = authOptionFields(fields[1:]); err != nil {
 			return nil, err
 		}
-		opts.CopyTo(params)
 		if params["token_url"] == "" && params["cache_key"] == "" {
-			return nil, nil
+			return nil, errors.New("@auth oauth2 requires token_url or cache_key")
 		}
 	case restfile.AuthCommand:
-		if len(fields) < 2 {
-			return nil, nil
-		}
-		opts, err := authOptionFields(fields[1:])
-		if err != nil {
+		var err error
+		if params, err = authOptionFields(fields[1:]); err != nil {
 			return nil, err
 		}
 		// authName reads the name. It names the definition and is not a command option.
-		opts.Pop("name")
-		opts.CopyTo(params)
-		if params["cmd"] == "" && params["argv"] == "" && params["cache_key"] == "" {
-			return nil, nil
+		name := params["name"]
+		delete(params, "name")
+		switch {
+		case params["cmd"] != "" || params["argv"] != "":
+		case name != "":
+			// A named command must work even with an empty cache.
+			return nil, fmt.Errorf("@auth command %s requires cmd or argv", name)
+		case params["cache_key"] == "":
+			return nil, errors.New("@auth command requires cmd, argv or cache_key")
 		}
 	default:
-		if len(fields) >= 2 && fields[0].Value != "" {
-			if val := joinValues(fields[1:]); val != "" {
-				params["header"] = fields[0].Value
-				params["value"] = val
-				authType = restfile.AuthHeader
-			}
+		val := joinValues(fields[1:])
+		if fields[0].Value == "" || val == "" {
+			return nil, errAuthSpec
 		}
-	}
-	if len(params) == 0 {
-		return nil, nil
+		params["header"] = fields[0].Value
+		params["value"] = val
+		authType = restfile.AuthHeader
 	}
 	spec := &restfile.AuthSpec{Type: authType, Params: params}
 	if bad := spec.UnknownParams(); len(bad) > 0 {
@@ -571,7 +543,7 @@ func applyTraceToken(spec *restfile.TraceSpec, f directive.Field) (string, error
 	val = strings.TrimSpace(val)
 	if kind, ok := tracebudget.NormalizePhase(key); ok {
 		if f.Op != directive.OpEq && f.Op != directive.OpLe {
-			return "", &directive.OpOptionError{Directive: directive.Trace, Key: key, Value: val, Op: f.Op}
+			return "", &directive.OpOptionError{Directive: directive.Trace, Key: key, Op: f.Op}
 		}
 		dur, err := positiveDuration("@trace "+key, val)
 		if err != nil {
@@ -591,7 +563,7 @@ func applyTraceToken(spec *restfile.TraceSpec, f directive.Field) (string, error
 		return "", directive.UnknownOption(directive.Trace, key)
 	}
 	if f.Op != directive.OpEq {
-		return "", &directive.OpOptionError{Directive: directive.Trace, Key: key, Value: val, Op: f.Op}
+		return "", &directive.OpOptionError{Directive: directive.Trace, Key: key, Op: f.Op}
 	}
 	if target == "enabled" {
 		on, ok := directive.ParseBool(val)

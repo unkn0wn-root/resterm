@@ -92,7 +92,7 @@ func TestParseAuthNameReadsLikeOtherOptions(t *testing.T) {
 
 func TestParseAuthQuotedOptionIsAValue(t *testing.T) {
 	doc := Parse("/ws/api.http", []byte(`# @auth file command "name=gh" cmd=x`+"\n"))
-	want := `@auth expects key=value options but got "name=gh". Quote a value that has spaces`
+	want := "@auth expects key=value options. Use quotes around a value that has spaces"
 	if len(doc.Errors) != 1 || doc.Errors[0].Message != want {
 		t.Fatalf("errors = %v, want %q", doc.Errors, want)
 	}
@@ -125,22 +125,22 @@ func TestParseAuthProfileErrors(t *testing.T) {
 		{
 			name: "use with a bare word",
 			src:  "### r\n# @auth use=gh extra\nGET https://example.com\n",
-			want: `@auth expects key=value options but got "extra"`,
+			want: "@auth expects key=value options. Use quotes around a value that has spaces",
 		},
 		{
 			name: "cmd with spaces and no quotes",
 			src:  "### r\n# @auth command cmd=printf token\nGET https://example.com\n",
-			want: `@auth expects key=value options but got "token". Quote a value that has spaces`,
+			want: "@auth expects key=value options. Use quotes around a value that has spaces",
 		},
 		{
 			name: "cmd followed by a field with no key",
 			src:  "### r\n# @auth command cmd=whoami =ignored\nGET https://example.com\n",
-			want: `@auth option "=ignored" has spaces around =. Write it as key=value`,
+			want: `@auth option "=" has spaces around =. Write it as key=value`,
 		},
 		{
 			name: "oauth2 field with no key",
 			src:  "### r\n# @auth oauth2 token_url=https://id.example.com =ignored\nGET https://example.com\n",
-			want: `@auth option "=ignored" has spaces around =. Write it as key=value`,
+			want: `@auth option "=" has spaces around =. Write it as key=value`,
 		},
 		{
 			name: "cmd written with spaces around =",
@@ -190,7 +190,7 @@ func TestParseAuthProfileErrors(t *testing.T) {
 		{
 			name: "oauth2 value with spaces and no quotes",
 			src:  "### r\n# @auth oauth2 token_url=https://id.example.com scope=read write\nGET https://example.com\n",
-			want: `@auth expects key=value options but got "write"`,
+			want: "@auth expects key=value options. Use quotes around a value that has spaces",
 		},
 		{
 			name: "unclosed double quote",
@@ -201,6 +201,11 @@ func TestParseAuthProfileErrors(t *testing.T) {
 			name: "unclosed single quote",
 			src:  "### r\n# @auth bearer 'abc\nGET https://example.com\n",
 			want: `@auth is missing a closing "'"`,
+		},
+		{
+			name: "named definition without a command or cache key",
+			src:  "# @auth file command name=gh timeout=5s\n",
+			want: "@auth command gh requires cmd or argv",
 		},
 		{
 			name: "named definition without a command",
@@ -215,7 +220,7 @@ func TestParseAuthProfileErrors(t *testing.T) {
 		{
 			name: "bare word on a request",
 			src:  "### r\n# @auth command gh cmd=\"gh auth token\"\nGET https://example.com\n",
-			want: `@auth expects key=value options but got "gh". Quote a value that has spaces`,
+			want: "@auth expects key=value options. Use quotes around a value that has spaces",
 		},
 		{
 			name: "bare word on a file definition",
@@ -225,7 +230,7 @@ func TestParseAuthProfileErrors(t *testing.T) {
 		{
 			name: "bare word that cannot be a name",
 			src:  "# @auth file command g!h cmd=\"gh auth token\"\n",
-			want: `@auth expects key=value options but got "g!h". Quote a value that has spaces`,
+			want: "@auth expects key=value options. Use quotes around a value that has spaces",
 		},
 		{
 			name: "name written with a space after =",
@@ -282,6 +287,37 @@ func TestParseCommandAuthAcceptsEveryOption(t *testing.T) {
 	}
 	if len(spec.Params) != len(restfile.AuthCommandParams) {
 		t.Fatalf("params = %v, want every command option", spec.Params)
+	}
+}
+
+func TestParseAuthReadsADashAsAnUnderscore(t *testing.T) {
+	dash := strings.NewReplacer("_", "-")
+	for _, src := range []string{
+		"oauth2 token_url=https://auth.test/t client_id=app client_secret=s client_auth=body redirect_uri=u " +
+			"cache_key=k code_verifier=v code_challenge_method=plain login_hint=ada",
+		"oauth2 cache_key=k",
+		"command cmd=mycli format=json token_path=a type_path=b expiry_path=c expires_in_path=d cache_key=k",
+		"command cache_key=k",
+	} {
+		want, err := parseAuthSpec(authFields(src))
+		if err != nil || want == nil {
+			t.Fatalf("parseAuthSpec(%q) = %+v, %v", src, want, err)
+		}
+		got, err := parseAuthSpec(authFields(dash.Replace(src)))
+		if err != nil || got == nil || !maps.Equal(got.Params, want.Params) {
+			t.Errorf("parseAuthSpec(%q) = %+v, %v, want %v", dash.Replace(src), got, err, want.Params)
+		}
+	}
+}
+
+func TestParseAuthRejectsBothFormsOfAnOption(t *testing.T) {
+	const want = `@auth options "client-auth", "client_auth" are the same option`
+	for _, opts := range []string{"client_auth=body client-auth=basic", "client-auth=basic client_auth=body"} {
+		src := "# @auth oauth2 token_url=https://auth.test/t client_id=app " + opts + "\nGET https://api.test\n"
+		doc := Parse("a.http", []byte(src))
+		if len(doc.Errors) != 1 || doc.Errors[0].Message != want {
+			t.Errorf("%s: errors = %v, want %q", opts, doc.Errors, want)
+		}
 	}
 }
 
@@ -386,10 +422,51 @@ func TestParseSpacedAuthKeepsItsPlace(t *testing.T) {
 	}
 }
 
+func TestParseAuthNamesTheMissingPart(t *testing.T) {
+	const typ = "@auth requires a type and a value, such as bearer {{token}}"
+	for args, want := range map[string]string{
+		"basic":                       "@auth basic requires a username and a password",
+		"basic ana":                   "@auth basic requires a username and a password",
+		"digest ana":                  "@auth digest requires a username and a password",
+		"bearer":                      "@auth bearer requires a token",
+		`bearer ""`:                   "@auth bearer requires a token",
+		"apikey header X-Key":         "@auth apikey requires a placement, a name and a value",
+		`apikey header "" k`:          "@auth apikey requires a placement, a name and a value",
+		`apikey header X-Key ""`:      "@auth apikey requires a placement, a name and a value",
+		"oauth2":                      "@auth oauth2 requires token_url or cache_key",
+		"oauth2 token_urll=https://x": "@auth oauth2 requires token_url or cache_key",
+		"command":                     "@auth command requires cmd, argv or cache_key",
+		"command timeout=5s":          "@auth command requires cmd, argv or cache_key",
+		"X-Key":                       typ,
+		`X-Key ""`:                    typ,
+		`"" v`:                        typ,
+
+		"basic ana pass":        "",
+		`basic "" ""`:           "",
+		"digest ana pass":       "",
+		"bearer t":              "",
+		"apikey header X-Key k": "",
+		"oauth2 cache_key=k":    "",
+		"command cache_key=k":   "",
+		"X-Key v":               "",
+	} {
+		for _, scope := range []string{"", "file ", "global "} {
+			doc := Parse("/ws/api.http", []byte("# @auth "+scope+args+"\nGET https://example.com\n"))
+			got := ""
+			if len(doc.Errors) > 0 {
+				got = doc.Errors[0].Message
+			}
+			if got != want || len(doc.Errors) > 1 {
+				t.Errorf("@auth %s%s: errors = %v, want %q", scope, args, doc.Errors, want)
+			}
+		}
+	}
+}
+
 func TestParseRejectsDigestAsCustomHeader(t *testing.T) {
 	src := "### h\n# @auth Digest sha-256=abc\nGET https://example.com/h\n"
 	doc := Parse("/ws/api.http", []byte(src))
-	if len(doc.Errors) != 1 || !strings.Contains(doc.Errors[0].Message, "requires a valid auth spec") {
+	if len(doc.Errors) != 1 || doc.Errors[0].Message != "@auth digest requires a username and a password" {
 		t.Fatalf("errors = %v, want the Digest header line rejected", doc.Errors)
 	}
 	if h := doc.Requests[0].Metadata.Auth; h == nil || h.Err == nil {
@@ -402,8 +479,8 @@ func TestParseAPIKeyPlacement(t *testing.T) {
 	for line, want := range map[string]string{
 		"# @auth apikey QUERY api_key {{key}}":     "",
 		"# @auth apikey {{place}} X-Key {{key}}":   "",
-		"# @auth apikey cookie session_id {{key}}": `@auth apikey placement "cookie" is not supported. Use header or query`,
-		"# @auth global apikey body X-Key {{key}}": `@auth apikey placement "body" is not supported. Use header or query`,
+		"# @auth apikey cookie session_id {{key}}": "@auth apikey placement is not supported. Use header or query",
+		"# @auth global apikey body X-Key {{key}}": "@auth apikey placement is not supported. Use header or query",
 	} {
 		doc := Parse("/ws/api.http", []byte(line+"\nGET https://example.com\n"))
 		if want == "" {

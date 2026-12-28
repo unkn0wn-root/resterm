@@ -24,7 +24,6 @@ func ParseDirective(rest string) (res Directive, err error) {
 	if !ok {
 		return res, fmt.Errorf("@ssh requires options")
 	}
-	defer func() { err = errors.Join(headErr, err) }()
 	scope, opts := head.Scope, head.Options
 	name := head.Name
 	if name == "" {
@@ -34,6 +33,12 @@ func ParseDirective(rest string) (res Directive, err error) {
 	prof := restfile.SSHProfile{Scope: scope, Name: name}
 	optErr := applySSHOptions(&prof, opts)
 	use := opts.Pop("use")
+	// Joining a duplicate option error here could expose part of a password.
+	if err := opts.Loose(directive.SSH); err != nil {
+		res.Profile = prof
+		return res, err
+	}
+	defer func() { err = errors.Join(headErr, err) }()
 	// Everything valid has been popped by now, so Leftover reports only mistakes.
 	left := opts.Leftover(directive.SSH)
 	if optErr != nil {
@@ -129,7 +134,7 @@ func setBoolOption(opt *restfile.Opt[bool], opts directive.Options, keys ...stri
 		return nil
 	}
 	if bad != "" {
-		return fmt.Errorf("invalid @ssh %s: %q", keys[0], bad)
+		return fmt.Errorf("invalid @ssh %s. Use true or false", keys[0])
 	}
 	opt.Set = true
 	opt.Val = value

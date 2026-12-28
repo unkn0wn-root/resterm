@@ -2,6 +2,7 @@ package parser
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -9,7 +10,9 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/directive"
+	"github.com/unkn0wn-root/resterm/internal/redact"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
+	"github.com/unkn0wn-root/resterm/internal/str"
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
@@ -153,6 +156,106 @@ func sourceSpanText(t *testing.T, source string, span diag.Span) string {
 		t.Fatalf("invalid column span %+v on %q", span, line)
 	}
 	return line[span.Start.Col-1 : span.End.Col-1]
+}
+
+func TestCheckDoesNotQuoteLinesThatHoldSecrets(t *testing.T) {
+	const (
+		token = "Kx7QmPz9TvLw2RbN"
+		get   = "GET https://api.example.eu/orders\n"
+		oauth = "@auth oauth2 token_url=https://id.example.eu/token client_secret=" + token
+	)
+	for name, tt := range map[string]struct {
+		src string
+		at  string
+	}{
+		"auth value with a space":   {"# " + oauth + " scope=read write\n" + get, "1:96"},
+		"auth option repeated":      {"# " + oauth + " scope=a scope=b\n" + get, "1:85"},
+		"auth without a type":       {"# @auth " + token + "\n" + get, "1:3"},
+		"auth without a user":       {"# @auth basic " + token + "\n" + get, "1:3"},
+		"auth secret after a word":  {"# @auth oauth2 cache_key=k client_secret=my " + token + "\n" + get, "1:45"},
+		"auth key before name":      {"# @auth apikey " + token + " X-Key header\n" + get, "1:16"},
+		"auth quote left open":      {"# @auth bearer \"" + token + "\n" + get, "1:3"},
+		"auth declared twice":       {"# @auth bearer a\n# @auth bearer " + token + "\n" + get, "2:3"},
+		"auth in a block comment":   {"/**\n * " + oauth + " scope=read write\n */\n" + get, "2:97"},
+		"ssh":                       {"# @ssh host=h password=" + token + " user=a user=b\n" + get, "1:41"},
+		"ssh password with a space": {"# @ssh host=h password=correct " + token + " user=a\n" + get, "1:32"},
+		"ssh word given twice":      {"# @ssh host=h password=" + token + " " + token + " " + token + "\n" + get, "1:41"},
+		"ssh field with no key":     {"# @ssh host=h password=a =" + token + "\n" + get, "1:26"},
+		"ssh password as a switch":  {"# @ssh host=h agent=" + token + "\n" + get, "1:3"},
+		"ssh other operator":        {"# @ssh host=h password<=" + token + "\n" + get, "1:15"},
+		"auth other operator":       {"# @auth oauth2 cache_key=k client_secret<=" + token + "\n" + get, "1:28"},
+		"settings":                  {"# @settings proxy=http://ana:" + token + "@proxy.example.eu timeout = 3s\n" + get, "1:64"},
+		"metadata":                  {"# @grpc-metadata authorization " + token + "\n" + get, "1:3"},
+		"apply left open":           {"# @apply {auth: {token: \"" + token + "\"}\n" + get, "1:3"},
+		"apply profile and dict":    {"# @apply use=json {auth: {token: \"" + token + "\"}}\n" + get, "1:3"},
+		"apply profile and word":    {"# @apply use=json, " + token + "\n" + get, "1:3"},
+		"patch without a name":      {"# @patch file {auth:{token:\"" + token + "\"}}\n" + get, "1:3"},
+		"header name":               {get + "X Api Key: " + token + "\n", "2:1"},
+		"form body as a header":     {"POST https://api.example.eu/token\nclient_secret=" + token + "&redirect_uri=https://app.example.eu/cb\n", "2:1"},
+		"comment left open":         {get + "\n/* @auth bearer " + token + "\n", "3:1"},
+		"header in an open comment": {get + "/* Authorization: Bearer " + token + "\n", "2:1"},
+		"misspelled in a workflow":  {"# @workflow w\n# @atuh bearer " + token + "\n# @step s using=A\n", "2:3"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := Check(Parse("api.http", []byte(tt.src)))
+			if err == nil {
+				t.Fatal("Check returned no error")
+			}
+			out := err.Error() + "\n" + diag.Render(err)
+			if strings.Contains(strings.ToLower(out), strings.ToLower(token)) || strings.Contains(out, " | ") {
+				t.Errorf("error quotes the line:\n%s", out)
+			}
+			if want := "--> api.http:" + tt.at + "\n"; !strings.Contains(out, want) {
+				t.Errorf("error does not point at %s:\n%s", tt.at, out)
+			}
+		})
+	}
+}
+
+func TestQuotedOptionWarningLeavesOutTheValue(t *testing.T) {
+	const token = "Kx7QmPz9TvLw2RbN"
+	doc := Parse("api.http", []byte("# @ssh host=h \"password="+token+"\"\nGET https://api.example.eu/orders\n"))
+	if err := Check(doc); err != nil {
+		t.Fatalf("Check() error = %v", err)
+	}
+	want := []string{`api.http:1: @ssh option "password" is quoted. Write it as password="value"`}
+	if got := WarningTexts(doc); !slices.Equal(got, want) {
+		t.Fatalf("WarningTexts() = %q, want %q", got, want)
+	}
+}
+
+func TestCheckQuotesOtherLines(t *testing.T) {
+	for _, line := range []string{
+		`# @assert response.json("a"`,
+		"# @k8s pod=a pod=b port=80",
+		"# @trace dns = 5ms",
+	} {
+		err := Check(Parse("api.http", []byte(line+"\nGET https://api.example.eu/orders\n")))
+		if out := diag.Render(err); !strings.Contains(out, " | "+line+"\n") {
+			t.Errorf("error does not quote %q:\n%s", line, out)
+		}
+	}
+}
+
+func TestCheckMasksDeclaredSecrets(t *testing.T) {
+	const pod = "orders-7c9f.internal.example.eu"
+	for decl, masked := range map[string]bool{
+		"# @file-secret pod " + pod:    true,
+		"# @global-secret pod " + pod:  true,
+		"# @request-secret pod " + pod: true,
+		"# @file pod " + pod:           false,
+	} {
+		src := decl + "\n# @k8s pod=" + pod + " port=80 port=81\nGET https://api.example.eu/orders\n"
+		err := Check(Parse("api.http", []byte(src)))
+		shown := pod
+		if masked {
+			shown = redact.Mask
+		}
+		out := err.Error() + "\n" + diag.Render(err)
+		if strings.Contains(out, pod) == masked || !strings.Contains(out, " | # @k8s pod="+shown+" port=80 port=81\n") {
+			t.Errorf("%s: masked = %t, want %t:\n%s", decl, !masked, masked, out)
+		}
+	}
 }
 
 // Check, WarningTexts, and the editor all read the same span.
@@ -347,5 +450,36 @@ func TestArgFieldsFollowContinuedArguments(t *testing.T) {
 	second, _ := d.locate(directive.UnknownOption(directive.SSE, "bb"))
 	if second.Start.Line != 2 || second.Start.Col != 3 {
 		t.Fatalf("second span = %+v, want 2:3", second)
+	}
+}
+
+func TestParseSkipsAByteOrderMark(t *testing.T) {
+	const request = "### B\nGET https://b.test\n"
+	for _, src := range []string{
+		"/*\nGET https://hidden.test\n*/\n" + request,
+		"# @auth bearer tok\nGET https://a.test\n",
+		"# @const p abc\n" + request,
+		"@p = abc\r\n" + request,
+		"GET https://a.test\n",
+		request,
+		"# @nmae typo\n" + request,
+		"# @auth oauth2 token_url=u client_id=a client-id=b\n" + request,
+		"",
+	} {
+		got, want := Parse("a.http", []byte(str.BOM+src)), Parse("a.http", []byte(src))
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%q: the mark changed the document:\n%+v\nwant\n%+v", src, got, want)
+		}
+	}
+}
+
+func TestParseKeepsAByteOrderMarkInTheText(t *testing.T) {
+	doc := Parse("a.http", []byte("POST https://a.test\n\na\n"+str.BOM+"b\n"))
+	if len(doc.Requests) != 1 || doc.Requests[0].Body.Text != "a\n"+str.BOM+"b" {
+		t.Errorf("requests = %+v, want the mark in the body", doc.Requests)
+	}
+	src := str.BOM + "GET https://a.test\n"
+	if doc := Parse("a.http", []byte(str.BOM+src)); string(doc.Raw) != src {
+		t.Errorf("text = %q, want only one mark removed", doc.Raw)
 	}
 }

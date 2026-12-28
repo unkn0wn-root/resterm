@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/unkn0wn-root/resterm/internal/diag"
 )
 
 func optionsFrom(t *testing.T, settings map[string]string) Options {
@@ -97,6 +99,7 @@ func TestApplyOptionSettingsValidatesProxy(t *testing.T) {
 		{name: "socks5", val: "socks5://user:pass@host:1080", want: "socks5://user:pass@host:1080"},
 		{name: "flag value", val: "true"},
 		{name: "no scheme", val: "localhost:8080"},
+		{name: "password without a scheme", val: "ana:Kx7QmPz9TvLw2RbN@proxy.example.eu:8080"},
 		{name: "unexpanded template", val: "{{PROXY}}"},
 	}
 
@@ -107,6 +110,9 @@ func TestApplyOptionSettingsValidatesProxy(t *testing.T) {
 			if tt.want == "" {
 				if err == nil {
 					t.Fatalf("expected an error for proxy=%s", tt.val)
+				}
+				if strings.Contains(err.Error(), tt.val) {
+					t.Fatalf("error = %q, want it without the value", err)
 				}
 				if opts.ProxyURL != "" {
 					t.Fatalf("ProxyURL = %q, want it left unset", opts.ProxyURL)
@@ -120,6 +126,24 @@ func TestApplyOptionSettingsValidatesProxy(t *testing.T) {
 				t.Fatalf("ProxyURL = %q, want %q", opts.ProxyURL, tt.want)
 			}
 		})
+	}
+}
+
+// The --proxy flag sets ProxyURL without going through the settings.
+func TestBuildHTTPClientRejectsInvalidProxy(t *testing.T) {
+	const password = "Kx7QmPz9TvLw2RbN"
+	for _, raw := range []string{
+		"localhost:8080",
+		"ana:" + password + "@proxy.example.eu:8080",
+		"http://ana:" + password + "%zz@proxy.example.eu:8080",
+	} {
+		_, err := new(Client).buildHTTPClient(Options{ProxyURL: raw})
+		if err == nil {
+			t.Fatalf("buildHTTPClient() accepted proxy %q", raw)
+		}
+		if out := diag.Render(err); strings.Contains(out, password) || !strings.Contains(out, "invalid proxy") {
+			t.Fatalf("error = %q, want an invalid proxy without its password", out)
+		}
 	}
 }
 

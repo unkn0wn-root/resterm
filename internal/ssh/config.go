@@ -76,10 +76,10 @@ func parseCfg(cfg *Config, p restfile.SSHProfile) error {
 	if err := connprofile.ParsePort("ssh", &cfg.Port, p.PortStr); err != nil {
 		return err
 	}
-	if err := connprofile.ParseDuration("ssh", &cfg.Timeout, p.TimeoutStr); err != nil {
+	if err := connprofile.ParseDuration("ssh timeout", &cfg.Timeout, p.TimeoutStr); err != nil {
 		return err
 	}
-	if err := connprofile.ParseDuration("ssh", &cfg.KeepAlive, p.KeepAliveStr); err != nil {
+	if err := connprofile.ParseDuration("ssh keepalive", &cfg.KeepAlive, p.KeepAliveStr); err != nil {
 		return err
 	}
 	return connprofile.ParseRetries("ssh", &cfg.Retries, p.RetriesStr)

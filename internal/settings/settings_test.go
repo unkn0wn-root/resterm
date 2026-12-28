@@ -404,7 +404,7 @@ func TestApplyHTTPSettingsExpandsTemplatedProxy(t *testing.T) {
 			val:  "{{p}}",
 			env:  map[string]string{"p": "localhost"},
 			want: prev,
-			errs: []string{`invalid proxy "localhost" (use a URL such as http://host:8080)`},
+			errs: []string{"invalid proxy (use a URL such as http://host:8080"},
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

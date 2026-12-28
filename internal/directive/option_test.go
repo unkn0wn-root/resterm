@@ -4,6 +4,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -32,7 +33,7 @@ func TestParseOptions(t *testing.T) {
 			name:    "value without key is reported",
 			input:   "=orphan",
 			want:    map[string]string{},
-			wantErr: `@mock option "=orphan" has spaces around =. Write it as key=value`,
+			wantErr: `@mock option "=" has spaces around =. Write it as key=value`,
 		},
 		{
 			name:    "a repeat is reported",
@@ -98,13 +99,13 @@ func TestParseOptions(t *testing.T) {
 			name:    "a quoted option sets nothing",
 			input:   `"timeout=1s" path="a=b"`,
 			want:    map[string]string{"path": "a=b"},
-			wantErr: `@mock option "timeout=1s" is quoted. Write it as timeout=1s`,
+			wantErr: `@mock option "timeout" is quoted. Write it as timeout="value"`,
 		},
 		{
-			name:    "a quoted option keeps quotes its value needs",
+			name:    "a quoted option with a space",
 			input:   `"cmd=gh auth token"`,
 			want:    map[string]string{},
-			wantErr: `@mock option "cmd=gh auth token" is quoted. Write it as cmd="gh auth token"`,
+			wantErr: `@mock option "cmd" is quoted. Write it as cmd="value"`,
 		},
 		{
 			name:  "a comparison is a bare key",
@@ -504,6 +505,38 @@ func TestUnknownAfterPopping(t *testing.T) {
 	}
 	if got, want := err.Error(), `unknown @ssh option "userr"`; got != want {
 		t.Fatalf("Error() = %q, want %q", got, want)
+	}
+}
+
+func TestLooseWords(t *testing.T) {
+	t.Parallel()
+
+	const line = "host=jump port password=correct Horse persist userr=bob"
+	opts, err := ParseOptions(SSH, line)
+	if err != nil {
+		t.Fatalf("ParseOptions() error = %v", err)
+	}
+	for _, key := range []string{"host", "port", "password"} {
+		opts.Pop(key)
+	}
+	opts.PopBool("persist")
+
+	err = opts.Loose(SSH)
+	if err == nil || strings.Contains(strings.ToLower(err.Error()), "horse") {
+		t.Fatalf("Loose() = %v, want an error without the word", err)
+	}
+	if got := OptionKeys(err); !slices.Equal(got, []string{"horse"}) {
+		t.Fatalf("OptionKeys() = %q, want only the loose word", got)
+	}
+
+	opts, _ = ParseOptions(SSH, `password="correct horse" userr=bob`)
+	if err := opts.Loose(SSH); err != nil {
+		t.Fatalf("Loose() with a quoted value = %v, want nil", err)
+	}
+	opts, _ = ParseOptions(SSH, "port")
+	opts.Get("port")
+	if err := opts.Loose(SSH); err != nil {
+		t.Fatalf("Loose() = %v, want Missing to report a key without its value", err)
 	}
 }
 
@@ -932,7 +965,7 @@ func TestOpOptionError(t *testing.T) {
 	opts, err := ParseOptions(Settings, "timeout<=1s timeout=2s")
 	var op *OpOptionError
 	if !maps.Equal(opts.vals, map[string]string{"timeout": "2s"}) || !errors.As(err, &op) ||
-		err.Error() != `@settings option "timeout" takes = instead of <=. Write it as timeout=1s` {
+		err.Error() != `@settings option "timeout" takes = instead of <=. Write it as timeout=value` {
 		t.Fatalf("vals = %v, err = %v", opts.vals, err)
 	}
 	if got := OptionKeys(err); !slices.Equal(got, []string{"timeout"}) {
@@ -949,7 +982,7 @@ func TestSpacedOptionsError(t *testing.T) {
 		t.Fatalf("err = %v, want %q", err, want)
 	}
 	_, err = ParseOptions(SSH, "agent =x =y")
-	if want := `@ssh options "agent", "=y" have spaces around =. Write them as key=value`; err == nil ||
+	if want := `@ssh options "agent", "=" have spaces around =. Write them as key=value`; err == nil ||
 		err.Error() != want {
 		t.Fatalf("err = %v, want %q", err, want)
 	}
@@ -1077,8 +1110,8 @@ func TestParseSettingErrors(t *testing.T) {
 		"timeout= 5s":           spaced,
 		"timeout <= 5s":         spaced,
 		"timeout <=5s":          spaced,
-		"timeout<=5s":           `@setting option "timeout" takes = instead of <=. Write it as timeout=5s`,
-		`"timeout=5s"`:          `@setting option "timeout=5s" is quoted. Write it as timeout=5s`,
+		"timeout<=5s":           `@setting option "timeout" takes = instead of <=. Write it as timeout=value`,
+		`"timeout=5s"`:          `@setting option "timeout" is quoted. Write it as timeout="value"`,
 		"timeout=1s timeout=2s": `@setting option "timeout" is repeated`,
 	} {
 		t.Run(input, func(t *testing.T) {

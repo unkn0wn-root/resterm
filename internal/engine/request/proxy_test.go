@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	engcfg "github.com/unkn0wn-root/resterm/internal/engine"
-	"github.com/unkn0wn-root/resterm/internal/redact"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
@@ -46,9 +45,9 @@ func TestExecuteSendsThroughTemplatedProxy(t *testing.T) {
 		{name: "whole value", proxy: "{{p}}", hits: 1},
 		{name: "with path", proxy: "{{p}}/{{x}}", hits: 1},
 		{name: "undefined", proxy: "{{nope}}", err: "expand proxy"},
-		{name: "not a URL", proxy: "{{bad}}", err: `invalid proxy "localhost"`},
+		{name: "not a URL", proxy: "{{bad}}", err: "invalid proxy (use a URL"},
 		{name: "secret", proxy: "http://ops:{{proxy.pass}}@" + host, hits: 1, auth: basic, secret: true},
-		{name: "secret not a URL", proxy: "ops:{{proxy.pass}}@proxy", err: redact.Mask, secret: true},
+		{name: "secret not a URL", proxy: "ops:{{proxy.pass}}@proxy", err: "invalid proxy (use a URL", secret: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			hits.Store(0)

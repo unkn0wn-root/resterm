@@ -23,6 +23,22 @@ func Redact(err error, mask func(string) string) error {
 	return &redactedError{err: err, text: text, rep: rep}
 }
 
+// HideExcerpt keeps the location but omits the source line for errors in path.
+func HideExcerpt(err error, path string) error {
+	rep := ReportOf(err)
+	found := false
+	for i := range rep.Items {
+		if rep.Items[i].Span.Start.Path == path {
+			rep.Items[i].NoExcerpt = true
+			found = true
+		}
+	}
+	if !found {
+		return err
+	}
+	return &redactedError{err: err, text: err.Error(), rep: rep}
+}
+
 type redactedError struct {
 	err  error
 	text string

@@ -98,6 +98,16 @@ func TestDigestFollowsLatency(t *testing.T) {
 	}
 }
 
+func TestCompileMasksDeclaredSecretsInParseErrors(t *testing.T) {
+	const token = "Kx7QmPz9TvLw2RbN"
+	src := "# @file-secret token " + token + "\n# @mock method=POST path=/login\n# @match json=" + token + "\nHTTP/1.1 200 OK\n"
+	_, err := Compile([]*restfile.Document{parser.Parse("api.http", []byte(src))})
+	if err == nil || strings.Contains(err.Error(), token) ||
+		!strings.Contains(err.Error(), "invalid @match json: •••") {
+		t.Fatalf("Compile() error = %v, want the declared secret masked", err)
+	}
+}
+
 func TestCompileRejectsInvalidMocks(t *testing.T) {
 	tests := []struct {
 		name   string

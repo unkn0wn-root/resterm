@@ -1,6 +1,6 @@
 # Request file anatomy
 
-A `.http` or `.rest` file holds requests, with a method, URL, headers, and an optional body for each one. Comments can hold directives that name a request, set options, or add tests.
+A `.http` or `.rest` file holds requests, with a method, URL, headers, and an optional body for each one. Comments can hold directives that name a request, set options, or add tests. Resterm skips a byte order mark at the start of a file, and the editor saves the file without it.
 
 ## Separators and comments
 
@@ -12,7 +12,7 @@ A `.http` or `.rest` file holds requests, with a method, URL, headers, and an op
 - Between `@workflow` and the next request, an unknown directive is a parse error. This catches mistakes such as `@stpe` that would otherwise remove a workflow step. Directives attached to requests are still request-scoped, even when a workflow runs those requests. A request directive such as `@name` or `@grpc-proto`, a `>` script line, or a line of plain text starts the next request, so a later `@step`, `@if`, or `@switch` before the request line is a parse error. Blank lines and plain comments keep the workflow open.
 - After `@mock` and before the response, only `@match` and `@expect` are allowed. Any other directive-shaped comment is a parse error.
 - To write a comment that starts like a directive, add another comment marker, for example `## @if ...`.
-- If a directive problem does not make the file invalid, Resterm reports a warning and keeps parsing. For example, it drops an unknown option on `@ssh`, `@k8s`, `@sse`, or `@websocket` but keeps the rest of the directive. A mistake in `@body` is always an error, because it changes what is sent.
+- If a directive problem does not make the file invalid, Resterm reports a warning and keeps parsing. For example, it drops an unknown option on `@ssh`, `@k8s`, `@sse`, or `@websocket` but keeps the rest of the directive. A mistake in `@body` is always an error, because it changes what is sent. An extra word on `@ssh` is an error too, because it is usually the rest of a password that needs quotes.
 
   If Resterm cannot read a directive at all, such as an `@capture` with no usable scope, it drops the whole directive and reports the problem. Warnings never change the exit code.
 - An option may appear only once in a directive. Resterm reports duplicates instead of silently keeping the last value. Repeated `@match json` and `@match json-rules` declarations are merged as described in [Splitting a long matcher](mock-servers.md#splitting-a-long-matcher).

@@ -119,6 +119,18 @@ func TestInlineRequestFromLineWithMethod(t *testing.T) {
 	}
 }
 
+func TestInlineRequestKeepsSpacesInTheURL(t *testing.T) {
+	for _, line := range []string{"https://a.test/b  c", `GET https://a.test/{{= url.encode("b  c") }}`} {
+		req, err := inlineRequestFromLine(line+"  HTTP/1.1", 1)
+		if err != nil || req == nil {
+			t.Fatalf("inlineRequestFromLine(%q) = %v, %v", line, req, err)
+		}
+		if want := strings.TrimPrefix(line, "GET "); req.URL != want {
+			t.Errorf("url = %q, want %q", req.URL, want)
+		}
+	}
+}
+
 func TestInlineRequestFromLineRejectsInvalid(t *testing.T) {
 	req, err := inlineRequestFromLine("example.com", 2)
 	if err != nil {

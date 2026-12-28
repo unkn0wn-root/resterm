@@ -17,6 +17,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/protocol/grpcx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
+	"github.com/unkn0wn-root/resterm/internal/str"
 )
 
 func TestExportBundleCollectsDepsAndEnvTemplate(t *testing.T) {
@@ -182,6 +183,20 @@ func TestExportBundlePrefersExistingEnvExample(t *testing.T) {
 	}
 }
 
+func TestExportReadsAnEnvironmentFileWithAByteOrderMark(t *testing.T) {
+	ws := t.TempDir()
+	writeFile(t, ws, "api.http", "GET https://example.com\n")
+	writeFile(t, ws, "resterm.env.json", str.BOM+`{"dev":{"token":"Kx7QmPz9TvLw2RbN"}}`)
+	out := filepath.Join(t.TempDir(), "bundle")
+	if _, err := ExportBundle(t.Context(), ExportOptions{Workspace: ws, OutDir: out}); err != nil {
+		t.Fatalf("ExportBundle: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(out, "resterm.env.example.json"))
+	if err != nil || !strings.Contains(string(got), `"token"`) || strings.Contains(string(got), "Kx7QmPz9TvLw2RbN") {
+		t.Errorf("template = %s, %v, want the name without its value", got, err)
+	}
+}
+
 func TestExportBundleRejectsOutsideDependency(t *testing.T) {
 	ws := t.TempDir()
 	parent := filepath.Dir(ws)
@@ -200,6 +215,26 @@ Content-Type: application/json
 	}
 	if !strings.Contains(err.Error(), "outside workspace") {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestExportMasksDeclaredSecretsInParseErrors(t *testing.T) {
+	const pod = "orders-7c9f.internal.example.eu"
+	ws := t.TempDir()
+	writeFile(
+		t,
+		ws,
+		"requests.http",
+		"# @file-secret pod "+pod+"\n# @k8s pod="+pod+" port=80 port=81\nGET https://api.example.eu/orders\n",
+	)
+
+	_, err := ExportBundle(t.Context(), ExportOptions{Workspace: ws, OutDir: filepath.Join(t.TempDir(), "bundle")})
+	if err == nil {
+		t.Fatal("expected a parse error")
+	}
+	out := err.Error() + "\n" + diag.Render(err)
+	if strings.Contains(out, pod) || !strings.Contains(out, " | # @k8s pod=••• port=80 port=81") {
+		t.Fatalf("error does not mask the declared secret:\n%s", out)
 	}
 }
 
@@ -810,6 +845,27 @@ func TestExportFailsOnMissingRequiredFile(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "api.http:2: referenced file not found") {
 		t.Fatalf("error = %v, want the source location and referenced file not found", err)
+	}
+}
+
+func TestExportNeedsOnlyTheGraphQLFilesThatAreSent(t *testing.T) {
+	const missing = "referenced file not found"
+	for lines, want := range map[string]string{
+		"< ./gone.graphql\n{ a }\n":                           "",
+		"{ a }\n# @variables < ./gone.json\n{\"id\":1}\n":     "",
+		"{ a }\n< ./gone.graphql\n":                           missing,
+		"< ./gone.graphql\n\n":                                missing,
+		"< ./gone.graphql\n{ a }\n# @variables < ./gone.json": missing,
+	} {
+		ws := t.TempDir()
+		writeFile(t, ws, "api.http", "# @graphql\nPOST https://example.com\n\n"+lines)
+		_, err := ExportBundle(t.Context(), ExportOptions{
+			Workspace: ws,
+			OutDir:    filepath.Join(t.TempDir(), "bundle"),
+		})
+		if (err != nil) != (want != "") || (err != nil && !strings.Contains(err.Error(), want)) {
+			t.Errorf("%q: error = %v, want %q", lines, err, want)
+		}
 	}
 }
 

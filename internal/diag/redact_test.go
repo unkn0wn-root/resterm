@@ -287,3 +287,32 @@ func TestRedactJoinedError(t *testing.T) {
 		t.Errorf("Render() past the depth bound shows the secret:\n%s", got)
 	}
 }
+
+func TestHideExcerpt(t *testing.T) {
+	at := func(path string) error {
+		return diag.FromReport(diag.Report{Path: path, Source: []byte("line of " + path), Items: []diag.Diagnostic{{
+			Class: diag.ClassScript, Message: "bad " + path, Span: diag.Span{Start: diag.Pos{Line: 1, Col: 6}},
+		}}}, nil)
+	}
+	plain := errors.New("no position")
+	if got := diag.HideExcerpt(plain, "a.http"); got != plain {
+		t.Errorf("HideExcerpt(plain) = %#v, want the same error", got)
+	}
+	if got := diag.HideExcerpt(nil, "a.http"); got != nil {
+		t.Errorf("HideExcerpt(nil) = %v", got)
+	}
+
+	err := errors.Join(at("a.http"), at("mod.rts"))
+	got := diag.HideExcerpt(err, "a.http")
+	if !errors.Is(got, err) || got.Error() != err.Error() || diag.ClassOf(got) != diag.ClassScript {
+		t.Errorf("HideExcerpt() = %v (%s), want the text and class of %v", got, diag.ClassOf(got), err)
+	}
+	out := diag.Render(diag.Wrap(got, "", diag.WithSource("a.http", []byte("line of a.http"))))
+	for text, want := range map[string]bool{
+		"bad a.http": true, "--> a.http:1:6": true, "line of a.http": false, "line of mod.rts": true,
+	} {
+		if strings.Contains(out, text) != want {
+			t.Errorf("shows %q = %t, want %t:\n%s", text, !want, want, out)
+		}
+	}
+}

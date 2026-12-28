@@ -1,11 +1,13 @@
 package vars
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
+	"github.com/unkn0wn-root/resterm/internal/str"
 )
 
 const (
@@ -68,7 +70,7 @@ func LoadEnvironmentFile(path string) (Catalog, error) {
 	if err != nil {
 		return Catalog{}, diag.WrapAsf(diag.ClassFilesystem, err, "read env file %s", path)
 	}
-	cat, err := parseCatalog(data)
+	cat, err := parseCatalog(bytes.TrimPrefix(data, []byte(str.BOM)))
 	if err != nil {
 		return Catalog{}, diag.WrapAsf(diag.ClassParse, err, "parse env file %s", path)
 	}

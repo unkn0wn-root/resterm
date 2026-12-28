@@ -10,6 +10,8 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/known/anypb"
+	"google.golang.org/protobuf/types/known/structpb"
+	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
 func TestCodecUsesDescriptorResolverForAny(t *testing.T) {
@@ -33,6 +35,35 @@ func TestCodecUsesDescriptorResolverForAny(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "type.googleapis.com/pkg.Inner") {
 		t.Fatalf("expected any type URL in output, got %s", out)
+	}
+}
+
+// protojson uses a hash of the binary, so a single build can pass by chance.
+func TestCodecSpacing(t *testing.T) {
+	msg := func(fields map[string]any) proto.Message {
+		out, err := structpb.NewStruct(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	for _, tt := range []struct {
+		msg  proto.Message
+		want string
+	}{
+		{msg(nil), "{}"},
+		{msg(map[string]any{"list": []any{}, "map": map[string]any{}}), "{\n  \"list\": [],\n  \"map\": {}\n}"},
+		{
+			msg(map[string]any{"id": 1e21, "name": "Zoë  <b> & \"q\" \u2028", "ok": []any{true, nil}}),
+			"{\n  \"id\": 1e+21,\n  \"name\": \"Zoë  <b> & \\\"q\\\" \u2028\",\n" +
+				"  \"ok\": [\n    true,\n    null\n  ]\n}",
+		},
+		{wrapperspb.Int64(9007199254740993), `"9007199254740993"`},
+	} {
+		got, err := newCodec(nil).marshal(tt.msg)
+		if err != nil || string(got) != tt.want {
+			t.Errorf("marshal(%v) = %q, %v, want %q", tt.msg, got, err, tt.want)
+		}
 	}
 }
 

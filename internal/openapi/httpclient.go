@@ -5,12 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
 	"golang.org/x/net/http/httpguts"
 
+	"github.com/unkn0wn-root/resterm/internal/http/proxy"
 	"github.com/unkn0wn-root/resterm/internal/openapi/parser"
 	"github.com/unkn0wn-root/resterm/internal/tlsconfig"
 )
@@ -42,9 +42,9 @@ func NewHTTPClient(cfg HTTPClientConfig) (*http.Client, error) {
 	tr.TLSClientConfig = tlsCfg
 
 	if rawProxy := strings.TrimSpace(cfg.ProxyURL); rawProxy != "" {
-		pu, err := url.Parse(rawProxy)
+		pu, err := proxy.Parse(rawProxy)
 		if err != nil {
-			return nil, fmt.Errorf("parse proxy url: %w", err)
+			return nil, err
 		}
 		tr.Proxy = http.ProxyURL(pu)
 	}

@@ -6,6 +6,8 @@ import (
 	"unicode"
 )
 
+const BOM = "\ufeff"
+
 func TrimLeft(s string) string {
 	return strings.TrimLeftFunc(s, unicode.IsSpace)
 }
@@ -20,6 +22,16 @@ func UpperTrim(s string) string {
 
 func LowerTrim(s string) string {
 	return strings.ToLower(strings.TrimSpace(s))
+}
+
+// CutField splits off the first word and preserves spacing within the rest.
+func CutField(s string) (field, rest string) {
+	s = strings.TrimSpace(s)
+	i := strings.IndexFunc(s, unicode.IsSpace)
+	if i < 0 {
+		return s, ""
+	}
+	return s[:i], strings.TrimSpace(s[i:])
 }
 
 func FirstTrimmed(values ...string) string {

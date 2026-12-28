@@ -11,6 +11,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/rts"
+	"github.com/unkn0wn-root/resterm/internal/str"
 )
 
 func TestDiagnosePreservesRTSErrorAndReport(t *testing.T) {
@@ -520,4 +521,30 @@ func excerpt(err error) string {
 		}
 	}
 	return strings.Join(out, "\n")
+}
+
+func TestFilesMayStartWithAByteOrderMark(t *testing.T) {
+	dir := t.TempDir()
+	run := func(script string) error {
+		writeModule(t, dir, "s.rts", str.BOM+script)
+		return RunPreRequest(t.Context(), NewEngine(nil), PreRequest{
+			Doc: &restfile.Document{Path: testDoc},
+			Scripts: []restfile.ScriptBlock{{
+				Kind:     restfile.ScriptKindPreRequest,
+				Lang:     restfile.ScriptLangRTS,
+				FilePath: "s.rts",
+			}},
+			BaseDir: dir,
+			Runtime: Runtime{BaseDir: dir, Uses: []rts.Use{{Path: "m.rts"}}},
+		})
+	}
+
+	writeModule(t, dir, "m.rts", str.BOM+"module m\nexport let a = {b: 1}\n")
+	if err := run("let x = m.a.b\n"); err != nil {
+		t.Errorf("run: %v", err)
+	}
+	const want = "   1 | let x = nope\n     |         ^"
+	if got := excerpt(run("let x = nope\n")); got != want {
+		t.Errorf("excerpt =\n%s\nwant\n%s", got, want)
+	}
 }

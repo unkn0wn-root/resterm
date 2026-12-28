@@ -6,6 +6,7 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
+	"github.com/unkn0wn-root/resterm/internal/str"
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
@@ -25,7 +26,7 @@ func (b *workflowBuilder) addRun(d parsedDirective) error {
 }
 
 func declareRun(dst *[]restfile.RunVar, d parsedDirective) error {
-	sub, rest := directive.CutToken(d.Args)
+	sub, rest := str.CutField(d.Args)
 	switch strings.ToLower(sub) {
 	case directive.RunVarWord:
 		v, err := parseRunVar(d, rest)
@@ -47,7 +48,7 @@ func parseRunVar(d parsedDirective, rest string) (restfile.RunVar, error) {
 	}
 	name, value := directive.ParseNameValue(rest)
 	if name == "" {
-		tok, _ := directive.CutToken(rest)
+		tok, _ := str.CutField(rest)
 		return restfile.RunVar{}, fmt.Errorf("%s name %q is invalid", directive.RunVarTag, tok)
 	}
 	// Run values are public, and env: would be left as plain text.

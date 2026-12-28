@@ -275,7 +275,7 @@ func TestCLIOpenAPIUsageErrors(t *testing.T) {
 			[]string{"explore", "--bogus"},
 			"openapi explore: flag provided but not defined: -bogus",
 		},
-		{"bad proxy", []string{"import", missing, "--proxy", "://bad", "--out", out}, "parse proxy url"},
+		{"bad proxy", []string{"import", missing, "--proxy", "://bad", "--out", out}, "invalid proxy"},
 		{
 			"method with a space",
 			[]string{"import", spec, "--method", "GE T", "--out", out},

@@ -31,11 +31,12 @@ func loadSource(doc *restfile.Document, block restfile.ScriptBlock, base string)
 	if err != nil {
 		return source{}, err
 	}
+	pos := rts.NewFile(path, data).Start()
 	return source{
-		Text: string(data),
+		Text: string(pos.Source()),
 		Path: path,
-		Raw:  data,
-		Pos:  rts.NewFile(path, data).Start(),
+		Raw:  pos.Source(),
+		Pos:  pos,
 	}, nil
 }
 

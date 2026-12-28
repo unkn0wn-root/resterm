@@ -932,7 +932,7 @@ func TestParseMockDiagnostics(t *testing.T) {
 	}
 	want := []string{
 		`1:9 mock=true @mock option "method" has spaces around =. Write it as key=value`,
-		`1:30 mock=true @mock option "delay" takes = instead of <=. Write it as delay=1s`,
+		`1:30 mock=true @mock option "delay" takes = instead of <=. Write it as delay=value`,
 		"1:3 mock=true @mock method is required",
 	}
 	if !slices.Equal(got, want) {

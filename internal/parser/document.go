@@ -15,6 +15,7 @@ import (
 	ssebuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/sse"
 	wsbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/websocket"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
+	"github.com/unkn0wn-root/resterm/internal/str"
 )
 
 type documentBuilder struct {
@@ -130,8 +131,8 @@ func (b *documentBuilder) report(d parsedDirective, err error) {
 func isWarning(err error) bool {
 	var unknown *directive.UnknownOptionsError
 	var quoted *directive.QuotedOptionError
-	var script *scriptFieldError
-	return errors.As(err, &unknown) || errors.As(err, &quoted) || errors.As(err, &script)
+	var field *fieldError
+	return errors.As(err, &unknown) || errors.As(err, &quoted) || errors.As(err, &field)
 }
 
 func withoutWarnings(err error) error {
@@ -372,8 +373,10 @@ func (b *documentBuilder) flushWorkflow(line int) {
 
 func (b *documentBuilder) finish(line int) {
 	if b.inBlock {
-		// The comment can hide a mock.
-		b.addMockError(b.blockStartLine, "block comment missing */")
+		// The opening line may contain a secret. The rest can hide a mock.
+		item := lineDiagnostic(b.blockStartLine, "block comment missing */")
+		item.Secret = true
+		b.pushMockError(item)
 	}
 	if cut := b.reader.abandon(); cut != nil {
 		b.failOpenDirective(cut)
@@ -393,7 +396,7 @@ func (b *documentBuilder) finish(line int) {
 }
 
 func (b *documentBuilder) startWorkflow(d parsedDirective) error {
-	nameToken, remainder := directive.CutToken(d.Args)
+	nameToken, remainder := str.CutField(d.Args)
 	if nameToken == "" || strings.Contains(nameToken, "=") {
 		return errors.New("@workflow name missing")
 	}

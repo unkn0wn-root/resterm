@@ -13,10 +13,29 @@ type Builder struct {
 	enabled          bool
 	operation        string
 	collectVariables bool
-	variablesLines   []string
-	variablesFile    string
-	queryLines       []string
-	queryFile        string
+	query            source
+	variables        source
+}
+
+type source struct {
+	lines []string
+	file  string
+}
+
+func (s *source) add(line string, forceInline bool) {
+	if file, ok := bodyref.Parse(line, forceInline); ok {
+		*s = source{file: file}
+		return
+	}
+	s.lines = append(s.lines, line)
+}
+
+// Inline text overrides a file reference. Blank lines don't.
+func (s *source) content() (text, file string) {
+	if text = strings.TrimSpace(strings.Join(s.lines, "\n")); text != "" {
+		return text, ""
+	}
+	return "", s.file
 }
 
 func New() *Builder {
@@ -38,16 +57,9 @@ func (b *Builder) HandleDirective(name directive.Name, rest string) (handled, re
 			return false, false, nil
 		}
 		b.collectVariables = true
-		b.variablesLines = nil
-		b.variablesFile = ""
-
-		rest = strings.TrimSpace(rest)
-		if rest != "" {
-			if file, ok := bodyref.Parse(rest, false); ok {
-				b.variablesFile = file
-			} else {
-				b.variablesLines = append(b.variablesLines, rest)
-			}
+		b.variables = source{}
+		if rest = strings.TrimSpace(rest); rest != "" {
+			b.variables.add(rest, false)
 		}
 		return true, false, nil
 	case directive.Query:
@@ -55,16 +67,9 @@ func (b *Builder) HandleDirective(name directive.Name, rest string) (handled, re
 			return false, false, nil
 		}
 		b.collectVariables = false
-		b.queryLines = nil
-		b.queryFile = ""
-
-		rest = strings.TrimSpace(rest)
-		if rest != "" {
-			if file, ok := bodyref.Parse(rest, false); ok {
-				b.queryFile = file
-				return true, false, nil
-			}
-			b.queryLines = append(b.queryLines, rest)
+		b.query = source{}
+		if rest = strings.TrimSpace(rest); rest != "" {
+			b.query.add(rest, false)
 		}
 		return true, false, nil
 	}
@@ -77,20 +82,10 @@ func (b *Builder) toggle(rest string) (reset bool, err error) {
 		return false, fmt.Errorf("invalid @graphql %q: expected true or false", rest)
 	}
 	if !on {
-		b.disable()
+		*b = Builder{}
 	}
 	b.enabled = on
 	return !on, nil
-}
-
-func (b *Builder) disable() {
-	b.enabled = false
-	b.operation = ""
-	b.collectVariables = false
-	b.variablesLines = nil
-	b.variablesFile = ""
-	b.queryLines = nil
-	b.queryFile = ""
 }
 
 func (b *Builder) HandleBodyLine(line string, forceInline bool) bool {
@@ -98,22 +93,10 @@ func (b *Builder) HandleBodyLine(line string, forceInline bool) bool {
 		return false
 	}
 	if b.collectVariables {
-		if file, ok := bodyref.Parse(line, forceInline); ok {
-			b.variablesFile = file
-			b.variablesLines = nil
-			return true
-		}
-		b.variablesLines = append(b.variablesLines, line)
-		return true
+		b.variables.add(line, forceInline)
+	} else {
+		b.query.add(line, forceInline)
 	}
-
-	if file, ok := bodyref.Parse(line, forceInline); ok {
-		b.queryFile = file
-		b.queryLines = nil
-		return true
-	}
-
-	b.queryLines = append(b.queryLines, line)
 	return true
 }
 
@@ -122,18 +105,9 @@ func (b *Builder) Finalize(existingMime string) (*restfile.GraphQLBody, string, 
 		return nil, existingMime, false
 	}
 
-	gql := &restfile.GraphQLBody{
-		Query:         strings.TrimSpace(strings.Join(b.queryLines, "\n")),
-		OperationName: strings.TrimSpace(b.operation),
-		Variables:     strings.TrimSpace(strings.Join(b.variablesLines, "\n")),
-	}
-
-	if b.queryFile != "" {
-		gql.QueryFile = b.queryFile
-	}
-	if b.variablesFile != "" {
-		gql.VariablesFile = b.variablesFile
-	}
+	gql := &restfile.GraphQLBody{OperationName: strings.TrimSpace(b.operation)}
+	gql.Query, gql.QueryFile = b.query.content()
+	gql.Variables, gql.VariablesFile = b.variables.content()
 
 	mime := existingMime
 	if mime == "" {

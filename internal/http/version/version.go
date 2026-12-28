@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 const Key = "http-version"
@@ -43,21 +44,20 @@ func (e *UnsupportedError) Error() string {
 	)
 }
 
-// SplitToken removes a supported trailing HTTP version.
+// CutToken trims s and removes a supported HTTP version from its end.
 // Unsupported version tokens return an error.
-func SplitToken(fields []string) ([]string, HTTP, error) {
-	if len(fields) == 0 {
-		return fields, Unknown, nil
-	}
-	last := fields[len(fields)-1]
+func CutToken(s string) (string, HTTP, error) {
+	s = strings.TrimSpace(s)
+	before := strings.TrimRightFunc(s, func(r rune) bool { return !unicode.IsSpace(r) })
+	last := s[len(before):]
 	if !isTokenForm(last) {
-		return fields, Unknown, nil
+		return s, Unknown, nil
 	}
 	v, ok := ParseToken(last)
 	if !ok {
-		return fields, Unknown, &UnsupportedError{Token: last}
+		return s, Unknown, &UnsupportedError{Token: last}
 	}
-	return fields[:len(fields)-1], v, nil
+	return strings.TrimSpace(before), v, nil
 }
 
 func isTokenForm(raw string) bool {

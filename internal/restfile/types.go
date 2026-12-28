@@ -910,6 +910,8 @@ type ParseDiagnostic struct {
 	Message string
 	Span    diag.Span
 	Labels  []diag.Label
+	// Secret hides only the source line. Keep credentials out of the message.
+	Secret bool
 	// Mock marks an error in a mock, or one that can hide a mock, so the mock
 	// compiler can reject a document without matching on message text.
 	Mock bool

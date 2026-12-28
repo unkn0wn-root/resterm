@@ -206,7 +206,7 @@ func TestAuthUseWithSpacedLessOrEqualIsRejected(t *testing.T) {
 	doc := Parse("/ws/api.http", []byte("# @auth use <= prod ttl<=5m\nGET https://example.com\n"))
 	want := []string{
 		`@auth option "use" has spaces around =. Write it as key=value`,
-		`@auth option "ttl" takes = instead of <=. Write it as ttl=5m`,
+		`@auth option "ttl" takes = instead of <=. Write it as ttl=value`,
 	}
 	var got []string
 	for _, e := range doc.Errors {

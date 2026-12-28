@@ -12,6 +12,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/intellisense"
 	"github.com/unkn0wn-root/resterm/internal/parser"
+	"github.com/unkn0wn-root/resterm/internal/str"
 	"github.com/unkn0wn-root/resterm/internal/theme"
 	"github.com/unkn0wn-root/resterm/internal/ui/textarea"
 )
@@ -173,6 +174,7 @@ func (e *requestEditor) SourceLine(line int) parser.SourceLine {
 }
 
 func (e *requestEditor) SetValue(value string) {
+	value = strings.TrimPrefix(value, str.BOM)
 	if e.Value() == value {
 		return
 	}
