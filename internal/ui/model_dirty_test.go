@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -69,6 +70,30 @@ func TestUnsavedFollowsText(t *testing.T) {
 				t.Fatalf("the file changed to %q", got)
 			}
 		})
+	}
+}
+
+func TestUnsavedMarkerWithLongFileName(t *testing.T) {
+	t.Setenv("RESTERM_CONFIG_DIR", t.TempDir())
+	for _, name := range []string{"api.http", "requests.http", "authentication.http"} {
+		for _, cols := range []int{80, 120, 140} {
+			t.Run(fmt.Sprintf("%s, %d columns", name, cols), func(t *testing.T) {
+				file := filepath.Join(t.TempDir(), name)
+				writeSampleFile(t, file, dirtyTestURL)
+				m := New(Config{WorkspaceRoot: filepath.Dir(file), FilePath: file, InitialContent: dirtyTestURL})
+				t.Cleanup(m.fileWatcher.Stop)
+				r := &navigatorRun{t: t, Model: &m, file: file}
+				r.send(tea.WindowSizeMsg{Width: cols, Height: 40})
+				_ = r.setFocus(focusEditor)
+				if strings.Contains(r.View(), "●") {
+					t.Fatal("a saved file has the marker")
+				}
+				r.press("A", "x", "esc")
+				if !strings.Contains(r.View(), "●") {
+					t.Fatal("an unsaved file has no marker")
+				}
+			})
+		}
 	}
 }
 

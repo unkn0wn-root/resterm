@@ -565,6 +565,62 @@ func TestRenderUnsavedMarker(t *testing.T) {
 	}
 }
 
+func TestRenderUnsavedMarkerInNarrowRow(t *testing.T) {
+	tests := []struct {
+		name    string
+		title   string
+		git     gitstatus.Status
+		badges  []string
+		unsaved bool
+		width   int
+		want    string
+	}{
+		{"fits exactly", "requests.http", gitstatus.StatusClean, nil, true, 23, "▸ requests.http (2) ●"},
+		{"one cell short", "requests.http", gitstatus.StatusClean, nil, true, 22, "▸ requests.http  + ●"},
+		{"no room for Git", "requests.http", gitstatus.StatusModified, nil, true, 24, "▸ requests.http (2 + ●"},
+		{"marker just fits", "api.http", gitstatus.StatusClean, []string{"ACTIVE"}, true, 20, "▸ api.http (2) ● +"},
+		{"part of the badge", "api.http", gitstatus.StatusClean, []string{"ACTIVE"}, true, 23, "▸ api.http (2) ● AC +"},
+		{"long name", "authentication.http", gitstatus.StatusClean, nil, true, 20, "▸ authenticati + ●"},
+		{"long name, saved", "authentication.http", gitstatus.StatusClean, nil, false, 20, "▸ authentication +"},
+		{"wide characters", "日本語のファイル.http", gitstatus.StatusClean, nil, true, 16, "▸ 日本語の + ●"},
+		{"only the marker fits", "api.http", gitstatus.StatusClean, nil, true, 6, " + ●"},
+		{"no room for the marker", "api.http", gitstatus.StatusClean, nil, true, 3, " +"},
+	}
+	for _, tt := range tests {
+		for _, selected := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, selected %v", tt.name, selected), func(t *testing.T) {
+				row := Flat[any]{Node: &Node[any]{
+					Kind:      KindFile,
+					Title:     tt.title,
+					Count:     2,
+					GitStatus: tt.git,
+					Badges:    tt.badges,
+					Payload:   Payload[any]{FilePath: tt.title},
+				}}
+				state := RenderState{ActiveFilePath: tt.title, ActiveFileUnsaved: tt.unsaved}
+				out := renderRowState(
+					row, selected, state, selectedRenderTheme(t), tt.width, true, false, theme.AppearanceUnknown,
+				)
+				clean := ansi.Strip(out)
+				if got := strings.TrimRight(clean, " "); !strings.HasSuffix(got, tt.want) {
+					t.Errorf("row %q, want it to end with %q", got, tt.want)
+				}
+				if strings.Contains(clean, "\n") || lipgloss.Width(clean) != tt.width {
+					t.Errorf("row %q does not fill one line of %d cells", clean, tt.width)
+				}
+				if !selected {
+					return
+				}
+				for part := range strings.SplitSeq(out, "\x1b[0m") {
+					if part != "" && (part[0] != '\x1b' || !strings.Contains(part, selectedTestBackgroundSGR)) {
+						t.Errorf("part %q of a selected row has no background", part)
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestRenderUnsavedMarkerUsesWarningColor(t *testing.T) {
 	th := selectedRenderTheme(t)
 	th.HeaderWarn = lipgloss.NewStyle().Foreground(lipgloss.Color("#123456"))

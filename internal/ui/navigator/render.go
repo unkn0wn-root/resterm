@@ -108,29 +108,30 @@ func renderRowState(
 	}
 
 	parts = append(parts, selectedGap(th, selected), titleStyle.Render(title))
+	var mark string
 	if n.Kind == KindFile && active && state.ActiveFileUnsaved {
-		parts = append(parts, selectedGap(th, selected), renderUnsaved(th, selected))
+		mark = selectedGap(th, selected) + renderUnsaved(th, selected)
 	}
+	var rest []string
 	if n.Kind == KindFile && n.GitStatus != gitstatus.StatusClean {
-		parts = append(parts, selectedGap(th, selected), renderGitStatus(n.GitStatus, th, selected))
+		rest = append(rest, selectedGap(th, selected), renderGitStatus(n.GitStatus, th, selected))
 	}
 	showTarget := n.Target != "" && !compact
 	if n.Kind == KindRequest && n.HasName {
 		showTarget = false
 	}
 	if n.Kind == KindRequest && showTarget {
-		parts = append(
-			parts,
+		rest = append(
+			rest,
 			selectedGap(th, selected),
 			descStyle.Render(trimPath(n.Target, width/2)),
 		)
 	}
 	if len(n.Badges) > 0 {
-		parts = append(parts, selectedGap(th, selected), renderBadges(n.Badges, th, selected))
+		rest = append(rest, selectedGap(th, selected), renderBadges(n.Badges, th, selected))
 	}
 
-	line := strings.Join(parts, "")
-	truncated := truncateRow(line, width, th, selected)
+	truncated := truncateRow(strings.Join(parts, ""), mark, strings.Join(rest, ""), width, th, selected)
 	if selected {
 		return padSelectedRow(truncated, width, th)
 	}
@@ -237,10 +238,12 @@ func renderRowSpace(s string, th theme.Theme, selected bool) string {
 	return withSelectedBackground(lipgloss.NewStyle(), th).Render(s)
 }
 
-func truncateRow(line string, width int, th theme.Theme, selected bool) string {
+// Shorten long filenames to leave room for the unsaved dot.
+func truncateRow(name, mark, rest string, width int, th theme.Theme, selected bool) string {
 	if width < 1 {
 		width = 1
 	}
+	line := name + mark + rest
 	if lipgloss.Width(line) <= width {
 		return line
 	}
@@ -249,9 +252,14 @@ func truncateRow(line string, width int, th theme.Theme, selected bool) string {
 	if selected {
 		indicatorStyle = th.NavigatorSubtitleSelected
 	}
-	indicator := indicatorStyle.Render(" +")
-	avail := max(width-lipgloss.Width(indicator), 0)
-	return ansi.Truncate(line, avail, "") + indicator
+	end := indicatorStyle.Render(" +")
+	if lipgloss.Width(name+mark+end) > width {
+		end += mark
+	}
+	avail := max(width-lipgloss.Width(end), 0)
+	line = ansi.Truncate(line, avail, "") + end
+	// Even the suffix can overflow a narrow pane.
+	return ansi.Truncate(line, width, "")
 }
 
 func padSelectedRow(line string, width int, th theme.Theme) string {
