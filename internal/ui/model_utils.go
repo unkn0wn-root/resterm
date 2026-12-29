@@ -530,6 +530,16 @@ func currentCursorLine(ed requestEditor) int {
 	return ed.Line() + 1
 }
 
+// The editor shows an extra empty line after a final newline. The parser
+// counts that newline as part of the preceding line.
+func currentFileLine(ed requestEditor) int {
+	line := currentCursorLine(ed)
+	if line > 1 && line == ed.LineCount() && ed.LineLength(line-1) == 0 {
+		return line - 1
+	}
+	return line
+}
+
 func requestAtLine(doc *restfile.Document, line int) (*restfile.Request, int) {
 	if doc == nil || line < 1 {
 		return nil, -1

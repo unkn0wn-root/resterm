@@ -1415,7 +1415,7 @@ func (m *Model) setActiveRequest(req *restfile.Request) {
 
 func (m *Model) previewActiveRequest() tea.Cmd {
 	doc := m.syncDocument()
-	line := currentCursorLine(m.editor)
+	line := currentFileLine(m.editor)
 	req, _ := requestAtLine(doc, line)
 	if wf, _ := workflowAtLine(doc, line); req == nil && wf == nil {
 		req = m.findRequestByKey(m.activeRequestKey)

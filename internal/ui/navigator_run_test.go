@@ -489,6 +489,40 @@ GET http://HOST/compare
 	}
 }
 
+func TestEditorSendsNothingBelowLastRequest(t *testing.T) {
+	const src = `### A
+# @name A
+GET http://HOST/a
+
+### B
+# @name B
+GET http://HOST/b
+
+### C
+# @name C
+GEThttp://HOST/c
+`
+	for _, key := range []string{"enter", "ctrl+j"} {
+		t.Run(key, func(t *testing.T) {
+			r := newNavigatorRun(t, src)
+			_ = r.setFocus(focusEditor)
+			r.moveCursorToLine(3)
+			r.moveCursorToLine(11)
+			if got := r.navigator.Selected(); got == nil || got.Title != "A" {
+				t.Fatalf("highlighted %v, want A as before the move", got)
+			}
+			r.press(key)
+			if r.sending {
+				t.Fatalf("sent %s", r.received())
+			}
+			want := tea.Msg(statusMsg{text: "No request at cursor", level: statusWarn})
+			if got := collectMsgs(r.cmd); !slices.Contains(got, want) {
+				t.Fatalf("got messages %v, want %v", got, want)
+			}
+		})
+	}
+}
+
 func TestNavigatorListsTextEditedInClosedFolder(t *testing.T) {
 	r := newNavigatorRun(t, navigatorRunSrc)
 	t.Chdir(filepath.Dir(filepath.Dir(r.file)))

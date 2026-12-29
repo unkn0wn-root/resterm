@@ -159,20 +159,58 @@ func TestRequestAtCursorBeforeRequestsReturnsNil(t *testing.T) {
 	}
 }
 
-func TestRequestAtCursorFallsBackToLastRequest(t *testing.T) {
-	content := "### first\nGET https://example.com/one\n\n### second\nGET https://example.com/two\n\n"
-	doc := parser.Parse("sample.http", []byte(content))
-	var model Model
+func fileLine(content string, line int) int {
+	ed := newRequestEditor()
+	ed.SetValue(content)
+	ed.JumpTo(line - 1)
+	return currentFileLine(ed)
+}
 
-	req, inline, err := model.requestAtCursor(doc, content, 6)
-	if err != nil {
-		t.Fatalf("requestAtCursor: %v", err)
-	}
-	if inline {
-		t.Fatalf("expected document request, not inline")
-	}
-	if req == nil || strings.TrimSpace(req.URL) != "https://example.com/two" {
-		t.Fatalf("expected last request when cursor after requests, got %+v", req)
+func TestRequestAtCursorAfterLastRequest(t *testing.T) {
+	const first = "### first\nDELETE https://example.com/one\n"
+	for _, tt := range []struct {
+		name string
+		rest string
+		line int
+		want string
+	}{
+		{"empty line after the final newline", "", 3, "https://example.com/one"},
+		{"empty line after blank lines", "\n\n", 5, "https://example.com/one"},
+		{"empty line after a note", "# note\n", 4, "https://example.com/one"},
+		{"empty line after a CRLF", "\r\n", 4, "https://example.com/one"},
+		{"empty line after a body with a curl command", "\ncurl https://example.com/two\n", 5, "https://example.com/one"},
+		{"separator", "\n###", 4, ""},
+		{"empty line after a separator", "\n###\n", 5, ""},
+		{"title", "\n### second\n", 4, ""},
+		{"empty line above a request", "\n### second\n\nGET https://example.com/two\n", 5, "https://example.com/two"},
+		{"directive", "\n### second\n# @name second\n", 5, ""},
+		{"broken request line", "\n### second\n# @name second\nGEThttps://example.com/two\n", 6, ""},
+		{"empty line after a broken request line", "\n### second\nGEThttps://example.com/two\n", 6, ""},
+		{"text", "\n### notes\nplain text\n", 5, ""},
+		{"step", "\n### flow\n# @workflow flow\n# @step one using=first\n", 6, ""},
+		{"step without a separator", "# @workflow flow\n# @step one using=first\n", 4, ""},
+		{"mock", "\n### mock\n# @mock method=GET path=/x\nHTTP/1.1 200 OK\n", 5, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			content := first + tt.rest
+			doc := parser.Parse("sample.http", []byte(content))
+			if err := parser.Check(doc); err != nil {
+				t.Fatal(err)
+			}
+			var model Model
+
+			req, inline, err := model.requestAtCursor(doc, content, fileLine(content, tt.line))
+			if err != nil || inline {
+				t.Fatalf("got inline=%v err=%v", inline, err)
+			}
+			got := ""
+			if req != nil {
+				got = req.URL
+			}
+			if got != tt.want {
+				t.Fatalf("got request %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -315,8 +353,8 @@ func TestRequestAtCursorSkipsNonCurlLine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("requestAtCursor: %v", err)
 	}
-	if inline || req == nil || req.URL != "https://example.com/one" {
-		t.Fatalf("expected the last request, got req=%+v inline=%v", req, inline)
+	if req != nil || inline {
+		t.Fatalf("expected no request, got req=%+v inline=%v", req, inline)
 	}
 }
 

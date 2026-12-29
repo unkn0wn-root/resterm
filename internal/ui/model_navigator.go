@@ -568,22 +568,14 @@ func (m *Model) selectNavigatorRowAtCursor() {
 	}
 
 	line := currentCursorLine(m.editor)
+	fileLine := currentFileLine(m.editor)
 
-	if _, idx := workflowAtLine(m.doc, line); idx >= 0 {
+	if _, idx := workflowAtLine(m.doc, fileLine); idx >= 0 {
 		m.syncNavigatorWorkflowAtCursor(idx, line)
 		return
 	}
 
-	req, reqIdx := requestAtLine(m.doc, line)
-	if req == nil && len(m.doc.Requests) > 0 {
-		lastIdx := len(m.doc.Requests) - 1
-		last := m.doc.Requests[lastIdx]
-		if last != nil && line > last.LineRange.End {
-			req = last
-			reqIdx = lastIdx
-		}
-	}
-
+	req, reqIdx := requestAtLine(m.doc, fileLine)
 	if req == nil {
 		m.markCursorSynced(line)
 		return

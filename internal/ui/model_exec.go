@@ -210,7 +210,7 @@ func (m *Model) prepareActiveRequestExec() (*activeReqExec, tea.Cmd) {
 		return nil, batchCommands(rc, m.failErr(err))
 	}
 
-	req, _, err := m.requestAtCursor(doc, m.editor.Value(), currentCursorLine(m.editor))
+	req, _, err := m.requestAtCursor(doc, m.editor.Value(), currentFileLine(m.editor))
 	if err != nil {
 		return nil, func() tea.Msg {
 			return statusMsg{text: err.Error(), level: statusWarn}
@@ -364,7 +364,7 @@ func (m *Model) startConfigCompareFromEditor() tea.Cmd {
 		return batchCommands(m.restorePane(paneRegionResponse), m.failErr(err))
 	}
 
-	req, _, err := m.requestAtCursor(doc, m.editor.Value(), currentCursorLine(m.editor))
+	req, _, err := m.requestAtCursor(doc, m.editor.Value(), currentFileLine(m.editor))
 	if err != nil {
 		m.setStatusMessage(statusMsg{level: statusWarn, text: err.Error()})
 		return nil

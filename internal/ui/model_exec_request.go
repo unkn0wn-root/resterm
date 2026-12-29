@@ -18,22 +18,8 @@ func (m *Model) requestAtCursor(
 	if req, _ := requestAtLine(doc, cursorLine); req != nil {
 		return req, false, nil
 	}
-	// A line the parser refused is still the line the user is on, so report why
-	// instead of falling back to the last request and running something else.
-	inline, err := buildInlineRequest(content, cursorLine)
-	if err != nil {
-		return nil, false, err
-	}
-	if inline != nil {
-		return inline, true, nil
-	}
-	if doc != nil && len(doc.Requests) > 0 {
-		last := doc.Requests[len(doc.Requests)-1]
-		if last != nil && cursorLine > last.LineRange.End {
-			return last, false, nil
-		}
-	}
-	return nil, false, nil
+	req, err := buildInlineRequest(content, cursorLine)
+	return req, req != nil, err
 }
 
 func buildInlineRequest(content string, lineNumber int) (*restfile.Request, error) {
