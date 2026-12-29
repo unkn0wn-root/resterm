@@ -549,6 +549,58 @@ func TestRunCmdMapsRunnerUsageErrorsToExitCodeTwo(t *testing.T) {
 	}
 }
 
+func TestRunCmdPrintsWarningsWithoutReport(t *testing.T) {
+	const broken = "# @global-secret tok hunter2secret\n\n### One\n# @name one\n# @hunter2secret x\nGEThttps://example.com/one\n"
+	const two = "\n### Two\n# @name two\nGET https://example.com/two\n"
+	const noLine = "this block has no request line"
+	for _, tt := range []struct {
+		name string
+		src  string
+		args []string
+		err  string
+		warn bool
+	}{
+		{"only block is broken", broken, nil, "no requests found", true},
+		{"broken request by name", broken + two, []string{"--request", "one"}, `request "one" not found`, true},
+		{"broken request by line", broken + two, []string{"--line", "6"}, "line 6 did not match", true},
+		{"no warnings", two, []string{"--request", "one"}, `request "one" not found`, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "a.http")
+			if err := os.WriteFile(file, []byte(tt.src), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var out, errOut bytes.Buffer
+			cmd := newRunCmd()
+			cmd.out, cmd.errOut = &out, &errOut
+			cmd.newClient = stubRunClient
+			if err := cmd.fs.Parse(append(tt.args, "--format", "json", file)); err != nil {
+				t.Fatal(err)
+			}
+			err := cmd.run()
+			if cli.ExitCode(err) != cli.ExitUsage || !strings.Contains(err.Error(), tt.err) {
+				t.Fatalf("exit %d with %v, want %d with %q", cli.ExitCode(err), err, cli.ExitUsage, tt.err)
+			}
+			if out.Len() > 0 {
+				t.Fatalf("stdout = %q, want nothing", out.String())
+			}
+			got := errOut.String()
+			if !tt.warn {
+				if got != "" {
+					t.Fatalf("stderr = %q, want nothing", got)
+				}
+				return
+			}
+			if want := "Warning: " + file + ":6: " + noLine; !strings.Contains(got, want) {
+				t.Fatalf("stderr = %q, want %q", got, want)
+			}
+			if strings.Contains(got, "hunter2secret") || strings.Count(got, "\n") != 2 {
+				t.Fatalf("stderr = %q, want two warnings without the secret", got)
+			}
+		})
+	}
+}
+
 func TestRunCmdMapsFailedReportToExitCodeOne(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "one.http")

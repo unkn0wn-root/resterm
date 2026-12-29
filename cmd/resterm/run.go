@@ -16,7 +16,9 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/cli"
 	"github.com/unkn0wn-root/resterm/internal/diag"
+	"github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
+	"github.com/unkn0wn-root/resterm/internal/redact"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/runner"
 	"github.com/unkn0wn-root/resterm/internal/runx/fail"
@@ -102,6 +104,7 @@ type runCmd struct {
 
 	in        io.Reader
 	out       io.Writer
+	errOut    io.Writer
 	stdinTTY  bool
 	stdoutTTY bool
 	lookupEnv termcolor.Lookup
@@ -133,6 +136,7 @@ func newRunCmd() *runCmd {
 		newClient:    cli.NewExecClient,
 		in:           os.Stdin,
 		out:          os.Stdout,
+		errOut:       os.Stderr,
 		stdinTTY:     term.IsTerminal(int(os.Stdin.Fd())),
 		stdoutTTY:    term.IsTerminal(int(os.Stdout.Fd())),
 		lookupEnv:    os.LookupEnv,
@@ -217,6 +221,7 @@ func (c *runCmd) run() error {
 	defer stop()
 	rep, runErr := c.execRun(ctx, src, cfg, client)
 	if runErr != nil && rep == nil {
+		c.printWarnings(doc)
 		if runner.IsUsageError(runErr) {
 			return runExit(runErr, runExitCodeUsage)
 		}
@@ -245,6 +250,13 @@ func (c *runCmd) run() error {
 		return nil
 	}
 	return cli.ExitErr{Code: runner.ExitCode(rep, c.parsedExitCodeMode())}
+}
+
+func (c *runCmd) printWarnings(doc *restfile.Document) {
+	sec := redact.New(doc.SecretValues()...)
+	for _, w := range parser.WarningTexts(doc) {
+		_, _ = fmt.Fprintf(c.errOut, "Warning: %s\n", sec.Text(w))
+	}
 }
 
 func (c *runCmd) hasRequestSelector() bool {

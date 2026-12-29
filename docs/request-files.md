@@ -41,7 +41,7 @@ If a block contains directives or a script but no request line, check the first 
 - Files can be saved with parse errors. The status line shows the number of errors, for example `Saved requests.http (1 parse error)`. Requests cannot run until those errors are fixed.
 - In the TUI, live editor diagnostics underline offending text and show `ERR <n>` / `WARN <n>` counts beside the status message. Press `K` in editor normal mode for details on the current line, or `g .` / `:diagnostics` for the complete list. When editor diagnostics are disabled, the existing `WARN line <n>` segment reports warnings from the last matching parse. Parse warnings also appear in the Explain pane for each run.
 - When editor diagnostics are disabled, editing hides the `WARN line <n>` segment until the document is parsed again on save, explicit reload, or request execution.
-- `resterm run` lists warnings under `WARN` in text output, in the `Warnings:` section of a single-request result, and under `warnings` in JSON.
+- `resterm run` shows warnings under `WARN` in text reports, `Warnings:` in single-request output and `warnings` in JSON. If no request matches, warnings appear before the error.
 
 ## Multiline directives
 
