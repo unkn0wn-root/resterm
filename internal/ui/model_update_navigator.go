@@ -7,6 +7,7 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/files"
 	"github.com/unkn0wn-root/resterm/internal/fsx"
+	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/ui/navigator"
 )
 
@@ -33,58 +34,23 @@ func (m *Model) navJumpCmd(key string) navJumpResult {
 		return navJumpResult{}
 	}
 	n := m.navigator.Selected()
+	if !navJumpable(n) {
+		return navJumpResult{}
+	}
+
+	action, hint := navJumpCrossFileAction(key)
+	n, cmds := m.openNavigatorRow(n, action, hint)
 	if n == nil {
-		return navJumpResult{}
+		return navJumpResult{cmd: batchCommands(cmds...)}
 	}
-
-	switch n.Kind {
-	case navigator.KindRequest:
-		return m.navReqJumpCmd(key)
-	case navigator.KindWorkflow:
-		return m.navWfJumpCmd(key)
-	default:
-		return navJumpResult{}
+	cmds = append(cmds, m.restorePane(paneRegionEditor))
+	switch item := n.Payload.Data.(type) {
+	case *restfile.Request:
+		m.goToRequest(item)
+	case *restfile.Workflow:
+		m.goToWorkflow(item)
 	}
-}
-
-func (m *Model) navReqJumpCmd(key string) navJumpResult {
-	action, hint := navJumpCrossFileAction(key)
-	prep := m.resolveNavReq(action, hint)
-	if !prep.ok {
-		if len(prep.cmds) > 0 {
-			return navJumpResult{cmd: tea.Batch(prep.cmds...)}
-		}
-		return navJumpResult{}
-	}
-	cmds := prep.cmds
-	if cmd := m.restorePane(paneRegionEditor); cmd != nil {
-		cmds = append(cmds, cmd)
-	}
-	m.jumpToNavigatorRequest(prep.request, true)
-	if len(cmds) > 0 {
-		return navJumpResult{cmd: tea.Batch(cmds...), ok: true, focus: true}
-	}
-	return navJumpResult{ok: true, focus: true}
-}
-
-func (m *Model) navWfJumpCmd(key string) navJumpResult {
-	action, hint := navJumpCrossFileAction(key)
-	prep := m.resolveNavWf(action, hint)
-	if !prep.ok {
-		if len(prep.cmds) > 0 {
-			return navJumpResult{cmd: tea.Batch(prep.cmds...)}
-		}
-		return navJumpResult{}
-	}
-	cmds := prep.cmds
-	if cmd := m.restorePane(paneRegionEditor); cmd != nil {
-		cmds = append(cmds, cmd)
-	}
-	m.jumpToNavigatorWorkflow(prep.workflow, true)
-	if len(cmds) > 0 {
-		return navJumpResult{cmd: tea.Batch(cmds...), ok: true, focus: true}
-	}
-	return navJumpResult{ok: true, focus: true}
+	return navJumpResult{cmd: batchCommands(cmds...), ok: true, focus: true}
 }
 
 func navJumpCrossFileAction(key string) (string, string) {

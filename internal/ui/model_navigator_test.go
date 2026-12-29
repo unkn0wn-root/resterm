@@ -190,7 +190,7 @@ func TestNavigatorCursorSyncPreservesFiltersWithinRequest(t *testing.T) {
 	m.currentFile = file
 	m.cfg.FilePath = file
 	m.doc = parser.Parse(file, []byte(content))
-	m.syncRequestList(m.doc)
+	m.syncActiveRequest()
 
 	nodes := []*navigator.Node[any]{
 		{
@@ -615,8 +615,8 @@ func TestNavigatorSelectionClearsRequestForOtherFile(t *testing.T) {
 	if cmd := m.openFile(fileA); cmd != nil {
 		cmd()
 	}
-	if m.requestList.Index() < 0 {
-		t.Fatalf("expected request selection for %s", fileA)
+	if m.currentRequest == nil {
+		t.Fatalf("expected an active request for %s", fileA)
 	}
 
 	idx := navigatorIndex(m, "file:"+fileB)
@@ -626,9 +626,6 @@ func TestNavigatorSelectionClearsRequestForOtherFile(t *testing.T) {
 	selectNavigatorID(t, m, "file:"+fileB)
 	m.syncNavigatorSelection()
 
-	if m.requestList.Index() != -1 {
-		t.Fatalf("expected request selection to clear when switching files")
-	}
 	if m.currentRequest != nil {
 		t.Fatalf("expected active request to clear")
 	}
@@ -639,8 +636,8 @@ func TestNavigatorSelectionClearsRequestForOtherFile(t *testing.T) {
 	if node := m.navigator.Find("file:" + fileB); node == nil || !node.Expanded {
 		t.Fatalf("expected %s to expand on enter", fileB)
 	}
-	if m.requestList.Index() != -1 {
-		t.Fatalf("expected request selection to stay cleared after expansion")
+	if m.currentRequest != nil {
+		t.Fatalf("expected active request to stay cleared after expansion")
 	}
 }
 
@@ -734,7 +731,6 @@ DELETE https://example.com/resource
 	}
 	activeReq := m.currentRequest
 	activeReqKey := m.activeRequestKey
-	reqIndex := m.requestList.Index()
 
 	wfID := "wf:" + file + ":0"
 	selectNavigatorID(t, m, wfID)
@@ -747,55 +743,11 @@ DELETE https://example.com/resource
 			m.activeRequestKey,
 		)
 	}
-	if m.requestList.Index() != reqIndex {
-		t.Fatalf("expected request list selection %d, got %d", reqIndex, m.requestList.Index())
-	}
-	if m.workflowSelectionKey == "" {
-		t.Fatalf("expected workflow selection to activate workflow key")
-	}
 	if state := m.navigatorRenderState(); state.ActiveNodeID != "" {
 		t.Fatalf(
 			"expected workflow selection not to render request marker, got %q",
 			state.ActiveNodeID,
 		)
-	}
-}
-
-func TestNavigatorNilSelectionPreservesWorkflowSelectionKey(t *testing.T) {
-	content := `# @workflow sample-order
-# @step Fetch using=FetchExample
-
-### Fetch
-# @name FetchExample
-GET https://example.com
-`
-	model := newTestModelWithDoc(content)
-	m := model
-	m.currentFile = "/tmp/workflow.http"
-	m.cfg.FilePath = m.currentFile
-	m.syncRequestList(m.doc)
-
-	if len(m.doc.Workflows) == 0 {
-		t.Fatalf("expected workflow")
-	}
-	key := workflowKey(&m.doc.Workflows[0])
-	m.workflowSelectionKey = key
-	if !m.selectWorkflowItemByKey(key) {
-		t.Fatalf("expected workflow list selection for key %q", key)
-	}
-
-	m.navigator = navigator.New[any](nil)
-	m.syncNavigatorSelection()
-
-	if m.workflowSelectionKey != key {
-		t.Fatalf(
-			"expected workflow selection key %q to be preserved, got %q",
-			key,
-			m.workflowSelectionKey,
-		)
-	}
-	if m.workflowList.Index() != -1 {
-		t.Fatalf("expected empty navigator selection to clear visible workflow selection")
 	}
 }
 
@@ -1152,22 +1104,14 @@ func TestNavigatorRequestEnterSendsFromSidebar(t *testing.T) {
 	m.ready = true
 	m.currentFile = "/tmp/sample.http"
 	m.cfg.FilePath = m.currentFile
-	m.syncRequestList(m.doc)
+	m.syncActiveRequest()
 
 	if len(m.doc.Requests) == 0 {
 		t.Fatalf("expected parsed requests in doc")
 	}
-	if len(m.requestItems) == 0 {
-		t.Fatalf("expected request items after sync")
-	}
-	if idx := m.requestList.Index(); idx != 0 {
-		t.Fatalf("expected request list to select first item after sync, got %d", idx)
-	}
 	if m.activeRequestKey == "" {
 		t.Fatalf("expected active request key after sync")
 	}
-	t.Logf("active key before navigator sync: %s", m.activeRequestKey)
-	t.Logf("request index before navigator sync: %d", m.requestList.Index())
 
 	req := m.doc.Requests[0]
 	m.navigator = navigator.New[any]([]*navigator.Node[any]{
@@ -1183,7 +1127,6 @@ func TestNavigatorRequestEnterSendsFromSidebar(t *testing.T) {
 	}
 
 	m.syncNavigatorSelection()
-	t.Logf("request index after navigator sync: %d", m.requestList.Index())
 
 	if m.focus != focusRequests {
 		t.Fatalf("expected navigator request selection to move focus to requests, got %v", m.focus)
@@ -1209,28 +1152,6 @@ func TestNavigatorRequestEnterSendsFromSidebar(t *testing.T) {
 		t.Fatalf("expected active request to remain selected after navigator sync")
 	}
 
-	if !m.navGate(navigator.KindRequest, "") {
-		t.Fatalf("expected navGate to allow request actions for current file selection")
-	}
-	if idx := m.requestList.Index(); idx < 0 {
-		sel := m.navigator.Selected()
-		path := ""
-		if sel != nil {
-			path = sel.Payload.FilePath
-		}
-		items := m.requestList.Items()
-		t.Fatalf(
-			"expected request list selection, got %d (items=%d path=%q current=%q)",
-			idx,
-			len(items),
-			path,
-			m.currentFile,
-		)
-	}
-	if _, ok := m.requestList.SelectedItem().(requestListItem); !ok {
-		t.Fatalf("expected request list item to be selected")
-	}
-
 	cmd := m.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
 	if cmd == nil {
 		t.Fatalf("expected enter to issue send command from navigator request selection")
@@ -1246,7 +1167,7 @@ func TestNavigatorRequestLJumpsToDefinition(t *testing.T) {
 	m := model
 	m.currentFile = "/tmp/sample.http"
 	m.cfg.FilePath = m.currentFile
-	m.syncRequestList(m.doc)
+	m.syncActiveRequest()
 
 	if len(m.doc.Requests) == 0 {
 		t.Fatalf("expected parsed requests in doc")
@@ -1300,7 +1221,7 @@ func TestNavigatorRequestLKeepsLongFirstRequestCursorVisible(t *testing.T) {
 	m.currentFile = "/tmp/long-first.http"
 	m.cfg.FilePath = m.currentFile
 	m.editor.SetHeight(8)
-	m.syncRequestList(m.doc)
+	m.syncActiveRequest()
 
 	req := m.doc.Requests[0]
 	if req.LineRange.End-req.LineRange.Start < m.editor.Height() {
@@ -1350,7 +1271,7 @@ func TestNavigatorRightDoesNotJumpToRequestDefinition(t *testing.T) {
 	m := model
 	m.currentFile = "/tmp/sample.http"
 	m.cfg.FilePath = m.currentFile
-	m.syncRequestList(m.doc)
+	m.syncActiveRequest()
 
 	req := m.doc.Requests[0]
 	m.navigator = navigator.New[any]([]*navigator.Node[any]{
@@ -1447,7 +1368,7 @@ DELETE https://example.com/resource
 	m := model
 	m.currentFile = "/tmp/workflow.http"
 	m.cfg.FilePath = m.currentFile
-	m.syncRequestList(m.doc)
+	m.installDocument(parser.Parse(m.currentFile, []byte(content)), true)
 
 	if len(m.doc.Workflows) == 0 {
 		t.Fatalf("expected parsed workflows in doc")
@@ -1497,13 +1418,6 @@ DELETE https://example.com/resource
 			m.activeRequestKey,
 		)
 	}
-	if m.workflowSelectionKey != workflowKey(wf) {
-		t.Fatalf(
-			"expected workflow selection key %q, got %q",
-			workflowKey(wf),
-			m.workflowSelectionKey,
-		)
-	}
 }
 
 func TestNavigatorWorkflowJumpFullUpdateKeepsWorkflowSelected(t *testing.T) {
@@ -1518,7 +1432,7 @@ GET https://example.com
 	m := model
 	m.currentFile = "/tmp/workflow-after-request.http"
 	m.cfg.FilePath = m.currentFile
-	m.syncRequestList(m.doc)
+	m.syncActiveRequest()
 
 	if len(m.doc.Requests) == 0 || len(m.doc.Workflows) == 0 {
 		t.Fatalf("expected request and workflow")
@@ -1568,7 +1482,7 @@ GET https://example.com
 	m := model
 	m.currentFile = "/tmp/workflow-stable.http"
 	m.cfg.FilePath = m.currentFile
-	m.syncRequestList(m.doc)
+	m.installDocument(parser.Parse(m.currentFile, []byte(content)), true)
 
 	wf := &m.doc.Workflows[0]
 	wfID := navigatorWorkflowID(m.currentFile, 0)
@@ -1635,7 +1549,7 @@ GET https://remote.test
 	wfID := "wf:" + fileB + ":0"
 	selectNavigatorID(t, m, wfID)
 	m.focus = focusWorkflows
-	m.markDirty()
+	m.setDirty(true)
 
 	m = applyModelUpdate(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'l'}})
 	if !fsx.SamePath(m.currentFile, fileA) {
@@ -1676,7 +1590,7 @@ func TestNavigatorCrossFilePreviewConfirmationIsNotReusedForRequestSend(t *testi
 	reqID := navigatorRequestID(fileB, 0)
 	selectNavigatorID(t, m, reqID)
 	m.focus = focusRequests
-	m.markDirty()
+	m.setDirty(true)
 
 	m = applyModelUpdate(t, m, tea.KeyMsg{Type: tea.KeySpace})
 	if !fsx.SamePath(m.currentFile, fileA) {
@@ -1720,7 +1634,7 @@ func TestNavigatorCrossFileConfirmationIsBoundToSourceBuffer(t *testing.T) {
 	reqID := navigatorRequestID(fileB, 0)
 	selectNavigatorID(t, m, reqID)
 	m.focus = focusRequests
-	m.markDirty()
+	m.setDirty(true)
 
 	m = applyModelUpdate(t, m, tea.KeyMsg{Type: tea.KeySpace})
 	if !fsx.SamePath(m.currentFile, fileA) {
@@ -1740,7 +1654,7 @@ func TestNavigatorCrossFileConfirmationIsBoundToSourceBuffer(t *testing.T) {
 	m.expandNavigatorFile(fileB)
 	selectNavigatorID(t, m, reqID)
 	m.focus = focusRequests
-	m.markDirty()
+	m.setDirty(true)
 
 	m = applyModelUpdate(t, m, tea.KeyMsg{Type: tea.KeySpace})
 	if !fsx.SamePath(m.currentFile, fileC) {
@@ -1774,7 +1688,7 @@ func TestNavigatorCrossFileConfirmationIsInvalidatedByFurtherEdits(t *testing.T)
 	reqID := navigatorRequestID(fileB, 0)
 	selectNavigatorID(t, m, reqID)
 	m.focus = focusRequests
-	m.markDirty()
+	m.setDirty(true)
 
 	m = applyModelUpdate(t, m, tea.KeyMsg{Type: tea.KeySpace})
 	if !fsx.SamePath(m.currentFile, fileA) {
@@ -1788,7 +1702,7 @@ func TestNavigatorCrossFileConfirmationIsInvalidatedByFurtherEdits(t *testing.T)
 	original := m.editor.Value()
 	m.editor.SetValue(original + "\n# changed after warning")
 	m.editor.SetValue(original)
-	m.markDirty()
+	m.setDirty(true)
 	m = applyModelUpdate(t, m, tea.KeyMsg{Type: tea.KeySpace})
 	if !fsx.SamePath(m.currentFile, fileA) {
 		t.Fatalf(
@@ -1820,7 +1734,7 @@ func TestNavigatorDirtyJumpWarningClearsAfterConfirmedJump(t *testing.T) {
 	reqID := navigatorRequestID(fileB, 0)
 	selectNavigatorID(t, m, reqID)
 	m.focus = focusRequests
-	m.markDirty()
+	m.setDirty(true)
 
 	m = applyModelUpdate(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'l'}})
 	if !strings.Contains(m.statusMessage.text, "Press l again to jump.") {
@@ -1850,7 +1764,7 @@ func TestNavigatorFileOpenRequiresDirtyConfirmation(t *testing.T) {
 	}
 	selectNavigatorID(t, m, "file:"+fileB)
 	m.focus = focusFile
-	m.markDirty()
+	m.setDirty(true)
 
 	m = applyModelUpdate(t, m, tea.KeyMsg{Type: tea.KeyEnter})
 	if !fsx.SamePath(m.currentFile, fileA) {
@@ -1888,7 +1802,7 @@ func TestNavigatorDirtyWarningClearsWhenFileOpenedElsewhere(t *testing.T) {
 	}
 	selectNavigatorID(t, m, "file:"+fileB)
 	m.focus = focusFile
-	m.markDirty()
+	m.setDirty(true)
 
 	m = applyModelUpdate(t, m, tea.KeyMsg{Type: tea.KeyEnter})
 	if !strings.Contains(m.statusMessage.text, "Press Enter again to open.") {
@@ -1920,15 +1834,15 @@ GET https://example.com
 	m := model
 	m.currentFile = "/tmp/duplicate-workflow.http"
 	m.cfg.FilePath = m.currentFile
-	m.syncRequestList(m.doc)
+	m.syncActiveRequest()
 
 	if len(m.doc.Workflows) != 2 {
 		t.Fatalf("expected two workflows, got %d", len(m.doc.Workflows))
 	}
 	first := &m.doc.Workflows[0]
 	second := &m.doc.Workflows[1]
-	if workflowKey(first) != workflowKey(second) {
-		t.Fatalf("expected duplicate workflow keys")
+	if first.Name != second.Name {
+		t.Fatalf("expected duplicate workflow names")
 	}
 
 	secondID := "wf:" + m.currentFile + ":1"
@@ -1957,8 +1871,8 @@ GET https://example.com
 			got,
 		)
 	}
-	if got := m.workflowList.Index(); got != 1 {
-		t.Fatalf("expected second workflow list item to be selected, got %d", got)
+	if sel := m.navigator.Selected(); sel == nil || sel.ID != secondID {
+		t.Fatalf("expected second workflow row to stay selected, got %v", sel)
 	}
 }
 
@@ -2058,7 +1972,7 @@ func TestNavigatorJumpScrollsLikeCursorSteps(t *testing.T) {
 		m := newTestModelWithDoc(longRequestFile(500))
 		m.editor.SetHeight(42)
 		m.moveCursorToLine(tt.from)
-		m.jumpToNavigatorWorkflow(&restfile.Workflow{LineRange: restfile.LineRange{Start: tt.start, End: tt.end}}, true)
+		m.goToWorkflow(&restfile.Workflow{LineRange: restfile.LineRange{Start: tt.start, End: tt.end}})
 		if line, view := currentCursorLine(m.editor), m.editor.ViewStart(); line != tt.start || view != tt.viewStart {
 			t.Errorf("%s: line %d view %d, want line %d view %d", tt.name, line, view, tt.start, tt.viewStart)
 		}

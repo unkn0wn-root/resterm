@@ -63,7 +63,7 @@ func TestDiagnosticsDebounceAndStaleCompletion(t *testing.T) {
 	m := newDiagnosticModel(t, "GET http://x")
 	doc := m.doc
 	m.editor.SetValue("# @nmae typo\nGET http://x")
-	m.markDirty()
+	m.noteTextChange()
 	updateDiagnosticsModel(t, &m, diagnosticsInitMsg{})
 	oldTicket := m.diagnostics.ticket
 	job := m.handleDiagnosticsTick(diagnosticsTickMsg{ticket: oldTicket})
@@ -406,7 +406,7 @@ func TestDiagnosticsUndoRedoRetainsDisplayWhileRefreshing(t *testing.T) {
 	}
 	m.editor.pushUndoSnapshot()
 	m.editor.SetValue(source + "x")
-	m.markDirty()
+	m.noteTextChange()
 	_ = m.syncDiagnostics()
 	completeDiagnosticParse(t, &m)
 

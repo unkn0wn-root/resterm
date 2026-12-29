@@ -1,6 +1,7 @@
 package navigator
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -99,7 +100,7 @@ func TestRenderWorkflowShowsBadgeNoCaret(t *testing.T) {
 			Tags:   []string{"demo", "workflow"},
 		},
 	}
-	out := renderRowState(node, false, false, th, 80, true, false, theme.AppearanceUnknown)
+	out := renderRowState(node, false, RenderState{}, th, 80, true, false, theme.AppearanceUnknown)
 	clean := ansi.Strip(out)
 	if strings.Contains(clean, iconCaretClosed) || strings.Contains(clean, iconCaretOpen) {
 		t.Fatalf("expected workflow row without caret, got %q", clean)
@@ -124,7 +125,7 @@ func TestRenderRowShowsBadgesButOmitsTags(t *testing.T) {
 			Badges: []string{"AUTH", "gRPC"},
 		},
 	}
-	out := renderRowState(row, false, false, th, 80, true, false, theme.AppearanceUnknown)
+	out := renderRowState(row, false, RenderState{}, th, 80, true, false, theme.AppearanceUnknown)
 	clean := ansi.Strip(out)
 	if strings.Contains(clean, "#beta") || strings.Contains(clean, "#users") {
 		t.Fatalf("expected tags to be omitted from list row, got %q", clean)
@@ -147,7 +148,7 @@ func TestRenderSelectedRequestShowsMarker(t *testing.T) {
 			Method: "GET",
 		},
 	}
-	out := renderRowState(row, true, false, th, 80, true, false, theme.AppearanceUnknown)
+	out := renderRowState(row, true, RenderState{}, th, 80, true, false, theme.AppearanceUnknown)
 	clean := ansi.Strip(out)
 	if !strings.HasPrefix(clean, "> GET  getStatus") {
 		t.Fatalf("expected selected request marker before method badge, got %q", clean)
@@ -164,7 +165,7 @@ func TestRenderRowShowsDirIcon(t *testing.T) {
 			Expanded: false,
 		},
 	}
-	out := renderRowState(row, false, false, th, 80, true, false, theme.AppearanceUnknown)
+	out := renderRowState(row, false, RenderState{}, th, 80, true, false, theme.AppearanceUnknown)
 	clean := ansi.Strip(out)
 	if !strings.Contains(clean, iconDirClosed) {
 		t.Fatalf("expected directory icon, got %q", clean)
@@ -184,7 +185,7 @@ func TestRenderSelectedFileShowsMarkerAndCaret(t *testing.T) {
 			Count:    2,
 		},
 	}
-	out := renderRowState(row, true, false, th, 80, true, false, theme.AppearanceUnknown)
+	out := renderRowState(row, true, RenderState{}, th, 80, true, false, theme.AppearanceUnknown)
 	clean := ansi.Strip(out)
 	if !strings.HasPrefix(clean, iconSelected+" "+iconCaretClosed+" api.http (2)") {
 		t.Fatalf("expected selected file marker, caret, and title, got %q", clean)
@@ -208,7 +209,7 @@ func TestRenderFileShowsGitStatusSeparateFromBadges(t *testing.T) {
 		},
 	}
 
-	out := renderRowState(row, false, false, th, 80, true, false, theme.AppearanceUnknown)
+	out := renderRowState(row, false, RenderState{}, th, 80, true, false, theme.AppearanceUnknown)
 	clean := ansi.Strip(out)
 	if !strings.Contains(clean, "api.http M ACTIVE") {
 		t.Fatalf("expected git marker between title and badges, got %q", clean)
@@ -231,7 +232,7 @@ func TestRenderSelectedDirShowsMarkerAndIcon(t *testing.T) {
 			Title: "queries",
 		},
 	}
-	out := renderRowState(row, true, false, th, 80, true, false, theme.AppearanceUnknown)
+	out := renderRowState(row, true, RenderState{}, th, 80, true, false, theme.AppearanceUnknown)
 	clean := ansi.Strip(out)
 	if !strings.HasPrefix(clean, iconSelected+" "+iconDirClosed+" queries") {
 		t.Fatalf("expected selected directory marker, icon, and title, got %q", clean)
@@ -247,7 +248,7 @@ func TestRenderSelectedWorkflowShowsMarker(t *testing.T) {
 			Title: "sample-order",
 		},
 	}
-	out := renderRowState(row, true, false, th, 80, true, false, theme.AppearanceUnknown)
+	out := renderRowState(row, true, RenderState{}, th, 80, true, false, theme.AppearanceUnknown)
 	clean := ansi.Strip(out)
 	if !strings.HasPrefix(clean, "> WF  sample-order") {
 		t.Fatalf("expected selected workflow marker before badge, got %q", clean)
@@ -259,13 +260,23 @@ func TestRenderActiveFileShowsSubtleMarker(t *testing.T) {
 	th := theme.DefaultTheme()
 	row := Flat[any]{
 		Node: &Node[any]{
+			ID:       "file:api.http",
 			Kind:     KindFile,
 			Title:    "api.http",
 			Expanded: false,
 			Count:    2,
 		},
 	}
-	out := renderRowState(row, false, true, th, 80, true, false, theme.AppearanceUnknown)
+	out := renderRowState(
+		row,
+		false,
+		RenderState{ActiveNodeID: row.Node.ID},
+		th,
+		80,
+		true,
+		false,
+		theme.AppearanceUnknown,
+	)
 	clean := ansi.Strip(out)
 	if !strings.HasPrefix(clean, iconActive+" "+iconCaretClosed+" api.http (2)") {
 		t.Fatalf("expected active file marker, caret, and title, got %q", clean)
@@ -276,12 +287,22 @@ func TestRenderActiveRequestShowsSubtleMarker(t *testing.T) {
 	th := theme.DefaultTheme()
 	row := Flat[any]{
 		Node: &Node[any]{
+			ID:     "req:getStatus",
 			Kind:   KindRequest,
 			Title:  "getStatus",
 			Method: "GET",
 		},
 	}
-	out := renderRowState(row, false, true, th, 80, true, false, theme.AppearanceUnknown)
+	out := renderRowState(
+		row,
+		false,
+		RenderState{ActiveNodeID: row.Node.ID},
+		th,
+		80,
+		true,
+		false,
+		theme.AppearanceUnknown,
+	)
 	clean := ansi.Strip(out)
 	if !strings.HasPrefix(clean, iconActive+" GET  getStatus") {
 		t.Fatalf("expected active request marker before method badge, got %q", clean)
@@ -292,12 +313,22 @@ func TestRenderSelectedActivePrefersSelectionMarker(t *testing.T) {
 	th := selectedRenderTheme(t)
 	row := Flat[any]{
 		Node: &Node[any]{
+			ID:       "file:api.http",
 			Kind:     KindFile,
 			Title:    "api.http",
 			Expanded: false,
 		},
 	}
-	out := renderRowState(row, true, true, th, 80, true, false, theme.AppearanceUnknown)
+	out := renderRowState(
+		row,
+		true,
+		RenderState{ActiveNodeID: row.Node.ID},
+		th,
+		80,
+		true,
+		false,
+		theme.AppearanceUnknown,
+	)
 	clean := ansi.Strip(out)
 	if !strings.HasPrefix(clean, iconSelected+" "+iconCaretClosed+" api.http") {
 		t.Fatalf("expected selected marker to win over active marker, got %q", clean)
@@ -318,7 +349,7 @@ func TestRenderRowShowsRTSIcon(t *testing.T) {
 			},
 		},
 	}
-	out := renderRowState(row, false, false, th, 80, true, false, theme.AppearanceUnknown)
+	out := renderRowState(row, false, RenderState{}, th, 80, true, false, theme.AppearanceUnknown)
 	clean := ansi.Strip(out)
 	if !strings.Contains(clean, iconRTS) {
 		t.Fatalf("expected rts icon, got %q", clean)
@@ -337,7 +368,7 @@ func TestRenderRTSUsesModuleIndicator(t *testing.T) {
 			Payload: Payload[any]{FilePath: "/tmp/mod.rts"},
 		},
 	}
-	out := renderRowState(row, false, false, th, 80, true, false, theme.AppearanceUnknown)
+	out := renderRowState(row, false, RenderState{}, th, 80, true, false, theme.AppearanceUnknown)
 	clean := ansi.Strip(out)
 	if strings.Contains(clean, iconCaretClosed) || strings.Contains(clean, iconCaretOpen) {
 		t.Fatalf("expected rts row without caret, got %q", clean)
@@ -364,7 +395,7 @@ func TestRenderRowShowsEnvIcon(t *testing.T) {
 			},
 		},
 	}
-	out := renderRowState(row, false, false, th, 80, true, false, theme.AppearanceUnknown)
+	out := renderRowState(row, false, RenderState{}, th, 80, true, false, theme.AppearanceUnknown)
 	clean := ansi.Strip(out)
 	if !strings.Contains(clean, iconEnv) {
 		t.Fatalf("expected env icon, got %q", clean)
@@ -393,7 +424,7 @@ func TestRenderRowShowsGraphQLIcon(t *testing.T) {
 			},
 		},
 	}
-	out := renderRowState(row, false, false, th, 80, true, false, theme.AppearanceUnknown)
+	out := renderRowState(row, false, RenderState{}, th, 80, true, false, theme.AppearanceUnknown)
 	clean := ansi.Strip(out)
 	if !strings.Contains(clean, iconSchema) {
 		t.Fatalf("expected schema icon, got %q", clean)
@@ -422,7 +453,7 @@ func TestRenderRowShowsProtoIcon(t *testing.T) {
 			},
 		},
 	}
-	out := renderRowState(row, false, false, th, 80, true, false, theme.AppearanceUnknown)
+	out := renderRowState(row, false, RenderState{}, th, 80, true, false, theme.AppearanceUnknown)
 	clean := ansi.Strip(out)
 	if !strings.Contains(clean, iconSchema) {
 		t.Fatalf("expected schema icon, got %q", clean)
@@ -448,7 +479,7 @@ func TestRenderRowShowsJSONIcon(t *testing.T) {
 			},
 		},
 	}
-	out := renderRowState(row, false, false, th, 80, true, false, theme.AppearanceUnknown)
+	out := renderRowState(row, false, RenderState{}, th, 80, true, false, theme.AppearanceUnknown)
 	clean := ansi.Strip(out)
 	if !strings.Contains(clean, iconJSON) {
 		t.Fatalf("expected json icon, got %q", clean)
@@ -477,12 +508,131 @@ func TestRenderRowShowsJavaScriptIcon(t *testing.T) {
 			},
 		},
 	}
-	out := renderRowState(row, false, false, th, 80, true, false, theme.AppearanceUnknown)
+	out := renderRowState(row, false, RenderState{}, th, 80, true, false, theme.AppearanceUnknown)
 	clean := ansi.Strip(out)
 	if !strings.Contains(clean, iconJavaScript) {
 		t.Fatalf("expected javascript icon, got %q", clean)
 	}
 	if strings.Contains(clean, iconCaretClosed) || strings.Contains(clean, iconCaretOpen) {
 		t.Fatalf("expected javascript row without caret, got %q", clean)
+	}
+}
+
+func TestRenderUnsavedMarker(t *testing.T) {
+	open := RenderState{ActiveFilePath: "/w/api.http", ActiveFileUnsaved: true, ActiveNodeID: "req:1"}
+	saved := RenderState{ActiveFilePath: "/w/api.http"}
+	tests := []struct {
+		name  string
+		kind  Kind
+		path  string
+		state RenderState
+		want  bool
+	}{
+		{"open file with unsaved text", KindFile, "/w/api.http", open, true},
+		{"open file, saved", KindFile, "/w/api.http", saved, false},
+		{"another file", KindFile, "/w/other.http", open, false},
+		{"active request of the open file", KindRequest, "/w/api.http", open, false},
+	}
+	for _, tt := range tests {
+		for _, selected := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, selected %v", tt.name, selected), func(t *testing.T) {
+				row := Flat[any]{Node: &Node[any]{
+					ID:        "req:1",
+					Kind:      tt.kind,
+					Title:     "api.http",
+					Count:     2,
+					GitStatus: gitstatus.StatusModified,
+					Payload:   Payload[any]{FilePath: tt.path},
+				}}
+				if tt.kind == KindFile {
+					row.Node.ID = "file:" + tt.path
+				}
+				out := renderRowState(
+					row, selected, tt.state, selectedRenderTheme(t), 80, true, false, theme.AppearanceUnknown,
+				)
+				clean := ansi.Strip(out)
+				if got := strings.Contains(clean, iconUnsaved); got != tt.want {
+					t.Fatalf("marker shown = %v, want %v in %q", got, tt.want, clean)
+				}
+				if tt.want && !strings.Contains(clean, "api.http (2) "+iconUnsaved+" M") {
+					t.Fatalf("marker is not between the file name and the Git letter: %q", clean)
+				}
+				if selected {
+					assertSelectedRow(t, out, 80)
+				}
+			})
+		}
+	}
+}
+
+func TestRenderMarksInNarrowRow(t *testing.T) {
+	tests := []struct {
+		name    string
+		title   string
+		git     gitstatus.Status
+		badges  []string
+		unsaved bool
+		width   int
+		want    string
+	}{
+		{"fits exactly", "requests.http", gitstatus.StatusClean, nil, true, 23, "▸ requests.http (2) ●"},
+		{"one cell short", "requests.http", gitstatus.StatusClean, nil, true, 22, "▸ requests.http  + ●"},
+		{"both marks", "requests.http", gitstatus.StatusModified, nil, true, 24, "▸ requests.http  + ● M"},
+		{"both marks fit", "requests.http", gitstatus.StatusModified, nil, true, 25, "▸ requests.http (2) ● M"},
+		{"modified", "authentication.http", gitstatus.StatusModified, nil, false, 20, "▸ authenticati + M"},
+		{"Git and badge", "api.http", gitstatus.StatusModified, []string{"ACTIVE"}, false, 23, "▸ api.http (2) M AC +"},
+		{"marker just fits", "api.http", gitstatus.StatusClean, []string{"ACTIVE"}, true, 20, "▸ api.http (2) ● +"},
+		{"part of the badge", "api.http", gitstatus.StatusClean, []string{"ACTIVE"}, true, 23, "▸ api.http (2) ● AC +"},
+		{"long name", "authentication.http", gitstatus.StatusClean, nil, true, 20, "▸ authenticati + ●"},
+		{"long name, saved", "authentication.http", gitstatus.StatusClean, nil, false, 20, "▸ authentication +"},
+		{"wide characters", "日本語のファイル.http", gitstatus.StatusClean, nil, true, 16, "▸ 日本語の + ●"},
+		{"only the marker fits", "api.http", gitstatus.StatusClean, nil, true, 6, " + ●"},
+		{"no room for the marks", "api.http", gitstatus.StatusClean, nil, true, 3, " +"},
+	}
+	for _, tt := range tests {
+		for _, selected := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, selected %v", tt.name, selected), func(t *testing.T) {
+				row := Flat[any]{Node: &Node[any]{
+					Kind:      KindFile,
+					Title:     tt.title,
+					Count:     2,
+					GitStatus: tt.git,
+					Badges:    tt.badges,
+					Payload:   Payload[any]{FilePath: tt.title},
+				}}
+				state := RenderState{ActiveFilePath: tt.title, ActiveFileUnsaved: tt.unsaved}
+				out := renderRowState(
+					row, selected, state, selectedRenderTheme(t), tt.width, true, false, theme.AppearanceUnknown,
+				)
+				clean := ansi.Strip(out)
+				if got := strings.TrimRight(clean, " "); !strings.HasSuffix(got, tt.want) {
+					t.Errorf("row %q, want it to end with %q", got, tt.want)
+				}
+				if strings.Contains(clean, "\n") || lipgloss.Width(clean) != tt.width {
+					t.Errorf("row %q does not fill one line of %d cells", clean, tt.width)
+				}
+				if !selected {
+					return
+				}
+				for part := range strings.SplitSeq(out, "\x1b[0m") {
+					if part != "" && (part[0] != '\x1b' || !strings.Contains(part, selectedTestBackgroundSGR)) {
+						t.Errorf("part %q of a selected row has no background", part)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestRenderUnsavedMarkerUsesWarningColor(t *testing.T) {
+	th := selectedRenderTheme(t)
+	th.HeaderWarn = lipgloss.NewStyle().Foreground(lipgloss.Color("#123456"))
+	for selected, want := range map[bool]string{
+		false: "38;2;18;52;86m" + iconUnsaved,
+		true:  "38;2;18;52;86;" + selectedTestBackgroundSGR + "m" + iconUnsaved,
+	} {
+		if got := renderUnsaved(th, selected); !strings.Contains(got, want) {
+			t.Errorf("selected %v: marker = %q, want it to contain %q", selected, got, want)
+		}
 	}
 }

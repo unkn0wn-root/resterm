@@ -192,7 +192,7 @@ func TestSaveFileIsNotAnOutsideChange(t *testing.T) {
 	model := New(Config{WorkspaceRoot: dir, FilePath: path, InitialContent: old})
 	m := &model
 	m.editor.SetValue(local)
-	m.markDirty()
+	m.noteTextChange()
 	before, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
@@ -307,9 +307,6 @@ func TestOpenTemporaryDocumentResetsState(t *testing.T) {
 	if len(m.doc.Requests) != 0 {
 		t.Fatalf("expected no requests in temporary document, got %d", len(m.doc.Requests))
 	}
-	if len(m.requestList.Items()) != 0 {
-		t.Fatalf("expected request list to clear, got %d items", len(m.requestList.Items()))
-	}
 	if m.focus != focusEditor {
 		t.Fatalf("expected focus to switch to editor, got %v", m.focus)
 	}
@@ -338,7 +335,7 @@ func TestReparseDocumentPreservesDirtyState(t *testing.T) {
 	})
 	m := &model
 	m.editor.SetValue("GET https://changed.example\n")
-	m.markDirty()
+	m.noteTextChange()
 
 	if cmd := m.reparseDocument(); cmd != nil {
 		cmd()
@@ -428,7 +425,7 @@ func TestFileChangeDirtyBufferDoesNotAutoReload(t *testing.T) {
 	})
 	m := &model
 	m.editor.SetValue(local)
-	m.markDirty()
+	m.noteTextChange()
 	if err := os.WriteFile(path, []byte(updated), 0o644); err != nil {
 		t.Fatalf("write updated file: %v", err)
 	}
@@ -566,7 +563,7 @@ func TestFileChangeDirtyReloadUsesModalConfirmation(t *testing.T) {
 	model := New(Config{WorkspaceRoot: tmp, Theme: &th, FilePath: path, InitialContent: "body"})
 	m := &model
 	m.editor.SetValue("local")
-	m.markDirty()
+	m.noteTextChange()
 	if err := os.WriteFile(path, []byte("disk"), 0o644); err != nil {
 		t.Fatalf("write changed file: %v", err)
 	}
@@ -610,7 +607,7 @@ func TestFileChangeDismissClearsReloadConfirmation(t *testing.T) {
 	model := New(Config{WorkspaceRoot: tmp, Theme: &th, FilePath: path, InitialContent: "disk"})
 	m := &model
 	m.editor.SetValue("local")
-	m.markDirty()
+	m.noteTextChange()
 
 	m.handleFileChangeEvent(fileChangedMsg{path: path, kind: watcher.EventChanged})
 	if !m.pendingReloadConfirm {
@@ -637,7 +634,7 @@ func TestManualDirtyReloadRequiresConfirmation(t *testing.T) {
 	model := New(Config{WorkspaceRoot: tmp, Theme: &th, FilePath: path, InitialContent: "disk"})
 	m := &model
 	m.editor.SetValue("local")
-	m.markDirty()
+	m.noteTextChange()
 
 	cmd := m.reloadFileFromDisk()
 	if cmd != nil {
@@ -824,7 +821,7 @@ func TestEditorDropsAByteOrderMark(t *testing.T) {
 
 	m.editor.moveToBufferTop()
 	m.editor.InsertString("\n")
-	m.markDirty()
+	m.noteTextChange()
 	m.saveFile()
 	saved, err := os.ReadFile(path)
 	if err != nil {

@@ -101,8 +101,6 @@ func applyListTheme(th theme.Theme, model *list.Model, showDescription bool, hei
 
 func (m *Model) applyThemeToLists() {
 	applyListTheme(m.theme, &m.fileList, false, 0)
-	applyListTheme(m.theme, &m.requestList, !m.reqCompactMode(), 3)
-	applyListTheme(m.theme, &m.workflowList, !m.wfCompactMode(), 3)
 	m.historyList.SetDelegate(historyDelegateForTheme(m.theme, m.themeRuntime, m.historySelected))
 	m.historyList.Styles.PaginationStyle = mergeListStyle(
 		list.DefaultStyles().PaginationStyle,

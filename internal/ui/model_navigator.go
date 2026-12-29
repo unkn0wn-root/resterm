@@ -12,13 +12,12 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/files"
 	"github.com/unkn0wn-root/resterm/internal/fsx"
-	"github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/ui/navigator"
+	wsvc "github.com/unkn0wn-root/resterm/internal/workspace"
 )
 
 func (m *Model) rebuildNavigator(entries []files.Entry) {
-	m.cacheDoc(m.currentFile, m.doc)
 	if len(entries) == 0 {
 		entries = m.entriesFromList()
 	}
@@ -40,12 +39,45 @@ func (m *Model) rebuildNavigator(entries []files.Entry) {
 	m.navigator.SetCompact(m.navigatorCompact)
 }
 
+func (m *Model) openFileNode() *navigator.Node[any] {
+	if m.navigator == nil {
+		return nil
+	}
+	if n := m.navigator.Find("file:" + m.currentFile); n != nil {
+		return n
+	}
+	path, ok := wsvc.EntryPath(m.ws.root, m.currentFile)
+	if !ok {
+		return nil
+	}
+	return m.navigator.Find("file:" + path)
+}
+
+// The editor and workspace may use different paths for the same file.
+func (m *Model) navigatorPath() string {
+	if n := m.openFileNode(); n != nil {
+		return n.Payload.FilePath
+	}
+	return m.currentFile
+}
+
+func (m *Model) syncNavigatorRows() {
+	n := m.openFileNode()
+	if n == nil || !files.IsRequest(m.currentFile) {
+		return
+	}
+	n.Count = len(m.doc.Requests)
+	n.Children = m.buildRequestNodes(m.doc, n.Payload.FilePath)
+	m.navigator.Refresh()
+	if !m.navigatorPaneFocused() {
+		m.selectNavigatorRowAtCursor()
+	}
+}
+
 const (
-	navigatorRequestEditStatus    = "Open file to edit this request"
-	navigatorWorkflowEditStatus   = "Open file to edit this workflow"
-	navigatorRequestPreviewStatus = "Open file to preview this request"
-	navigatorRequestSendStatus    = "Open file to send this request"
-	navigatorWorkflowRunStatus    = "Open file to run this workflow"
+	navigatorRequestEditStatus  = "Open file to edit this request"
+	navigatorWorkflowEditStatus = "Open file to edit this workflow"
+	navigatorRowsChangedStatus  = "The file has changed. The list is up to date now, so check it and try again"
 )
 
 func navigatorRequestID(path string, idx int) string {
@@ -199,11 +231,11 @@ func (m *Model) cachedDoc(path string) (*restfile.Document, bool) {
 	if path == "" {
 		return nil, false
 	}
-	if path == m.currentFile && m.doc != nil {
+	if fsx.SamePath(path, m.currentFile) && m.doc != nil {
 		return m.doc, true
 	}
 
-	entry, ok := m.docCache[path]
+	entry, ok := m.docCache[docCacheKey(path)]
 	if !ok || entry.doc == nil {
 		return nil, false
 	}
@@ -213,6 +245,21 @@ func (m *Model) cachedDoc(path string) (*restfile.Document, bool) {
 		return nil, false
 	}
 	return entry.doc, true
+}
+
+// listedDoc returns the version shown in the navigator, even if it's stale.
+func (m *Model) listedDoc(path string) *restfile.Document {
+	if fsx.SamePath(path, m.currentFile) {
+		return m.doc
+	}
+	return m.docCache[docCacheKey(path)].doc
+}
+
+func docCacheKey(path string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		return abs
+	}
+	return filepath.Clean(path)
 }
 
 func (m *Model) cacheDoc(path string, doc *restfile.Document) {
@@ -228,7 +275,7 @@ func (m *Model) cacheDoc(path string, doc *restfile.Document) {
 	if m.docCache == nil {
 		m.docCache = make(map[string]navDocCache)
 	}
-	m.docCache[path] = navDocCache{doc: doc, mod: mod}
+	m.docCache[docCacheKey(path)] = navDocCache{doc: doc, mod: mod}
 }
 
 func (m *Model) ensureNavigatorFilter() {
@@ -252,9 +299,6 @@ func (m *Model) loadDocFor(path string) *restfile.Document {
 	if path == "" {
 		return nil
 	}
-	if path == m.currentFile && m.doc != nil {
-		return m.doc
-	}
 	if doc, ok := m.cachedDoc(path); ok {
 		return doc
 	}
@@ -265,7 +309,7 @@ func (m *Model) loadDocFor(path string) *restfile.Document {
 		return nil
 	}
 
-	doc := parser.Parse(path, data)
+	doc, _ := parseEditableDocument(path, data)
 	m.cacheDoc(path, doc)
 	m.syncRegistry(doc)
 	return doc
@@ -390,8 +434,7 @@ func (m *Model) syncNavigatorSelection() {
 	m.syncNavigatorFocus(n)
 	if n == nil {
 		m.clearNavigatorOpenFileStatus()
-		m.clearNavigatorRequestSelection()
-		m.workflowList.Select(-1)
+		m.setActiveRequest(nil)
 		return
 	}
 
@@ -409,51 +452,36 @@ func (m *Model) syncNavigatorSelection() {
 				if m.pendingCrossFile.nodeID == n.ID {
 					return
 				}
-				m.clearNavigatorRequestSelection()
+				m.setActiveRequest(nil)
 				m.setStatusMessage(
 					statusMsg{text: navigatorRequestEditStatus, level: statusInfo},
 				)
 			}
 		} else {
 			m.clearNavigatorOpenFileStatus()
-			m.clearNavigatorRequestSelection()
+			m.setActiveRequest(nil)
 		}
 	case navigator.KindWorkflow:
-		if wf, ok := n.Payload.Data.(*restfile.Workflow); ok {
-			if path != "" {
-				_ = m.selectFileByPath(path)
-			}
-			if fsx.SamePath(path, m.currentFile) {
-				m.clearNavigatorOpenFileStatus()
-				if m.selectWorkflowForNode(wf, n.ID) {
-					if item, ok := m.workflowList.SelectedItem().(workflowListItem); ok &&
-						item.workflow != nil {
-						wf = item.workflow
-					}
-				}
-				m.workflowSelectionKey = workflowKey(wf)
-			} else {
-				if m.pendingCrossFile.nodeID == n.ID {
-					return
-				}
-				m.clearNavigatorWorkflowSelection()
-				m.setStatusMessage(
-					statusMsg{text: navigatorWorkflowEditStatus, level: statusInfo},
-				)
-			}
-		} else {
+		if path != "" {
+			_ = m.selectFileByPath(path)
+		}
+		switch {
+		case fsx.SamePath(path, m.currentFile):
 			m.clearNavigatorOpenFileStatus()
-			m.clearNavigatorWorkflowSelection()
+		case m.pendingCrossFile.nodeID != n.ID:
+			m.setStatusMessage(
+				statusMsg{text: navigatorWorkflowEditStatus, level: statusInfo},
+			)
 		}
 	case navigator.KindFile:
 		m.clearNavigatorOpenFileStatus()
 		if path != "" {
 			_ = m.selectFileByPath(path)
 		}
-		m.clearNavigatorRequestSelection()
+		m.setActiveRequest(nil)
 	default:
 		m.clearNavigatorOpenFileStatus()
-		m.clearNavigatorRequestSelection()
+		m.setActiveRequest(nil)
 	}
 }
 
@@ -461,20 +489,7 @@ func (m *Model) clearNavigatorOpenFileStatus() {
 	m.clearStatusMessages(
 		navigatorRequestEditStatus,
 		navigatorWorkflowEditStatus,
-		navigatorRequestPreviewStatus,
-		navigatorRequestSendStatus,
-		navigatorWorkflowRunStatus,
 	)
-}
-
-func (m *Model) clearNavigatorRequestSelection() {
-	m.setActiveRequest(nil)
-	m.requestList.Select(-1)
-}
-
-func (m *Model) clearNavigatorWorkflowSelection() {
-	m.workflowSelectionKey = ""
-	m.workflowList.Select(-1)
 }
 
 func (m *Model) syncNavigatorFocus(n *navigator.Node[any]) {
@@ -499,7 +514,6 @@ func (m *Model) applyCursorRequest(req *restfile.Request) {
 	if key != "" && key == m.activeRequestKey {
 		m.currentRequest = req
 		m.activeRequestTitle = requestDisplayName(req)
-		_ = m.selectRequestItemByKey(key)
 		return
 	}
 	m.setActiveRequest(req)
@@ -543,17 +557,20 @@ func (m *Model) cursorSyncChanged(line int, targetID string) bool {
 }
 
 func (m *Model) syncNavigatorWithEditorCursor() {
-	if m.navigator == nil || m.doc == nil || m.currentFile == "" {
-		return
+	if m.focus == focusEditor {
+		m.selectNavigatorRowAtCursor()
 	}
-	if m.focus != focusEditor {
+}
+
+func (m *Model) selectNavigatorRowAtCursor() {
+	if m.navigator == nil || m.doc == nil || m.currentFile == "" {
 		return
 	}
 
 	line := currentCursorLine(m.editor)
 
-	if wf, wfIdx := workflowAtLine(m.doc, line); wf != nil {
-		m.syncNavigatorWorkflowAtCursor(wf, wfIdx, line)
+	if _, idx := workflowAtLine(m.doc, line); idx >= 0 {
+		m.syncNavigatorWorkflowAtCursor(idx, line)
 		return
 	}
 
@@ -572,12 +589,13 @@ func (m *Model) syncNavigatorWithEditorCursor() {
 		return
 	}
 
-	targetID := navigatorRequestID(m.currentFile, reqIdx)
+	path := m.navigatorPath()
+	targetID := navigatorRequestID(path, reqIdx)
 	if !m.cursorSyncChanged(line, targetID) {
 		return
 	}
 
-	m.ensureNavigatorRequestsForFile(m.currentFile)
+	m.ensureNavigatorRequestsForFile(path)
 	if !m.navigator.SelectByID(targetID) {
 		m.markCursorSynced(line)
 		return
@@ -587,29 +605,15 @@ func (m *Model) syncNavigatorWithEditorCursor() {
 	m.markCursorSynced(line)
 }
 
-func (m *Model) syncNavigatorWorkflowAtCursor(wf *restfile.Workflow, wfIdx int, line int) {
-	if wf == nil || wfIdx < 0 {
-		return
-	}
-
-	targetID := navigatorWorkflowID(m.currentFile, wfIdx)
+func (m *Model) syncNavigatorWorkflowAtCursor(idx, line int) {
+	path := m.navigatorPath()
+	targetID := navigatorWorkflowID(path, idx)
 	if !m.cursorSyncChanged(line, targetID) {
 		return
 	}
 
-	m.ensureNavigatorRequestsForFile(m.currentFile)
-	if !m.navigator.SelectByID(targetID) {
-		m.markCursorSynced(line)
-		return
-	}
-
-	if m.selectWorkflowForNode(wf, targetID) {
-		if item, ok := m.workflowList.SelectedItem().(workflowListItem); ok &&
-			item.workflow != nil {
-			wf = item.workflow
-		}
-	}
-	m.workflowSelectionKey = workflowKey(wf)
+	m.ensureNavigatorRequestsForFile(path)
+	m.navigator.SelectByID(targetID)
 	m.markCursorSynced(line)
 }
 

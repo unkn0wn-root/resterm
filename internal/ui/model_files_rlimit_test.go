@@ -44,7 +44,7 @@ func TestSaveFileFailureKeepsBuffer(t *testing.T) {
 			m := &model
 			if tt.buf != tt.open {
 				m.editor.SetValue(tt.buf)
-				m.markDirty()
+				m.noteTextChange()
 			}
 			if tt.disk != tt.open {
 				if err := os.WriteFile(path, []byte(tt.disk), 0o644); err != nil {

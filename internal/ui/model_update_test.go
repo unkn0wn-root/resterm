@@ -1800,40 +1800,6 @@ func TestMainSplitOrientationChord(t *testing.T) {
 	}
 }
 
-func TestNavGateBlocksMismatchedKind(t *testing.T) {
-	model := newTestModelWithDoc(sampleRequestDoc)
-	m := model
-	m.navigator = navigator.New[any]([]*navigator.Node[any]{
-		{
-			ID:      "file:/tmp/a",
-			Kind:    navigator.KindFile,
-			Payload: navigator.Payload[any]{FilePath: "/tmp/a"},
-		},
-	})
-	if m.navGate(navigator.KindRequest, "") {
-		t.Fatalf("expected navGate to block non-request selection")
-	}
-}
-
-func TestNavGateBlocksDifferentFile(t *testing.T) {
-	model := newTestModelWithDoc(sampleRequestDoc)
-	m := model
-	m.currentFile = "/tmp/a.http"
-	m.navigator = navigator.New[any]([]*navigator.Node[any]{
-		{
-			ID:      "req:/tmp/b:0",
-			Kind:    navigator.KindRequest,
-			Payload: navigator.Payload[any]{FilePath: "/tmp/b.http"},
-		},
-	})
-	if m.navGate(navigator.KindRequest, "warn") {
-		t.Fatalf("expected navGate to block request from different file")
-	}
-	if m.statusMessage.text != "warn" {
-		t.Fatalf("expected status message to be set, got %q", m.statusMessage.text)
-	}
-}
-
 func TestHandleKeyFindPendingIgnoresInsertMode(t *testing.T) {
 	model := newTestModelWithDoc("pilot")
 	model.ready = true

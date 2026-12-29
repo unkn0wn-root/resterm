@@ -268,10 +268,14 @@ func (m *Model) headerRecordCell(styles headerStyles) headerCell {
 }
 
 func (m *Model) headerRequestsCell(styles headerStyles) headerCell {
+	count := 0
+	if m.doc != nil {
+		count = len(m.doc.Requests)
+	}
 	return headerCell{
 		icon:     iconHeaderRequests,
 		labels:   []string{labelHeaderRequests},
-		values:   []string{strconv.Itoa(len(m.requestItems))},
+		values:   []string{strconv.Itoa(count)},
 		style:    styles.value,
 		priority: headerPriorityRequests,
 	}

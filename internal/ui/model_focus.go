@@ -76,6 +76,9 @@ func (m *Model) setFocus(target paneFocus) tea.Cmd {
 		return nil
 	}
 	prev := m.focus
+	if region == paneRegionSidebar && !m.navigatorPaneFocused() {
+		m.refreshNavigator()
+	}
 	m.focus = target
 	m.clearRequestDetailStatus()
 	if target != focusResponse {
@@ -158,6 +161,6 @@ func (m *Model) setInsertMode(enabled bool, announce bool) tea.Cmd {
 		m.editor.Cursor.Blink = false
 		m.editor.SetCompletionEnabled(false)
 	}
-	m.editor.undoCoalescing = false
+	m.editor.endUndoGroup()
 	return batchCommands(cmds...)
 }

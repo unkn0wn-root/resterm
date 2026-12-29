@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/unkn0wn-root/resterm/internal/fsx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/theme"
 	"github.com/unkn0wn-root/resterm/internal/ui/navigator"
@@ -85,8 +84,8 @@ func (m *Model) navigatorRequestContext() (*restfile.Request, *restfile.Document
 	}
 	path := n.Payload.FilePath
 	doc := m.doc
-	if path != "" && !fsx.SamePath(path, m.currentFile) {
-		doc = m.loadDocFor(path)
+	if path != "" {
+		doc = m.listedDoc(path)
 	}
 	if path == "" {
 		path = m.currentFile

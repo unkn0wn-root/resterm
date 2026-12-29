@@ -1,6 +1,6 @@
 # Troubleshooting
 
-- Use `Ctrl+P` to force a reparse if the navigator seems out of sync with editor changes.
+- Press `Ctrl+P` to refresh the navigator without leaving the editor. Switching to the navigator also picks up unsaved edits.
 - If a variable is undefined, Resterm reports its name and does not send the request. This applies to URLs, query parameters, headers, auth values, expanded bodies, gRPC targets and messages, and WebSocket steps.
 
   For URLs, headers, and inline or file bodies, the error points to the placeholder's file, line, and column and quotes the line. A failing `{{= ... }}` expression keeps its script diagnostics and points to the expression. Explain previews leave the placeholder visible and list unresolved names.

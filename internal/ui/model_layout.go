@@ -38,10 +38,6 @@ func (m *Model) applyLayout() tea.Cmd {
 	editorFullHeight := heightBudget.contentHeightForFrame(editorFrameHeight)
 	responseFullHeight := heightBudget.contentHeightForFrame(responseFrameHeight)
 
-	if m.sidebarSplit <= 0 {
-		m.sidebarSplit = sidebarSplitDefault
-	}
-
 	if m.editorSplit <= 0 {
 		m.editorSplit = editorSplitDefault
 	}
@@ -249,7 +245,6 @@ func (m *Model) applyLayout() tea.Cmd {
 	}
 
 	m.sidebarFilesHeight = sidebarContentHeight
-	m.sidebarRequestsHeight = sidebarContentHeight
 	m.navigatorCompact = sidebarContentHeight < requestCompactSwitch
 	if m.navigator != nil {
 		m.navigator.SetCompact(m.navigatorCompact)
@@ -257,8 +252,6 @@ func (m *Model) applyLayout() tea.Cmd {
 	listWidth := paneContentWidth(fileWidth, sidebarFrameWidth)
 	m.navigatorFilter.Width = listWidth
 	m.fileList.SetSize(listWidth, sidebarContentHeight)
-	m.requestList.SetSize(listWidth, 0)
-	m.workflowList.SetSize(listWidth, 0)
 
 	if m.mainSplitOrientation == mainSplitVertical && remaining > 0 &&
 		!m.collapseState(paneRegionEditor) &&

@@ -11,7 +11,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/unkn0wn-root/resterm/internal/bindings"
-	"github.com/unkn0wn-root/resterm/internal/fsx"
 	"github.com/unkn0wn-root/resterm/internal/prompt"
 	"github.com/unkn0wn-root/resterm/internal/theme"
 	"github.com/unkn0wn-root/resterm/internal/ui/navigator"
@@ -258,14 +257,12 @@ func (m Model) renderFilePane(rc renderContext) string {
 		contentHeight = m.paneContentHeight
 	}
 	bodyParts := make([]string, 0, 3)
-	filterHeight := 0
-	if m.navigatorFilterVisible() {
-		filter := m.renderNavigatorFilter(contentWidth, paneActive, rc)
-		filterSep := dividerLine(m.theme.PaneDivider, contentWidth)
-		bodyParts = append(bodyParts, filter, filterSep)
-		filterHeight = lipgloss.Height(filter) + lipgloss.Height(filterSep)
+	headerHeight := 0
+	if header := m.renderNavigatorHeader(contentWidth, paneActive, rc); header != "" {
+		bodyParts = append(bodyParts, header)
+		headerHeight = lipgloss.Height(header)
 	}
-	available := max(contentHeight-filterHeight, 1)
+	available := max(contentHeight-headerHeight, 1)
 
 	listHeight := available
 
@@ -317,8 +314,9 @@ func (m *Model) navigatorPaneFocused() bool {
 
 func (m *Model) navigatorRenderState() navigator.RenderState {
 	return navigator.RenderState{
-		ActiveFilePath: m.currentFile,
-		ActiveNodeID:   m.activeRequestNavigatorNodeID(),
+		ActiveFilePath:    m.currentFile,
+		ActiveFileUnsaved: m.dirty,
+		ActiveNodeID:      m.activeRequestNavigatorNodeID(),
 	}
 }
 
@@ -339,56 +337,12 @@ func (m *Model) activeRequestNavigatorNodeID() string {
 	if reqKey != "" {
 		for idx, req := range m.doc.Requests {
 			if requestKey(req) == reqKey {
-				if id := m.navigatorRequestNodeID(m.currentFile, idx); id != "" {
-					return id
-				}
-				return navigatorRequestID(m.currentFile, idx)
+				return navigatorRequestID(m.navigatorPath(), idx)
 			}
 		}
 	}
 
 	return ""
-}
-
-func (m *Model) navigatorRequestNodeID(path string, reqIdx int) string {
-	if m.navigator == nil || reqIdx < 0 {
-		return ""
-	}
-
-	exactID := navigatorRequestID(path, reqIdx)
-	if n := m.navigator.Find(exactID); n != nil && n.Kind == navigator.KindRequest {
-		return exactID
-	}
-
-	fileNode := m.navigatorFileNode(path)
-	if fileNode == nil || reqIdx >= len(fileNode.Children) {
-		return ""
-	}
-	n := fileNode.Children[reqIdx]
-	if n == nil || n.Kind != navigator.KindRequest {
-		return ""
-	}
-	return n.ID
-}
-
-func (m *Model) navigatorFileNode(path string) *navigator.Node[any] {
-	if m.navigator == nil {
-		return nil
-	}
-
-	if n := m.navigator.Find("file:" + path); n != nil && n.Kind == navigator.KindFile {
-		return n
-	}
-	for _, row := range m.navigator.Rows() {
-		n := row.Node
-		if n == nil || n.Kind != navigator.KindFile {
-			continue
-		}
-		if fsx.SamePath(n.Payload.FilePath, path) {
-			return n
-		}
-	}
-	return nil
 }
 
 func (m *Model) sidebarFrameStyle(active bool) lipgloss.Style {
@@ -499,6 +453,17 @@ func padHorizontal(content string, padding int) string {
 		return content
 	}
 	return lipgloss.NewStyle().Padding(0, padding).Render(content)
+}
+
+func (m *Model) renderNavigatorHeader(width int, active bool, rc renderContext) string {
+	if !m.navigatorFilterVisible() {
+		return ""
+	}
+	return lipgloss.JoinVertical(
+		lipgloss.Left,
+		m.renderNavigatorFilter(width, active, rc),
+		dividerLine(m.theme.PaneDivider, width),
+	)
 }
 
 func (m *Model) renderNavigatorFilter(width int, active bool, rc renderContext) string {

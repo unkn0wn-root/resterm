@@ -22,7 +22,9 @@ POST https://example.com/users
 GET https://example.com/users/{{vars.workflow.userId}}
 ```
 
-Workflows appear under their file in the navigator on the left. Select one and press `Enter` (or `Space`) to run it. Resterm runs the steps in order and shows progress in the status bar. With `on-failure=continue`, later steps still run after a failure.
+In the navigator, select a workflow under its file and press `Enter`, `Space`, or `Ctrl+Enter`. Resterm runs the steps in order, including any edits you haven't saved.
+
+The status bar shows which step is running. With `on-failure=continue`, Resterm runs the remaining steps even if one fails.
 
 When the run finishes, the **Workflow** tab shows a summary, a stable list of steps, and the selected step's response. Resterm selects the first failed or canceled step, or the first step if everything passed. Press `Enter` or `Space` on a step to focus its response and scroll without moving to another step. The full run is saved as one history entry.
 

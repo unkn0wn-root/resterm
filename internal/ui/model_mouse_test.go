@@ -848,7 +848,7 @@ func TestHistoryLoadDoesNotPoisonNavigatorRequests(t *testing.T) {
 	if !model.navigator.SelectByID(originalReqID) {
 		t.Fatalf("expected original request node to remain selectable")
 	}
-	if cmd := model.sendNavigatorRequest(false); cmd != nil {
+	if cmd := model.sendNavigatorRequest(model.navigator.Selected(), false); cmd != nil {
 		_ = cmd()
 	}
 

@@ -155,11 +155,8 @@ func TestSubmitOpenPathOpensAuxiliaryWorkspaceFiles(t *testing.T) {
 			if got := m.editor.Value(); got != tt.body {
 				t.Fatalf("expected editor body %q, got %q", tt.body, got)
 			}
-			if len(m.requestItems) != 0 {
-				t.Fatalf(
-					"expected auxiliary file not to populate requests, got %+v",
-					m.requestItems,
-				)
+			if m.currentRequest != nil {
+				t.Fatalf("expected no active request in an auxiliary file, got %+v", m.currentRequest)
 			}
 		})
 	}

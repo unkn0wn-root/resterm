@@ -316,7 +316,7 @@ func (m *Model) reloadEnvFile(path string) statusMsg {
 	}
 
 	m.applyEnv(next)
-	m.syncRequestList(m.doc)
+	m.syncActiveRequest()
 	m.syncHistory()
 	return status
 }

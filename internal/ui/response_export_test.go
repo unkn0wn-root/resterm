@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
+
 	"github.com/unkn0wn-root/resterm/internal/launch"
 )
 
@@ -56,6 +58,17 @@ func TestResponseSaveModalPrefillAndSaveWire(t *testing.T) {
 	}
 	if model.lastResponseSaveDir != dir {
 		t.Fatalf("expected lastResponseSaveDir to update, got %q", model.lastResponseSaveDir)
+	}
+}
+
+func TestResponseSaveModalTakesKeysAfterOpening(t *testing.T) {
+	m := *newModelWithResponseTab(responseTabPretty, &responseSnapshot{body: []byte("x"), ready: true})
+	for _, key := range []string{"g", "S", "x"} {
+		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)})
+		m = next.(Model)
+	}
+	if got := m.responseSavePrompt.value(); !strings.HasSuffix(got, "response.binx") {
+		t.Fatalf("path %q, want the default path and the x typed after it", got)
 	}
 }
 

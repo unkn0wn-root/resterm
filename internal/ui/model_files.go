@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -28,7 +27,6 @@ type editorDocumentReplacement struct {
 	value                 string
 	doc                   *restfile.Document
 	unparsed              bool
-	cacheCurrent          bool
 	reportWorkspaceErrors bool
 }
 
@@ -73,8 +71,9 @@ func (m *Model) installFile(path string, data []byte) tea.Cmd {
 	m.watchFile(path, data)
 	m.setHistoryScopeForFile(path)
 	m.syncHistory()
-	if len(m.requestItems) > 0 {
-		m.syncEditorWithRequestSelection(-1)
+	if len(doc.Requests) > 0 {
+		m.moveCursorToLine(doc.Requests[0].LineRange.Start)
+		m.setActiveRequest(doc.Requests[0])
 	}
 	return m.refreshGitStatusCmd()
 }
@@ -113,15 +112,16 @@ func (m *Model) saveFileWithOutcome() (saveFileOutcome, tea.Cmd) {
 	content := []byte(m.editor.Value())
 	if err := fsx.WriteInPlace(m.currentFile, content, 0o644); err != nil {
 		// Track what the failed write left, so the watcher does not report it as an outside change.
-		disk, _ := os.ReadFile(m.currentFile)
+		disk, readErr := os.ReadFile(m.currentFile)
 		m.watchFile(m.currentFile, disk)
-		if !bytes.Equal(disk, content) {
-			m.markDirty()
-		}
+		m.fileStale = readErr != nil
+		m.savedText = editorText(string(disk))
+		m.setDirty(m.dirty || m.fileStale || string(content) != m.savedText)
 		return saveFileOutcomeFailed, statusCmd(statusError, fmt.Sprintf("save failed: %v", err))
 	}
 	m.watchFile(m.currentFile, content)
-	m.refreshCurrentDocument(content)
+	m.refreshCurrentDocument()
+	m.markSaved()
 	m.settleRecordExports(m.currentFile, m.doc)
 	status := savedStatus(m.currentFile, m.doc).then(m.reloadEnvFile(m.currentFile))
 	return saveFileOutcomeSaved, batchCommands(m.refreshGitStatusCmd(), statusMsgCmd(status))
@@ -188,10 +188,7 @@ func (m *Model) ensureWorkspaceFile(path string) bool {
 }
 
 func (m *Model) reparseDocument() tea.Cmd {
-	wasDirty := m.dirty
-	m.refreshCurrentDocument([]byte(m.editor.Value()))
-	// Reparse refreshes derived UI state from the editor buffer. It is not a save.
-	m.dirty = wasDirty
+	m.refreshCurrentDocument()
 	return batchCommands(
 		m.refreshGitStatusCmd(),
 		m.scheduleMockReload(0),
@@ -234,7 +231,8 @@ func manualDirtyReloadMessage() string {
 // environment file, it also reloads the catalog.
 func (m *Model) applyDiskContent(path string, data []byte, opt diskContentOptions) statusMsg {
 	m.replaceEditorContent(string(data), editorContentOptions(opt))
-	m.refreshCurrentDocument(data)
+	m.refreshCurrentDocument()
+	m.markSaved()
 	m.watchFile(path, data)
 	return m.reloadEnvFile(path)
 }
@@ -242,10 +240,6 @@ func (m *Model) applyDiskContent(path string, data []byte, opt diskContentOption
 func (m *Model) replaceEditorWithDocument(
 	repl editorDocumentReplacement,
 ) error {
-	if repl.cacheCurrent && m.currentFile != "" && m.doc != nil {
-		m.cacheDoc(m.currentFile, m.doc)
-	}
-
 	m.forgetFileWatch(m.currentFile)
 	m.currentFile = repl.path
 	m.cfg.FilePath = repl.path
@@ -256,9 +250,8 @@ func (m *Model) replaceEditorWithDocument(
 	m.currentRequest = nil
 	m.activeRequestKey = ""
 	m.activeRequestTitle = ""
-	m.setDocumentState(repl.doc, !repl.unparsed)
-	m.syncRegistry(m.doc)
-	m.syncRequestList(m.doc)
+	m.installDocument(repl.doc, !repl.unparsed)
+	m.markSaved()
 
 	entries, err := m.syncWorkspaceEntries()
 	if err != nil {
@@ -271,7 +264,6 @@ func (m *Model) replaceEditorWithDocument(
 		})
 	}
 	m.rebuildNavigator(entries)
-	m.markClean()
 	return nil
 }
 
@@ -314,28 +306,50 @@ func (m *Model) docMatchesEditor() bool {
 	return m.doc != nil && m.docParsed && m.docRev == m.editor.Revision()
 }
 
-func (m *Model) refreshCurrentDocument(content []byte) {
-	doc, parsed := parseEditableDocument(m.currentFile, content)
-	m.setDocumentState(doc, parsed)
-	m.syncRegistry(m.doc)
-	m.syncRequestList(m.doc)
-	entries := m.syncWorkspaceEntriesStatus()
-	m.rebuildNavigator(entries)
-	m.resetCursorSync()
-	m.updateEditorStyler(m.currentFile)
-	if req := m.findRequestByKey(m.activeRequestKey); req != nil {
-		m.currentRequest = req
+func (m *Model) refreshNavigator() {
+	if files.IsRequest(m.currentFile) {
+		m.syncDocument()
 	}
-	m.markClean()
 }
 
-func (m *Model) markDirty() {
-	m.dirty = true
-	m.clearPendingCrossFileNavigation()
+// Reusing the parsed document keeps @const values stable between runs.
+func (m *Model) syncDocument() *restfile.Document {
+	if m.docMatchesEditor() && m.doc.Path == m.currentFile && string(m.doc.Raw) == m.editor.Value() {
+		return m.doc
+	}
+	m.installDocument(parser.Parse(m.currentFile, []byte(m.editor.Value())), true)
+	m.syncNavigatorRows()
+	return m.doc
 }
 
-func (m *Model) markClean() {
-	m.dirty = false
+func (m *Model) refreshCurrentDocument() {
+	m.installDocument(parseEditableDocument(m.currentFile, []byte(m.editor.Value())))
+	m.rebuildNavigator(m.syncWorkspaceEntriesStatus())
+	m.updateEditorStyler(m.currentFile)
+}
+
+func (m *Model) installDocument(doc *restfile.Document, parsed bool) {
+	m.setDocumentState(doc, parsed)
+	m.syncRegistry(doc)
+	m.syncActiveRequest()
+	m.resetCursorSync()
+}
+
+// After an external change, undo can restore text that's no longer on disk.
+func (m *Model) noteTextChange() {
+	m.setDirty(m.fileStale || m.editor.Value() != m.savedText)
+}
+
+// Cache only saved text so discarded edits don't reappear in the navigator.
+func (m *Model) markSaved() {
+	m.cacheDoc(m.currentFile, m.doc)
+	m.savedText = m.editor.Value()
+	m.editor.endUndoGroup() // Don't group edits across a save.
+	m.setDirty(false)
+}
+
+func (m *Model) setDirty(dirty bool) {
+	m.dirty = dirty
 	m.clearPendingCrossFileNavigation()
 }
 
@@ -344,9 +358,11 @@ func (m *Model) updateEditorStyler(path string) {
 	m.editor.setDiagnosticOverlay(m.visibleDiagnostics())
 }
 
+// Normalize before parsing so opening a file doesn't invalidate its rows.
 func parseEditableDocument(path string, data []byte) (*restfile.Document, bool) {
+	data = []byte(editorText(string(data)))
 	if path != "" && !files.IsRequest(path) {
-		return &restfile.Document{Path: path, Raw: append([]byte(nil), data...)}, false
+		return &restfile.Document{Path: path, Raw: data}, false
 	}
 	return parser.Parse(path, data), true
 }
