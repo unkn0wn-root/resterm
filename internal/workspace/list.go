@@ -230,20 +230,12 @@ func (l *lister) refEntry(src, ref string) (files.Entry, bool) {
 }
 
 func (l *lister) entryFor(path string, kind files.Kind) (files.Entry, bool) {
-	pathAbs, err := filepath.Abs(filepath.Clean(path))
-	if err != nil {
-		pathAbs = filepath.Clean(path)
-	}
-
-	rel, err := filepath.Rel(l.rootAbs, pathAbs)
-	if err != nil {
-		return files.Entry{}, false
-	}
-	if relEscapesRoot(rel) {
+	rel, ok := relToRoot(l.rootAbs, path)
+	if !ok {
 		return files.Entry{}, false
 	}
 
-	info, err := os.Stat(pathAbs)
+	info, err := os.Stat(path)
 	if err != nil || info.IsDir() {
 		return files.Entry{}, false
 	}
@@ -283,6 +275,35 @@ func isDynamicRef(ref string) bool {
 		}
 	}
 	return false
+}
+
+// EntryPath returns the path List would use for this file.
+// It reports false if path is empty or outside root.
+func EntryPath(root, path string) (string, bool) {
+	if path == "" {
+		return "", false
+	}
+	rootAbs, err := filepath.Abs(root)
+	if err != nil {
+		return "", false
+	}
+	rel, ok := relToRoot(rootAbs, path)
+	if !ok {
+		return "", false
+	}
+	return filepath.Join(root, rel), true
+}
+
+func relToRoot(rootAbs, path string) (string, bool) {
+	pathAbs, err := filepath.Abs(path)
+	if err != nil {
+		pathAbs = filepath.Clean(path)
+	}
+	rel, err := filepath.Rel(rootAbs, pathAbs)
+	if err != nil || relEscapesRoot(rel) {
+		return "", false
+	}
+	return rel, true
 }
 
 func relEscapesRoot(rel string) bool {

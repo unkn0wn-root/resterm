@@ -549,6 +549,11 @@ func normalizeLineEndings(runes []rune) []rune {
 	return n
 }
 
+// Normalize returns the text SetValue would store.
+func Normalize(s string) string {
+	return string(runeutil.NewSanitizer().Sanitize(normalizeLineEndings([]rune(s))))
+}
+
 // Value returns the value of the text input.
 func (m Model) Value() string {
 	if m.value == nil {

@@ -2497,3 +2497,16 @@ func TestWriterRefusesCharactersTheEditorDrops(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeMatchesSetValue(t *testing.T) {
+	for _, s := range []string{"", "a\nb", "a\r\nb\r\n", "a\rb\r\r\nc", "\ta\tb", "a\x00b\ac", "caf\u00e9 \U0001f600", "a\xffb"} {
+		m := New()
+		m.SetValue(s)
+		if got := Normalize(s); got != m.Value() {
+			t.Errorf("Normalize(%q) = %q, SetValue stored %q", s, got, m.Value())
+		}
+	}
+	if got, want := Normalize("\ta\r\nb\rc\x00"), "    a\nb\nc"; got != want {
+		t.Errorf("Normalize = %q, want %q", got, want)
+	}
+}

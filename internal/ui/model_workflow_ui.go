@@ -3,8 +3,6 @@ package ui
 import (
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
@@ -64,25 +62,6 @@ func (m *Model) selectWorkflowItemByKey(key string) bool {
 		}
 	}
 	return false
-}
-
-func (m *Model) runSelectedWorkflow() tea.Cmd {
-	if m.doc == nil {
-		m.setStatusMessage(statusMsg{text: "No document loaded", level: statusWarn})
-		return nil
-	}
-	item, ok := m.workflowList.SelectedItem().(workflowListItem)
-	if !ok || item.workflow == nil {
-		m.setStatusMessage(statusMsg{text: "No workflow selected", level: statusWarn})
-		return nil
-	}
-
-	wf := *item.workflow
-	m.setHistoryWorkflow(wf.Name)
-	if key := workflowKey(item.workflow); key != "" {
-		m.workflowSelectionKey = key
-	}
-	return m.startWorkflowRun(m.doc, wf, m.runOptions())
 }
 
 func (m *Model) setHistoryWorkflow(name string) {

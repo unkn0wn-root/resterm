@@ -173,8 +173,12 @@ func (e *requestEditor) SourceLine(line int) parser.SourceLine {
 	return e.styler.sourceLine(line)
 }
 
+func editorText(text string) string {
+	return textarea.Normalize(strings.TrimPrefix(text, str.BOM))
+}
+
 func (e *requestEditor) SetValue(value string) {
-	value = strings.TrimPrefix(value, str.BOM)
+	value = editorText(value)
 	if e.Value() == value {
 		return
 	}

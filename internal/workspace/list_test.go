@@ -348,6 +348,32 @@ Content-Type: application/json
 	}
 }
 
+func TestEntryPathMatchesList(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "ws")
+	file := filepath.Join(root, "sub", "a.http")
+	writeFile(t, file, "GET https://example.com\n")
+	writeFile(t, filepath.Join(dir, "ws2", "a.http"), "GET https://example.com\n")
+	t.Chdir(root)
+
+	for _, r := range []string{root, ".", "", "./", "../ws", root + "/../ws"} {
+		entries, err := List(r, ListOptions{Recursive: true})
+		if err != nil || len(entries) != 1 {
+			t.Fatalf("List(%q) = %+v, %v", r, entries, err)
+		}
+		for _, path := range []string{file, "sub/a.http", "./sub/a.http", "../ws/sub/a.http"} {
+			if got, ok := EntryPath(r, path); !ok || got != entries[0].Path {
+				t.Errorf("EntryPath(%q, %q) = %q, %v, want %q", r, path, got, ok, entries[0].Path)
+			}
+		}
+		for _, path := range []string{"", "../ws2/a.http", filepath.Join(dir, "ws2", "a.http"), ".."} {
+			if got, ok := EntryPath(r, path); ok {
+				t.Errorf("EntryPath(%q, %q) = %q, want none", r, path, got)
+			}
+		}
+	}
+}
+
 func entryKinds(entries []files.Entry) map[string]files.Kind {
 	out := make(map[string]files.Kind, len(entries))
 	for _, e := range entries {

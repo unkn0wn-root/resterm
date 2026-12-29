@@ -740,9 +740,8 @@ func New(cfg Config) Model {
 	model.diagnostics.disabled = !cfg.Settings.Editor.DiagnosticsEnabled()
 	_ = model.setInsertMode(false, false)
 
-	model.setDocumentState(initialDoc, initialParsed)
-	model.syncRegistry(model.doc)
-	model.syncRequestList(model.doc)
+	model.installDocument(initialDoc, initialParsed)
+	model.markClean()
 	model.rebuildNavigator(entries)
 	if hs := model.historyStore(); hs != nil {
 		_ = hs.Load()

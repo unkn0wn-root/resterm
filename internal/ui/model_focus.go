@@ -76,6 +76,9 @@ func (m *Model) setFocus(target paneFocus) tea.Cmd {
 		return nil
 	}
 	prev := m.focus
+	if region == paneRegionSidebar && !m.navigatorPaneFocused() {
+		m.refreshNavigator()
+	}
 	m.focus = target
 	m.clearRequestDetailStatus()
 	if target != focusResponse {

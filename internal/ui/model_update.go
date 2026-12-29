@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"bytes"
 	"fmt"
 	"maps"
 	"slices"
@@ -594,25 +595,6 @@ func isSpaceKey(msg tea.KeyMsg) bool {
 	}
 }
 
-func (m *Model) canPreviewOnSpace() bool {
-	if len(m.requestItems) == 0 {
-		return false
-	}
-	if m.showHelp || m.showEnvSelector {
-		return false
-	}
-	switch m.focus {
-	case focusRequests:
-		return true
-	case focusEditor:
-		return !m.editorInsertMode
-	case focusFile:
-		return true
-	default:
-		return false
-	}
-}
-
 func canonicalShortcutKey(msg tea.KeyMsg) string {
 	key := msg.String()
 	if key == "" {
@@ -654,26 +636,6 @@ func (m *Model) clearRepeatChord() {
 	m.repeatChordActive = false
 	m.repeatChordPrefix = ""
 	m.repeatChordKey = ""
-}
-
-func (m *Model) navGate(kind navigator.Kind, warn string) bool {
-	if m.navigator == nil {
-		return true
-	}
-	sel := m.navigator.Selected()
-	if sel == nil {
-		return true
-	}
-	if sel.Kind != kind {
-		return false
-	}
-	if !fsx.SamePath(sel.Payload.FilePath, m.currentFile) {
-		if warn != "" {
-			m.setStatusMessage(statusMsg{text: warn, level: statusInfo})
-		}
-		return false
-	}
-	return true
 }
 
 type pendingCrossFileNavigation struct {
@@ -785,56 +747,26 @@ func navRequestIndex(id string) int {
 	return idx
 }
 
-func (m *Model) selectRequestForNode(req *restfile.Request, id string) bool {
-	if req == nil {
-		return false
-	}
-	if key := requestKey(req); key != "" && m.selectRequestItemByKey(key) {
-		return true
-	}
-	if idx := navRequestIndex(id); idx >= 0 && idx < len(m.requestItems) {
-		m.requestList.Select(idx)
-		return true
-	}
-	return false
-}
-
-type navReqPrep struct {
-	request *restfile.Request
-	cmds    []tea.Cmd
-	ok      bool
-}
-
-func (m *Model) resolveNavReq(action string, retryHint string) navReqPrep {
-	if m.navigator == nil {
-		return navReqPrep{}
-	}
-	n := m.navigator.Selected()
-	if n == nil || n.Kind != navigator.KindRequest {
-		return navReqPrep{}
-	}
+// If the file changed, the same row ID could run a different request.
+// Refresh the rows and let the user retry.
+func (m *Model) openNavigatorRow(
+	n *navigator.Node[any],
+	action string,
+	retryHint string,
+) (*navigator.Node[any], []tea.Cmd) {
 	if !m.confirmCrossFileNavigation(n, action, retryHint) {
-		return navReqPrep{cmds: []tea.Cmd{func() tea.Msg { return nil }}}
+		return nil, nil
 	}
-	req, ok := n.Payload.Data.(*restfile.Request)
-	if !ok || req == nil {
-		return navReqPrep{}
+	listed := m.listedDoc(n.Payload.FilePath)
+	cmds, opened := m.ensureNavigatorFile(n)
+	if !opened {
+		return nil, cmds
 	}
-	cmds, okFile := m.ensureNavigatorFile(n)
-	if !okFile {
-		if len(cmds) == 0 {
-			return navReqPrep{}
-		}
-		return navReqPrep{cmds: cmds}
+	if doc := m.syncDocument(); listed == nil || !bytes.Equal(listed.Raw, doc.Raw) {
+		m.setStatusMessage(statusMsg{text: navigatorRowsChangedStatus, level: statusWarn, noModal: true})
+		return nil, cmds
 	}
-	if !m.selectRequestForNode(req, n.ID) {
-		m.setStatusMessage(statusMsg{text: "Request not found in file", level: statusWarn})
-		if len(cmds) == 0 {
-			return navReqPrep{}
-		}
-		return navReqPrep{cmds: cmds}
-	}
-	return navReqPrep{request: req, cmds: cmds, ok: true}
+	return m.navigator.Find(n.ID), cmds
 }
 
 func (m *Model) revealLineRangeInEditor(r restfile.LineRange) {
@@ -852,101 +784,52 @@ func (m *Model) revealLineRangeInEditor(r restfile.LineRange) {
 	m.editor.SetViewStart(offset)
 }
 
-func (m *Model) revealRequestInEditor(req *restfile.Request) {
-	if req == nil {
-		return
-	}
+func (m *Model) goToRequest(req *restfile.Request) {
 	m.revealLineRangeInEditor(req.LineRange)
+	m.moveCursorToLine(req.LineRange.Start)
+	m.setActiveRequest(req)
 }
 
-func (m *Model) jumpToNavigatorRequest(req *restfile.Request, moveCursor bool) {
-	if req == nil {
-		return
-	}
-	m.revealRequestInEditor(req)
-	if moveCursor {
-		m.syncEditorWithRequestSelection(-1)
-	}
+func (m *Model) goToWorkflow(wf *restfile.Workflow) {
+	m.revealLineRangeInEditor(wf.LineRange)
+	m.moveCursorToLine(wf.LineRange.Start)
 }
 
-type navWfPrep struct {
-	workflow *restfile.Workflow
-	cmds     []tea.Cmd
-	ok       bool
-}
-
-func (m *Model) resolveNavWf(action string, retryHint string) navWfPrep {
+// Space previews requests but runs workflows.
+func (m *Model) runNavigatorRow(execute bool) (tea.Cmd, bool) {
 	if m.navigator == nil {
-		return navWfPrep{}
+		return nil, false
 	}
 	n := m.navigator.Selected()
-	if n == nil || n.Kind != navigator.KindWorkflow {
-		return navWfPrep{}
+	if n == nil {
+		return nil, false
 	}
-	if !m.confirmCrossFileNavigation(n, action, retryHint) {
-		return navWfPrep{cmds: []tea.Cmd{func() tea.Msg { return nil }}}
-	}
-	wf, ok := n.Payload.Data.(*restfile.Workflow)
-	if !ok || wf == nil {
-		return navWfPrep{}
-	}
-	cmds, okFile := m.ensureNavigatorFile(n)
-	if !okFile {
-		if len(cmds) == 0 {
-			return navWfPrep{}
-		}
-		return navWfPrep{cmds: cmds}
-	}
-	if !m.selectWorkflowForNode(wf, n.ID) {
-		m.setStatusMessage(statusMsg{text: "Workflow not found in file", level: statusWarn})
-		if len(cmds) == 0 {
-			return navWfPrep{}
-		}
-		return navWfPrep{cmds: cmds}
-	}
-	if item, ok := m.workflowList.SelectedItem().(workflowListItem); ok && item.workflow != nil {
-		wf = item.workflow
-	}
-	m.workflowSelectionKey = workflowKey(wf)
-	return navWfPrep{workflow: wf, cmds: cmds, ok: true}
-}
-
-func (m *Model) jumpToNavigatorWorkflow(wf *restfile.Workflow, moveCursor bool) {
-	if wf == nil {
-		return
-	}
-	m.revealLineRangeInEditor(wf.LineRange)
-	if moveCursor {
-		m.moveCursorToLine(wf.LineRange.Start)
+	switch n.Kind {
+	case navigator.KindRequest:
+		return m.sendNavigatorRequest(n, execute), true
+	case navigator.KindWorkflow:
+		return m.sendNavigatorWorkflow(n), true
+	default:
+		return nil, false
 	}
 }
 
-func (m *Model) sendNavigatorRequest(execute bool) tea.Cmd {
+func (m *Model) sendNavigatorRequest(n *navigator.Node[any], execute bool) tea.Cmd {
 	action := navActionRequestPreview
 	hint := "Press Space again to preview."
+	run := m.previewRequest
 	if execute {
 		action = navActionRequestSend
 		hint = "Press Enter again to send."
+		run = m.sendRequest
 	}
-	prep := m.resolveNavReq(action, hint)
-	if !prep.ok {
-		if len(prep.cmds) == 0 {
-			return nil
-		}
-		return tea.Batch(prep.cmds...)
+	n, cmds := m.openNavigatorRow(n, action, hint)
+	if n == nil {
+		return batchCommands(cmds...)
 	}
-	cmds := prep.cmds
-	m.jumpToNavigatorRequest(prep.request, false)
-	if cmd := m.setFocus(focusRequests); cmd != nil {
-		cmds = append(cmds, cmd)
-	}
-	if cmd := m.sendRequestFromList(execute); cmd != nil {
-		cmds = append(cmds, cmd)
-	}
-	if len(cmds) == 0 {
-		return nil
-	}
-	return tea.Batch(cmds...)
+	req := n.Payload.Data.(*restfile.Request)
+	m.goToRequest(req)
+	return batchCommands(append(cmds, m.setFocus(focusRequests), run(req))...)
 }
 
 func (m *Model) selectWorkflowForNode(wf *restfile.Workflow, id string) bool {
@@ -963,25 +846,15 @@ func (m *Model) selectWorkflowForNode(wf *restfile.Workflow, id string) bool {
 	return false
 }
 
-func (m *Model) sendNavigatorWorkflow() tea.Cmd {
-	prep := m.resolveNavWf(navActionWorkflowRun, "Press Enter/Space again to run.")
-	if !prep.ok {
-		if len(prep.cmds) == 0 {
-			return nil
-		}
-		return tea.Batch(prep.cmds...)
+func (m *Model) sendNavigatorWorkflow(n *navigator.Node[any]) tea.Cmd {
+	n, cmds := m.openNavigatorRow(n, navActionWorkflowRun, "Press Enter/Space again to run.")
+	if n == nil {
+		return batchCommands(cmds...)
 	}
-	cmds := prep.cmds
-	if cmd := m.setFocus(focusWorkflows); cmd != nil {
-		cmds = append(cmds, cmd)
-	}
-	if cmd := m.runSelectedWorkflow(); cmd != nil {
-		cmds = append(cmds, cmd)
-	}
-	if len(cmds) == 0 {
-		return nil
-	}
-	return tea.Batch(cmds...)
+	wf := n.Payload.Data.(*restfile.Workflow)
+	m.setHistoryWorkflow(wf.Name)
+	run := m.startWorkflowRun(m.doc, *wf, m.runOptions())
+	return batchCommands(append(cmds, m.setFocus(focusWorkflows), run)...)
 }
 
 func (m *Model) handleShortcutKey(key string, msg tea.KeyMsg) (tea.Cmd, bool) {
@@ -1401,18 +1274,8 @@ func (m *Model) handleKeyWithChord(msg tea.KeyMsg, allowChord bool) tea.Cmd {
 		return combine(cmd)
 	}
 
-	if isSpaceKey(msg) && m.canPreviewOnSpace() {
-		if m.focus == focusRequests {
-			if cmd := m.sendNavigatorRequest(false); cmd != nil {
-				return combine(cmd)
-			}
-		}
-		if !m.navGate(navigator.KindRequest, navigatorRequestPreviewStatus) {
-			return combine(nil)
-		}
-		if cmd := m.sendRequestFromList(false); cmd != nil {
-			return combine(cmd)
-		}
+	if isSpaceKey(msg) && m.focus == focusEditor && !m.editorInsertMode {
+		return combine(m.previewActiveRequest())
 	}
 
 	// In editor insert mode, Ctrl+N takes priority over the New Request binding.
@@ -1570,6 +1433,16 @@ func (m *Model) handleKeyWithChord(msg tea.KeyMsg, allowChord bool) tea.Cmd {
 		}
 	}
 
+	if m.navigatorPaneFocused() {
+		space := isSpaceKey(msg)
+		if space || keyStr == "enter" || m.isSendShortcut(msg) {
+			if cmd, ok := m.runNavigatorRow(!space); ok {
+				m.suppressFocusedComponentKey()
+				return combine(cmd)
+			}
+		}
+	}
+
 	if m.focus == focusFile {
 		switch keyStr {
 		case "enter":
@@ -1577,48 +1450,6 @@ func (m *Model) handleKeyWithChord(msg tea.KeyMsg, allowChord bool) tea.Cmd {
 				return combine(nil)
 			}
 			return combine(m.openSelectedFile())
-		}
-	}
-
-	if m.focus == focusRequests {
-		switch {
-		case keyStr == "enter":
-			if cmd := m.sendNavigatorRequest(true); cmd != nil {
-				return combine(cmd)
-			}
-			if !m.navGate(navigator.KindRequest, navigatorRequestSendStatus) {
-				return combine(nil)
-			}
-			return combine(m.sendRequestFromList(true))
-		case isSpaceKey(msg):
-			if cmd := m.sendNavigatorRequest(false); cmd != nil {
-				return combine(cmd)
-			}
-			if !m.navGate(navigator.KindRequest, navigatorRequestPreviewStatus) {
-				return combine(nil)
-			}
-			return combine(m.sendRequestFromList(false))
-		}
-	}
-
-	if m.focus == focusWorkflows {
-		switch {
-		case keyStr == "enter":
-			if cmd := m.sendNavigatorWorkflow(); cmd != nil {
-				return combine(cmd)
-			}
-			if !m.navGate(navigator.KindWorkflow, navigatorWorkflowRunStatus) {
-				return combine(nil)
-			}
-			return combine(m.runSelectedWorkflow())
-		case isSpaceKey(msg):
-			if cmd := m.sendNavigatorWorkflow(); cmd != nil {
-				return combine(cmd)
-			}
-			if !m.navGate(navigator.KindWorkflow, navigatorWorkflowRunStatus) {
-				return combine(nil)
-			}
-			return combine(m.runSelectedWorkflow())
 		}
 	}
 

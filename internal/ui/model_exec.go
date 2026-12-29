@@ -11,7 +11,6 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/engine/core"
 	rqeng "github.com/unkn0wn-root/resterm/internal/engine/request"
-	"github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/tracebudget"
@@ -204,32 +203,14 @@ type activeReqExec struct {
 	wrap func(tea.Cmd) tea.Cmd
 }
 
-// Reuse the parsed document while the buffer is unchanged, so @const helpers keep their values.
-func (m *Model) ensureCurrentDocument(content string) *restfile.Document {
-	if m.docMatchesEditor() && m.doc.Path == m.currentFile && string(m.doc.Raw) == content {
-		return m.doc
-	}
-	doc := parser.Parse(m.currentFile, []byte(content))
-	m.setDocument(doc)
-	m.syncRequestList(doc)
-	m.syncRegistry(doc)
-	return doc
-}
-
 func (m *Model) prepareActiveRequestExec() (*activeReqExec, tea.Cmd) {
-	content := m.editor.Value()
-	doc := m.ensureCurrentDocument(content)
+	doc := m.syncDocument()
 	rc := m.restorePane(paneRegionResponse)
-	wrap := func(cmd tea.Cmd) tea.Cmd {
-		return batchCommands(rc, cmd)
-	}
-
 	if err := docErr(doc); err != nil {
-		return nil, wrap(m.failErr(err))
+		return nil, batchCommands(rc, m.failErr(err))
 	}
 
-	cursorLine := currentCursorLine(m.editor)
-	req, _, err := m.requestAtCursor(doc, content, cursorLine)
+	req, _, err := m.requestAtCursor(doc, m.editor.Value(), currentCursorLine(m.editor))
 	if err != nil {
 		return nil, func() tea.Msg {
 			return statusMsg{text: err.Error(), level: statusWarn}
@@ -240,7 +221,10 @@ func (m *Model) prepareActiveRequestExec() (*activeReqExec, tea.Cmd) {
 			return statusMsg{text: "No request at cursor", level: statusWarn}
 		}
 	}
+	return m.newRequestExec(req, rc), nil
+}
 
+func (m *Model) newRequestExec(req *restfile.Request, rc tea.Cmd) *activeReqExec {
 	m.setActiveRequest(req)
 
 	cloned := req.Clone()
@@ -248,7 +232,10 @@ func (m *Model) prepareActiveRequestExec() (*activeReqExec, tea.Cmd) {
 	m.testResults = nil
 	m.scriptError = nil
 
-	return &activeReqExec{doc: doc, req: cloned, opts: m.runOptions(), wrap: wrap}, nil
+	wrap := func(cmd tea.Cmd) tea.Cmd {
+		return batchCommands(rc, cmd)
+	}
+	return &activeReqExec{doc: m.doc, req: cloned, opts: m.runOptions(), wrap: wrap}
 }
 
 func (m *Model) sendActiveRequest() tea.Cmd {
@@ -256,13 +243,25 @@ func (m *Model) sendActiveRequest() tea.Cmd {
 		return cmd
 	}
 	st, cmd := m.prepareActiveRequestExec()
-	if cmd != nil {
+	if st == nil {
 		return cmd
 	}
-	if st == nil {
-		return nil
-	}
+	return m.startRequest(st)
+}
 
+// sendRequest expects req to belong to m.doc.
+func (m *Model) sendRequest(req *restfile.Request) tea.Cmd {
+	if cmd, ok := m.cancelForSend(); !ok {
+		return cmd
+	}
+	rc := m.restorePane(paneRegionResponse)
+	if err := docErr(m.doc); err != nil {
+		return batchCommands(rc, m.failErr(err))
+	}
+	return m.startRequest(m.newRequestExec(req, rc))
+}
+
+func (m *Model) startRequest(st *activeReqExec) tea.Cmd {
 	if st.req.Metadata.ForEach != nil {
 		if spec := m.compareSpecForRequest(st.req); spec != nil {
 			m.setStatusMessage(
@@ -360,14 +359,12 @@ func (m *Model) explainActiveRequest() tea.Cmd {
 // @compare metadata so users can reuse the same editor workflow while honoring
 // --compare selections.
 func (m *Model) startConfigCompareFromEditor() tea.Cmd {
-	content := m.editor.Value()
-	doc := m.ensureCurrentDocument(content)
+	doc := m.syncDocument()
 	if err := docErr(doc); err != nil {
 		return batchCommands(m.restorePane(paneRegionResponse), m.failErr(err))
 	}
 
-	cursorLine := currentCursorLine(m.editor)
-	req, _, err := m.requestAtCursor(doc, content, cursorLine)
+	req, _, err := m.requestAtCursor(doc, m.editor.Value(), currentCursorLine(m.editor))
 	if err != nil {
 		m.setStatusMessage(statusMsg{level: statusWarn, text: err.Error()})
 		return nil

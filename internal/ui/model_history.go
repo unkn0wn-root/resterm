@@ -1442,21 +1442,6 @@ func (m *Model) selectRequestItemByKey(key string) bool {
 	return false
 }
 
-func (m *Model) sendRequestFromList(execute bool) tea.Cmd {
-	item, ok := m.requestList.SelectedItem().(requestListItem)
-	if !ok {
-		return nil
-	}
-
-	m.moveCursorToLine(item.line)
-	m.setActiveRequest(item.request)
-
-	if !execute {
-		return m.previewRequest(item.request)
-	}
-	return m.sendActiveRequest()
-}
-
 func (m *Model) syncEditorWithRequestSelection(previousIndex int) {
 	idx := m.requestList.Index()
 	if idx == previousIndex {
@@ -1471,10 +1456,22 @@ func (m *Model) syncEditorWithRequestSelection(previousIndex int) {
 	m.setActiveRequest(item.request)
 }
 
-func (m *Model) previewRequest(req *restfile.Request) tea.Cmd {
-	if req == nil {
-		return nil
+func (m *Model) previewActiveRequest() tea.Cmd {
+	doc := m.syncDocument()
+	line := currentCursorLine(m.editor)
+	req, _ := requestAtLine(doc, line)
+	if wf, _ := workflowAtLine(doc, line); req == nil && wf == nil {
+		req = m.findRequestByKey(m.activeRequestKey)
 	}
+	if req == nil {
+		return statusCmd(statusWarn, "No request at cursor")
+	}
+	m.moveCursorToLine(req.LineRange.Start)
+	m.setActiveRequest(req)
+	return m.previewRequest(req)
+}
+
+func (m *Model) previewRequest(req *restfile.Request) tea.Cmd {
 	preview := rqeng.RenderRequestText(req)
 	title := strings.TrimSpace(m.statusRequestTitle(m.doc, req))
 	if title == "" {
@@ -1928,7 +1925,6 @@ func (m *Model) loadHistoryDocument(doc *restfile.Document, requestText string) 
 	_ = m.replaceEditorWithDocument(editorDocumentReplacement{
 		value:                 requestText,
 		doc:                   doc,
-		cacheCurrent:          true,
 		reportWorkspaceErrors: true,
 	})
 	m.setActiveRequest(doc.Requests[0])

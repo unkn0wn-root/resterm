@@ -203,7 +203,7 @@ func (m *Model) handleRecordExport(msg recordExportMsg) tea.Cmd {
 func (m *Model) insertRecordExport(msg recordExportMsg) {
 	start := strings.Count(m.editor.Value(), "\n") + 1
 	m.editor.replaceValue(msg.text)
-	m.refreshCurrentDocument([]byte(m.editor.Value()))
+	m.refreshCurrentDocument()
 	m.markDirty()
 	m.revealLineRangeInEditor(restfile.LineRange{Start: start, End: strings.Count(msg.text, "\n") + 1})
 

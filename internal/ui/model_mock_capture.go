@@ -40,7 +40,7 @@ func (m *Model) captureMockResponse() tea.Cmd {
 		Start: start,
 		End:   start + strings.Count(block, "\n"),
 	})
-	m.refreshCurrentDocument([]byte(m.editor.Value()))
+	m.refreshCurrentDocument()
 	m.markDirty()
 	m.suppressEditorKey = true
 

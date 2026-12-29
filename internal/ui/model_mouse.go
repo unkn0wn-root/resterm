@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/files"
 	"github.com/unkn0wn-root/resterm/internal/fsx"
+	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/ui/navigator"
 	"github.com/unkn0wn-root/resterm/internal/ui/textarea"
 )
@@ -31,6 +33,7 @@ type mouseArea int
 type mouseClickState struct {
 	area   mouseArea
 	target string
+	doc    *restfile.Document
 	x      int
 	y      int
 	at     time.Time
@@ -92,23 +95,28 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Cmd, bool) {
 }
 
 func (m *Model) consumeMouseClick(area mouseArea, target string, x, y int) bool {
-	now := time.Now()
-	last := m.lastMouseClick
+	repeated := m.repeatsMouseClick(area, target, x, y)
 	m.lastMouseClick = mouseClickState{
 		area:   area,
 		target: target,
+		doc:    m.doc,
 		x:      x,
 		y:      y,
-		at:     now,
+		at:     time.Now(),
 	}
+	return repeated
+}
 
+func (m *Model) repeatsMouseClick(area mouseArea, target string, x, y int) bool {
+	last := m.lastMouseClick
 	if target == "" || last.target == "" {
 		return false
 	}
-	if last.area != area || last.target != target {
+	// A reparse can reuse a row ID for a different request.
+	if last.area != area || last.target != target || last.doc != m.doc {
 		return false
 	}
-	if now.Sub(last.at) > mouseDoubleClickDelay {
+	if time.Since(last.at) > mouseDoubleClickDelay {
 		return false
 	}
 
@@ -243,31 +251,67 @@ func (m *Model) handleNavigatorMouseClick(outer mouseRect, x, y int) (tea.Cmd, b
 		return m.setFocus(focusFile), true
 	}
 
+	// The first click can move the selected row out from under the pointer.
+	sel := m.navigator.Selected()
+	if sel != nil && y == m.lastMouseClick.y && m.repeatsMouseClick(mouseAreaNavigator, sel.ID, x, y) {
+		m.lastMouseClick = mouseClickState{}
+		return m.activateNavigatorMouseNode(sel), true
+	}
+
 	row := y - body.y
-	if m.navigatorFilterVisible() {
-		filterH := 2
-		if row < filterH {
+	if header := m.renderNavigatorHeader(body.w, true, renderContext{}); header != "" {
+		headerH := lipgloss.Height(header)
+		if row < headerH {
 			m.ensureNavigatorFilter()
 			m.navigatorFilter.Focus()
 			_ = m.setFocus(focusFile)
 			return nil, true
 		}
-		row -= filterH
+		row -= headerH
 	}
 	rows := m.navigator.VisibleRows()
-	if row >= 0 && row < len(rows) {
-		n := rows[row].Node
-		if n != nil {
-			m.navigator.SelectByID(n.ID)
-			m.syncNavigatorSelection()
-			if m.consumeMouseClick(mouseAreaNavigator, n.ID, x, y) {
-				return m.activateNavigatorMouseNode(n), true
-			}
-			return nil, true
-		}
+	if row < 0 || row >= len(rows) {
+		return m.setFocus(focusFile), true
 	}
 
-	return m.setFocus(focusFile), true
+	n, found := m.selectClickedRow(rows[row].Node)
+	m.syncNavigatorSelection()
+	if !found {
+		m.setStatusMessage(statusMsg{text: navigatorRowsChangedStatus, level: statusWarn, noModal: true})
+	}
+	m.consumeMouseClick(mouseAreaNavigator, n.ID, x, y)
+	return nil, true
+}
+
+// Row IDs depend on position. After an edit, fall back to the file
+// unless the clicked row matches exactly once in both lists.
+func (m *Model) selectClickedRow(n *navigator.Node[any]) (*navigator.Node[any], bool) {
+	var old []*navigator.Node[any]
+	file := m.openFileNode()
+	if file != nil {
+		old = file.Children
+	}
+	m.refreshNavigator()
+	if !slices.Contains(old, n) || slices.Contains(file.Children, n) {
+		return n, m.navigator.SelectByID(n.ID)
+	}
+	now := rowsLike(file.Children, n)
+	if len(now) == 1 && len(rowsLike(old, n)) == 1 && m.navigator.SelectByID(now[0].ID) {
+		return now[0], true
+	}
+	m.navigator.SelectByID(file.ID)
+	return file, false
+}
+
+// Unnamed requests can share a URL across methods.
+func rowsLike(rows []*navigator.Node[any], n *navigator.Node[any]) []*navigator.Node[any] {
+	var out []*navigator.Node[any]
+	for _, r := range rows {
+		if r.Kind == n.Kind && r.Title == n.Title && (n.HasName || r.Method == n.Method) {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 func (m *Model) activateNavigatorMouseNode(n *navigator.Node[any]) tea.Cmd {
@@ -283,7 +327,7 @@ func (m *Model) activateNavigatorMouseNode(n *navigator.Node[any]) tea.Cmd {
 	case navigator.KindRequest:
 		return m.activateNavigatorMouseRequest()
 	case navigator.KindWorkflow:
-		return m.sendNavigatorWorkflow()
+		return m.sendNavigatorWorkflow(n)
 	default:
 		m.navigator.ToggleExpanded()
 		return nil
@@ -613,6 +657,7 @@ func (m *Model) scrollNavigatorBy(delta int) tea.Cmd {
 	if m.navigator == nil || delta == 0 {
 		return nil
 	}
+	m.lastMouseClick = mouseClickState{}
 	_ = m.setFocus(focusFile)
 	m.navigator.Move(delta)
 	m.syncNavigatorSelection()

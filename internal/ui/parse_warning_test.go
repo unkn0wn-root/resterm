@@ -383,7 +383,7 @@ func TestStatusBarWarningSectionTracksTheEditorRevision(t *testing.T) {
 			t.Fatal("segment must not describe an unparsed buffer")
 		}
 
-		model.refreshCurrentDocument([]byte(model.editor.Value()))
+		model.refreshCurrentDocument()
 		if !strings.Contains(stripANSIEscape(model.renderStatusBar()), "WARN line 2") {
 			t.Fatalf("reparse did not restore the warning:\n%s", stripANSIEscape(model.renderStatusBar()))
 		}

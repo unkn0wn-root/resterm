@@ -1209,9 +1209,6 @@ func TestNavigatorRequestEnterSendsFromSidebar(t *testing.T) {
 		t.Fatalf("expected active request to remain selected after navigator sync")
 	}
 
-	if !m.navGate(navigator.KindRequest, "") {
-		t.Fatalf("expected navGate to allow request actions for current file selection")
-	}
 	if idx := m.requestList.Index(); idx < 0 {
 		sel := m.navigator.Selected()
 		path := ""
@@ -1447,7 +1444,7 @@ DELETE https://example.com/resource
 	m := model
 	m.currentFile = "/tmp/workflow.http"
 	m.cfg.FilePath = m.currentFile
-	m.syncRequestList(m.doc)
+	m.installDocument(parser.Parse(m.currentFile, []byte(content)), true)
 
 	if len(m.doc.Workflows) == 0 {
 		t.Fatalf("expected parsed workflows in doc")
@@ -1568,7 +1565,7 @@ GET https://example.com
 	m := model
 	m.currentFile = "/tmp/workflow-stable.http"
 	m.cfg.FilePath = m.currentFile
-	m.syncRequestList(m.doc)
+	m.installDocument(parser.Parse(m.currentFile, []byte(content)), true)
 
 	wf := &m.doc.Workflows[0]
 	wfID := navigatorWorkflowID(m.currentFile, 0)
@@ -2058,7 +2055,7 @@ func TestNavigatorJumpScrollsLikeCursorSteps(t *testing.T) {
 		m := newTestModelWithDoc(longRequestFile(500))
 		m.editor.SetHeight(42)
 		m.moveCursorToLine(tt.from)
-		m.jumpToNavigatorWorkflow(&restfile.Workflow{LineRange: restfile.LineRange{Start: tt.start, End: tt.end}}, true)
+		m.goToWorkflow(&restfile.Workflow{LineRange: restfile.LineRange{Start: tt.start, End: tt.end}})
 		if line, view := currentCursorLine(m.editor), m.editor.ViewStart(); line != tt.start || view != tt.viewStart {
 			t.Errorf("%s: line %d view %d, want line %d view %d", tt.name, line, view, tt.start, tt.viewStart)
 		}

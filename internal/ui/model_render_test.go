@@ -344,10 +344,10 @@ func TestNavigatorRenderStateMarksCurrentFileAndActiveRequest(t *testing.T) {
 func TestNavigatorRenderStateUsesNavigatorNodeIDForEquivalentRequestPath(t *testing.T) {
 	content := "### first\n# @name first\nGET https://example.com/one\n\n### second\n# @name second\nPOST https://example.com/two\n"
 	model := newTestModelWithDoc(content)
-	file := filepath.Join(t.TempDir(), "nav-state.http")
-	nodePath := filepath.Dir(file) + string(filepath.Separator) + "." +
-		string(filepath.Separator) + filepath.Base(file)
-	model.currentFile = file
+	nodePath := filepath.Join(t.TempDir(), "nav-state.http")
+	t.Chdir(filepath.Dir(nodePath))
+	model.ws.root = filepath.Dir(nodePath)
+	model.currentFile = filepath.Base(nodePath)
 	model.activeRequestKey = requestKey(model.doc.Requests[1])
 
 	want := navigatorRequestID(nodePath, 1)
