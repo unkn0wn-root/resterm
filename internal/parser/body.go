@@ -71,13 +71,12 @@ func (b *documentBuilder) handleMethodLine(ln line) bool {
 	if !ok {
 		return false
 	}
-	if rl.err != nil {
-		b.addError(ln.no, rl.err.Error())
-		b.appendLine(ln.raw)
-		return true
-	}
 
 	b.ensureRequest(ln.no)
+	if rl.err != nil {
+		b.request.refused = true
+		b.pushError(secretDiagnostic(ln.no, rl.err.Error()))
+	}
 	b.request.http.SetMethodAndURL(rl.Method, rl.URL)
 	b.request.body.grpc = b.request.isGRPC()
 	if b.request.isGRPC() {
@@ -114,9 +113,8 @@ func (b *documentBuilder) handleHeaderLine(ln line) bool {
 	}
 	// Header names are never expanded, so nothing later can rescue the line.
 	// A name is still recorded so the request stays what the file says.
-	item := lineDiagnostic(ln.no, "invalid header name. Write Name: value, or put a blank line before the body")
+	item := secretDiagnostic(ln.no, "invalid header name. Write Name: value, or put a blank line before the body")
 	item.ID = idInvalidHeader
-	item.Secret = true
 	b.pushError(item)
 	if name != "" {
 		b.request.http.AddHeader(name, value, ln.no, valueCol)

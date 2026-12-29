@@ -27,7 +27,7 @@ type MethodLine struct {
 	Version version.HTTP
 }
 
-// ParseMethodLine parses an HTTP request line.
+// ParseMethodLine keeps the parsed fields on error so the caller can locate the request.
 func ParseMethodLine(line string) (ml MethodLine, ok bool, err error) {
 	if !isMethodLine(line) {
 		return MethodLine{}, false, nil
@@ -35,8 +35,8 @@ func ParseMethodLine(line string) (ml MethodLine, ok bool, err error) {
 
 	method, target := str.CutField(line)
 	url, ver, err := version.CutToken(target)
-	if err != nil || url == "" {
-		return MethodLine{}, false, err
+	if err == nil && url == "" {
+		return MethodLine{}, false, nil
 	}
 
 	method = strings.ToUpper(method)
@@ -47,7 +47,7 @@ func ParseMethodLine(line string) (ml MethodLine, ok bool, err error) {
 		Method:  method,
 		URL:     url,
 		Version: ver,
-	}, true, nil
+	}, err == nil, err
 }
 
 // ParseRequestLine parses a method request or a bare HTTP/WebSocket URL.
@@ -76,10 +76,7 @@ func parseURLLine(line string, schemes []string) (MethodLine, bool, error) {
 	if !hasScheme(url, schemes) {
 		return MethodLine{}, false, nil
 	}
-	if err != nil {
-		return MethodLine{}, false, err
-	}
-	return MethodLine{Method: stdhttp.MethodGet, URL: url, Version: ver}, true, nil
+	return MethodLine{Method: stdhttp.MethodGet, URL: url, Version: ver}, err == nil, err
 }
 
 func unwrapMatchingQuotes(s string) string {

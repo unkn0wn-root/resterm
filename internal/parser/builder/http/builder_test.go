@@ -72,17 +72,19 @@ func TestParseRequestLineIgnoresNonRequests(t *testing.T) {
 }
 
 func TestParseRequestLineRejectsUnsupportedVersion(t *testing.T) {
-	for _, line := range []string{
-		"GET {{base}}/two HTTP/1.0",
-		"http://example.com HTTP/3",
+	for line, url := range map[string]string{
+		"GET {{base}}/two HTTP/1.0":   "{{base}}/two",
+		"http://example.com HTTP/3":   "http://example.com",
+		`"http://example.com" HTTP/3`: "http://example.com",
+		"GET HTTP/3":                  "",
 	} {
-		_, ok, err := ParseRequestLine(line)
+		ml, ok, err := ParseRequestLine(line)
 		var unsupported *version.UnsupportedError
 		if !errors.As(err, &unsupported) {
 			t.Fatalf("ParseRequestLine(%q) error = %v, want *version.UnsupportedError", line, err)
 		}
-		if ok {
-			t.Fatalf("ParseRequestLine(%q) recognized a request", line)
+		if ok || ml.Method != "GET" || ml.URL != url {
+			t.Fatalf("ParseRequestLine(%q) = %+v, ok %v, want GET %q, not ok", line, ml, ok, url)
 		}
 	}
 }

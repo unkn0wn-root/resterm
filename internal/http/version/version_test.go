@@ -76,8 +76,8 @@ func TestCutTokenRejectsUnsupportedVersion(t *testing.T) {
 		if !errors.As(err, &unsupported) || unsupported.Token != token {
 			t.Fatalf("CutToken(%q) error = %v, want *UnsupportedError for %q", in, err, token)
 		}
-		if v != Unknown || out != in {
-			t.Fatalf("CutToken(%q) = %q, %v, want the text left alone", in, out, v)
+		if v != Unknown || out != url {
+			t.Fatalf("CutToken(%q) = %q, %v, want %q", in, out, v, url)
 		}
 	}
 }

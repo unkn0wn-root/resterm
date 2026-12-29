@@ -236,8 +236,8 @@ func TestParseMethodLineRejectsUnsupportedHTTPVersion(t *testing.T) {
 	for _, token := range []string{"HTTP/9.9", "HTTP/3", "http/0.9", "HTTP/1.0"} {
 		t.Run(token, func(t *testing.T) {
 			doc := Parse("bad.http", []byte("GET http://example.com/bad "+token+"\n"))
-			if len(doc.Requests) != 0 {
-				t.Fatalf("expected no request, got %q", doc.Requests[0].URL)
+			if req := firstRequest(t, doc); req.URL != "http://example.com/bad" {
+				t.Fatalf("url = %q", req.URL)
 			}
 			if len(doc.Errors) != 1 {
 				t.Fatalf("expected 1 parse error, got %#v", doc.Errors)
@@ -283,14 +283,49 @@ func TestParseWebSocketURLLineRejectsUnsupportedHTTPVersion(t *testing.T) {
 	for _, token := range []string{"HTTP/1.0", "HTTP/3"} {
 		t.Run(token, func(t *testing.T) {
 			doc := Parse("ws.http", []byte("### Socket\nws://example.com/chat "+token+"\n"))
-			if len(doc.Requests) != 0 {
-				t.Fatalf("expected no request, got %q", doc.Requests[0].URL)
+			if req := firstRequest(t, doc); req.URL != "ws://example.com/chat" {
+				t.Fatalf("url = %q", req.URL)
 			}
 			if len(doc.Errors) != 1 {
 				t.Fatalf("expected 1 parse error, got %#v", doc.Errors)
 			}
 			if err := doc.Errors[0]; err.Span.Start.Line != 2 || !strings.Contains(err.Message, token) {
 				t.Fatalf("unexpected error: %#v", err)
+			}
+		})
+	}
+}
+
+func TestParseRefusedRequestLineKeepsRequest(t *testing.T) {
+	const badVersion = `unsupported HTTP version "HTTP/9" (use HTTP/1.1 or HTTP/2)`
+	for _, tt := range []struct {
+		line, method, url, err string
+	}{
+		{"POST https://a.test HTTP/9", "POST", "https://a.test", badVersion},
+		{"ws://a.test HTTP/9", "GET", "ws://a.test", badVersion},
+	} {
+		t.Run(tt.line, func(t *testing.T) {
+			src := "### A\n# @name A\n# @grpc-plaintext true\n" + tt.line +
+				"\nX-A: b\n\nGET https://b.test\nmore\n\n### B\nGET https://c.test\n"
+			doc := Parse("refused.http", []byte(src))
+			if len(doc.Requests) != 2 {
+				t.Fatalf("got %d requests, want A and B", len(doc.Requests))
+			}
+			req := doc.Requests[0]
+			if req.Metadata.Name != "A" || req.Method != tt.method || req.URL != tt.url {
+				t.Fatalf("request = %q %s %q, want A %s %q", req.Metadata.Name, req.Method, req.URL, tt.method, tt.url)
+			}
+			if got := req.Headers.Get("X-A"); got != "b" {
+				t.Fatalf("X-A = %q, want b", got)
+			}
+			if want := "GET https://b.test\nmore"; req.Body.Text != want {
+				t.Fatalf("body = %q, want %q", req.Body.Text, want)
+			}
+			if len(doc.Errors) != 1 || doc.Errors[0].Message != tt.err || doc.Errors[0].Span.Start.Line != 4 {
+				t.Fatalf("errors = %+v, want only %q on line 4", doc.Errors, tt.err)
+			}
+			if !doc.Errors[0].Secret {
+				t.Fatal("the error quotes the line, which can hold a credential")
 			}
 		})
 	}

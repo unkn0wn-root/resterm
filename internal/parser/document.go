@@ -101,6 +101,13 @@ func lineDiagnostic(line int, msg string) restfile.ParseDiagnostic {
 	return restfile.ParseDiagnostic{Message: msg, Span: diag.Span{Start: diag.Pos{Line: line}}}
 }
 
+// secretDiagnostic suppresses the source excerpt, which may contain credentials.
+func secretDiagnostic(line int, msg string) restfile.ParseDiagnostic {
+	item := lineDiagnostic(line, msg)
+	item.Secret = true
+	return item
+}
+
 // leaves flattens joined errors but keeps a single-error wrapper as one leaf.
 func leaves(err error) []error {
 	if err == nil {
@@ -300,7 +307,7 @@ func (b *documentBuilder) flushRequest(next directive.Name) {
 			for _, d := range b.request.protocols {
 				b.fail(d, d.Spelling.Tag()+" cannot be combined with a GRPC request line")
 			}
-		} else {
+		} else if !b.request.refused {
 			for _, d := range b.request.grpcDirectives {
 				b.fail(d, d.Spelling.Tag()+" requires a GRPC request line")
 			}
@@ -373,10 +380,8 @@ func (b *documentBuilder) flushWorkflow(line int) {
 
 func (b *documentBuilder) finish(line int) {
 	if b.inBlock {
-		// The opening line may contain a secret. The rest can hide a mock.
-		item := lineDiagnostic(b.blockStartLine, "block comment missing */")
-		item.Secret = true
-		b.pushMockError(item)
+		// An unclosed comment can hide a mock, so the mock server needs this error too.
+		b.pushMockError(secretDiagnostic(b.blockStartLine, "block comment missing */"))
 	}
 	if cut := b.reader.abandon(); cut != nil {
 		b.failOpenDirective(cut)

@@ -685,6 +685,28 @@ func TestSourceSyntaxInExprAgreesWithParser(t *testing.T) {
 	}
 }
 
+func TestSourceSyntaxMatchesRequestLines(t *testing.T) {
+	for _, src := range []string{
+		"GET https://a.test\n\nbody\nGET https://b.test",
+		"GET https://a.test HTTP/9\nX-A: b\n\nbody\nGET https://b.test",
+		"ws://a.test HTTP/9\n\nbody",
+	} {
+		src += "\n\n###\nGET https://c.test\n"
+		body := make(map[int]bool)
+		for _, req := range Parse("agree.http", []byte(src)).Requests {
+			text := strings.Split(req.Body.Text, "\n")
+			for i, no := range req.Body.Lines {
+				body[no] = text[i] != ""
+			}
+		}
+		for no, got := range classifySource(src) {
+			if inBody := got.Kind == SourceLineLiteral; inBody != body[no+1] {
+				t.Errorf("%q line %d in body = %t, parser has %t", src, no+1, inBody, body[no+1])
+			}
+		}
+	}
+}
+
 func TestSourceSyntaxScriptArgsAgreesWithParser(t *testing.T) {
 	captures := []string{
 		"# @capture file id response.json.id",

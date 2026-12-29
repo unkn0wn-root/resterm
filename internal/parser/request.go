@@ -17,6 +17,7 @@ type requestBuilder struct {
 	startLine         int
 	opener            directive.Name
 	endsWorkflow      bool
+	refused           bool // already reported a request line error
 	sourcePath        string
 	metadata          restfile.RequestMetadata
 	variables         []restfile.Variable

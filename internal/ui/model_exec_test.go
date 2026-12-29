@@ -193,27 +193,49 @@ func TestInlineRequestStripsHTTPVersionToken(t *testing.T) {
 	}
 }
 
-func TestRequestAtCursorReportsUnsupportedVersion(t *testing.T) {
-	content := "### first\nGET https://example.com/one\n\n### second\nGET {{base}}/two HTTP/1.0\n"
-	doc := parser.Parse("sample.http", []byte(content))
-	var model Model
+func TestSendActiveRequestReportsRefusedRequestLine(t *testing.T) {
+	const badVersion = `unsupported HTTP version "HTTP/9" (use HTTP/1.1 or HTTP/2)`
+	for name, tt := range map[string]struct {
+		content string
+		line    int
+		want    string
+	}{
+		"bad version": {
+			content: "### first\nGET https://example.com/one\n\n### second\nGET {{base}}/two HTTP/9\n",
+			line:    5,
+			want:    badVersion,
+		},
+		"bad version under a curl command": {
+			content: "### first\ncurl https://example.com/one\nGET https://example.com/two HTTP/9\n",
+			line:    3,
+			want:    badVersion,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := newHTTPClientWithFactory(func(httpx.Options) (*http.Client, error) {
+				t.Error("a request was sent")
+				return nil, errors.New("not expected")
+			})
+			model := New(Config{FilePath: "sample.http", InitialContent: tt.content, Client: client})
+			model.ready, model.width, model.height = true, 160, 40
+			collectMsgs(model.applyLayout())
+			model.moveCursorToLine(tt.line)
+			collectMsgs(model.sendActiveRequest())
 
-	req, inline, err := model.requestAtCursor(doc, content, 5)
-	if err == nil {
-		t.Fatalf("expected an error, got req=%+v inline=%v", req, inline)
-	}
-	if !strings.Contains(err.Error(), "HTTP/1.0") {
-		t.Fatalf("error = %v, want it to name the token", err)
-	}
-	if req != nil {
-		t.Fatalf("expected no fallback request, got %+v", req)
+			if model.responseLatest == nil {
+				t.Fatal("no error in the response pane")
+			}
+			got := stripANSIEscape(model.responseLatest.pretty)
+			if !strings.Contains(got, "error[parse]: "+tt.want) || strings.Contains(got, "/two") {
+				t.Fatalf("response pane = %q, want %q without the line", got, tt.want)
+			}
+		})
 	}
 }
 
 func TestRequestAtCursorReportsCurlError(t *testing.T) {
 	const first = "### first\nDELETE https://example.com/one\n\n###\n"
 	const bad = "curl -m abc https://example.com/three\n"
-	const good = "curl -X PUT https://example.com/three\n"
 	for _, tt := range []struct {
 		name    string
 		content string
@@ -224,7 +246,6 @@ func TestRequestAtCursorReportsCurlError(t *testing.T) {
 		{"no URL", first + "curl\n", 5, "curl: curl command missing URL"},
 		{"blank line under the command", first + bad + "\n", 6, `curl: time: invalid duration "abc"`},
 		{"note under the command", first + bad + "# note\n", 6, `curl: time: invalid duration "abc"`},
-		{"bad version under a command", first + good + "GET https://example.com/four HTTP/9\n", 6, `unsupported HTTP version "HTTP/9" (use HTTP/1.1 or HTTP/2)`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			doc := parser.Parse("sample.http", []byte(tt.content))
