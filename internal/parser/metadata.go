@@ -17,6 +17,9 @@ func (b *documentBuilder) handleDescriptionLine(ln line) bool {
 	if b.request.http.HasMethod() {
 		return false
 	}
+	if b.request.textLine == 0 {
+		b.request.textLine = ln.no
+	}
 	b.request.metadata.Description = appendDesc(b.request.metadata.Description, ln.text)
 	b.appendLine(ln.raw)
 	return true

@@ -421,6 +421,86 @@ func TestParseUnknownMethodPosition(t *testing.T) {
 	}
 }
 
+func TestParseErrorReplacesMissingRequestLineWarning(t *testing.T) {
+	for _, src := range []string{
+		"### A\n# @name A\nnotes\nGET HTTP/3\n",
+		"### A\nnotes\n# @retry-backoff 1s\n",
+	} {
+		if doc := Parse("block.http", []byte(src)); len(doc.Errors) != 1 || len(doc.Warnings) != 0 {
+			t.Errorf("%q: errors = %v, warnings = %v, want one error", src, doc.Errors, doc.Warnings)
+		}
+	}
+}
+
+func TestParseBlockWithoutRequestLineWarns(t *testing.T) {
+	const next = "\n###\nGET https://b.test\n"
+	for name, tt := range map[string]struct {
+		src  string
+		line int
+	}{
+		"no space after the method": {src: "### A\n# @name A\nGEThttps://a.test\nAccept: x\n", line: 3},
+		"colon after the method":    {src: "### A\n# @name A\nGET: https://a.test\n", line: 3},
+		"lower-case typo":           {src: "### A\n# @name A\ngte https://a.test\n", line: 3},
+		"URL without a scheme":      {src: "### A\n# @grpc a.B/C\nGRP localhost:1\n", line: 3},
+		"zero-width space":          {src: "### A\n# @name A\n\u200bget https://a.test\n", line: 3},
+		"space in the URL":          {src: "### A\n# @name A\nET https://a.test/?q=b c\n", line: 3},
+		"bare URL":                  {src: "### A\n# @name A\nhttps://a.test\n", line: 3},
+		"curl":                      {src: "### A\n# @name A\ncurl https://a.test\n", line: 3},
+		"only headers and a body":   {src: "### A\n# @name A\n\nAccept: x\n\n{}\n", line: 4},
+		"before the first ###":      {src: "# @name A\nGEThttps://a.test\n", line: 2},
+		"text first, @assert":       {src: "### A\nGEThttps://a.test\n# @assert true\n", line: 2},
+		"text first, @auth":         {src: "### A\nGEThttps://a.test\n# @auth bearer x\n", line: 2},
+		"text first, @var":          {src: "### A\nGEThttps://a.test\n# @var request k v\n", line: 2},
+		"text first, @k=v":          {src: "### A\nGEThttps://a.test\n@k = v\n", line: 2},
+		"text first, @ssh":          {src: "### A\nGEThttps://a.test\n# @ssh host=h\n", line: 2},
+		"text first, @k8s":          {src: "### A\nGEThttps://a.test\n# @k8s target=pod/a port=1\n", line: 2},
+		"text first, script":        {src: "### A\nGEThttps://a.test\n> x()\n", line: 2},
+		"script block first":        {src: "### A\n> {%\nx()\n%}\nGEThttps://a.test\n", line: 5},
+		"above @workflow":           {src: "### A\n# @tag x\nnotes\n# @workflow w\n# @step s using=B\n", line: 3},
+
+		"directives only":          {src: "### A\n# @name A\n# @tag x\n"},
+		"script only":              {src: "### A\n> x()\n"},
+		"text only":                {src: "### A\nnotes\nhttps://a.test\ncurl https://a.test\n"},
+		"notes about a file value": {src: "### A\nnotes\n# @global k v\n"},
+		"notes about a constant":   {src: "### A\nnotes\n# @const k v\n"},
+		"notes above the request":  {src: "### A\nnotes\n# @name A\nGET https://a.test\n"},
+		"notes below a workflow":   {src: "### A\n# @workflow w\n# @step s using=B\nnotes\n"},
+		"commented request":        {src: "### A\n# @name A\n# GET https://a.test\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			doc := Parse("block.http", []byte(tt.src+next))
+			if len(doc.Errors) != 0 {
+				t.Fatalf("errors = %v, want none", doc.Errors)
+			}
+			if tt.line == 0 {
+				if len(doc.Warnings) != 0 {
+					t.Fatalf("warnings = %v, want none", doc.Warnings)
+				}
+				return
+			}
+			const want = "this block has no request line, so it is not a request. " +
+				"Add one such as GET https://example.com"
+			if len(doc.Warnings) != 1 {
+				t.Fatalf("warnings = %v, want one", doc.Warnings)
+			}
+			if w := doc.Warnings[0]; w.Message != want || w.Span.Start.Line != tt.line || !w.Secret {
+				t.Fatalf("warning = %+v, want %q on line %d without the line itself", w, want, tt.line)
+			}
+		})
+	}
+}
+
+func TestSharedDirectivesInNotesWarnOnce(t *testing.T) {
+	for _, d := range []string{"@use ./a.rts", "@setting timeout 1s", "@settings timeout=1s"} {
+		for _, src := range []string{"### A\nnotes\n# " + d + "\n", "### A\n# " + d + "\nnotes\n"} {
+			doc := Parse("notes.http", []byte(src+"\n###\nGET https://b.test\n"))
+			if len(doc.Warnings) != 1 || !strings.Contains(doc.Warnings[0].Message, "in a block without a request") {
+				t.Errorf("%q: warnings = %v, want only the one for %s", src, doc.Warnings, d)
+			}
+		}
+	}
+}
+
 func TestParseRequestLineSpaces(t *testing.T) {
 	for line, col := range map[string]int{
 		"  GET https://a.test":              7,

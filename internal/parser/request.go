@@ -18,6 +18,8 @@ type requestBuilder struct {
 	opener            directive.Name
 	endsWorkflow      bool
 	refused           bool // already reported a request line error
+	needsLine         bool // warn if this block ends without a request line
+	textLine          int  // first line of stray text
 	sourcePath        string
 	metadata          restfile.RequestMetadata
 	variables         []restfile.Variable

@@ -85,7 +85,7 @@ func (b *documentBuilder) addScopedVariable(
 	case directive.ScopeFile:
 		b.file.vars = append(b.file.vars, variable)
 	case directive.ScopeRequest:
-		b.ensureRequest(line)
+		b.needRequest(line)
 		b.request.variables = append(b.request.variables, variable)
 	}
 }

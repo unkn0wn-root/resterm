@@ -23,7 +23,7 @@ func (b *documentBuilder) handleSSHDirective(d parsedDirective) directiveOutcome
 
 	switch res.Scope {
 	case directive.ScopeRequest:
-		b.ensureRequest(d.lines.Start)
+		b.needRequest(d.lines.Start)
 		if b.request.k8s != nil {
 			return b.reject(d, "@ssh cannot be combined with @k8s on the same request")
 		}
@@ -63,7 +63,7 @@ func (b *documentBuilder) handleK8sDirective(d parsedDirective) directiveOutcome
 
 	switch res.Scope {
 	case directive.ScopeRequest:
-		b.ensureRequest(d.lines.Start)
+		b.needRequest(d.lines.Start)
 		if b.request.ssh != nil {
 			return b.reject(d, "@k8s cannot be combined with @ssh on the same request")
 		}

@@ -203,6 +203,15 @@ func (b *documentBuilder) handleRequestDirective(d parsedDirective) directiveOut
 }
 
 func (b *documentBuilder) applyRequestDirective(d parsedDirective) directiveOutcome {
+	out := b.claimRequestDirective(d)
+	// warnNoRequestLine reports each unused setting separately.
+	if out == directiveApplied && d.Name != directive.Setting && d.Name != directive.Settings {
+		b.request.needsLine = true
+	}
+	return out
+}
+
+func (b *documentBuilder) claimRequestDirective(d parsedDirective) directiveOutcome {
 	if handled, err := b.request.protoDirective(d); handled {
 		b.report(d, err)
 		if fatalErr(err) {
@@ -312,7 +321,7 @@ func (b *documentBuilder) setAuth(d parsedDirective, dir authDirective) {
 			SourcePath: b.doc.Path,
 		})
 	case directive.ScopeRequest:
-		b.ensureRequest(d.lines.Start)
+		b.needRequest(d.lines.Start)
 		if dir.Disable {
 			b.request.metadata.Auth = nil
 			b.request.metadata.AuthDisabled = true

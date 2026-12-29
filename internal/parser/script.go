@@ -21,7 +21,7 @@ func (b *documentBuilder) handleScriptLine(ln line) bool {
 		return false
 	}
 	if body, col, ok := ln.cutScriptMarker(); ok {
-		b.ensureRequest(ln.no)
+		b.needRequest(ln.no)
 		if p, ok := scriptInc(body); ok {
 			b.request.appendScriptInclude(p)
 		} else if code, off, ok := cutInlineBlock(body); ok {
@@ -43,7 +43,7 @@ func (b *documentBuilder) handleScriptBlockStart(ln line) bool {
 	if !ln.isScriptBlockStart() {
 		return false
 	}
-	b.ensureRequest(ln.no)
+	b.needRequest(ln.no)
 	b.inScriptBlock = true
 	b.scriptBlockStartLine = ln.no
 	b.appendLine(ln.raw)

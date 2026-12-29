@@ -259,6 +259,11 @@ func (b *documentBuilder) ensureRequest(line int) {
 	})
 }
 
+func (b *documentBuilder) needRequest(line int) {
+	b.ensureRequest(line)
+	b.request.needsLine = true
+}
+
 func (b *documentBuilder) openRequest(r *requestBuilder) {
 	if b.workflow != nil {
 		b.flushWorkflow(r.startLine - 1)
@@ -344,21 +349,35 @@ func (b *documentBuilder) flushRequest(next directive.Name) {
 			gr.ImportPaths = nil
 		}
 		b.doc.Requests = append(b.doc.Requests, req)
-	} else if b.separated {
-		msg := " in a block without a request was ignored. Move it above the first ### to share it"
-		if next == directive.Workflow {
-			msg = " above @workflow was ignored. Move it below @workflow to share it"
-		}
-		for _, u := range req.Metadata.Uses {
-			b.addWarning(u.Line, directive.Use.Tag()+msg)
-		}
-		for _, d := range b.request.settingDirectives {
-			b.warn(d, d.Spelling.Tag()+msg)
-		}
+	} else {
+		b.warnNoRequestLine(next)
 	}
 
 	b.inRequest = false
 	b.request = nil
+}
+
+func (b *documentBuilder) warnNoRequestLine(next directive.Name) {
+	r := b.request
+	// An empty block may still be a work in progress.
+	if r.needsLine && r.textLine > 0 && !r.refused {
+		const msg = "this block has no request line, so it is not a request. Add one such as GET https://example.com"
+		b.pushWarning(secretDiagnostic(r.textLine, msg))
+	}
+	if !b.separated {
+		return
+	}
+
+	msg := " in a block without a request was ignored. Move it above the first ### to share it"
+	if next == directive.Workflow {
+		msg = " above @workflow was ignored. Move it below @workflow to share it"
+	}
+	for _, u := range r.metadata.Uses {
+		b.addWarning(u.Line, directive.Use.Tag()+msg)
+	}
+	for _, d := range r.settingDirectives {
+		b.warn(d, d.Spelling.Tag()+msg)
+	}
 }
 
 func (b *documentBuilder) flushWorkflow(line int) {

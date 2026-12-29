@@ -10,6 +10,8 @@ Write notes as comments. Resterm reads `Get the user` as a GET request, even whe
 
 Methods are case-insensitive. An unknown uppercase method such as `ET` in `ET https://example.com` stops the file from running.
 
+If a block contains directives or a script but no request line, check the first warning for a typo like `GEThttps://example.com`.
+
 ### Comments and directives
 
 - Lines prefixed with `#`, `//`, or `--` are treated as comments. Metadata directives live inside these comment blocks.
