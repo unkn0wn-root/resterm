@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/unkn0wn-root/resterm/internal/bindings"
+	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
 const navigatorRunSrc = `@host = http://HOST
@@ -1050,5 +1051,39 @@ func TestEditorSpaceFollowsTheCursor(t *testing.T) {
 				t.Fatalf("got %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestDeletedRequestIsNoLongerActive(t *testing.T) {
+	r := newNavigatorRun(t, "### A\n# @name A\nGET {{host}}/a\n")
+	_ = r.setFocus(focusEditor)
+	r.press("d", "d", "d", "d", "d", "d", "ctrl+p")
+	if len(r.doc.Requests) != 0 {
+		t.Fatalf("text %q still has a request", r.editor.Value())
+	}
+	if req, _, _ := r.requestDetailContext(); req != nil || r.headerRequestTitle() != "" {
+		t.Fatalf("header shows %q and details show %v, want no request", r.headerRequestTitle(), req)
+	}
+}
+
+func TestEnvironmentChangeKeepsActiveRequest(t *testing.T) {
+	r := newNavigatorRun(t, navigatorRunSrc)
+	cat := testCatalog(vars.EnvironmentSet{"dev": {"a": "1"}, "prod": {"a": "2"}})
+	m := New(Config{
+		WorkspaceRoot:  filepath.Dir(r.file),
+		FilePath:       r.file,
+		InitialContent: r.src,
+		Env:            vars.Config{Catalog: cat, Selection: cat.DefaultSelection()},
+	})
+	r.Model = &m
+	r.highlight("C", 0)
+	before := r.ws.active.Scope()
+	r.openEnvironmentSelector()
+	r.press("j", "enter")
+	if r.ws.active.Scope() == before {
+		t.Fatalf("environment is still %v", before)
+	}
+	if got := r.headerRequestTitle(); got != "GET C" {
+		t.Fatalf("active request %q after the environment change, want C", got)
 	}
 }

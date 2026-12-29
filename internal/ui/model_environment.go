@@ -133,7 +133,7 @@ func (m *Model) applyEnvironmentSelection() {
 	}
 	msg := fmt.Sprintf("Environment set to %s", env.Label())
 	m.setStatusMessage(statusMsg{level: statusInfo, text: msg})
-	m.syncRequestList(m.doc)
+	m.syncActiveRequest()
 	m.syncHistory()
 }
 

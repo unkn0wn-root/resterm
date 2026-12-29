@@ -307,9 +307,6 @@ func TestOpenTemporaryDocumentResetsState(t *testing.T) {
 	if len(m.doc.Requests) != 0 {
 		t.Fatalf("expected no requests in temporary document, got %d", len(m.doc.Requests))
 	}
-	if len(m.requestList.Items()) != 0 {
-		t.Fatalf("expected request list to clear, got %d items", len(m.requestList.Items()))
-	}
 	if m.focus != focusEditor {
 		t.Fatalf("expected focus to switch to editor, got %v", m.focus)
 	}

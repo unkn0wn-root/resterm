@@ -170,9 +170,6 @@ func (m *Model) startWorkflowRun(
 		)
 		return nil
 	}
-	if key := workflowKey(&workflow); key != "" {
-		m.workflowSelectionKey = key
-	}
 	pl, err := core.PrepareWorkflow(doc, workflow, core.RunMeta{
 		ID:  fmt.Sprintf("%d", time.Now().UnixNano()),
 		Env: m.ws.active,

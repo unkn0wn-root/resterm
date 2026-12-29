@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -734,19 +733,6 @@ func (m *Model) ensureNavigatorFile(n *navigator.Node[any]) ([]tea.Cmd, bool) {
 	return cmds, false
 }
 
-func navRequestIndex(id string) int {
-	parts := strings.Split(id, ":")
-	if len(parts) == 0 {
-		return -1
-	}
-	last := parts[len(parts)-1]
-	idx, err := strconv.Atoi(last)
-	if err != nil || idx < 0 {
-		return -1
-	}
-	return idx
-}
-
 // If the file changed, the same row ID could run a different request.
 // Refresh the rows and let the user retry.
 func (m *Model) openNavigatorRow(
@@ -830,20 +816,6 @@ func (m *Model) sendNavigatorRequest(n *navigator.Node[any], execute bool) tea.C
 	req := n.Payload.Data.(*restfile.Request)
 	m.goToRequest(req)
 	return batchCommands(append(cmds, m.setFocus(focusRequests), run(req))...)
-}
-
-func (m *Model) selectWorkflowForNode(wf *restfile.Workflow, id string) bool {
-	if wf == nil {
-		return false
-	}
-	if idx := navRequestIndex(id); idx >= 0 && idx < len(m.workflowItems) {
-		m.workflowList.Select(idx)
-		return true
-	}
-	if key := workflowKey(wf); key != "" && m.selectWorkflowItemByKey(key) {
-		return true
-	}
-	return false
 }
 
 func (m *Model) sendNavigatorWorkflow(n *navigator.Node[any]) tea.Cmd {
@@ -1014,7 +986,7 @@ func (m *Model) runShortcutBinding(binding bindings.Binding, msg tea.KeyMsg) (te
 		if !m.navigatorPaneFocused() {
 			return m.runOrientedEditorResize(mainSplitHorizontal, editorSplitStep), true
 		}
-		if m.focus == focusWorkflows && len(m.workflowItems) > 0 {
+		if m.focus == focusWorkflows && m.hasWorkflows() {
 			return m.runWorkflowResize(-workflowSplitStep), true
 		}
 		return m.runSidebarResize(-sidebarSplitStep), true
@@ -1022,7 +994,7 @@ func (m *Model) runShortcutBinding(binding bindings.Binding, msg tea.KeyMsg) (te
 		if !m.navigatorPaneFocused() {
 			return m.runOrientedEditorResize(mainSplitHorizontal, -editorSplitStep), true
 		}
-		if m.focus == focusWorkflows && len(m.workflowItems) > 0 {
+		if m.focus == focusWorkflows && m.hasWorkflows() {
 			return m.runWorkflowResize(workflowSplitStep), true
 		}
 		return m.runSidebarResize(sidebarSplitStep), true

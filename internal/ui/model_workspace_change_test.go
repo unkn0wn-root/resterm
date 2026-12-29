@@ -625,21 +625,21 @@ func TestOpenDirectoryClearsDocumentDerivedState(t *testing.T) {
 		}
 		return false
 	}
-	if len(m.workflowItems) == 0 || !hasVar("doctoken") {
+	if !m.hasWorkflows() || !hasVar("doctoken") {
 		t.Fatalf(
-			"fixture must project a workflow and a doc variable, got %d workflows, doctoken=%v",
-			len(m.workflowItems),
+			"fixture must project a workflow and a doc variable, got workflows=%v, doctoken=%v",
+			m.hasWorkflows(),
 			hasVar("doctoken"),
 		)
 	}
 
 	m.applyOpenDirectory(filepath.Join(base, "C"))
 
-	if len(m.workflowItems) != 0 || m.showWorkflow {
-		t.Fatal("workflow rows survived the directory move")
+	if m.hasWorkflows() {
+		t.Fatal("workflows survived the directory move")
 	}
-	if len(m.requestItems) != 0 {
-		t.Fatal("request rows survived the directory move")
+	if m.currentRequest != nil {
+		t.Fatal("the active request survived the directory move")
 	}
 	if hasVar("doctoken") {
 		t.Fatal("completion variables from the closed document survived the move")

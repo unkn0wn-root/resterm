@@ -17,6 +17,7 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/mock"
 	"github.com/unkn0wn-root/resterm/internal/recorder"
+	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/scriptapi"
 )
 
@@ -90,7 +91,7 @@ func TestHeaderRendersLayout(t *testing.T) {
 		headerBrandName + " " + headerGroupSep + iconHeaderEnv,
 		iconHeaderEnv + " " + labelHeaderEnv + " default  " + iconHeaderWorkspace + " " +
 			labelHeaderWorkspace,
-		iconHeaderRequests + " " + labelHeaderRequests + " 0 " + iconHeaderActive + " GET create-user",
+		iconHeaderRequests + " " + labelHeaderRequests + " 1 " + iconHeaderActive + " GET create-user",
 		"201 · " + latLabel,
 	} {
 		if !strings.Contains(lines[0], want) {
@@ -293,11 +294,16 @@ func TestHeaderCompactsWorkspaceLabelBeforeDroppingWorkspace(t *testing.T) {
 func TestHeaderOmitsActiveRequestWhenNoneSelected(t *testing.T) {
 	tests := []struct {
 		name  string
-		items []requestListItem
+		doc   *restfile.Document
 		count string
 	}{
-		{name: "no requests", count: "0"},
-		{name: "requests without a selection", items: make([]requestListItem, 17), count: "17"},
+		{name: "no document", count: "0"},
+		{name: "no requests", doc: &restfile.Document{}, count: "0"},
+		{
+			name:  "requests without a selection",
+			doc:   &restfile.Document{Requests: make([]*restfile.Request, 17)},
+			count: "17",
+		},
 	}
 
 	for _, tt := range tests {
@@ -305,7 +311,7 @@ func TestHeaderOmitsActiveRequestWhenNoneSelected(t *testing.T) {
 			model := headerTestModel(t, 160)
 			model.currentRequest = nil
 			model.activeRequestTitle = ""
-			model.requestItems = tt.items
+			model.doc = tt.doc
 			model.testResults = []scriptapi.TestResult{{Name: "passed", Passed: true}}
 
 			for _, width := range []int{160, 70} {

@@ -1355,34 +1355,19 @@ func (m *Model) historyFilePath() string {
 	return ""
 }
 
-func (m *Model) syncRequestList(doc *restfile.Document) {
+func (m *Model) syncActiveRequest() {
 	m.refreshCompletionScope()
-	_ = m.syncWorkflowList(doc)
-	items, listItems := m.buildRequestItems(doc)
-	m.requestItems = items
-	if len(listItems) == 0 {
-		m.requestList.SetItems(nil)
-		m.requestList.Select(-1)
-		if m.ready {
-			m.applyLayout()
+	m.syncWorkflowState()
+	if m.doc != nil && len(m.doc.Requests) > 0 {
+		req := m.findRequestByKey(m.activeRequestKey)
+		if req == nil {
+			req = m.doc.Requests[0]
 		}
-		return
-	}
-	m.requestList.SetItems(listItems)
-	if m.selectRequestItemByKey(m.activeRequestKey) {
-		if idx := m.requestList.Index(); idx >= 0 && idx < len(m.requestItems) {
-			m.currentRequest = m.requestItems[idx].request
-		}
-		if m.ready {
-			m.applyLayout()
-		}
-		return
-	}
-	if len(m.requestItems) > 0 {
-		m.requestList.Select(0)
-		m.currentRequest = m.requestItems[0].request
-		m.activeRequestTitle = requestDisplayName(m.requestItems[0].request)
-		m.activeRequestKey = requestKey(m.requestItems[0].request)
+		m.currentRequest = req
+		m.activeRequestTitle = requestDisplayName(req)
+		m.activeRequestKey = requestKey(req)
+	} else {
+		m.setActiveRequest(nil)
 	}
 	if m.ready {
 		m.applyLayout()
@@ -1421,39 +1406,11 @@ func (m *Model) setActiveRequest(req *restfile.Request) {
 	m.activeRequestTitle = requestDisplayName(req)
 	m.activeRequestKey = requestKey(req)
 	m.clearRequestDetailStatus()
-	_ = m.selectRequestItemByKey(m.activeRequestKey)
 	if prev != m.activeRequestKey {
 		if m.historyScope == historyScopeRequest && m.ready {
 			m.syncHistory()
 		}
 	}
-}
-
-func (m *Model) selectRequestItemByKey(key string) bool {
-	if key == "" {
-		return false
-	}
-	for idx, item := range m.requestItems {
-		if requestKey(item.request) == key {
-			m.requestList.Select(idx)
-			return true
-		}
-	}
-	return false
-}
-
-func (m *Model) syncEditorWithRequestSelection(previousIndex int) {
-	idx := m.requestList.Index()
-	if idx == previousIndex {
-		return
-	}
-	if idx < 0 || idx >= len(m.requestItems) {
-		m.currentRequest = nil
-		return
-	}
-	item := m.requestItems[idx]
-	m.moveCursorToLine(item.line)
-	m.setActiveRequest(item.request)
 }
 
 func (m *Model) previewActiveRequest() tea.Cmd {

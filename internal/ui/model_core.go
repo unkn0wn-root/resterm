@@ -117,15 +117,11 @@ const (
 	minSidebarWidthRatio  = config.LayoutSidebarWidthMin
 	maxSidebarWidthRatio  = config.LayoutSidebarWidthMax
 	minSidebarWidthPixels = 20
-	sidebarSplitDefault   = 0.5
 	sidebarSplitStep      = 0.05
 )
 
 const (
 	requestCompactSwitch = 10
-	minWorkflowSplit     = 0.3
-	maxWorkflowSplit     = 0.7
-	workflowSplitDefault = 0.5
 	workflowSplitStep    = 0.05
 )
 
@@ -214,8 +210,6 @@ type Model struct {
 	record        recordState
 
 	fileList                 list.Model
-	requestList              list.Model
-	workflowList             list.Model
 	navigator                *navigator.Model[any]
 	navigatorFilter          textinput.Model
 	navigatorCompact         bool
@@ -236,8 +230,6 @@ type Model struct {
 	zoomActive               bool
 	zoomRegion               paneRegion
 	mainSplitOrientation     mainSplitOrientation
-	reqCompact               *bool
-	wfCompact                *bool
 	editorContentHeight      int
 	responseContentHeight    int
 	historyList              list.Model
@@ -346,9 +338,6 @@ type Model struct {
 	historyWorkflowName string
 	historyScope        historyScope
 	historySort         historySort
-	requestItems        []requestListItem
-	workflowItems       []workflowListItem
-	showWorkflow        bool
 
 	width                  int
 	height                 int
@@ -358,10 +347,7 @@ type Model struct {
 	sidebarWidth           float64
 	sidebarWidthPx         int
 	responseWidthPx        int
-	sidebarSplit           float64
 	sidebarFilesHeight     int
-	sidebarRequestsHeight  int
-	workflowSplit          float64
 	editorSplit            float64
 	pendingChord           string
 	pendingChordMsg        tea.KeyMsg
@@ -415,8 +401,6 @@ type Model struct {
 	workflowRun        *workflowState
 	activeRequestTitle string
 	activeRequestKey   string
-	// preserves workflow list selection. it is not active app context.
-	workflowSelectionKey string
 
 	streamMgr          *stream.Manager
 	streamMsgChan      chan tea.Msg
@@ -455,9 +439,6 @@ func New(cfg Config) Model {
 	if activeTheme == "" {
 		activeTheme = "default"
 	}
-
-	reqCompact := false
-	wfCompact := false
 
 	client := cfg.Client
 	if client == nil {
@@ -532,24 +513,6 @@ func New(cfg Config) Model {
 	primaryViewport.SetContent(logoPlaceholder(0, 0))
 	secondaryViewport := viewport.New(0, 0)
 	secondaryViewport.SetContent(logoPlaceholder(0, 0))
-
-	reqDelegate := listDelegateForTheme(th, true, 3)
-	requestList := list.New(nil, reqDelegate, 0, 0)
-	requestList.Title = "Requests"
-	requestList.SetShowStatusBar(false)
-	requestList.SetShowHelp(false)
-	requestList.SetFilteringEnabled(true)
-	requestList.SetShowTitle(false)
-	requestList.DisableQuitKeybindings()
-
-	workflowDelegate := listDelegateForTheme(th, true, 3)
-	workflowList := list.New(nil, workflowDelegate, 0, 0)
-	workflowList.Title = "Workflows"
-	workflowList.SetShowStatusBar(false)
-	workflowList.SetShowHelp(false)
-	workflowList.SetFilteringEnabled(true)
-	workflowList.SetShowTitle(false)
-	workflowList.DisableQuitKeybindings()
 
 	historySelected := make(map[string]struct{})
 	histDelegate := listDelegateForTheme(th, true, historyListDelegateHeight)
@@ -655,8 +618,6 @@ func New(cfg Config) Model {
 		grpcOptions:            cfg.GRPCOptions,
 		rg:                     rg,
 		fileList:               fileList,
-		requestList:            requestList,
-		workflowList:           workflowList,
 		navigatorFilter:        navFilter,
 		fileWatcher:            fileWatcher,
 		fileWatchChan:          fileWatchChan,
@@ -683,15 +644,11 @@ func New(cfg Config) Model {
 		responseSplitRatio:       responseSplitRatioDefault,
 		responseSplitOrientation: responseSplitVertical,
 		mainSplitOrientation:     mainSplitVertical,
-		reqCompact:               &reqCompact,
-		wfCompact:                &wfCompact,
 		respTasks:                newRespTasks(),
 		modalRender:              &modalRenderCache{},
 		responseLastFocused:      responsePanePrimary,
 		focus:                    focusFile,
 		sidebarWidth:             sidebarWidthDefault,
-		sidebarSplit:             sidebarSplitDefault,
-		workflowSplit:            workflowSplitDefault,
 		editorSplit:              editorSplitDefault,
 		historySelected:          historySelected,
 		historyScope:             historyScopeGlobal,

@@ -72,8 +72,9 @@ func (m *Model) installFile(path string, data []byte) tea.Cmd {
 	m.watchFile(path, data)
 	m.setHistoryScopeForFile(path)
 	m.syncHistory()
-	if len(m.requestItems) > 0 {
-		m.syncEditorWithRequestSelection(-1)
+	if len(doc.Requests) > 0 {
+		m.moveCursorToLine(doc.Requests[0].LineRange.Start)
+		m.setActiveRequest(doc.Requests[0])
 	}
 	return m.refreshGitStatusCmd()
 }
@@ -331,7 +332,7 @@ func (m *Model) refreshCurrentDocument() {
 func (m *Model) installDocument(doc *restfile.Document, parsed bool) {
 	m.setDocumentState(doc, parsed)
 	m.syncRegistry(doc)
-	m.syncRequestList(doc)
+	m.syncActiveRequest()
 	m.resetCursorSync()
 }
 
