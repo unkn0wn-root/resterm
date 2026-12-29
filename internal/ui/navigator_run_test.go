@@ -743,6 +743,31 @@ func TestNavigatorWheelBetweenClicks(t *testing.T) {
 	}
 }
 
+func TestNavigatorKeyBetweenClicks(t *testing.T) {
+	tests := []struct {
+		name string
+		keys []string
+		want string
+	}{
+		{"no key", nil, "run other: DELETE /b"},
+		{"filter opened", []string{"/"}, ""},
+		{"filter applied", []string{"/", "o", "enter"}, ""},
+		{"other pane", []string{"tab"}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newNavigatorRun(t, navigatorRunSrc)
+			click := r.clickRow("other")
+			r.send(click)
+			r.press(tt.keys...)
+			r.send(click)
+			if got := r.outcome(); got != tt.want {
+				t.Fatalf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestNavigatorDoubleClickAcrossReload(t *testing.T) {
 	r := newNavigatorRun(t, navigatorRunSrc)
 	click := r.clickRow("flow")

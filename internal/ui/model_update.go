@@ -84,6 +84,7 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 			m.setStatusMessage(*typed.status)
 		}
 	case tea.KeyMsg:
+		m.lastMouseClick = mouseClickState{}
 		if !m.showSearchPrompt && !m.showCommandLine {
 			if cmd := m.handleKey(typed); cmd != nil {
 				cmds = append(cmds, cmd)
