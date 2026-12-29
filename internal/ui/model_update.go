@@ -86,8 +86,13 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 	case tea.KeyMsg:
 		m.lastMouseClick = mouseClickState{}
 		if !m.showSearchPrompt && !m.showCommandLine {
+			open := m.modalCapturesGlobalKeys()
 			if cmd := m.handleKey(typed); cmd != nil {
 				cmds = append(cmds, cmd)
+			}
+			// Keep Enter from dismissing the dialog it just opened.
+			if !open && m.modalCapturesGlobalKeys() {
+				return batchCommands(cmds...)
 			}
 		}
 	case tea.MouseMsg:
@@ -343,10 +348,6 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 
 	if m.showResponseSaveModal {
 		if keyMsg, ok := msg.(tea.KeyMsg); ok {
-			if m.responseSaveJustOpened {
-				m.responseSaveJustOpened = false
-				return batchCommands(cmds...)
-			}
 			cmd := m.handleResponseSaveKey(keyMsg)
 			return batchCommands(append(cmds, cmd)...)
 		}

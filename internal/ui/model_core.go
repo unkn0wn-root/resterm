@@ -363,27 +363,26 @@ type Model struct {
 	ready               bool
 	dirty               bool
 	// savedText uses the same line endings and tab expansion as the editor.
-	savedText              string
-	sending                bool
-	sendingOverlayBase     string
-	sendCancel             context.CancelFunc
-	sendSeq                int
-	suppressEditorKey      bool
-	editorInsertMode       bool
-	editorWriteKeyMap      textarea.KeyMap
-	editorViewKeyMap       textarea.KeyMap
-	newFileInput           textinput.Model
-	newFileExtIndex        int
-	newFileError           string
-	newFileFromSave        bool
-	saveAsFollowUp         func(*Model) tea.Cmd
-	openPathPrompt         completionPrompt
-	openPathError          string
-	responseSavePrompt     completionPrompt
-	responseSaveError      string
-	showResponseSaveModal  bool
-	responseSaveJustOpened bool
-	lastResponseSaveDir    string
+	savedText             string
+	sending               bool
+	sendingOverlayBase    string
+	sendCancel            context.CancelFunc
+	sendSeq               int
+	suppressEditorKey     bool
+	editorInsertMode      bool
+	editorWriteKeyMap     textarea.KeyMap
+	editorViewKeyMap      textarea.KeyMap
+	newFileInput          textinput.Model
+	newFileExtIndex       int
+	newFileError          string
+	newFileFromSave       bool
+	saveAsFollowUp        func(*Model) tea.Cmd
+	openPathPrompt        completionPrompt
+	openPathError         string
+	responseSavePrompt    completionPrompt
+	responseSaveError     string
+	showResponseSaveModal bool
+	lastResponseSaveDir   string
 
 	fileStale            bool
 	fileMissing          bool

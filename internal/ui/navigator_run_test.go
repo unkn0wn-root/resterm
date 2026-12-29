@@ -664,8 +664,12 @@ func TestNavigatorKeyAfterFailedRun(t *testing.T) {
 			if want := "workflow other: request Nope not found"; r.statusMessage.text != want {
 				t.Fatalf("status %q, want %q", r.statusMessage.text, want)
 			}
+			if !r.showStatusModal {
+				t.Fatal("the message window did not stay open")
+			}
+			r.press("enter")
 			if r.showStatusModal {
-				r.press("esc")
+				t.Fatal("enter did not close the message window")
 			}
 			r.press("j")
 			if got := r.navigator.Selected().Title; got != "flow" {

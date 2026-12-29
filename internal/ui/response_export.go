@@ -33,7 +33,6 @@ func (m *Model) openResponseSaveModal() tea.Cmd {
 
 	m.showResponseSaveModal = true
 	m.responseSaveError = ""
-	m.responseSaveJustOpened = true
 	m.closeHelp()
 	m.showEnvSelector = false
 	m.showThemeSelector = false
@@ -81,7 +80,6 @@ func (m *Model) handleResponseSaveKey(msg tea.KeyMsg) tea.Cmd {
 func (m *Model) closeResponseSaveModal() {
 	m.showResponseSaveModal = false
 	m.responseSaveError = ""
-	m.responseSaveJustOpened = false
 	m.responseSavePrompt.close()
 }
 
