@@ -507,17 +507,16 @@ func applyStepOpts(step *restfile.WorkflowStep, opts directive.Options) error {
 				}
 				step.Expect.Status = val
 			case "statuscode":
-				t := strings.TrimSpace(val)
-				if t == "" {
+				if strings.TrimSpace(val) == "" {
 					errs = append(errs, errors.New("expect.statuscode requires a value"))
 					continue
 				}
-				n, err := strconv.Atoi(t)
+				codes, err := parseStatusCodes(val)
 				if err != nil {
-					errs = append(errs, fmt.Errorf("expect.statuscode must be an integer, got %q", val))
+					errs = append(errs, err)
 					continue
 				}
-				step.Expect.StatusCode = &n
+				step.Expect.StatusCodes = codes
 			default:
 				if step.Expect.Extra == nil {
 					step.Expect.Extra = make(map[string]string)
@@ -577,6 +576,22 @@ func parseWorkflowFailureMode(value string) (restfile.WorkflowFailureMode, bool)
 
 func workflowFailureModeError(name directive.Name) error {
 	return fmt.Errorf("%s on-failure must be stop or continue", name.Tag())
+}
+
+// directive.SplitCSV would silently drop the empty item in "200,,201".
+func parseStatusCodes(raw string) ([]int, error) {
+	var codes []int
+	for item := range strings.SplitSeq(raw, ",") {
+		n, err := strconv.Atoi(strings.TrimSpace(item))
+		if err != nil {
+			return nil, fmt.Errorf(
+				`expect.statuscode must be an integer or a list such as 200,201 or "200, 201", got %q`,
+				raw,
+			)
+		}
+		codes = append(codes, n)
+	}
+	return codes, nil
 }
 
 func parseTagList(text string) []string {

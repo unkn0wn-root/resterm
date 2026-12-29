@@ -3903,8 +3903,8 @@ GET https://example.com/audit
 	if step0.Expect.Status != "200 OK" {
 		t.Fatalf("expected first step expect.status=200 OK, got %q", step0.Expect.Status)
 	}
-	if step0.Expect.StatusCode == nil || *step0.Expect.StatusCode != 200 {
-		t.Fatalf("expected first step expect.statuscode=200, got %v", step0.Expect.StatusCode)
+	if !slices.Equal(step0.Expect.StatusCodes, []int{200}) {
+		t.Fatalf("expected first step expect.statuscode=200, got %v", step0.Expect.StatusCodes)
 	}
 	step1 := workflow.Steps[1]
 	if step1.OnFailure != restfile.WorkflowOnFailureStop {
@@ -3982,8 +3982,59 @@ GET https://example.com
 	if mixed.Expect.Status != "200 OK" {
 		t.Fatalf("expected mixed step expect.status=200 OK, got %q", mixed.Expect.Status)
 	}
-	if mixed.Expect.StatusCode == nil || *mixed.Expect.StatusCode != 200 {
-		t.Fatalf("expected mixed step expect.statuscode=200, got %v", mixed.Expect.StatusCode)
+	if !slices.Equal(mixed.Expect.StatusCodes, []int{200}) {
+		t.Fatalf("expected mixed step expect.statuscode=200, got %v", mixed.Expect.StatusCodes)
+	}
+}
+
+func TestParseWorkflowExpectStatusCodes(t *testing.T) {
+	malformed := func(got string) string {
+		return fmt.Sprintf(
+			`expect.statuscode must be an integer or a list such as 200,201 or "200, 201", got %q`,
+			got,
+		)
+	}
+	tests := []struct {
+		opt  string
+		want []int
+		err  string
+	}{
+		{opt: `expect.statuscode=200`, want: []int{200}},
+		{opt: `expect.statuscode=0`, want: []int{0}},
+		{opt: `expect.statuscode=200,201`, want: []int{200, 201}},
+		{opt: `expect.statuscode="200, 201"`, want: []int{200, 201}},
+		{opt: `expect.statuscode=" 200,   201"`, want: []int{200, 201}},
+		{opt: `expect.statuscode=200, 201`, err: malformed("200,")},
+		{opt: `expect.statuscode=200,`, err: malformed("200,")},
+		{opt: `expect.statuscode=,200`, err: malformed(",200")},
+		{opt: `expect.statuscode=200,,201`, err: malformed("200,,201")},
+		{opt: `expect.statuscode=,`, err: malformed(",")},
+		{opt: `expect.statuscode="200 201"`, err: malformed("200 201")},
+		{opt: `expect.statuscode=200,ok`, err: malformed("200,ok")},
+		{opt: `expect.statuscode=200|201`, err: malformed("200|201")},
+		{opt: `expect.statuscode=" "`, err: "expect.statuscode requires a value"},
+		{
+			opt: `expect.statuscode=200 expect.statuscode=201`,
+			err: `@step option "expect.statuscode" is repeated`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.opt, func(t *testing.T) {
+			src := "# @workflow demo\n# @step One using=Req " + tt.opt + "\n\n### Req\nGET https://example.com\n"
+			doc := Parse("codes.http", []byte(src))
+			if tt.err != "" {
+				if len(doc.Errors) != 1 || doc.Errors[0].Message != tt.err {
+					t.Fatalf("errors = %v, want %q", doc.Errors, tt.err)
+				}
+				return
+			}
+			if len(doc.Errors) != 0 {
+				t.Fatalf("unexpected errors: %v", doc.Errors)
+			}
+			if got := doc.Workflows[0].Steps[0].Expect.StatusCodes; !slices.Equal(got, tt.want) {
+				t.Fatalf("StatusCodes = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 

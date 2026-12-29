@@ -160,6 +160,26 @@ func TestWorkflowStepFailsOnAFailedStream(t *testing.T) {
 	}
 }
 
+func TestWorkflowStepStatusCodes(t *testing.T) {
+	step := restfile.WorkflowStep{Expect: restfile.WorkflowExpect{StatusCodes: []int{200, 401}}}
+	tests := []struct {
+		code int
+		ok   bool
+		msg  string
+	}{
+		{code: 200, ok: true},
+		{code: 401, ok: true},
+		{code: 500, msg: "expected status code 200 or 401, got 500"},
+	}
+	for _, tt := range tests {
+		res := engine.RequestResult{Response: &httpx.Response{StatusCode: tt.code}}
+		out := workflowResultFromRun(step, core.StepMeta{}, res, time.Millisecond)
+		if out.Success != tt.ok || out.Message != tt.msg {
+			t.Errorf("%d: success, message = %v, %q, want %v, %q", tt.code, out.Success, out.Message, tt.ok, tt.msg)
+		}
+	}
+}
+
 func TestWorkflowSummaryStaysOnOneLine(t *testing.T) {
 	st := &workflowState{
 		workflow: restfile.Workflow{Name: "wf"},

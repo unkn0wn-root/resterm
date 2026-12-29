@@ -2285,6 +2285,94 @@ func TestRunWorkflowFailBranchIsAnAssertion(t *testing.T) {
 	}
 }
 
+func TestRunWorkflowExpectStatusCodes(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "auth.http")
+	src := strings.Join([]string{
+		"# @workflow auth",
+		"# @step Check using=session expect.statuscode=200,401",
+		"# @if last.statusCode == 200 run=profile",
+		"# @elif last.statusCode == 401 run=refresh",
+		"# @step After using=after",
+		"",
+		"### Session",
+		"# @name session",
+		"GET https://example.com/session",
+		"",
+		"### Profile",
+		"# @name profile",
+		"GET https://example.com/profile",
+		"",
+		"### Refresh",
+		"# @name refresh",
+		"POST https://example.com/refresh",
+		"",
+		"### After",
+		"# @name after",
+		"GET https://example.com/after",
+		"",
+	}, "\n")
+	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+
+	tests := []struct {
+		code  int
+		paths []string
+		exit  int
+		msg   string
+	}{
+		{code: 200, paths: []string{"/session", "/profile", "/after"}, msg: "200 OK"},
+		{code: 401, paths: []string{"/session", "/refresh", "/after"}, msg: "401 Unauthorized"},
+		{
+			code:  500,
+			paths: []string{"/session"},
+			exit:  runfail.ExitFailure,
+			msg:   "expected status code 200 or 401, got 500",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(strconv.Itoa(tt.code), func(t *testing.T) {
+			var paths []string
+			client := newHTTPClientWithFactory(func(httpx.Options) (*http.Client, error) {
+				return &http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
+					paths = append(paths, req.URL.Path)
+					code := http.StatusOK
+					if req.URL.Path == "/session" {
+						code = tt.code
+					}
+					return &http.Response{
+						Status:     fmt.Sprintf("%d %s", code, http.StatusText(code)),
+						StatusCode: code,
+						Proto:      "HTTP/1.1",
+						Header:     make(http.Header),
+						Body:       http.NoBody,
+						Request:    req,
+					}, nil
+				})}, nil
+			})
+			rep, err := RunContext(t.Context(), Options{
+				FilePath:      file,
+				WorkspaceRoot: dir,
+				Client:        client,
+				Select:        Select{Workflow: "auth"},
+			})
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if !slices.Equal(paths, tt.paths) {
+				t.Errorf("requests = %q, want %q", paths, tt.paths)
+			}
+			if got := ExitCode(rep, runfail.ExitDetailed); got != tt.exit {
+				t.Errorf("exit code = %d, want %d", got, tt.exit)
+			}
+			if got := rep.Results[0].Steps[0].Summary; got != tt.msg {
+				t.Errorf("step summary = %q, want %q", got, tt.msg)
+			}
+		})
+	}
+}
+
 func TestRunRejectsUnknownCompareEnvironmentBeforeSending(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "compare.http")

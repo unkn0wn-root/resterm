@@ -178,9 +178,9 @@ func evaluateStep(res wfStepRes) wfStepRes {
 		}
 	}
 	if ok {
-		if expectMsg, failed := workflowExpectationFailure(res); failed {
+		if err := core.CheckExpect(res.step.Expect, res.http, res.grpc); err != nil {
 			ok = false
-			msg = expectMsg
+			msg = err.Error()
 		}
 	}
 
@@ -228,36 +228,6 @@ func firstFailedWorkflowTest(tests []scriptapi.TestResult) (string, bool) {
 		return fmt.Sprintf("test failed: %s", test.Name), true
 	}
 	return "", false
-}
-
-func workflowExpectationFailure(res wfStepRes) (string, bool) {
-	if res.step.Expect.Status != "" {
-		want := strings.TrimSpace(res.step.Expect.Status)
-		if !strings.EqualFold(want, strings.TrimSpace(res.status)) {
-			return fmt.Sprintf("expected status %s", want), true
-		}
-	}
-
-	if res.step.Expect.StatusCode != nil {
-		want := *res.step.Expect.StatusCode
-		got, ok := workflowStatusCode(res)
-		if !ok || got != want {
-			return fmt.Sprintf("expected status code %d", want), true
-		}
-	}
-
-	return "", false
-}
-
-func workflowStatusCode(res wfStepRes) (int, bool) {
-	switch {
-	case res.http != nil:
-		return res.http.StatusCode, true
-	case res.grpc != nil:
-		return int(res.grpc.StatusCode), true
-	default:
-		return 0, false
-	}
 }
 
 func toWorkflowStep(res wfStepRes) engine.WorkflowStep {

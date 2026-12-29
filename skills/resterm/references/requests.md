@@ -95,7 +95,8 @@ GET {{baseUrl}}/users/{{userId}}
 ```
 
 - `# @workflow <name>` starts the block. `on-failure=continue` keeps going after a failed step. The default is to stop.
-- `# @step <alias> using=<request>` runs the request with that `# @name`. `expect.statuscode=201` and `expect.status="201 Created"` check the status. `vars.request.<key>=<value>` sets `{{vars.request.<key>}}` for that step, and `vars.workflow.<key>=<value>` sets `{{vars.workflow.<key>}}` for later steps.
+- `# @step <alias> using=<request>` runs the request with that `# @name`. Set `vars.request.<key>=<value>` to use `{{vars.request.<key>}}` in that step. Set `vars.workflow.<key>=<value>` to share `{{vars.workflow.<key>}}` with later steps.
+- HTTP 400 and above fail the step by default. Check one code with `expect.statuscode=201`, allow several with `expect.statuscode=200,401`, or match the full status with `expect.status="201 Created"`.
 - `# @if <expression> run=<request>`, `# @elif` and `# @else fail="message"` choose a request to run. `# @switch <expression>` with `# @case <value> run=<request>` and `# @default` does the same by value.
 - Put `# @when`, `# @skip-if` or `# @for-each` directly above a `# @step` to apply them to that step.
 - Between `@workflow` and the next request, an unknown directive is a parse error, not a warning. A `# @name` line or any plain text ends the workflow block.

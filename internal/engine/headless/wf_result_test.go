@@ -15,10 +15,9 @@ import (
 )
 
 func TestEvaluateStepStatusCode(t *testing.T) {
-	code := 404
 	res := wfStepRes{
 		step: restfile.WorkflowStep{
-			Expect: restfile.WorkflowExpect{StatusCode: &code},
+			Expect: restfile.WorkflowExpect{StatusCodes: []int{404}},
 		},
 		dur: 1500 * time.Millisecond,
 		http: &httpx.Response{
@@ -40,6 +39,25 @@ func TestEvaluateStepStatusCode(t *testing.T) {
 	}
 	if got.dur != 1500*time.Millisecond {
 		t.Fatalf("expected duration %s, got %s", 1500*time.Millisecond, got.dur)
+	}
+}
+
+func TestEvaluateStepStatusCodes(t *testing.T) {
+	step := restfile.WorkflowStep{Expect: restfile.WorkflowExpect{StatusCodes: []int{200, 401}}}
+	tests := []struct {
+		code int
+		ok   bool
+		msg  string
+	}{
+		{code: 200, ok: true},
+		{code: 401, ok: true},
+		{code: 500, msg: "expected status code 200 or 401, got 500"},
+	}
+	for _, tt := range tests {
+		got := evaluateStep(wfStepRes{step: step, http: &httpx.Response{StatusCode: tt.code}})
+		if got.ok != tt.ok || got.msg != tt.msg {
+			t.Errorf("%d: ok, msg = %v, %q, want %v, %q", tt.code, got.ok, got.msg, tt.ok, tt.msg)
+		}
 	}
 }
 

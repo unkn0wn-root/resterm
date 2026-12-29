@@ -66,8 +66,12 @@ func (w workflowWriter) writeRequest(step restfile.WorkflowStep) {
 	if step.Expect.Status != "" {
 		w.option("expect.status", step.Expect.Status)
 	}
-	if step.Expect.StatusCode != nil {
-		w.option("expect.statuscode", strconv.Itoa(*step.Expect.StatusCode))
+	if codes := step.Expect.StatusCodes; len(codes) > 0 {
+		items := make([]string, len(codes))
+		for i, code := range codes {
+			items[i] = strconv.Itoa(code)
+		}
+		w.option("expect.statuscode", strings.Join(items, ","))
 	}
 	w.writeOptions("expect.", step.Expect.Extra)
 	w.writeOptions("", step.Vars)

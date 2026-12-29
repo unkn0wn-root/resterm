@@ -501,27 +501,9 @@ func workflowResultFromRun(
 		}
 	}
 	if hasProto && res.Err == nil {
-		if step.Expect.Status != "" {
-			want := strings.TrimSpace(step.Expect.Status)
-			got := strings.TrimSpace(out.Status)
-			if got == "" || !strings.EqualFold(want, got) {
-				ok = false
-				out.Message = fmt.Sprintf("expected status %s", want)
-			}
-		}
-		if step.Expect.StatusCode != nil {
-			want := *step.Expect.StatusCode
-			got := 0
-			switch {
-			case res.Response != nil:
-				got = res.Response.StatusCode
-			case res.GRPC != nil:
-				got = int(res.GRPC.StatusCode)
-			}
-			if got != want {
-				ok = false
-				out.Message = fmt.Sprintf("expected status code %d", want)
-			}
+		if err := core.CheckExpect(step.Expect, res.Response, res.GRPC); err != nil {
+			ok = false
+			out.Message = err.Error()
 		}
 	}
 	if !hasResp && res.Err == nil {

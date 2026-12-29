@@ -41,14 +41,18 @@ Key directives and tokens:
 - `@run var <name> = <value>` gives the steps one shared value. See [Run variables](#run-variables).
 - Unknown tokens on `@workflow` or `@step` are kept in `Options`, so custom scripts or future features can use them without changing the file format.
 - An unknown directive, or a workflow directive such as `@step` written without a comment marker, between `@workflow` and the next request is a parse error. Directives attached to requests remain request-scoped, even when the workflow runs those requests. A request directive such as `@name` or `@grpc-proto`, a `>` script line, or a line of plain text starts the next request, so a later `@step`, `@if`, or `@switch` before the request line is a parse error. Blank lines and plain comments keep the workflow open. Resterm continues parsing valid workflow steps to report other problems, but it will not run the file until the error is fixed.
-- `expect.status` supports quoted or escaped values, so you can write `expect.status="201 Created"` alongside `expect.statuscode=201`.
-- `expect.status` / `expect.statuscode` require non-empty values, and `expect.statuscode` must be numeric.
 
 > **Tip:** Workflow assignments are expanded when a request runs. Use `@run var` when every step needs the same value from a helper such as `{{$uuid}}`.
 
-> **Tip:** Options are parsed like CLI flags. Wrap values in quotes or escape spaces (`\ `) to keep text together, for example `expect.status="201 Created"`.
-
 Every workflow run is saved in History next to regular requests. The newest entry is highlighted, so you can open the generated `@workflow` definition and results from the History pane right after the run.
+
+## Expected status
+
+By default, a step fails on HTTP 400 or higher. For a cleanup step, `expect.statuscode=204,404` accepts `204` after deletion and `404` if the resource is already gone.
+
+Use `expect.statuscode=201` to check just the code or `expect.status="201 Created"` to match the full status. If you set both options, the response must match both. An `@assert` on the request doesn't change which codes the step accepts.
+
+Quote lists with spaces, as in `expect.statuscode="200, 201"`, or escape each space with `\ `. Codes must be integers. Resterm rejects empty values and missing codes such as `200,,201`.
 
 ## Run variables
 

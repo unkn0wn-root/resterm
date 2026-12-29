@@ -7,6 +7,7 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,6 +15,8 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/engine"
 	"github.com/unkn0wn-root/resterm/internal/engine/request"
+	"github.com/unkn0wn-root/resterm/internal/protocol/grpcx"
+	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/rts"
 	"github.com/unkn0wn-root/resterm/internal/str"
@@ -799,34 +802,8 @@ func evalReq(step restfile.WorkflowStep, res engine.RequestResult) stepOutcome {
 			return stepFailed
 		}
 	}
-	if step.Expect.Status != "" {
-		want := strings.TrimSpace(step.Expect.Status)
-		switch {
-		case res.Response != nil:
-			if !strings.EqualFold(want, strings.TrimSpace(res.Response.Status)) {
-				return stepFailed
-			}
-		case res.GRPC != nil:
-			if !strings.EqualFold(want, strings.TrimSpace(res.GRPC.StatusCode.String())) {
-				return stepFailed
-			}
-		default:
-			return stepFailed
-		}
-	}
-	if step.Expect.StatusCode != nil {
-		got := 0
-		switch {
-		case res.Response != nil:
-			got = res.Response.StatusCode
-		case res.GRPC != nil:
-			got = int(res.GRPC.StatusCode)
-		default:
-			return stepFailed
-		}
-		if got != *step.Expect.StatusCode {
-			return stepFailed
-		}
+	if CheckExpect(step.Expect, res.Response, res.GRPC) != nil {
+		return stepFailed
 	}
 	switch {
 	case res.Response != nil:
@@ -839,6 +816,41 @@ func evalReq(step restfile.WorkflowStep, res engine.RequestResult) stepOutcome {
 	default:
 		return stepFailed
 	}
+}
+
+// CheckExpect reports which status check failed.
+func CheckExpect(want restfile.WorkflowExpect, httpResp *httpx.Response, grpcResp *grpcx.Response) error {
+	if !want.HasStatus() {
+		return nil
+	}
+
+	var (
+		status string
+		code   int
+	)
+	switch {
+	case httpResp != nil:
+		status, code = httpResp.Status, httpResp.StatusCode
+	case grpcResp != nil:
+		status, code = grpcResp.StatusCode.String(), int(grpcResp.StatusCode)
+	default:
+		return errors.New("expected a response status")
+	}
+
+	if want.Status != "" {
+		text := strings.TrimSpace(want.Status)
+		if !strings.EqualFold(text, strings.TrimSpace(status)) {
+			return fmt.Errorf("expected status %s", text)
+		}
+	}
+	if len(want.StatusCodes) > 0 && !slices.Contains(want.StatusCodes, code) {
+		codes := make([]string, len(want.StatusCodes))
+		for i, c := range want.StatusCodes {
+			codes[i] = strconv.Itoa(c)
+		}
+		return fmt.Errorf("expected status code %s, got %d", strings.Join(codes, " or "), code)
+	}
+	return nil
 }
 
 func prepareWorkflow(
