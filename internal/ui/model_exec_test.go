@@ -2549,7 +2549,7 @@ func aggregateRuns() []aggregateRun {
 		}
 		idle = []core.Evt{
 			core.ReqDone{Meta: meta, Req: rm, Result: res},
-			core.WfStepDone{Meta: meta, Step: step, Result: res},
+			core.WfStepDone{Meta: meta, Step: step, Result: res, Verdict: core.StepVerdict{Outcome: core.StepPassed}},
 		}
 		return flight, idle
 	}

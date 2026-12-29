@@ -7,7 +7,6 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -15,8 +14,6 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/engine"
 	"github.com/unkn0wn-root/resterm/internal/engine/request"
-	"github.com/unkn0wn-root/resterm/internal/protocol/grpcx"
-	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/rts"
 	"github.com/unkn0wn-root/resterm/internal/str"
@@ -37,18 +34,6 @@ type WorkflowStepRuntime struct {
 	Step restfile.WorkflowStep
 	Req  *restfile.Request
 }
-
-// A finished step lands in exactly one of these states, and only a failure is
-// subject to the step's on-failure policy. Failure is the zero value so a state
-// that never got set does not read as success.
-type stepOutcome int
-
-const (
-	stepFailed stepOutcome = iota
-	stepPassed
-	stepSkipped
-	stepCanceled
-)
 
 type wfRun struct {
 	dep        Dep
@@ -565,16 +550,16 @@ func (r *wfRun) emitManualStep(
 	iter int,
 	total int,
 	res engine.RequestResult,
-) (stepOutcome, error) {
+) (StepOutcome, error) {
 	if err := r.emitStepStart(r.idx, step, req, branch, iter, total); err != nil {
-		return stepFailed, err
+		return StepFailed, err
 	}
-	if err := r.emitStepDone(r.idx, step, req, branch, iter, total, res); err != nil {
-		return stepFailed, err
+	v := judgeStep(step.Expect, res)
+	if err := r.emitStepDone(r.idx, step, req, branch, iter, total, res, v); err != nil {
+		return StepFailed, err
 	}
-	out := evalReq(step, res)
-	r.note(out)
-	return out, nil
+	r.note(v.Outcome)
+	return v.Outcome, nil
 }
 
 // manualFinish emits a synthetic result and ends the step in one call. The
@@ -617,33 +602,33 @@ func (r *wfRun) executeStepRequest(
 	total int,
 	sc request.RunScope,
 	locals rts.Locals,
-) (stepOutcome, error) {
+) (StepOutcome, error) {
 	if err := r.emitStepStart(r.idx, step, req, branch, iter, total); err != nil {
-		return stepFailed, err
+		return StepFailed, err
 	}
 	res, err := r.execReq(ctx, r.idx, step, req, branch, iter, total, sc, locals)
 	if err != nil {
-		return stepFailed, err
+		return StepFailed, err
 	}
-	if err := r.emitStepDone(r.idx, step, req, branch, iter, total, res); err != nil {
-		return stepFailed, err
+	v := judgeStep(step.Expect, res)
+	if err := r.emitStepDone(r.idx, step, req, branch, iter, total, res, v); err != nil {
+		return StepFailed, err
 	}
-	out := evalReq(step, res)
-	r.note(out)
-	return out, nil
+	r.note(v.Outcome)
+	return v.Outcome, nil
 }
 
 // finishStep is the single place that decides whether a run continues, so no
 // individual branch can give itself a failure policy of its own. Cancellation is
 // not a failure and no policy may override it.
-func (r *wfRun) finishStep(step restfile.WorkflowStep, out stepOutcome, advance bool) bool {
+func (r *wfRun) finishStep(step restfile.WorkflowStep, out StepOutcome, advance bool) bool {
 	if advance {
 		r.idx++
 	}
-	if out == stepCanceled {
+	if out == StepCanceled {
 		return true
 	}
-	return out == stepFailed && step.OnFailure != restfile.WorkflowOnFailureContinue
+	return out == StepFailed && step.OnFailure != restfile.WorkflowOnFailureContinue
 }
 
 func (r *wfRun) evalStepValue(
@@ -763,94 +748,22 @@ func (r *wfRun) selectSwitchCase(
 	return step.Switch.Default, nil
 }
 
-func (r *wfRun) note(out stepOutcome) {
+func (r *wfRun) note(out StepOutcome) {
 	r.seen = true
-	if out == stepSkipped {
+	if out == StepSkipped {
 		return
 	}
 	r.skip = false
-	if out != stepPassed {
+	if out != StepPassed {
 		r.fail = true
 	}
-	if out == stepCanceled {
+	if out == StepCanceled {
 		r.canceled = true
 	}
 }
 
 func (r *wfRun) meta(at time.Time) EvtMeta {
 	return NewMeta(r.pl.Run, at)
-}
-
-func evalReq(step restfile.WorkflowStep, res engine.RequestResult) stepOutcome {
-	if res.Skipped {
-		return stepSkipped
-	}
-	if res.Err != nil {
-		if errors.Is(res.Err, context.Canceled) {
-			return stepCanceled
-		}
-		return stepFailed
-	}
-	if res.ScriptErr != nil {
-		return stepFailed
-	}
-	if res.Stream.Failure() != nil {
-		return stepFailed
-	}
-	for _, t := range res.Tests {
-		if !t.Passed {
-			return stepFailed
-		}
-	}
-	if CheckExpect(step.Expect, res.Response, res.GRPC) != nil {
-		return stepFailed
-	}
-	switch {
-	case res.Response != nil:
-		if res.Response.StatusCode >= 400 && !step.Expect.HasStatus() {
-			return stepFailed
-		}
-		return stepPassed
-	case res.GRPC != nil, res.Stream != nil, len(res.Transcript) > 0:
-		return stepPassed
-	default:
-		return stepFailed
-	}
-}
-
-// CheckExpect reports which status check failed.
-func CheckExpect(want restfile.WorkflowExpect, httpResp *httpx.Response, grpcResp *grpcx.Response) error {
-	if !want.HasStatus() {
-		return nil
-	}
-
-	var (
-		status string
-		code   int
-	)
-	switch {
-	case httpResp != nil:
-		status, code = httpResp.Status, httpResp.StatusCode
-	case grpcResp != nil:
-		status, code = grpcResp.StatusCode.String(), int(grpcResp.StatusCode)
-	default:
-		return errors.New("expected a response status")
-	}
-
-	if want.Status != "" {
-		text := strings.TrimSpace(want.Status)
-		if !strings.EqualFold(text, strings.TrimSpace(status)) {
-			return fmt.Errorf("expected status %s", text)
-		}
-	}
-	if len(want.StatusCodes) > 0 && !slices.Contains(want.StatusCodes, code) {
-		codes := make([]string, len(want.StatusCodes))
-		for i, c := range want.StatusCodes {
-			codes[i] = strconv.Itoa(c)
-		}
-		return fmt.Errorf("expected status code %s, got %d", strings.Join(codes, " or "), code)
-	}
-	return nil
 }
 
 func prepareWorkflow(

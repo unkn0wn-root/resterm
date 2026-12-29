@@ -65,9 +65,10 @@ func (WfStepStart) evt()            {}
 func (e WfStepStart) meta() EvtMeta { return e.Meta }
 
 type WfStepDone struct {
-	Meta   EvtMeta
-	Step   StepMeta
-	Result engine.RequestResult
+	Meta    EvtMeta
+	Step    StepMeta
+	Result  engine.RequestResult
+	Verdict StepVerdict
 }
 
 func (WfStepDone) evt()            {}

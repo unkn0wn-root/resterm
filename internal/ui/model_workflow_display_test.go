@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,7 +11,6 @@ import (
 	histdb "github.com/unkn0wn-root/resterm/internal/history/sqlite"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
-	"github.com/unkn0wn-root/resterm/internal/scriptapi"
 	"github.com/unkn0wn-root/resterm/internal/scripts"
 )
 
@@ -111,7 +109,7 @@ func TestWorkflowStepDurationIncludesPollWaits(t *testing.T) {
 		Response: &httpx.Response{Status: "200 OK", StatusCode: 200, Duration: 5 * time.Millisecond},
 		Timing:   engine.Timing{Total: 30 * time.Second, Transport: 5 * time.Millisecond},
 	}
-	out := workflowResultFromRun(restfile.WorkflowStep{}, core.StepMeta{}, res, time.Minute)
+	out := workflowResultFromRun(restfile.WorkflowStep{}, core.WfStepDone{Result: res}, time.Minute)
 	if out.Duration != 30*time.Second {
 		t.Fatalf("step duration = %s, want 30s", out.Duration)
 	}
@@ -122,61 +120,74 @@ func TestWorkflowStepDurationFallsBackToStepWallTime(t *testing.T) {
 		Executed: &restfile.Request{Method: "GET", URL: "https://example.com/jobs/1"},
 		Skipped:  true,
 	}
-	out := workflowResultFromRun(restfile.WorkflowStep{}, core.StepMeta{}, res, 7*time.Millisecond)
+	out := workflowResultFromRun(restfile.WorkflowStep{}, core.WfStepDone{Result: res}, 7*time.Millisecond)
 	if out.Duration != 7*time.Millisecond {
 		t.Fatalf("step duration = %s, want 7ms", out.Duration)
 	}
 }
 
-func TestWorkflowStepFailsOnAFailedStream(t *testing.T) {
-	broken := &scripts.StreamInfo{Kind: "sse", Err: errors.New("sse stream exceeded max-line-bytes")}
-	failed := []scriptapi.TestResult{{Name: "status", Message: "want 201"}}
+func TestWorkflowStepShowsTheVerdict(t *testing.T) {
+	missing := &httpx.Response{Status: "404 Not Found", StatusCode: 404}
+	sse := &scripts.StreamInfo{Kind: "sse"}
 	tests := []struct {
-		name   string
-		stream *scripts.StreamInfo
-		script error
-		tests  []scriptapi.TestResult
-		ok     bool
-		msg    string
+		name string
+		v    core.StepVerdict
+		res  engine.RequestResult
+		want string
 	}{
-		{name: "failed", stream: broken, msg: "sse stream exceeded max-line-bytes"},
-		{name: "clean", stream: &scripts.StreamInfo{Kind: "sse"}, ok: true},
-		{name: "script error first", stream: broken, script: errors.New("script crashed"), msg: "script crashed"},
-		{name: "stream before a failed test", stream: broken, tests: failed, msg: "sse stream exceeded max-line-bytes"},
+		{
+			name: "passed",
+			v:    core.StepVerdict{Outcome: core.StepPassed, Status: "404 Not Found"},
+			res:  engine.RequestResult{Response: missing},
+			want: "404 Not Found",
+		},
+		{
+			name: "failed",
+			v:    core.StepVerdict{Status: "404 Not Found", Message: "want 1"},
+			res:  engine.RequestResult{Response: missing},
+			want: "404 Not Found",
+		},
+		{
+			name: "stream only",
+			v:    core.StepVerdict{Outcome: core.StepPassed},
+			res:  engine.RequestResult{Stream: sse},
+			want: "Stream: sse",
+		},
+		{
+			name: "transcript only",
+			v:    core.StepVerdict{Message: "expected a response status"},
+			res:  engine.RequestResult{Transcript: []byte("x")},
+			want: "stream completed",
+		},
+		{
+			name: "broken stream",
+			v:    core.StepVerdict{Status: "refused", Message: "refused"},
+			res:  engine.RequestResult{Stream: sse},
+			want: "refused",
+		},
+		{name: "nothing came back", v: core.StepVerdict{Message: "request failed"}},
+		{name: "skipped", v: core.StepVerdict{Outcome: core.StepSkipped, Message: "not today"}},
+		{name: "canceled", v: core.StepVerdict{Outcome: core.StepCanceled, Message: "stopped"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			res := engine.RequestResult{
-				Executed:  &restfile.Request{Method: "GET", URL: "https://example.com/events"},
-				Stream:    tt.stream,
-				ScriptErr: tt.script,
-				Tests:     tt.tests,
+			evt := core.WfStepDone{Result: tt.res, Verdict: tt.v}
+			out := workflowResultFromRun(restfile.WorkflowStep{}, evt, time.Millisecond)
+			if out.Success != (tt.v.Outcome == core.StepPassed) ||
+				out.Skipped != (tt.v.Outcome == core.StepSkipped) ||
+				out.Canceled != (tt.v.Outcome == core.StepCanceled) {
+				t.Errorf(
+					"success, skipped, canceled = %v, %v, %v, want %+v",
+					out.Success,
+					out.Skipped,
+					out.Canceled,
+					tt.v,
+				)
 			}
-			out := workflowResultFromRun(restfile.WorkflowStep{}, core.StepMeta{}, res, time.Millisecond)
-			if out.Success != tt.ok || out.Message != tt.msg {
-				t.Fatalf("success, message = %v, %q, want %v, %q", out.Success, out.Message, tt.ok, tt.msg)
+			if out.Message != tt.v.Message || out.Status != tt.want {
+				t.Errorf("message, status = %q, %q, want %q, %q", out.Message, out.Status, tt.v.Message, tt.want)
 			}
 		})
-	}
-}
-
-func TestWorkflowStepStatusCodes(t *testing.T) {
-	step := restfile.WorkflowStep{Expect: restfile.WorkflowExpect{StatusCodes: []int{200, 401}}}
-	tests := []struct {
-		code int
-		ok   bool
-		msg  string
-	}{
-		{code: 200, ok: true},
-		{code: 401, ok: true},
-		{code: 500, msg: "expected status code 200 or 401, got 500"},
-	}
-	for _, tt := range tests {
-		res := engine.RequestResult{Response: &httpx.Response{StatusCode: tt.code}}
-		out := workflowResultFromRun(step, core.StepMeta{}, res, time.Millisecond)
-		if out.Success != tt.ok || out.Message != tt.msg {
-			t.Errorf("%d: success, message = %v, %q, want %v, %q", tt.code, out.Success, out.Message, tt.ok, tt.msg)
-		}
 	}
 }
 

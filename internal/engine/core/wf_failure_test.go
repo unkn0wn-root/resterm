@@ -9,13 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"google.golang.org/grpc/codes"
-
 	"github.com/unkn0wn-root/resterm/internal/engine"
 	"github.com/unkn0wn-root/resterm/internal/engine/request"
 	"github.com/unkn0wn-root/resterm/internal/mock"
-	"github.com/unkn0wn-root/resterm/internal/protocol/grpcx"
-	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/scripts"
 )
@@ -317,12 +313,12 @@ func TestRunPlanCancelDuringChecksCancelsTheRun(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	var outs []stepOutcome
+	var outs []StepOutcome
 	canceled := false
 	sink := SinkFunc(func(_ context.Context, e Evt) error {
 		switch v := e.(type) {
 		case WfStepDone:
-			outs = append(outs, evalReq(restfile.WorkflowStep{}, v.Result))
+			outs = append(outs, v.Verdict.Outcome)
 		case RunDone:
 			canceled = v.Canceled
 		}
@@ -333,90 +329,11 @@ func TestRunPlanCancelDuringChecksCancelsTheRun(t *testing.T) {
 	if err := RunPlan(ctx, dep, sink, pl); err != nil {
 		t.Fatalf("RunPlan: %v", err)
 	}
-	if !slices.Equal(outs, []stepOutcome{stepCanceled}) {
+	if !slices.Equal(outs, []StepOutcome{StepCanceled}) {
 		t.Fatalf("step outcomes = %v, want one canceled step", outs)
 	}
 	if !canceled {
 		t.Fatal("run was not reported as canceled")
-	}
-}
-
-func TestCheckExpect(t *testing.T) {
-	created := &httpx.Response{Status: "201 Created", StatusCode: 201}
-	missing := &httpx.Response{Status: "404 Not Found", StatusCode: 404}
-	tests := []struct {
-		name string
-		want restfile.WorkflowExpect
-		http *httpx.Response
-		grpc *grpcx.Response
-		err  string
-	}{
-		{name: "nothing expected", http: missing},
-		{name: "nothing expected without a response"},
-		{name: "one code", want: restfile.WorkflowExpect{StatusCodes: []int{201}}, http: created},
-		{
-			name: "one code missed",
-			want: restfile.WorkflowExpect{StatusCodes: []int{200}},
-			http: created,
-			err:  "expected status code 200, got 201",
-		},
-		{name: "last code", want: restfile.WorkflowExpect{StatusCodes: []int{204, 404}}, http: missing},
-		{
-			name: "every code missed",
-			want: restfile.WorkflowExpect{StatusCodes: []int{200, 201, 204}},
-			http: missing,
-			err:  "expected status code 200 or 201 or 204, got 404",
-		},
-		{
-			name: "status and code",
-			want: restfile.WorkflowExpect{Status: "201 created", StatusCodes: []int{200, 201}},
-			http: created,
-		},
-		{
-			name: "status missed",
-			want: restfile.WorkflowExpect{Status: "200 OK", StatusCodes: []int{200, 201}},
-			http: created,
-			err:  "expected status 200 OK",
-		},
-		{
-			name: "status and code missed",
-			want: restfile.WorkflowExpect{Status: "200 OK", StatusCodes: []int{200, 204}},
-			http: created,
-			err:  "expected status 200 OK",
-		},
-		{
-			name: "code missed with a matching status",
-			want: restfile.WorkflowExpect{Status: "201 Created", StatusCodes: []int{200, 204}},
-			http: created,
-			err:  "expected status code 200 or 204, got 201",
-		},
-		{
-			name: "grpc",
-			want: restfile.WorkflowExpect{Status: "OK", StatusCodes: []int{0}},
-			grpc: &grpcx.Response{StatusCode: codes.OK},
-		},
-		{
-			name: "grpc code missed",
-			want: restfile.WorkflowExpect{StatusCodes: []int{200, 201}},
-			grpc: &grpcx.Response{StatusCode: codes.OK},
-			err:  "expected status code 200 or 201, got 0",
-		},
-		{
-			name: "no response",
-			want: restfile.WorkflowExpect{StatusCodes: []int{0}},
-			err:  "expected a response status",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var got string
-			if err := CheckExpect(tt.want, tt.http, tt.grpc); err != nil {
-				got = err.Error()
-			}
-			if got != tt.err {
-				t.Fatalf("CheckExpect() = %q, want %q", got, tt.err)
-			}
-		})
 	}
 }
 

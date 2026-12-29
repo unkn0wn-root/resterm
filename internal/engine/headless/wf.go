@@ -2,7 +2,6 @@ package headless
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -109,9 +108,9 @@ func (c *wfCollector) OnEvt(_ context.Context, e core.Evt) error {
 func (c *wfCollector) stepRes(ev core.WfStepDone) wfStepRes {
 	step, req := c.lookup(ev.Step.Index)
 	if stepResultUsesExec(ev.Result) {
-		return makeStepRes(step, req, ev.Result, ev.Step.Branch, ev.Step.Iter, ev.Step.Total)
+		return makeStepRes(step, req, ev)
 	}
-	return manualStepRes(step, req, ev.Step, ev.Result)
+	return manualStepRes(step, req, ev)
 }
 
 func (c *wfCollector) lookup(i int) (restfile.WorkflowStep, *restfile.Request) {
@@ -135,17 +134,18 @@ func stepResultUsesExec(res engine.RequestResult) bool {
 func manualStepRes(
 	step restfile.WorkflowStep,
 	req *restfile.Request,
-	meta core.StepMeta,
-	res engine.RequestResult,
+	ev core.WfStepDone,
 ) wfStepRes {
+	res := ev.Result
 	out := wfStepRes{
-		step:   stepOrDefault(step),
-		name:   core.StepLabel(step, meta.Branch, meta.Iter, meta.Total),
-		branch: meta.Branch,
-		iter:   meta.Iter,
-		total:  meta.Total,
+		name:   core.StepLabel(step, ev.Step.Branch, ev.Step.Iter, ev.Step.Total),
+		branch: ev.Step.Branch,
+		iter:   ev.Step.Iter,
+		total:  ev.Step.Total,
+		msg:    ev.Verdict.Message,
+		skip:   ev.Verdict.Outcome == core.StepSkipped,
+		cancel: ev.Verdict.Outcome == core.StepCanceled,
 		err:    res.Err,
-		skip:   res.Skipped,
 	}
 	if res.Executed != nil {
 		out.execReq = request.CloneRequest(res.Executed)
@@ -163,15 +163,6 @@ func manualStepRes(
 	case req != nil:
 		out.method = engine.ReqMethod(req)
 		out.target = engine.ReqTarget(req)
-	}
-	if out.skip {
-		out.msg = strings.TrimSpace(res.SkipReason)
-	}
-	if out.err != nil {
-		out.msg = out.err.Error()
-		if errors.Is(out.err, context.Canceled) {
-			out.cancel = true
-		}
 	}
 	return out
 }
@@ -340,11 +331,4 @@ func workflowDefinition(st *wfState) string {
 	}
 	fallback := fmt.Sprintf("workflow-%d", st.start.Unix())
 	return restwriter.RenderWorkflow(st.wf, fallback)
-}
-
-func stepOrDefault(step restfile.WorkflowStep) restfile.WorkflowStep {
-	if step.Kind == "" {
-		step.Kind = restfile.WorkflowStepKindRequest
-	}
-	return step
 }

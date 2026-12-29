@@ -1,8 +1,6 @@
 package headless
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -51,7 +49,6 @@ type wfRuntime struct {
 }
 
 type wfStepRes struct {
-	step    restfile.WorkflowStep
 	name    string
 	method  string
 	target  string
@@ -104,17 +101,19 @@ func workflowLine(i int, res wfStepRes) string {
 func makeStepRes(
 	step restfile.WorkflowStep,
 	req *restfile.Request,
-	out engine.RequestResult,
-	branch string,
-	iter int,
-	total int,
+	ev core.WfStepDone,
 ) wfStepRes {
+	out := ev.Result
 	res := wfStepRes{
-		step:    step,
-		name:    core.StepLabel(step, branch, iter, total),
-		branch:  branch,
-		iter:    iter,
-		total:   total,
+		name:    core.StepLabel(step, ev.Step.Branch, ev.Step.Iter, ev.Step.Total),
+		branch:  ev.Step.Branch,
+		iter:    ev.Step.Iter,
+		total:   ev.Step.Total,
+		status:  ev.Verdict.Status,
+		msg:     strings.TrimSpace(ev.Verdict.Message),
+		ok:      ev.Verdict.Outcome == core.StepPassed,
+		skip:    ev.Verdict.Outcome == core.StepSkipped,
+		cancel:  ev.Verdict.Outcome == core.StepCanceled,
 		dur:     out.Timing.Total,
 		http:    cloneHTTP(out.Response),
 		grpc:    out.GRPC.Clone(),
@@ -127,8 +126,9 @@ func makeStepRes(
 		caps:    out.Captures,
 		execReq: request.CloneRequest(out.Executed),
 		reqText: out.RequestText,
-		msg:     strings.TrimSpace(out.SkipReason),
-		skip:    out.Skipped,
+	}
+	if res.skip {
+		res.dur = 0
 	}
 	if res.execReq == nil {
 		res.execReq = request.CloneRequest(req)
@@ -137,7 +137,7 @@ func makeStepRes(
 		res.reqText = request.RenderRequestText(res.execReq)
 	}
 	assignWorkflowStepIdentity(&res, req)
-	return evaluateStep(res)
+	return res
 }
 
 func assignWorkflowStepIdentity(res *wfStepRes, fallbackReq *restfile.Request) {
@@ -153,81 +153,6 @@ func assignWorkflowStepIdentity(res *wfStepRes, fallbackReq *restfile.Request) {
 		res.method = engine.ReqMethod(fallbackReq)
 		res.target = engine.ReqTarget(fallbackReq)
 	}
-}
-
-func evaluateStep(res wfStepRes) wfStepRes {
-	if res.skip {
-		res.dur = 0
-		res.msg = strings.TrimSpace(res.msg)
-		return res
-	}
-
-	ok, msg := workflowTransportOutcome(&res)
-	if ok && res.sErr != nil {
-		ok = false
-		msg = res.sErr.Error()
-	}
-	if err := res.stream.Failure(); ok && err != nil {
-		ok = false
-		msg = err.Error()
-	}
-	if ok {
-		if failMsg, failed := firstFailedWorkflowTest(res.tests); failed {
-			ok = false
-			msg = failMsg
-		}
-	}
-	if ok {
-		if err := core.CheckExpect(res.step.Expect, res.http, res.grpc); err != nil {
-			ok = false
-			msg = err.Error()
-		}
-	}
-
-	res.ok = ok
-	res.msg = strings.TrimSpace(msg)
-	return res
-}
-
-func workflowTransportOutcome(res *wfStepRes) (bool, string) {
-	msg := strings.TrimSpace(res.msg)
-
-	switch {
-	case res.err != nil:
-		res.status = res.err.Error()
-		if res.status == "" {
-			res.status = "request failed"
-		}
-		msg = res.status
-		if errors.Is(res.err, context.Canceled) {
-			res.cancel = true
-		}
-		return false, msg
-	case res.http != nil:
-		res.status = res.http.Status
-		if res.http.StatusCode >= 400 && !res.step.Expect.HasStatus() {
-			return false, fmt.Sprintf("unexpected status code %d", res.http.StatusCode)
-		}
-		return true, msg
-	case res.grpc != nil:
-		res.status = res.grpc.StatusCode.String()
-		return true, msg
-	default:
-		return false, "request failed"
-	}
-}
-
-func firstFailedWorkflowTest(tests []scriptapi.TestResult) (string, bool) {
-	for _, test := range tests {
-		if test.Passed {
-			continue
-		}
-		if strings.TrimSpace(test.Message) != "" {
-			return test.Message, true
-		}
-		return fmt.Sprintf("test failed: %s", test.Name), true
-	}
-	return "", false
 }
 
 func toWorkflowStep(res wfStepRes) engine.WorkflowStep {
