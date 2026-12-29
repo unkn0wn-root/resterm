@@ -692,6 +692,9 @@ func TestSourceSyntaxMatchesRequestLines(t *testing.T) {
 		"ws://a.test HTTP/9\n\nbody",
 		"GET https://a.test\nDELETE https://b.test\n\nbody",
 		"  GET\u00a0https://a.test\n\nbody",
+		"ET https://a.test\nX-A: b\n\nbody\nGET https://b.test",
+		"GET https://a.test\nAUTHORIZATION {{token}}\n\nbody",
+		"# @grpc a.B/C\nET grpc://a.test\nnot a header\nX-A: b\n\nbody",
 		"POST https://a.test\nGRPC localhost:1\nnot a header\nX-A: b\n\nbody",
 	} {
 		src += "\n\n###\nGET https://c.test\n"
@@ -706,6 +709,19 @@ func TestSourceSyntaxMatchesRequestLines(t *testing.T) {
 			if inBody := got.Kind == SourceLineLiteral; inBody != body[no+1] {
 				t.Errorf("%q line %d in body = %t, parser has %t", src, no+1, inBody, body[no+1])
 			}
+		}
+	}
+}
+
+func TestSourceSyntaxGRPCBodyLooksLikeUnknownMethod(t *testing.T) {
+	const body = "ET {{a}}\n{}"
+	src := "GRPC localhost:1\n" + body
+	if got := firstRequest(t, Parse("grpc.http", []byte("# @grpc a.B/C\n"+src))).GRPC.Message; got != body {
+		t.Fatalf("message = %q, want %q", got, body)
+	}
+	for no, got := range classifySource(src)[1:] {
+		if got.Kind != SourceLineLiteral {
+			t.Errorf("body line %d is not read as a body", no+1)
 		}
 	}
 }

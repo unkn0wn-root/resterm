@@ -210,6 +210,11 @@ func TestSendActiveRequestReportsRefusedRequestLine(t *testing.T) {
 			line:    3,
 			want:    badVersion,
 		},
+		"unknown method": {
+			content: "### first\nGET https://example.com/one\n\n### second\nET https://example.com/two\n",
+			line:    5,
+			want:    `unknown method "ET"`,
+		},
 		"second request line": {
 			content: "GET https://example.com/one\nDELETE https://example.com/two\n",
 			line:    1,

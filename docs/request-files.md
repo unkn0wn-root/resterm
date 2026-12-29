@@ -8,6 +8,8 @@ Start each request with `###`. A second request line before the body is a parse 
 
 Write notes as comments. Resterm reads `Get the user` as a GET request, even when indented.
 
+Methods are case-insensitive. An unknown uppercase method such as `ET` in `ET https://example.com` stops the file from running.
+
 ### Comments and directives
 
 - Lines prefixed with `#`, `//`, or `--` are treated as comments. Metadata directives live inside these comment blocks.

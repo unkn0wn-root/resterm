@@ -4,10 +4,12 @@ import (
 	stdhttp "net/http"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/unkn0wn-root/resterm/internal/http/version"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/str"
+	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
 // WS and WSS both use GET for the handshake.
@@ -54,6 +56,48 @@ func ParseMethodLine(line string) (ml MethodLine, ok bool, err error) {
 		URL:     url,
 		Version: ver,
 	}, err == nil, err
+}
+
+func UnknownMethod(line string) (MethodLine, bool) {
+	word, target := str.CutField(line)
+	if slices.Contains(methods, word) || !looksLikeMethod(word) {
+		return MethodLine{}, false
+	}
+	url, _, _ := version.CutToken(target)
+	if !looksLikeURL(url) {
+		return MethodLine{}, false
+	}
+	return MethodLine{Method: word, URL: url}, true
+}
+
+// "see" and ticket IDs often precede URLs in notes. A pasted method
+// can also contain invisible formatting characters.
+func looksLikeMethod(word string) bool {
+	upper := false
+	for _, r := range word {
+		switch {
+		case unicode.IsUpper(r):
+			upper = true
+		case r == '-' && upper, unicode.Is(unicode.Cf, r):
+		default:
+			return false
+		}
+	}
+	return upper
+}
+
+func looksLikeURL(s string) bool {
+	if !strings.Contains(s, "://") && !strings.HasPrefix(s, "{{") && (len(s) < 2 || s[0] != '/') {
+		return false
+	}
+	end := 0
+	for _, ph := range vars.Placeholders(s) {
+		if strings.ContainsFunc(s[end:ph[0]], unicode.IsSpace) {
+			return false
+		}
+		end = ph[1]
+	}
+	return !strings.ContainsFunc(s[end:], unicode.IsSpace)
 }
 
 // ParseRequestLine parses a method request or a bare HTTP/WebSocket URL.

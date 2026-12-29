@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"fmt"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -187,7 +188,8 @@ type requestLine struct {
 	err    error
 }
 
-func (ln line) requestLine() (requestLine, bool) {
+// In the header section, an unknown method is more likely a header missing its colon.
+func (ln line) requestLine(below bool) (requestLine, bool) {
 	_, target := str.CutField(ln.text)
 	col := ln.indent + len(ln.text) - len(target) + 1
 	if grpcbuilder.IsMethodLine(ln.text) {
@@ -199,8 +201,21 @@ func (ln line) requestLine() (requestLine, bool) {
 	if ml, ok, err := httpbuilder.ParseMethodLine(ln.text); ok || err != nil {
 		return requestLine{MethodLine: ml, urlCol: col, err: err}, true
 	}
-	ml, ok, err := httpbuilder.ParseWebSocketURLLine(ln.text)
-	return requestLine{MethodLine: ml, urlCol: ln.indent + 1, err: err}, ok || err != nil
+	if ml, ok, err := httpbuilder.ParseWebSocketURLLine(ln.text); ok || err != nil {
+		return requestLine{MethodLine: ml, urlCol: ln.indent + 1, err: err}, true
+	}
+	if below {
+		return requestLine{}, false
+	}
+	ml, ok := httpbuilder.UnknownMethod(ln.text)
+	if !ok {
+		return requestLine{}, false
+	}
+	err := fmt.Errorf(
+		"unknown method %+q. Use one such as GET or POST, or start the line with # to make it a comment",
+		ml.Method,
+	)
+	return requestLine{MethodLine: ml, urlCol: col, err: err}, true
 }
 
 // off is a byte offset in body.

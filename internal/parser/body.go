@@ -67,11 +67,12 @@ func (b *documentBuilder) handleMultipartBodyLine(ln line) bool {
 }
 
 func (b *documentBuilder) handleMethodLine(ln line) bool {
-	rl, ok := ln.requestLine()
+	below := b.inRequest && b.request.http.HasMethod()
+	rl, ok := ln.requestLine(below)
 	if !ok {
 		return false
 	}
-	if b.inRequest && b.request.http.HasMethod() {
+	if below {
 		if !b.request.refused {
 			first, _ := b.request.http.URLPos()
 			msg := fmt.Sprintf(

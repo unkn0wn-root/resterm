@@ -84,6 +84,62 @@ func TestParseRequestLineIgnoresNonRequests(t *testing.T) {
 	}
 }
 
+func TestUnknownMethod(t *testing.T) {
+	for _, tt := range []struct {
+		line, method, url string
+	}{
+		{"ET https://a.test", "ET", "https://a.test"},
+		{"PURGE /cache", "PURGE", "/cache"},
+		{"M-SEARCH /", "", ""},
+		{"M-SEARCH /a HTTP/1.1", "M-SEARCH", "/a"},
+		{"ET https://a.test HTTP/9", "ET", "https://a.test"},
+		{"  PSOT ws://a.test", "PSOT", "ws://a.test"},
+		{"GRP grpc://a.test", "GRP", "grpc://a.test"},
+		{"ET {{base}}", "ET", "{{base}}"},
+		{"ET {{ base }}/a/{{= f(1, 2) }}/b", "ET", "{{ base }}/a/{{= f(1, 2) }}/b"},
+		{"ET https://a.test/{{ b }}c HTTP/1.1", "ET", "https://a.test/{{ b }}c"},
+		{"G\u0415T https://a.test", "G\u0415T", "https://a.test"},
+		{"\u200bGET https://a.test", "\u200bGET", "https://a.test"},
+		{"\ufeffGET /a", "\ufeffGET", "/a"},
+		{"G\u00adET /a", "G\u00adET", "/a"},
+		{"see https://a.test", "", ""},
+		{"curl https://a.test", "", ""},
+		{"Todo https://a.test", "", ""},
+		{"ABC-123 https://a.test", "", ""},
+		{"- https://a.test", "", ""},
+		{"-X https://a.test", "", ""},
+		{"NOTE: https://a.test", "", ""},
+		{"\u200bsee https://a.test", "", ""},
+		{"\u200b https://a.test", "", ""},
+		{"\u200e- https://a.test", "", ""},
+		{"OPT\u0131ONS https://a.test", "", ""},
+		{"INPUT / OUTPUT", "", ""},
+		{"NOTE /users returns 404", "", ""},
+		{"TODO {{base}} is unset", "", ""},
+		{"TODO read https://a.test", "", ""},
+		{"TODO read {{base}}/a", "", ""},
+		{"TODO https://a.test first", "", ""},
+		{"TODO https://a.test {{base}}", "", ""},
+		{"ET https://a.test/?q=b c", "", ""},
+		{"ET https://a.test/{{ b }} c HTTP/1.1", "", ""},
+		{"AT 10:30", "", ""},
+		{"TODO", "", ""},
+	} {
+		ml, ok := UnknownMethod(tt.line)
+		if ok != (tt.method != "") || ml.Method != tt.method || ml.URL != tt.url {
+			t.Errorf("UnknownMethod(%q) = %+v, %v, want %q %q", tt.line, ml, ok, tt.method, tt.url)
+		}
+		if ml, ok, err := ParseRequestLine(tt.line); ok || err != nil {
+			t.Errorf("ParseRequestLine(%q) = %+v, %v, %v, want no request line", tt.line, ml, ok, err)
+		}
+	}
+	for _, line := range []string{"GET https://a.test", "WS /a", "DELETE https://a.test HTTP/9"} {
+		if ml, ok := UnknownMethod(line); ok {
+			t.Errorf("UnknownMethod(%q) = %+v, want a known method", line, ml)
+		}
+	}
+}
+
 func TestParseRequestLineRejectsUnsupportedVersion(t *testing.T) {
 	for line, url := range map[string]string{
 		"GET {{base}}/two HTTP/1.0":   "{{base}}/two",

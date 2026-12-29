@@ -332,7 +332,7 @@ func TestNavigatorListsUnsavedText(t *testing.T) {
 			r.typeAbove("### B", "### New", "# @name New", "GET {{host}}/new", "", "### More", "GET {{host}}/more", "")
 			_ = r.setFocus(focusEditor)
 			r.moveCursorToLine(1)
-			r.press("j", "j", "x") // Delete the G in GET so A no longer parses.
+			r.press("j", "j", "x") // Delete the G in GET.
 			enter(r)
 
 			node := r.openFileNode()
@@ -340,7 +340,7 @@ func TestNavigatorListsUnsavedText(t *testing.T) {
 			for _, n := range node.Children {
 				got = append(got, n.Title)
 			}
-			if want := []string{"New", "{{host}}/more", "B"}; !slices.Equal(got, want) || node.Count != len(want) {
+			if want := []string{"A", "New", "{{host}}/more", "B"}; !slices.Equal(got, want) || node.Count != len(want) {
 				t.Fatalf("rows %q count %d, want %q", got, node.Count, want)
 			}
 		})
@@ -443,6 +443,49 @@ func TestNavigatorWithRelativeAndAbsolutePaths(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestNavigatorSendsNothingWithUnknownMethod(t *testing.T) {
+	const src = `### Broken
+# @name Broken
+ET http://HOST/broken
+
+### Plain
+# @name Plain
+GET http://HOST/plain
+
+### Profile
+# @name Profile
+# @profile count=2
+GET http://HOST/profile
+
+### Each
+# @name Each
+# @for-each ["x","y"] as item
+GET http://HOST/each
+
+### Compare
+# @name Compare
+# @compare dev stage
+GET http://HOST/compare
+
+### Flow
+# @workflow flow
+# @step One using=Plain
+`
+	for _, row := range []string{"Broken", "Plain", "Profile", "Each", "Compare", "flow"} {
+		t.Run(row, func(t *testing.T) {
+			r := newNavigatorRun(t, src)
+			r.highlight(row, 0)
+			r.press("enter")
+			if live, _ := aggregateState(r.Model); live || r.sending {
+				t.Fatal("the run started")
+			}
+			if r.responseLatest == nil || !strings.Contains(r.responseLatest.pretty, `unknown method "ET"`) {
+				t.Fatalf("status %q, want the parse error in the response pane", r.statusMessage.text)
+			}
+		})
 	}
 }
 

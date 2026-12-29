@@ -65,8 +65,7 @@ func Generate(ctx context.Context, spec *model.Spec, opts Options) (*Result, err
 			continue
 		}
 		if includeRequests {
-			// The request parser drops a line whose method it does not know, so
-			// only a method it reads back as written becomes a request.
+			// Skip methods that would change when Resterm reads the generated file.
 			ml, ok, _ := httpbuilder.ParseMethodLine(string(op.Method) + " /")
 			if !ok || ml.Method != string(op.Method) {
 				sess.noteWarning(fmt.Sprintf(

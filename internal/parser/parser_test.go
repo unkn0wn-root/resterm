@@ -297,10 +297,17 @@ func TestParseWebSocketURLLineRejectsUnsupportedHTTPVersion(t *testing.T) {
 }
 
 func TestParseRefusedRequestLineKeepsRequest(t *testing.T) {
-	const badVersion = `unsupported HTTP version "HTTP/9" (use HTTP/1.1 or HTTP/2)`
+	const (
+		badVersion = `unsupported HTTP version "HTTP/9" (use HTTP/1.1 or HTTP/2)`
+		badMethod  = ". Use one such as GET or POST, or start the line with # to make it a comment"
+	)
 	for _, tt := range []struct {
 		line, method, url, err string
 	}{
+		{"ET https://a.test", "ET", "https://a.test", `unknown method "ET"` + badMethod},
+		{"GRP grpc://a.test", "GRP", "grpc://a.test", `unknown method "GRP"` + badMethod},
+		{"G\u0415T https://a.test", "G\u0415T", "https://a.test", `unknown method "G\u0415T"` + badMethod},
+		{"\u200bGET https://a.test", "\u200bGET", "https://a.test", `unknown method "\u200bGET"` + badMethod},
 		{"POST https://a.test HTTP/9", "POST", "https://a.test", badVersion},
 		{"ws://a.test HTTP/9", "GET", "ws://a.test", badVersion},
 	} {
@@ -314,6 +321,9 @@ func TestParseRefusedRequestLineKeepsRequest(t *testing.T) {
 			req := doc.Requests[0]
 			if req.Metadata.Name != "A" || req.Method != tt.method || req.URL != tt.url {
 				t.Fatalf("request = %q %s %q, want A %s %q", req.Metadata.Name, req.Method, req.URL, tt.method, tt.url)
+			}
+			if req.URLLine != 4 || !strings.HasPrefix(tt.line[req.URLCol-1:], tt.url) {
+				t.Fatalf("url at %d:%d, want it on %q in line 4", req.URLLine, req.URLCol, tt.url)
 			}
 			if got := req.Headers.Get("X-A"); got != "b" {
 				t.Fatalf("X-A = %q, want b", got)
@@ -380,6 +390,34 @@ func TestParseSecondRequestLine(t *testing.T) {
 				t.Fatalf("request ends on line %d, want %d", req.LineRange.End, tt.line)
 			}
 		})
+	}
+}
+
+func TestParseUnknownMethodPosition(t *testing.T) {
+	for name, src := range map[string]string{
+		"body":            "POST https://a.test\n\nET https://b.test\n",
+		"script":          "GET https://a.test\n> {%\nET https://b.test\n%}\n",
+		"note with #":     "# TODO https://b.test\nGET https://a.test\n",
+		"note with //":    "// TODO https://b.test\nGET https://a.test\n",
+		"note with --":    "-- TODO https://b.test\nGET https://a.test\n",
+		"note in /* */":   "/* TODO https://b.test */\nGET https://a.test\n",
+		"block of notes":  "/*\nTODO https://b.test\n*/\nGET https://a.test\n",
+		"mock response":   "# @mock method=GET path=/a\nHTTP/1.1 200 OK\n\nET https://b.test\n\n###\nGET https://a.test\n",
+		"gRPC body":       "# @grpc a.B/C\nGRPC localhost:1\n{}\nET https://b.test\n",
+		"multi-line name": "# @description (\n#   ET https://b.test\n# )\nGET https://a.test\n",
+	} {
+		doc := Parse("position.http", []byte(src))
+		if len(doc.Requests) != 1 || len(doc.Errors) != 0 {
+			t.Errorf("%s: got %d requests, errors %v", name, len(doc.Requests), doc.Errors)
+		}
+	}
+
+	for first, want := range map[string]int{"GET https://a.test": 1, "ET https://a.test": 2} {
+		doc := Parse("header.http", []byte(first+"\nAUTHORIZATION {{token}}\nX-A: b\n"))
+		req := firstRequest(t, doc)
+		if len(doc.Errors) != want || doc.Errors[want-1].ID != idInvalidHeader || req.Headers.Get("X-A") != "b" {
+			t.Errorf("%s: errors = %v, headers = %v, want one invalid header", first, doc.Errors, req.Headers)
+		}
 	}
 }
 
