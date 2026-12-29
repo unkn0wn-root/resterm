@@ -210,6 +210,11 @@ func TestSendActiveRequestReportsRefusedRequestLine(t *testing.T) {
 			line:    3,
 			want:    badVersion,
 		},
+		"second request line": {
+			content: "GET https://example.com/one\nDELETE https://example.com/two\n",
+			line:    1,
+			want:    "this block already has a request line on line 1. Start a new block with ###, or make one",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			client := newHTTPClientWithFactory(func(httpx.Options) (*http.Client, error) {

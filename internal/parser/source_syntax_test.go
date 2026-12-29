@@ -690,6 +690,8 @@ func TestSourceSyntaxMatchesRequestLines(t *testing.T) {
 		"GET https://a.test\n\nbody\nGET https://b.test",
 		"GET https://a.test HTTP/9\nX-A: b\n\nbody\nGET https://b.test",
 		"ws://a.test HTTP/9\n\nbody",
+		"GET https://a.test\nDELETE https://b.test\n\nbody",
+		"POST https://a.test\nGRPC localhost:1\nnot a header\nX-A: b\n\nbody",
 	} {
 		src += "\n\n###\nGET https://c.test\n"
 		body := make(map[int]bool)
@@ -784,6 +786,15 @@ func TestArgKindComesFromCatalog(t *testing.T) {
 			t.Fatalf("argKind(%q) = %d, want %d", name, got, want)
 		}
 	}
+}
+
+func TestSourceSyntaxSecondRequestLineStartsNoBody(t *testing.T) {
+	const src = "# @grpc a.B/C\nGRPC localhost:1\nPOST https://b.test\n{}"
+	if got := firstRequest(t, Parse("grpc.http", []byte(src))).GRPC.Message; got != "{}" {
+		t.Fatalf("message = %q, want {}", got)
+	}
+	got := classifySource(src)
+	assertSourceKinds(t, got[2:], []SourceLineKind{SourceLineCode, SourceLineLiteral})
 }
 
 func classifySource(source string) []SourceLine {

@@ -219,9 +219,11 @@ func (s *sourceScan) classify(ln line) SourceLine {
 	}
 
 	if rl, ok := ln.requestLine(); ok {
-		s.openRequest()
-		s.request.hasMethod = true
-		s.request.body.grpc = rl.Method == grpcbuilder.Method
+		if !s.request.hasMethod {
+			s.openRequest()
+			s.request.hasMethod = true
+			s.request.body.grpc = rl.Method == grpcbuilder.Method
+		}
 		return SourceLine{}
 	}
 

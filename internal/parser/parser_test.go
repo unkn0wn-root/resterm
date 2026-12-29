@@ -306,7 +306,7 @@ func TestParseRefusedRequestLineKeepsRequest(t *testing.T) {
 	} {
 		t.Run(tt.line, func(t *testing.T) {
 			src := "### A\n# @name A\n# @grpc-plaintext true\n" + tt.line +
-				"\nX-A: b\n\nGET https://b.test\nmore\n\n### B\nGET https://c.test\n"
+				"\nX-A: b\nGET https://d.test\n\nGET https://b.test\nmore\n\n### B\nGET https://c.test\n"
 			doc := Parse("refused.http", []byte(src))
 			if len(doc.Requests) != 2 {
 				t.Fatalf("got %d requests, want A and B", len(doc.Requests))
@@ -326,6 +326,56 @@ func TestParseRefusedRequestLineKeepsRequest(t *testing.T) {
 			}
 			if !doc.Errors[0].Secret {
 				t.Fatal("the error quotes the line, which can hold a credential")
+			}
+		})
+	}
+}
+
+func TestParseSecondRequestLine(t *testing.T) {
+	const head = "### A\n# @name A\n"
+	for name, tt := range map[string]struct {
+		src    string
+		method string
+		line   int
+	}{
+		"two methods":              {src: head + "GET https://a.test\nDELETE https://b.test\n", method: "GET", line: 4},
+		"below a header":           {src: head + "GET https://a.test\nX-A: b\nPOST https://b.test\n", method: "GET", line: 5},
+		"bare WebSocket URL":       {src: head + "GET https://a.test\nws://b.test\n", method: "GET", line: 4},
+		"HTTP below GRPC":          {src: head + "GRPC localhost:1\nPOST https://b.test\n", method: "GRPC", line: 4},
+		"GRPC below HTTP":          {src: head + "POST https://a.test\nGRPC localhost:1\n", method: "POST", line: 4},
+		"bad version":              {src: head + "GET https://a.test\nGET https://b.test HTTP/9\n", method: "GET", line: 4},
+		"text above the request":   {src: head + "Get the user\nPOST https://b.test\n", method: "GET", line: 4},
+		"request line in the body": {src: head + "GET https://a.test\n\nPOST https://b.test\n", method: "GET"},
+		"two blocks":               {src: head + "GET https://a.test\n###\nPOST https://b.test\n", method: "GET"},
+		"note with #":              {src: head + "# Get the user\nPOST https://b.test\n", method: "POST"},
+		"note with //":             {src: head + "// Get the user\nPOST https://b.test\n", method: "POST"},
+		"note with --":             {src: head + "-- Get the user\nPOST https://b.test\n", method: "POST"},
+		"note in /* */":            {src: head + "/* Get the user */\nPOST https://b.test\n", method: "POST"},
+		"note in a comment block":  {src: head + "/*\nGet the user\n*/\nPOST https://b.test\n", method: "POST"},
+		"script":                   {src: head + "POST https://b.test\n> {%\nGET https://a.test\n%}\n", method: "POST"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			doc := Parse("second.http", []byte(tt.src))
+			req := firstRequest(t, doc)
+			if req.Metadata.Name != "A" || req.Method != tt.method {
+				t.Fatalf("request = %q %s, want A %s", req.Metadata.Name, req.Method, tt.method)
+			}
+			if tt.line == 0 {
+				if len(doc.Errors) != 0 || len(doc.Warnings) != 0 {
+					t.Fatalf("errors = %v, warnings = %v, want none", doc.Errors, doc.Warnings)
+				}
+				return
+			}
+			const want = "this block already has a request line on line 3. " +
+				"Start a new block with ###, or make one of the lines a comment with #"
+			if len(doc.Requests) != 1 || len(doc.Errors) != 1 {
+				t.Fatalf("got %d requests and errors %v, want 1 and 1", len(doc.Requests), doc.Errors)
+			}
+			if err := doc.Errors[0]; err.Message != want || err.Span.Start.Line != tt.line || !err.Secret {
+				t.Fatalf("error = %+v, want %q on line %d without the line itself", err, want, tt.line)
+			}
+			if req.LineRange.End != tt.line {
+				t.Fatalf("request ends on line %d, want %d", req.LineRange.End, tt.line)
 			}
 		})
 	}
@@ -2152,11 +2202,6 @@ func TestBodyIncludesOffAgreesAcrossProtocols(t *testing.T) {
 		{
 			name: "grpc ignores graphql",
 			src:  "# @grpc a.B/C\nGRPC localhost:1\n\n# @graphql\n< ./f\n# @graphql off\n@a=1\n",
-			file: "./f",
-		},
-		{
-			name: "http line below a grpc line",
-			src:  "GRPC localhost:1\nPOST https://a.test\n# @graphql\n# @query < ./f\n\n@a=1\n",
 			file: "./f",
 		},
 		{

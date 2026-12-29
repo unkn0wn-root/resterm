@@ -71,6 +71,19 @@ func (b *documentBuilder) handleMethodLine(ln line) bool {
 	if !ok {
 		return false
 	}
+	if b.inRequest && b.request.http.HasMethod() {
+		if !b.request.refused {
+			first, _ := b.request.http.URLPos()
+			msg := fmt.Sprintf(
+				"this block already has a request line on line %d. "+
+					"Start a new block with ###, or make one of the lines a comment with #",
+				first,
+			)
+			b.pushError(secretDiagnostic(ln.no, msg))
+		}
+		b.appendLine(ln.raw)
+		return true
+	}
 
 	b.ensureRequest(ln.no)
 	if rl.err != nil {
