@@ -4038,6 +4038,38 @@ func TestParseWorkflowExpectStatusCodes(t *testing.T) {
 	}
 }
 
+func TestParseWorkflowStepLooseWords(t *testing.T) {
+	tests := []struct {
+		opts string
+		bad  bool
+	}{
+		{opts: `expect.statuscode="200, 201"`},
+		{opts: `expect.statuscode=200,201 dry-run`},
+		{opts: `expect.statuscode=200,201 ,401`, bad: true},
+		{opts: `expect.statuscode=200,201 , 401`, bad: true},
+		{opts: `expect.statuscode=200 ,201`, bad: true},
+		{opts: `expect.statuscode=200 201`, bad: true},
+		{opts: `expect.statuscode=200 or 201`, bad: true},
+		{opts: `vars.request.list=a ,b`, bad: true},
+	}
+	const want = "@step contains text that is not an option. Use quotes around a value that has spaces"
+	for _, tt := range tests {
+		t.Run(tt.opts, func(t *testing.T) {
+			src := "# @workflow demo\n# @step One using=Req " + tt.opts + "\n\n### Req\nGET https://example.com\n"
+			errs := Parse("loose.http", []byte(src)).Errors
+			if !tt.bad {
+				if len(errs) != 0 {
+					t.Fatalf("unexpected errors: %v", errs)
+				}
+				return
+			}
+			if len(errs) != 1 || errs[0].Message != want {
+				t.Fatalf("errors = %v, want %q", errs, want)
+			}
+		})
+	}
+}
+
 func TestParseWorkflowWhenForEach(t *testing.T) {
 	src := `# @workflow demo
 # @skip-if vars.user.disabled

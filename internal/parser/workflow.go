@@ -465,9 +465,7 @@ func (b *workflowBuilder) addStep(line int, rest string) error {
 	return expErr
 }
 
-// The alias is the first word. Quoting it lets it hold spaces or an equals sign,
-// while bare words after it stay options the way @step has always read them. The
-// name= option is a fallback for a step that opens with an option.
+// Use name= only when the step has no leading alias.
 func parseStepSpec(rest string) (string, directive.Options, error) {
 	if strings.TrimSpace(rest) == "" {
 		return "", directive.Options{}, errors.New("@step missing content")
@@ -488,6 +486,7 @@ func applyStepOpts(step *restfile.WorkflowStep, opts directive.Options) error {
 		return nil
 	}
 	var errs []error
+	var loose []string
 	var left map[string]string
 	// Expectations and vars take values. Other options keep a bare key as true.
 	raw := maps.Collect(opts.All())
@@ -536,6 +535,9 @@ func applyStepOpts(step *restfile.WorkflowStep, opts directive.Options) error {
 				step.Vars = make(map[string]string)
 			}
 			step.Vars[key] = val
+		// Catch the stray ",401" in "200 ,401".
+		case opts.Bare(key) && strings.IndexAny(key, ",0123456789") == 0:
+			loose = append(loose, key)
 		default:
 			if left == nil {
 				left = make(map[string]string)
@@ -545,6 +547,10 @@ func applyStepOpts(step *restfile.WorkflowStep, opts directive.Options) error {
 	}
 	if len(left) > 0 {
 		step.Options = left
+	}
+	// Avoid a second error for the same unquoted list.
+	if len(errs) == 0 && len(loose) > 0 {
+		return &directive.LooseWordsError{Directive: directive.Step, Words: loose}
 	}
 	return errors.Join(errs...)
 }
