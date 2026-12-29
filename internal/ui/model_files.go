@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -113,16 +112,16 @@ func (m *Model) saveFileWithOutcome() (saveFileOutcome, tea.Cmd) {
 	content := []byte(m.editor.Value())
 	if err := fsx.WriteInPlace(m.currentFile, content, 0o644); err != nil {
 		// Track what the failed write left, so the watcher does not report it as an outside change.
-		disk, _ := os.ReadFile(m.currentFile)
+		disk, readErr := os.ReadFile(m.currentFile)
 		m.watchFile(m.currentFile, disk)
-		if !bytes.Equal(disk, content) {
-			m.markDirty()
-		}
+		m.fileStale = readErr != nil
+		m.savedText = editorText(string(disk))
+		m.setDirty(m.dirty || m.fileStale || string(content) != m.savedText)
 		return saveFileOutcomeFailed, statusCmd(statusError, fmt.Sprintf("save failed: %v", err))
 	}
 	m.watchFile(m.currentFile, content)
 	m.refreshCurrentDocument()
-	m.markClean()
+	m.markSaved()
 	m.settleRecordExports(m.currentFile, m.doc)
 	status := savedStatus(m.currentFile, m.doc).then(m.reloadEnvFile(m.currentFile))
 	return saveFileOutcomeSaved, batchCommands(m.refreshGitStatusCmd(), statusMsgCmd(status))
@@ -233,7 +232,7 @@ func manualDirtyReloadMessage() string {
 func (m *Model) applyDiskContent(path string, data []byte, opt diskContentOptions) statusMsg {
 	m.replaceEditorContent(string(data), editorContentOptions(opt))
 	m.refreshCurrentDocument()
-	m.markClean()
+	m.markSaved()
 	m.watchFile(path, data)
 	return m.reloadEnvFile(path)
 }
@@ -252,7 +251,7 @@ func (m *Model) replaceEditorWithDocument(
 	m.activeRequestKey = ""
 	m.activeRequestTitle = ""
 	m.installDocument(repl.doc, !repl.unparsed)
-	m.markClean()
+	m.markSaved()
 
 	entries, err := m.syncWorkspaceEntries()
 	if err != nil {
@@ -336,15 +335,21 @@ func (m *Model) installDocument(doc *restfile.Document, parsed bool) {
 	m.resetCursorSync()
 }
 
-func (m *Model) markDirty() {
-	m.dirty = true
-	m.clearPendingCrossFileNavigation()
+// After an external change, undo can restore text that's no longer on disk.
+func (m *Model) noteTextChange() {
+	m.setDirty(m.fileStale || m.editor.Value() != m.savedText)
 }
 
 // Cache only saved text so discarded edits don't reappear in the navigator.
-func (m *Model) markClean() {
+func (m *Model) markSaved() {
 	m.cacheDoc(m.currentFile, m.doc)
-	m.dirty = false
+	m.savedText = m.editor.Value()
+	m.editor.endUndoGroup() // Don't group edits across a save.
+	m.setDirty(false)
+}
+
+func (m *Model) setDirty(dirty bool) {
+	m.dirty = dirty
 	m.clearPendingCrossFileNavigation()
 }
 

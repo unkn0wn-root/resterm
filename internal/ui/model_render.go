@@ -314,8 +314,9 @@ func (m *Model) navigatorPaneFocused() bool {
 
 func (m *Model) navigatorRenderState() navigator.RenderState {
 	return navigator.RenderState{
-		ActiveFilePath: m.currentFile,
-		ActiveNodeID:   m.activeRequestNavigatorNodeID(),
+		ActiveFilePath:    m.currentFile,
+		ActiveFileUnsaved: m.dirty,
+		ActiveNodeID:      m.activeRequestNavigatorNodeID(),
 	}
 }
 

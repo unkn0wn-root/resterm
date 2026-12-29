@@ -208,7 +208,7 @@ func TestShowStatusMessageIgnoresStaleDocumentWarnings(t *testing.T) {
 	model.ready = true
 	model.setStatusMessage(statusMsg{text: "Editing request", level: statusInfo})
 	model.editor.SetValue("### r\nGET http://x\n")
-	model.markDirty()
+	model.noteTextChange()
 
 	updateDiagnosticsModel(t, &model, keyMsgFor("g"))
 	cmd := updateDiagnosticsModel(t, &model, keyMsgFor("."))
@@ -366,7 +366,7 @@ func TestStatusBarWarningSectionTracksTheEditorRevision(t *testing.T) {
 		}
 
 		model.editor.SetValue(clean)
-		model.markDirty()
+		model.noteTextChange()
 
 		if strings.Contains(stripANSIEscape(model.renderStatusBar()), "WARN") {
 			t.Fatalf("stale warning survived the edit:\n%s", stripANSIEscape(model.renderStatusBar()))
@@ -378,7 +378,7 @@ func TestStatusBarWarningSectionTracksTheEditorRevision(t *testing.T) {
 		model.width = 200
 
 		model.editor.SetValue(warned)
-		model.markDirty()
+		model.noteTextChange()
 		if strings.Contains(stripANSIEscape(model.renderStatusBar()), "WARN") {
 			t.Fatal("segment must not describe an unparsed buffer")
 		}
@@ -395,7 +395,7 @@ func TestStatusBarWarningSectionTracksTheEditorRevision(t *testing.T) {
 		model := New(Config{FilePath: "warn.http", InitialContent: clean})
 		model.width = 200
 		model.editor.SetValue(warned)
-		model.markDirty()
+		model.noteTextChange()
 
 		model.setDocument(parser.Parse("warn.http", []byte(model.editor.Value())))
 

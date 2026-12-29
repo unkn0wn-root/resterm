@@ -157,7 +157,7 @@ func TestTUIOpenAPIInsertLabelsIfUnsetWhenBufferKeepsBaseURL(t *testing.T) {
 func TestTUIOpenAPIModalRespectsDirtyGuardOnWrite(t *testing.T) {
 	dir, httpPath := openAPIWorkspace(t, map[string]string{"spec.yaml": tuiOpenAPISpec})
 	m := newOpenAPIModel(t, 120, 40, Config{FilePath: httpPath, InitialContent: tuiOpenAPIInitial, WorkspaceRoot: dir})
-	m.markDirty()
+	m.setDirty(true)
 
 	pumpOpenAPI(m, m.executeExCommand("openapi spec.yaml"))
 	openAPIKeys(m, runeKey('j'), runeKey('e'), tea.KeyMsg{Type: tea.KeyRight}, tea.KeyMsg{Type: tea.KeyEnter})

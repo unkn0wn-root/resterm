@@ -41,7 +41,7 @@ func (m *Model) captureMockResponse() tea.Cmd {
 		End:   start + strings.Count(block, "\n"),
 	})
 	m.refreshCurrentDocument()
-	m.markDirty()
+	m.noteTextChange()
 	m.suppressEditorKey = true
 
 	return batchCommands(

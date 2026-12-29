@@ -263,6 +263,10 @@ func (e *requestEditor) pushUndoSnapshotAuto() {
 	e.undoCoalescing = true
 }
 
+func (e *requestEditor) endUndoGroup() {
+	e.undoCoalescing = false
+}
+
 func (e *requestEditor) ResetUndo() {
 	e.undoStack = nil
 	e.redoStack = nil

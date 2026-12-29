@@ -1933,7 +1933,7 @@ func (m *Model) updateEditor(msg tea.Msg) tea.Cmd {
 	var cmd tea.Cmd
 	m.editor, cmd = m.editor.Update(msg)
 	if m.editor.Revision() != beforeRevision {
-		m.markDirty()
+		m.noteTextChange()
 	}
 	return cmd
 }
@@ -1943,7 +1943,7 @@ func (m *Model) mutateEditor(op func(requestEditor) (requestEditor, tea.Cmd)) te
 	editor, cmd := op(m.editor)
 	m.editor = editor
 	if editor.Revision() != beforeRevision {
-		m.markDirty()
+		m.noteTextChange()
 	}
 	return cmd
 }

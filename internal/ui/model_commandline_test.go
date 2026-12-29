@@ -190,7 +190,7 @@ func TestExWriteSavesCurrentFile(t *testing.T) {
 		InitialContent: "GET https://old.example\n",
 	})
 	model.editor.SetValue("GET https://new.example\n")
-	model.markDirty()
+	model.noteTextChange()
 
 	collectMsgs(model.executeExCommand("w"))
 
@@ -215,7 +215,7 @@ func TestExWriteQuitQuitsOnlyAfterSuccessfulSave(t *testing.T) {
 
 	model := New(Config{WorkspaceRoot: dir, FilePath: path, InitialContent: "old\n"})
 	model.editor.SetValue("new\n")
-	model.markDirty()
+	model.noteTextChange()
 
 	if !commandHasQuit(model.executeExCommand("wq")) {
 		t.Fatal("expected wq to save and quit")
@@ -234,7 +234,7 @@ func TestExWriteQuitDoesNotQuitAfterFailedSave(t *testing.T) {
 	model := New(Config{})
 	model.currentFile = dir
 	model.editor.SetValue("new\n")
-	model.markDirty()
+	model.noteTextChange()
 
 	if commandHasQuit(model.executeExCommand("wq")) {
 		t.Fatal("did not expect wq to quit after failed save")

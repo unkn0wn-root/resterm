@@ -144,7 +144,7 @@ func (m *Model) applyOpenDirectory(dir string) tea.Cmd {
 	m.setDocument(nil)
 	m.editor.SetValue("")
 	m.editor.SetCursor(0)
-	m.markClean()
+	m.markSaved()
 	focusCmd := m.setFocus(focusFile)
 	// One sync drops everything the old document projected into the UI.
 	m.syncActiveRequest()

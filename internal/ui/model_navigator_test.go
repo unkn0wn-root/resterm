@@ -1549,7 +1549,7 @@ GET https://remote.test
 	wfID := "wf:" + fileB + ":0"
 	selectNavigatorID(t, m, wfID)
 	m.focus = focusWorkflows
-	m.markDirty()
+	m.setDirty(true)
 
 	m = applyModelUpdate(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'l'}})
 	if !fsx.SamePath(m.currentFile, fileA) {
@@ -1590,7 +1590,7 @@ func TestNavigatorCrossFilePreviewConfirmationIsNotReusedForRequestSend(t *testi
 	reqID := navigatorRequestID(fileB, 0)
 	selectNavigatorID(t, m, reqID)
 	m.focus = focusRequests
-	m.markDirty()
+	m.setDirty(true)
 
 	m = applyModelUpdate(t, m, tea.KeyMsg{Type: tea.KeySpace})
 	if !fsx.SamePath(m.currentFile, fileA) {
@@ -1634,7 +1634,7 @@ func TestNavigatorCrossFileConfirmationIsBoundToSourceBuffer(t *testing.T) {
 	reqID := navigatorRequestID(fileB, 0)
 	selectNavigatorID(t, m, reqID)
 	m.focus = focusRequests
-	m.markDirty()
+	m.setDirty(true)
 
 	m = applyModelUpdate(t, m, tea.KeyMsg{Type: tea.KeySpace})
 	if !fsx.SamePath(m.currentFile, fileA) {
@@ -1654,7 +1654,7 @@ func TestNavigatorCrossFileConfirmationIsBoundToSourceBuffer(t *testing.T) {
 	m.expandNavigatorFile(fileB)
 	selectNavigatorID(t, m, reqID)
 	m.focus = focusRequests
-	m.markDirty()
+	m.setDirty(true)
 
 	m = applyModelUpdate(t, m, tea.KeyMsg{Type: tea.KeySpace})
 	if !fsx.SamePath(m.currentFile, fileC) {
@@ -1688,7 +1688,7 @@ func TestNavigatorCrossFileConfirmationIsInvalidatedByFurtherEdits(t *testing.T)
 	reqID := navigatorRequestID(fileB, 0)
 	selectNavigatorID(t, m, reqID)
 	m.focus = focusRequests
-	m.markDirty()
+	m.setDirty(true)
 
 	m = applyModelUpdate(t, m, tea.KeyMsg{Type: tea.KeySpace})
 	if !fsx.SamePath(m.currentFile, fileA) {
@@ -1702,7 +1702,7 @@ func TestNavigatorCrossFileConfirmationIsInvalidatedByFurtherEdits(t *testing.T)
 	original := m.editor.Value()
 	m.editor.SetValue(original + "\n# changed after warning")
 	m.editor.SetValue(original)
-	m.markDirty()
+	m.setDirty(true)
 	m = applyModelUpdate(t, m, tea.KeyMsg{Type: tea.KeySpace})
 	if !fsx.SamePath(m.currentFile, fileA) {
 		t.Fatalf(
@@ -1734,7 +1734,7 @@ func TestNavigatorDirtyJumpWarningClearsAfterConfirmedJump(t *testing.T) {
 	reqID := navigatorRequestID(fileB, 0)
 	selectNavigatorID(t, m, reqID)
 	m.focus = focusRequests
-	m.markDirty()
+	m.setDirty(true)
 
 	m = applyModelUpdate(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'l'}})
 	if !strings.Contains(m.statusMessage.text, "Press l again to jump.") {
@@ -1764,7 +1764,7 @@ func TestNavigatorFileOpenRequiresDirtyConfirmation(t *testing.T) {
 	}
 	selectNavigatorID(t, m, "file:"+fileB)
 	m.focus = focusFile
-	m.markDirty()
+	m.setDirty(true)
 
 	m = applyModelUpdate(t, m, tea.KeyMsg{Type: tea.KeyEnter})
 	if !fsx.SamePath(m.currentFile, fileA) {
@@ -1802,7 +1802,7 @@ func TestNavigatorDirtyWarningClearsWhenFileOpenedElsewhere(t *testing.T) {
 	}
 	selectNavigatorID(t, m, "file:"+fileB)
 	m.focus = focusFile
-	m.markDirty()
+	m.setDirty(true)
 
 	m = applyModelUpdate(t, m, tea.KeyMsg{Type: tea.KeyEnter})
 	if !strings.Contains(m.statusMessage.text, "Press Enter again to open.") {

@@ -229,7 +229,7 @@ func TestConfirmationWarningLeavesStatusModalClosed(t *testing.T) {
 	}
 	m.focus = focusFile
 	selectNavigatorID(t, m, "file:"+fileB)
-	m.markDirty()
+	m.setDirty(true)
 
 	m = applyModelUpdate(t, m, tea.KeyMsg{Type: tea.KeyEnter})
 

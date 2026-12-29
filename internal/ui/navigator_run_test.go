@@ -105,6 +105,8 @@ func (r *navigatorRun) press(keys ...string) {
 		"ctrl+p":    tea.KeyCtrlP,
 		"ctrl+s":    tea.KeyCtrlS,
 		"ctrl+t":    tea.KeyCtrlT,
+		"ctrl+r":    tea.KeyCtrlR,
+		"backspace": tea.KeyBackspace,
 	}
 	for _, k := range keys {
 		msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}

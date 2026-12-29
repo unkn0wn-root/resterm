@@ -259,7 +259,7 @@ func (m *Model) handleOpenAPIInsertResult(msg openapiInsertResultMsg) tea.Cmd {
 	start := strings.Count(m.editor.Value(), "\n") + 1
 	m.editor.replaceValue(msg.merged.Text)
 	m.refreshCurrentDocument()
-	m.markDirty()
+	m.noteTextChange()
 	m.revealLineRangeInEditor(restfile.LineRange{
 		Start: start,
 		End:   strings.Count(msg.merged.Text, "\n") + 1,

@@ -89,7 +89,7 @@ func TestRecordQuitGuards(t *testing.T) {
 	m := newMockTestModel(t, "")
 	const content = "### kept\nGET http://example.invalid/\n"
 	m.editor.SetValue(content)
-	m.markDirty()
+	m.noteTextChange()
 	if !commandHasQuit(m.quitApp(nil)) {
 		t.Fatal("Ctrl+Q no longer discards a dirty buffer without recordings")
 	}
@@ -186,7 +186,7 @@ func TestRecordQuitGuardsSaveAs(t *testing.T) {
 	recordTestTraffic(t, m)
 	_ = m.openTemporaryDocument()
 	m.editor.SetValue("GET http://example.invalid/\n")
-	m.markDirty()
+	m.noteTextChange()
 
 	if commandHasQuit(m.executeExCommand("wq")) || !m.showNewFileModal {
 		t.Fatal("write-quit on an unnamed buffer must open Save As")

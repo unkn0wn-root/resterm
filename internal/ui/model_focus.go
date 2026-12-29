@@ -161,6 +161,6 @@ func (m *Model) setInsertMode(enabled bool, announce bool) tea.Cmd {
 		m.editor.Cursor.Blink = false
 		m.editor.SetCompletionEnabled(false)
 	}
-	m.editor.undoCoalescing = false
+	m.editor.endUndoGroup()
 	return batchCommands(cmds...)
 }

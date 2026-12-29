@@ -339,29 +339,31 @@ type Model struct {
 	historyScope        historyScope
 	historySort         historySort
 
-	width                  int
-	height                 int
-	paneContentHeight      int
-	frameWidth             int
-	frameHeight            int
-	sidebarWidth           float64
-	sidebarWidthPx         int
-	responseWidthPx        int
-	sidebarFilesHeight     int
-	editorSplit            float64
-	pendingChord           string
-	pendingChordMsg        tea.KeyMsg
-	hasPendingChord        bool
-	repeatChordPrefix      string
-	repeatChordKey         string
-	repeatChordActive      bool
-	lastMouseClick         mouseClickState
-	mouseDrag              mouseDragState
-	operator               operatorState
-	suppressListKey        bool
-	suppressResponseKey    bool
-	ready                  bool
-	dirty                  bool
+	width               int
+	height              int
+	paneContentHeight   int
+	frameWidth          int
+	frameHeight         int
+	sidebarWidth        float64
+	sidebarWidthPx      int
+	responseWidthPx     int
+	sidebarFilesHeight  int
+	editorSplit         float64
+	pendingChord        string
+	pendingChordMsg     tea.KeyMsg
+	hasPendingChord     bool
+	repeatChordPrefix   string
+	repeatChordKey      string
+	repeatChordActive   bool
+	lastMouseClick      mouseClickState
+	mouseDrag           mouseDragState
+	operator            operatorState
+	suppressListKey     bool
+	suppressResponseKey bool
+	ready               bool
+	dirty               bool
+	// savedText uses the same line endings and tab expansion as the editor.
+	savedText              string
 	sending                bool
 	sendingOverlayBase     string
 	sendCancel             context.CancelFunc
@@ -698,7 +700,7 @@ func New(cfg Config) Model {
 	_ = model.setInsertMode(false, false)
 
 	model.installDocument(initialDoc, initialParsed)
-	model.markClean()
+	model.markSaved()
 	model.rebuildNavigator(entries)
 	if hs := model.historyStore(); hs != nil {
 		_ = hs.Load()

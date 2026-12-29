@@ -17,6 +17,7 @@ const (
 	iconNone        = " "
 	iconSelected    = ">"
 	iconActive      = "•"
+	iconUnsaved     = "●"
 	iconCaretClosed = "▸"
 	iconCaretOpen   = "▾"
 	iconDirClosed   = "📁"
@@ -31,8 +32,9 @@ const (
 // RenderState identifies rows that should be marked as active, independently
 // from the keyboard-selected row.
 type RenderState struct {
-	ActiveFilePath string
-	ActiveNodeID   string
+	ActiveFilePath    string
+	ActiveFileUnsaved bool
+	ActiveNodeID      string
 }
 
 // ListViewWithState renders the navigator list with selection and active-row
@@ -59,10 +61,9 @@ func ListViewWithState(
 	var out []string
 	for i, row := range rows {
 		selected := (m.offset + i) == m.sel
-		active := rowActive(row, state)
 		out = append(
 			out,
-			renderRowState(row, selected, active, th, width, focus, m.compact, appearance),
+			renderRowState(row, selected, state, th, width, focus, m.compact, appearance),
 		)
 	}
 	return strings.Join(out, "\n")
@@ -71,7 +72,7 @@ func ListViewWithState(
 func renderRowState(
 	row Flat[any],
 	selected bool,
-	active bool,
+	state RenderState,
 	th theme.Theme,
 	width int,
 	focus bool,
@@ -83,6 +84,7 @@ func renderRowState(
 		return ""
 	}
 
+	active := rowActive(row, state)
 	titleStyle, descStyle := rowTextStyles(th, selected, active, focus, appearance)
 
 	parts := make([]string, 0, 10)
@@ -106,6 +108,9 @@ func renderRowState(
 	}
 
 	parts = append(parts, selectedGap(th, selected), titleStyle.Render(title))
+	if n.Kind == KindFile && active && state.ActiveFileUnsaved {
+		parts = append(parts, selectedGap(th, selected), renderUnsaved(th, selected))
+	}
 	if n.Kind == KindFile && n.GitStatus != gitstatus.StatusClean {
 		parts = append(parts, selectedGap(th, selected), renderGitStatus(n.GitStatus, th, selected))
 	}
@@ -312,6 +317,14 @@ func renderWorkflowBadge(th theme.Theme, selected bool) string {
 		style = withSelectedBackground(style, th)
 	}
 	return style.Render("WF")
+}
+
+func renderUnsaved(th theme.Theme, selected bool) string {
+	style := lipgloss.NewStyle().Foreground(th.HeaderWarn.GetForeground())
+	if selected {
+		style = withSelectedBackground(style, th)
+	}
+	return style.Render(iconUnsaved)
 }
 
 func renderGitStatus(status gitstatus.Status, th theme.Theme, selected bool) string {

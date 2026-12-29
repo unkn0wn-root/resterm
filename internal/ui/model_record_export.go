@@ -204,7 +204,7 @@ func (m *Model) insertRecordExport(msg recordExportMsg) {
 	start := strings.Count(m.editor.Value(), "\n") + 1
 	m.editor.replaceValue(msg.text)
 	m.refreshCurrentDocument()
-	m.markDirty()
+	m.noteTextChange()
 	m.revealLineRangeInEditor(restfile.LineRange{Start: start, End: strings.Count(msg.text, "\n") + 1})
 
 	for _, export := range msg.plan.Exported {
