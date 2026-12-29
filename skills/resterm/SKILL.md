@@ -44,7 +44,7 @@ Accept: application/json
 
 - `###` starts a request. Everything up to the next `###` belongs to it.
 - Lines that start with `#`, `//` or `--` are comments. Directives such as `# @name` are comments above the request line.
-- Write one request line per block. Prefix notes with `#` because `Get the user` can be read as a GET request.
+- Write one request line per block. Start the method in column one, use uppercase and encode spaces in the path as `%20`. Write notes as comments, for example `# Get the user`.
 - Give every request a `# @name`. `--request` and workflow steps find requests by that name, not by the text after `###`.
 - After the request line come the headers, then a blank line, then the body. A body line `< ./payload.json` sends that file instead, relative to the request file. One blank line after the body is not sent. Inline `application/x-ndjson` and `application/ndjson` bodies automatically end with `\n`; use `# @body trailing-newline` (or `false`) to control trailing newlines explicitly on other types or external files.
 - File-level directives such as `# @setting timeout 10s` or `# @file name value` go above the first `###` and apply to the whole file.

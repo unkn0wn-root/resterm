@@ -250,14 +250,14 @@ func TestParseMethodLineRejectsUnsupportedHTTPVersion(t *testing.T) {
 }
 
 func TestParseWebSocketURLLineKeepsURLWhole(t *testing.T) {
-	doc := Parse("ws.http", []byte("ws://example.com/s b\n"))
+	doc := Parse("ws.http", []byte("ws://example.com/s?q=a b\n"))
 	if len(doc.Errors) != 0 {
 		t.Fatalf("unexpected parse errors: %#v", doc.Errors)
 	}
 	if len(doc.Requests) != 1 {
 		t.Fatalf("expected 1 request, got %d", len(doc.Requests))
 	}
-	if req := doc.Requests[0]; req.Method != http.MethodGet || req.URL != "ws://example.com/s b" {
+	if req := doc.Requests[0]; req.Method != http.MethodGet || req.URL != "ws://example.com/s?q=a b" {
 		t.Fatalf("request = %s %q", req.Method, req.URL)
 	}
 }
@@ -299,7 +299,11 @@ func TestParseWebSocketURLLineRejectsUnsupportedHTTPVersion(t *testing.T) {
 func TestParseRefusedRequestLineKeepsRequest(t *testing.T) {
 	const (
 		badVersion = `unsupported HTTP version "HTTP/9" (use HTTP/1.1 or HTTP/2)`
-		badMethod  = ". Use one such as GET or POST, or start the line with # to make it a comment"
+		comment    = ", or start the line with # to make it a comment"
+		badMethod  = ". Use one such as GET or POST" + comment
+		word       = " can be a method or a word in a note. Write "
+		space      = "the URL has a space in its path. Write it as %20" + comment
+		urlComment = "the URL has a comment after it. Write the comment on its own line, or the space as %20"
 	)
 	for _, tt := range []struct {
 		line, method, url, err string
@@ -310,6 +314,16 @@ func TestParseRefusedRequestLineKeepsRequest(t *testing.T) {
 		{"\u200bGET https://a.test", "\u200bGET", "https://a.test", `unknown method "\u200bGET"` + badMethod},
 		{"POST https://a.test HTTP/9", "POST", "https://a.test", badVersion},
 		{"ws://a.test HTTP/9", "GET", "ws://a.test", badVersion},
+		{"ws://a.test is up", "GET", "ws://a.test is up", space},
+		{"Delete account", "DELETE", "account", `"Delete"` + word + "DELETE to send a request" + comment},
+		{"  Delete account", "DELETE", "account", `"Delete"` + word + "DELETE to send a request" + comment},
+		{"grpc is used here", "GRPC", "is used here", `"grpc"` + word + "GRPC to send a request" + comment},
+		{"GRPC my service", "GRPC", "my service", "the target has text after it. Remove it" + comment},
+		{"DELETE /users/1 removes it", "DELETE", "/users/1 removes it", space},
+		{"GET /x?a=b # note", "GET", "/x?a=b # note", urlComment},
+		{"GET /x?a=b  c // note", "GET", "/x?a=b  c // note", urlComment},
+		{"GET /x?a=b -- note", "GET", "/x?a=b -- note", urlComment},
+		{"ws://a.test?a=b # note", "GET", "ws://a.test?a=b # note", urlComment},
 	} {
 		t.Run(tt.line, func(t *testing.T) {
 			src := "### A\n# @name A\n# @grpc-plaintext true\n" + tt.line +
@@ -354,9 +368,10 @@ func TestParseSecondRequestLine(t *testing.T) {
 		"HTTP below GRPC":          {src: head + "GRPC localhost:1\nPOST https://b.test\n", method: "GRPC", line: 4},
 		"GRPC below HTTP":          {src: head + "POST https://a.test\nGRPC localhost:1\n", method: "POST", line: 4},
 		"bad version":              {src: head + "GET https://a.test\nGET https://b.test HTTP/9\n", method: "GET", line: 4},
-		"text above the request":   {src: head + "Get the user\nPOST https://b.test\n", method: "GET", line: 4},
 		"indented":                 {src: head + "GET https://a.test\n  DELETE https://b.test\n", method: "GET", line: 4},
-		"indented text above":      {src: head + "  Get the user\nPOST https://b.test\n", method: "GET", line: 4},
+		"header like a method":     {src: head + "GET https://a.test\nWS-Version:13\nGET-Retries:3\n", method: "GET"},
+		"no space, host and port":  {src: head + "GET https://a.test\nDELETElocalhost:8080/x\n", method: "GET", line: 4},
+		"no space below":           {src: head + "GET https://a.test\nGEThttps://b.test\n", method: "GET", line: 4},
 		"request line in the body": {src: head + "GET https://a.test\n\nPOST https://b.test\n", method: "GET"},
 		"two blocks":               {src: head + "GET https://a.test\n###\nPOST https://b.test\n", method: "GET"},
 		"note with #":              {src: head + "# Get the user\nPOST https://b.test\n", method: "POST"},
@@ -438,25 +453,25 @@ func TestParseBlockWithoutRequestLineWarns(t *testing.T) {
 		src  string
 		line int
 	}{
-		"no space after the method": {src: "### A\n# @name A\nGEThttps://a.test\nAccept: x\n", line: 3},
-		"colon after the method":    {src: "### A\n# @name A\nGET: https://a.test\n", line: 3},
-		"lower-case typo":           {src: "### A\n# @name A\ngte https://a.test\n", line: 3},
-		"URL without a scheme":      {src: "### A\n# @grpc a.B/C\nGRP localhost:1\n", line: 3},
-		"zero-width space":          {src: "### A\n# @name A\n\u200bget https://a.test\n", line: 3},
-		"space in the URL":          {src: "### A\n# @name A\nET https://a.test/?q=b c\n", line: 3},
-		"bare URL":                  {src: "### A\n# @name A\nhttps://a.test\n", line: 3},
-		"curl":                      {src: "### A\n# @name A\ncurl https://a.test\n", line: 3},
-		"only headers and a body":   {src: "### A\n# @name A\n\nAccept: x\n\n{}\n", line: 4},
-		"before the first ###":      {src: "# @name A\nGEThttps://a.test\n", line: 2},
-		"text first, @assert":       {src: "### A\nGEThttps://a.test\n# @assert true\n", line: 2},
-		"text first, @auth":         {src: "### A\nGEThttps://a.test\n# @auth bearer x\n", line: 2},
-		"text first, @var":          {src: "### A\nGEThttps://a.test\n# @var request k v\n", line: 2},
-		"text first, @k=v":          {src: "### A\nGEThttps://a.test\n@k = v\n", line: 2},
-		"text first, @ssh":          {src: "### A\nGEThttps://a.test\n# @ssh host=h\n", line: 2},
-		"text first, @k8s":          {src: "### A\nGEThttps://a.test\n# @k8s target=pod/a port=1\n", line: 2},
-		"text first, script":        {src: "### A\nGEThttps://a.test\n> x()\n", line: 2},
-		"script block first":        {src: "### A\n> {%\nx()\n%}\nGEThttps://a.test\n", line: 5},
-		"above @workflow":           {src: "### A\n# @tag x\nnotes\n# @workflow w\n# @step s using=B\n", line: 3},
+		"no space, lower case":    {src: "### A\n# @name A\ngethttps://a.test\nAccept: x\n", line: 3},
+		"colon after the method":  {src: "### A\n# @name A\nGET: https://a.test\n", line: 3},
+		"lower-case typo":         {src: "### A\n# @name A\ngte https://a.test\n", line: 3},
+		"URL without a scheme":    {src: "### A\n# @grpc a.B/C\nGRP a.test\n", line: 3},
+		"zero-width space":        {src: "### A\n# @name A\n\u200bget https://a.test\n", line: 3},
+		"space in the URL":        {src: "### A\n# @name A\nET https://a.test/b c\n", line: 3},
+		"bare URL":                {src: "### A\n# @name A\nhttps://a.test\n", line: 3},
+		"curl":                    {src: "### A\n# @name A\ncurl https://a.test\n", line: 3},
+		"only headers and a body": {src: "### A\n# @name A\n\nAccept: x\n\n{}\n", line: 4},
+		"before the first ###":    {src: "# @name A\ngte https://a.test\n", line: 2},
+		"text first, @assert":     {src: "### A\ngte https://a.test\n# @assert true\n", line: 2},
+		"text first, @auth":       {src: "### A\ngte https://a.test\n# @auth bearer x\n", line: 2},
+		"text first, @var":        {src: "### A\ngte https://a.test\n# @var request k v\n", line: 2},
+		"text first, @k=v":        {src: "### A\ngte https://a.test\n@k = v\n", line: 2},
+		"text first, @ssh":        {src: "### A\ngte https://a.test\n# @ssh host=h\n", line: 2},
+		"text first, @k8s":        {src: "### A\ngte https://a.test\n# @k8s target=pod/a port=1\n", line: 2},
+		"text first, script":      {src: "### A\ngte https://a.test\n> x()\n", line: 2},
+		"script block first":      {src: "### A\n> {%\nx()\n%}\ngte https://a.test\n", line: 5},
+		"above @workflow":         {src: "### A\n# @tag x\nnotes\n# @workflow w\n# @step s using=B\n", line: 3},
 
 		"directives only":          {src: "### A\n# @name A\n# @tag x\n"},
 		"script only":              {src: "### A\n> x()\n"},
@@ -503,12 +518,10 @@ func TestSharedDirectivesInNotesWarnOnce(t *testing.T) {
 
 func TestParseRequestLineSpaces(t *testing.T) {
 	for line, col := range map[string]int{
-		"  GET https://a.test":              7,
-		"\tGET\thttps://a.test":             6,
-		"GET\u00a0https://a.test":           6,
-		"  ws://a.test":                     3,
-		"  GRPC   localhost:1 ":             10,
-		"\u3000POST  https://a.test HTTP/2": 10,
+		"GET\t https://a.test":        6,
+		"GET\u00a0https://a.test":     6,
+		"GRPC   localhost:1 ":         8,
+		"POST  https://a.test HTTP/2": 7,
 	} {
 		doc := Parse("spaces.http", []byte("### A\n"+line+"\n"))
 		if len(doc.Requests) != 1 || len(doc.Errors) != 0 {
@@ -522,15 +535,53 @@ func TestParseRequestLineSpaces(t *testing.T) {
 	}
 }
 
+func TestIndentedRequestLine(t *testing.T) {
+	const want = "a request line cannot be indented. Remove the space in front of it, " +
+		"or start the line with # to make it a comment"
+	for _, line := range []string{"GET https://a.test", "GET /x", "GRPC localhost:1", "ws://a.test"} {
+		for _, indent := range []string{" ", "\t", "    ", "\u00a0", "\u3000"} {
+			doc := Parse("indent.http", []byte("### A\n"+indent+line+"\n\n### B\nGET https://b.test\n"))
+			if len(doc.Requests) != 2 || len(doc.Errors) != 1 || doc.Errors[0].Message != want ||
+				doc.Errors[0].Span.Start.Line != 2 {
+				t.Errorf("%q: got %d requests, errors %v, want %q", indent+line, len(doc.Requests), doc.Errors, want)
+			}
+		}
+	}
+	for _, src := range []string{
+		"### A\n  note\n  see https://a.test\nGET https://b.test\n",
+		"### A\nPOST https://b.test\n\n  DELETE https://a.test\n",
+		"### A\n  # DELETE https://a.test\nGET https://b.test\n",
+	} {
+		if doc := Parse("indent.http", []byte(src)); len(doc.Requests) != 1 || len(doc.Errors) != 0 {
+			t.Errorf("%q: got %d requests, errors %v, want one request", src, len(doc.Requests), doc.Errors)
+		}
+	}
+}
+
+func TestParseMethodWithoutURL(t *testing.T) {
+	const comment = ", or start the line with # to make it a comment"
+	for line, want := range map[string]string{
+		"DELETE":       "the request line has no URL. Add one such as https://example.com" + comment,
+		"GET HTTP/1.1": "the request line has no URL. Add one such as https://example.com" + comment,
+		"GRPC":         "the request line has no target. Add one such as localhost:50051" + comment,
+	} {
+		doc := Parse("empty.http", []byte("### A\n# @name A\n"+line+"\n"))
+		if len(doc.Requests) != 0 || len(doc.Warnings) != 0 || len(doc.Errors) != 1 || doc.Errors[0].Message != want {
+			t.Errorf("%q: got %d requests, errors %v, warnings %v, want %q",
+				line, len(doc.Requests), doc.Errors, doc.Warnings, want)
+		}
+	}
+}
+
 func TestParseMethodLineKeepsNonVersionTail(t *testing.T) {
-	doc := Parse("tail.http", []byte("GET http://example.com/a http/foo\n"))
+	doc := Parse("tail.http", []byte("GET http://example.com/?a http/foo\n"))
 	if len(doc.Errors) != 0 {
 		t.Fatalf("unexpected parse errors: %#v", doc.Errors)
 	}
 	if len(doc.Requests) != 1 {
 		t.Fatalf("expected 1 request, got %d", len(doc.Requests))
 	}
-	if got, want := doc.Requests[0].URL, "http://example.com/a http/foo"; got != want {
+	if got, want := doc.Requests[0].URL, "http://example.com/?a http/foo"; got != want {
 		t.Fatalf("url = %q, want %q", got, want)
 	}
 }
@@ -539,7 +590,6 @@ func TestParseGRPCTargetKeepsItsText(t *testing.T) {
 	for line, want := range map[string]string{
 		`GRPC  {{= env.get("a  b") }}:443 `: `{{= env.get("a  b") }}:443`,
 		"grpc\tlocalhost:50051":             "localhost:50051",
-		"GRPC localhost:50051 HTTP/1.1":     "localhost:50051 HTTP/1.1",
 	} {
 		doc := Parse("a.http", []byte("# @grpc a.B/C\n"+line+"\n"))
 		if len(doc.Requests) != 1 || len(doc.Errors) != 0 {

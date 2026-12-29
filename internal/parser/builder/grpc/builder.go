@@ -1,12 +1,17 @@
 package grpc
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/unkn0wn-root/resterm/internal/directive"
+	"github.com/unkn0wn-root/resterm/internal/http/target"
 	"github.com/unkn0wn-root/resterm/internal/parser/bodyref"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
+	"github.com/unkn0wn-root/resterm/internal/str"
 )
 
 const Method = "GRPC"
@@ -21,12 +26,33 @@ func New() *Builder {
 	return &Builder{}
 }
 
-func IsMethodLine(line string) bool {
-	fields := strings.Fields(line)
-	if len(fields) < 2 {
-		return false
+var (
+	errNoTarget = errors.New("the request line has no target. Add one such as localhost:50051")
+	errSpace    = errors.New("the target has text after it. Remove it")
+)
+
+// ParseMethodLine preserves the gRPC target even on error.
+func ParseMethodLine(line string) (addr string, ok bool, err error) {
+	word, addr := str.CutField(line)
+	switch {
+	case !strings.EqualFold(word, Method), word != Method && addr == "":
+		return "", false, nil
+	case word != Method && !namesTarget(addr):
+		err = fmt.Errorf("%q can be a method or a word in a note. Write %s to send a request", word, Method)
+	case addr == "":
+		err = errNoTarget
+	case strings.ContainsFunc(target.Mask(addr), unicode.IsSpace):
+		err = errSpace
 	}
-	return strings.EqualFold(fields[0], Method)
+	return addr, err == nil, err
+}
+
+// These gRPC targets can omit // after the scheme, as in unix:/tmp/a.sock.
+var schemes = []string{"dns", "ipv4", "ipv6", "passthrough", "unix", "unix-abstract", "vsock", "xds"}
+
+func namesTarget(addr string) bool {
+	scheme, _, ok := strings.Cut(addr, ":")
+	return ok && slices.Contains(schemes, scheme) || target.NamesHost(addr) || target.Mask(addr) != addr
 }
 
 func (b *Builder) EnsureRequest() *restfile.GRPCRequest {

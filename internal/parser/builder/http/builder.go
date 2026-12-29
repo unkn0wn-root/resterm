@@ -1,15 +1,19 @@
 package http
 
 import (
+	"errors"
+	"fmt"
 	stdhttp "net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
+	"github.com/unkn0wn-root/resterm/internal/http/target"
 	"github.com/unkn0wn-root/resterm/internal/http/version"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/str"
-	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
 // WS and WSS both use GET for the handshake.
@@ -34,40 +38,71 @@ type MethodLine struct {
 	Version version.HTTP
 }
 
+type UnknownMethodError struct {
+	Method string
+}
+
+func (e *UnknownMethodError) Error() string {
+	return fmt.Sprintf("unknown method %+q. Use one such as GET or POST", e.Method)
+}
+
+var (
+	errSpace = errors.New("the URL has a space in its path. Write it as %20")
+	errNoURL = errors.New("the request line has no URL. Add one such as https://example.com")
+)
+
 // ParseMethodLine keeps the parsed fields on error so the caller can locate the request.
 func ParseMethodLine(line string) (ml MethodLine, ok bool, err error) {
-	word, target := str.CutField(line)
+	word, rest := str.CutField(line)
 	i := slices.IndexFunc(methods, func(m string) bool { return strings.EqualFold(m, word) })
 	if i < 0 {
-		return MethodLine{}, false, nil
-	}
-
-	url, ver, err := version.CutToken(target)
-	if err == nil && url == "" {
-		return MethodLine{}, false, nil
+		ml, err = parseBrokenMethod(line, word, rest)
+		return ml, false, err
 	}
 
 	method := methods[i]
-	if method == "WS" || method == "WSS" {
-		method = stdhttp.MethodGet
+	url, ver, err := version.CutToken(rest)
+	if word != method && url == "" {
+		return MethodLine{}, false, nil
 	}
-	return MethodLine{
-		Method:  method,
-		URL:     url,
-		Version: ver,
-	}, err == nil, err
+	switch {
+	case word != method && !target.NamesHost(url):
+		// "Delete account" could be a note. Require a clear target unless
+		// the method is uppercase.
+		err = fmt.Errorf("%q can be a method or a word in a note. Write %s to send a request", word, method)
+	case err != nil:
+	case url == "":
+		err = errNoURL
+	case hasSpace(url):
+		err = errSpace
+	}
+	return MethodLine{Method: sentMethod(method), URL: url, Version: ver}, err == nil, err
 }
 
-func UnknownMethod(line string) (MethodLine, bool) {
-	word, target := str.CutField(line)
-	if slices.Contains(methods, word) || !looksLikeMethod(word) {
-		return MethodLine{}, false
+func sentMethod(method string) string {
+	if method == "WS" || method == "WSS" {
+		return stdhttp.MethodGet
 	}
-	url, _, _ := version.CutToken(target)
-	if !looksLikeURL(url) {
-		return MethodLine{}, false
+	return method
+}
+
+func parseBrokenMethod(line, word, rest string) (MethodLine, error) {
+	if url, _, _ := version.CutToken(rest); looksLikeMethod(word) && looksLikeURL(url) {
+		return MethodLine{Method: word, URL: url}, &UnknownMethodError{Method: word}
 	}
-	return MethodLine{Method: word, URL: url}, true
+
+	text, _, _ := version.CutToken(line)
+	for _, method := range methods {
+		url, ok := strings.CutPrefix(text, method)
+		// Avoid splitting POSTGRES:5432 or WS-Version:13 at a method prefix.
+		first, _ := utf8.DecodeRuneInString(url)
+		if !ok || first == '-' || unicode.IsUpper(first) || !looksLikeURL(url) {
+			continue
+		}
+		return MethodLine{Method: sentMethod(method), URL: url},
+			fmt.Errorf("%s needs a space after it", method)
+	}
+	return MethodLine{}, nil
 }
 
 // "see" and ticket IDs often precede URLs in notes. A pasted method
@@ -86,18 +121,16 @@ func looksLikeMethod(word string) bool {
 	return upper
 }
 
+var relativeURLRe = regexp.MustCompile(`^(\.{0,2}/|\?\S)`)
+
 func looksLikeURL(s string) bool {
-	if !strings.Contains(s, "://") && !strings.HasPrefix(s, "{{") && (len(s) < 2 || s[0] != '/') {
-		return false
-	}
-	end := 0
-	for _, ph := range vars.Placeholders(s) {
-		if strings.ContainsFunc(s[end:ph[0]], unicode.IsSpace) {
-			return false
-		}
-		end = ph[1]
-	}
-	return !strings.ContainsFunc(s[end:], unicode.IsSpace)
+	return (target.NamesHost(s) || relativeURLRe.MatchString(s)) && !hasSpace(s)
+}
+
+// Queries can contain spaces, for example in OData filters.
+func hasSpace(url string) bool {
+	path, _, _ := strings.Cut(target.Mask(url), "?")
+	return strings.ContainsFunc(path, unicode.IsSpace)
 }
 
 // ParseRequestLine parses a method request or a bare HTTP/WebSocket URL.
@@ -105,20 +138,31 @@ func ParseRequestLine(line string) (MethodLine, bool, error) {
 	if ml, ok, err := ParseMethodLine(line); ok || err != nil {
 		return ml, ok, err
 	}
-	return parseURLLine(line, requestSchemes)
+	if ml, ok, err := ParseWebSocketURLLine(line); ok || err != nil {
+		return ml, ok, err
+	}
+	return ParseHTTPURLLine(line)
 }
 
 // ParseWebSocketURLLine parses a bare WebSocket request line.
 func ParseWebSocketURLLine(line string) (MethodLine, bool, error) {
-	return parseURLLine(line, webSocketSchemes)
+	ml, ok, err := parseURLLine(line, "ws://", "wss://")
+	if ok && hasSpace(ml.URL) {
+		return ml, false, errSpace
+	}
+	return ml, ok, err
 }
 
-var (
-	requestSchemes   = []string{"http://", "https://", "ws://", "wss://"}
-	webSocketSchemes = []string{"ws://", "wss://"}
-)
+// ParseHTTPURLLine accepts a bare HTTP URL on its own line.
+func ParseHTTPURLLine(line string) (MethodLine, bool, error) {
+	ml, ok, err := parseURLLine(line, "http://", "https://")
+	if hasSpace(ml.URL) {
+		return MethodLine{}, false, nil
+	}
+	return ml, ok, err
+}
 
-func parseURLLine(line string, schemes []string) (MethodLine, bool, error) {
+func parseURLLine(line string, schemes ...string) (MethodLine, bool, error) {
 	url, ver, err := version.CutToken(line)
 	// Check the scheme before reporting a version error so prose ending in
 	// HTTP/<number> is not mistaken for a request.
@@ -180,11 +224,7 @@ func (b *Builder) HasMethod() bool {
 }
 
 func (b *Builder) SetMethodAndURL(method, url string) {
-	m := str.UpperTrim(method)
-	if m == "WS" || m == "WSS" {
-		m = stdhttp.MethodGet
-	}
-	b.method = m
+	b.method = sentMethod(str.UpperTrim(method))
 	b.url = strings.TrimSpace(url)
 }
 

@@ -500,7 +500,7 @@ GET http://HOST/b
 
 ### C
 # @name C
-GEThttp://HOST/c
+gte http://HOST/c
 `
 	for _, key := range []string{"enter", "ctrl+j"} {
 		t.Run(key, func(t *testing.T) {

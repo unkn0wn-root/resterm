@@ -4,13 +4,19 @@ A `.http` or `.rest` file holds requests, with a method, URL, headers, and an op
 
 ## Separators and comments
 
-Start each request with `###`. A second request line before the body is a parse error.
+Separate requests with `###`. Each block can have only one request line before the body.
 
-Write notes as comments. Resterm reads `Get the user` as a GET request, even when indented.
+### Request lines
 
-Methods are case-insensitive. An unknown uppercase method such as `ET` in `ET https://example.com` stops the file from running.
+Start the method in column one, followed by a space and the URL. Resterm rejects `ET /users` (unknown method), `GEThttps://example.com` (missing space) and `DELETE` (missing URL).
 
-If a block contains directives or a script but no request line, check the first warning for a typo like `GEThttps://example.com`.
+Use uppercase for relative paths like `GET users`. Lowercase also works with a host or a leading placeholder, as in `get https://example.com` and `get {{base}}/users`.
+
+Write spaces in paths as `%20`. Queries can contain spaces, as in `GET /search?q=two words`. A trailing comment such as `GET /search?q=two # note` is a parse error. This also applies to `//` and `--`.
+
+Write notes as comments. Both `Delete account` and an indented `GET /users` are ambiguous, so Resterm rejects the file.
+
+If a block contains directives or a script but no request line, check the first warning for a typo like `gte https://example.com`.
 
 ### Comments and directives
 

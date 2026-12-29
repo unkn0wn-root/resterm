@@ -89,7 +89,7 @@ func (b *documentBuilder) handleMethodLine(ln line) bool {
 	b.ensureRequest(ln.no)
 	if rl.err != nil {
 		b.request.refused = true
-		b.pushError(secretDiagnostic(ln.no, rl.err.Error()))
+		b.pushError(secretDiagnostic(ln.no, rl.refusal()))
 	}
 	b.request.http.SetMethodAndURL(rl.Method, rl.URL)
 	b.request.body.grpc = b.request.isGRPC()

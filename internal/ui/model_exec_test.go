@@ -120,7 +120,7 @@ func TestInlineRequestFromLineWithMethod(t *testing.T) {
 }
 
 func TestInlineRequestKeepsSpacesInTheURL(t *testing.T) {
-	for _, line := range []string{"https://a.test/b  c", `GET https://a.test/{{= url.encode("b  c") }}`} {
+	for _, line := range []string{"https://a.test/?q=b  c", `GET https://a.test/{{= url.encode("b  c") }}`} {
 		req, err := inlineRequestFromLine(line+"  HTTP/1.1", 1)
 		if err != nil || req == nil {
 			t.Fatalf("inlineRequestFromLine(%q) = %v, %v", line, req, err)
@@ -184,8 +184,8 @@ func TestRequestAtCursorAfterLastRequest(t *testing.T) {
 		{"title", "\n### second\n", 4, ""},
 		{"empty line above a request", "\n### second\n\nGET https://example.com/two\n", 5, "https://example.com/two"},
 		{"directive", "\n### second\n# @name second\n", 5, ""},
-		{"broken request line", "\n### second\n# @name second\nGEThttps://example.com/two\n", 6, ""},
-		{"empty line after a broken request line", "\n### second\nGEThttps://example.com/two\n", 6, ""},
+		{"broken request line", "\n### second\n# @name second\ngte https://example.com/two\n", 6, ""},
+		{"empty line after a broken request line", "\n### second\ngte https://example.com/two\n", 6, ""},
 		{"text", "\n### notes\nplain text\n", 5, ""},
 		{"step", "\n### flow\n# @workflow flow\n# @step one using=first\n", 6, ""},
 		{"step without a separator", "# @workflow flow\n# @step one using=first\n", 4, ""},

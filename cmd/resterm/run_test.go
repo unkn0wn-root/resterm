@@ -550,7 +550,7 @@ func TestRunCmdMapsRunnerUsageErrorsToExitCodeTwo(t *testing.T) {
 }
 
 func TestRunCmdPrintsWarningsWithoutReport(t *testing.T) {
-	const broken = "# @global-secret tok hunter2secret\n\n### One\n# @name one\n# @hunter2secret x\nGEThttps://example.com/one\n"
+	const broken = "# @global-secret tok hunter2secret\n\n### One\n# @name one\n# @hunter2secret x\ngte https://example.com/one\n"
 	const two = "\n### Two\n# @name two\nGET https://example.com/two\n"
 	const noLine = "this block has no request line"
 	for _, tt := range []struct {

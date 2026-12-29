@@ -1,11 +1,13 @@
 package parser
 
 import (
-	"fmt"
+	"errors"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	httptarget "github.com/unkn0wn-root/resterm/internal/http/target"
+	"github.com/unkn0wn-root/resterm/internal/http/version"
 	grpcbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/grpc"
 	httpbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/http"
 	"github.com/unkn0wn-root/resterm/internal/str"
@@ -188,34 +190,59 @@ type requestLine struct {
 	err    error
 }
 
+var (
+	errIndent  = errors.New("a request line cannot be indented. Remove the space in front of it")
+	errComment = errors.New("the URL has a comment after it. Write the comment on its own line, or the space as %20")
+)
+
 // In the header section, an unknown method is more likely a header missing its colon.
 func (ln line) requestLine(below bool) (requestLine, bool) {
+	rl, ok := ln.parseRequestLine()
+	var unknown *httpbuilder.UnknownMethodError
+	if !ok || below && errors.As(rl.err, &unknown) {
+		return requestLine{}, false
+	}
+	switch {
+	case rl.err != nil:
+	case ln.indent > 0:
+		rl.err = errIndent
+	case hasComment(rl.URL):
+		rl.err = errComment
+	}
+	return rl, true
+}
+
+func (ln line) parseRequestLine() (requestLine, bool) {
 	_, target := str.CutField(ln.text)
 	col := ln.indent + len(ln.text) - len(target) + 1
-	if grpcbuilder.IsMethodLine(ln.text) {
-		return requestLine{
-			MethodLine: httpbuilder.MethodLine{Method: grpcbuilder.Method, URL: target},
-			urlCol:     col,
-		}, true
-	}
-	if ml, ok, err := httpbuilder.ParseMethodLine(ln.text); ok || err != nil {
+	if addr, ok, err := grpcbuilder.ParseMethodLine(ln.text); ok || err != nil {
+		ml := httpbuilder.MethodLine{Method: grpcbuilder.Method, URL: addr}
 		return requestLine{MethodLine: ml, urlCol: col, err: err}, true
 	}
 	if ml, ok, err := httpbuilder.ParseWebSocketURLLine(ln.text); ok || err != nil {
 		return requestLine{MethodLine: ml, urlCol: ln.indent + 1, err: err}, true
 	}
-	if below {
-		return requestLine{}, false
+	ml, ok, err := httpbuilder.ParseMethodLine(ln.text)
+	return requestLine{MethodLine: ml, urlCol: col, err: err}, ok || err != nil
+}
+
+func (rl requestLine) refusal() string {
+	var unsupported *version.UnsupportedError
+	if errors.As(rl.err, &unsupported) || errors.Is(rl.err, errComment) {
+		return rl.err.Error()
 	}
-	ml, ok := httpbuilder.UnknownMethod(ln.text)
-	if !ok {
-		return requestLine{}, false
+	return rl.err.Error() + ", or start the line with # to make it a comment"
+}
+
+func hasComment(url string) bool {
+	_, rest := str.CutField(httptarget.Mask(url))
+	for rest != "" {
+		if IsComment(rest) {
+			return true
+		}
+		_, rest = str.CutField(rest)
 	}
-	err := fmt.Errorf(
-		"unknown method %+q. Use one such as GET or POST, or start the line with # to make it a comment",
-		ml.Method,
-	)
-	return requestLine{MethodLine: ml, urlCol: col, err: err}, true
+	return false
 }
 
 // off is a byte offset in body.

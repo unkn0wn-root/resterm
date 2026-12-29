@@ -3,6 +3,8 @@ package target
 import (
 	"net/url"
 	"strings"
+
+	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
 type Form int
@@ -79,4 +81,40 @@ func (f Form) Parse(raw string) (*url.URL, error) {
 		return url.Parse("http://" + raw)
 	}
 	return url.Parse(raw)
+}
+
+// Mask substitutes digits so localhost:{{port}} still looks like a host and port.
+func Mask(raw string) string {
+	var b strings.Builder
+	end := 0
+	for _, ph := range vars.Placeholders(raw) {
+		b.WriteString(raw[end:ph[0]])
+		b.WriteByte('0')
+		end = ph[1]
+	}
+	b.WriteString(raw[end:])
+	return b.String()
+}
+
+func NamesHost(raw string) bool {
+	if strings.HasPrefix(raw, "{{") {
+		return true
+	}
+	raw = Mask(raw)
+	if text, ok := strings.CutPrefix(raw, "["); ok {
+		// A colon distinguishes IPv6 literals from Markdown links and references.
+		addr, _, ok := strings.Cut(text, "]")
+		return ok && strings.Contains(addr, ":")
+	}
+	head, tail, _ := strings.Cut(raw, ":")
+	switch FormOf(raw) {
+	case Authority:
+		return !isPort(head) // 10:30 is more likely a time
+	case Credentials:
+		return true
+	case Absolute:
+		return strings.HasPrefix(tail, "//")
+	default:
+		return false
+	}
 }
