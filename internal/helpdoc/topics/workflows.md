@@ -8,6 +8,8 @@ Workflows run named requests as ordered steps and can branch or loop with Rester
 # @step Create using=createUser expect.statuscode=201
 ```
 
+A step fails on HTTP 400 or higher by default. For cleanup, use `expect.statuscode=204,404` if the resource may already be gone.
+
 `vars.workflow.*` values persist between steps and `vars.request.*` values apply to one step. Select a workflow in the navigator and press `Enter` to run it.
 
 Use `@run var` in a workflow to share one value across its steps. Put it on a request to reuse the value when that request runs again in the same workflow. The next run gets a new value.

@@ -1,10 +1,10 @@
 package parser
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
-	"strconv"
 	"strings"
 	"unicode"
 
@@ -473,7 +473,8 @@ func parseStepSpec(rest string) (string, directive.Options, error) {
 	name, tail := directive.CutName(rest)
 	opts, err := directive.ParseOptions(directive.Step, tail)
 	if fatalErr(err) {
-		return "", directive.Options{}, err
+		// Prefer the quoting hint for repeated commas in "200 , 401 , 403".
+		return "", directive.Options{}, cmp.Or(opts.Stray(directive.Step), err)
 	}
 	if nm := opts.Pop("name"); name == "" {
 		name = nm
@@ -486,7 +487,7 @@ func applyStepOpts(step *restfile.WorkflowStep, opts directive.Options) error {
 		return nil
 	}
 	var errs []error
-	var loose []string
+	var badCodes bool
 	var left map[string]string
 	// Expectations and vars take values. Other options keep a bare key as true.
 	raw := maps.Collect(opts.All())
@@ -512,6 +513,7 @@ func applyStepOpts(step *restfile.WorkflowStep, opts directive.Options) error {
 				}
 				codes, err := parseStatusCodes(val)
 				if err != nil {
+					badCodes = true
 					errs = append(errs, err)
 					continue
 				}
@@ -535,9 +537,6 @@ func applyStepOpts(step *restfile.WorkflowStep, opts directive.Options) error {
 				step.Vars = make(map[string]string)
 			}
 			step.Vars[key] = val
-		// Catch the stray ",401" in "200 ,401".
-		case opts.Bare(key) && strings.IndexAny(key, ",0123456789") == 0:
-			loose = append(loose, key)
 		default:
 			if left == nil {
 				left = make(map[string]string)
@@ -548,9 +547,9 @@ func applyStepOpts(step *restfile.WorkflowStep, opts directive.Options) error {
 	if len(left) > 0 {
 		step.Options = left
 	}
-	// Avoid a second error for the same unquoted list.
-	if len(errs) == 0 && len(loose) > 0 {
-		return &directive.LooseWordsError{Directive: directive.Step, Words: loose}
+	// Avoid a second error for "401" in an unquoted list like 200, 401.
+	if !badCodes {
+		errs = append(errs, opts.Stray(directive.Step))
 	}
 	return errors.Join(errs...)
 }
@@ -588,10 +587,10 @@ func workflowFailureModeError(name directive.Name) error {
 func parseStatusCodes(raw string) ([]int, error) {
 	var codes []int
 	for item := range strings.SplitSeq(raw, ",") {
-		n, err := strconv.Atoi(strings.TrimSpace(item))
+		n, err := directive.ParseNonNegativeInt(item)
 		if err != nil {
 			return nil, fmt.Errorf(
-				`expect.statuscode must be an integer or a list such as 200,201 or "200, 201", got %q`,
+				`expect.statuscode must be a non-negative integer or a list such as 200,201 or "200, 201", got %q`,
 				raw,
 			)
 		}

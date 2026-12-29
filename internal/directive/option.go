@@ -172,6 +172,15 @@ func (o Options) Loose(name Name) error {
 	return &LooseWordsError{Directive: name, Words: words}
 }
 
+// Stray reports invalid bare option names.
+func (o Options) Stray(name Name) error {
+	words := slices.DeleteFunc(o.Keys(), func(key string) bool { return !o.bare[key] || isOptionName(key) })
+	if len(words) == 0 {
+		return nil
+	}
+	return &LooseWordsError{Directive: name, Words: words}
+}
+
 // Leftover reports alias conflicts, bare keys read as values, and unconsumed options.
 func (o Options) Leftover(name Name) error {
 	return errors.Join(o.Conflicts(name), o.Missing(name), o.Unknown(name))

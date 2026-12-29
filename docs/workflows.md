@@ -39,7 +39,7 @@ Key directives and tokens:
 
   If a step's list may be missing, make it optional with `((try json.file("_data/users.json")).value ?? [])`. An empty list skips the step. You cannot put a loop on both a step and the request it uses. [Directives](rts/directives.md) covers the expressions.
 - `@run var <name> = <value>` gives the steps one shared value. See [Run variables](#run-variables).
-- Resterm keeps unknown `@workflow` and `@step` options as metadata. For example, `dry-run` sets `dry-run=true` in `Options` and the request still runs. Bare flags on `@step` cannot start with a digit or a comma.
+- Resterm keeps unknown `@workflow` and `@step` options as metadata. For example, `dry-run` sets `dry-run=true` in `Options` and the request still runs. Bare flags on `@step` start with an ASCII letter or `_`. Digits, `-` and `.` are also allowed after the first character.
 - An unknown directive, or a workflow directive such as `@step` written without a comment marker, between `@workflow` and the next request is a parse error. Directives attached to requests remain request-scoped, even when the workflow runs those requests. A request directive such as `@name` or `@grpc-proto`, a `>` script line, or a line of plain text starts the next request, so a later `@step`, `@if`, or `@switch` before the request line is a parse error. Blank lines and plain comments keep the workflow open. Resterm continues parsing valid workflow steps to report other problems, but it will not run the file until the error is fixed.
 
 > **Tip:** Workflow assignments are expanded when a request runs. Use `@run var` when every step needs the same value from a helper such as `{{$uuid}}`.
@@ -52,9 +52,9 @@ By default, a step fails on HTTP 400 or higher. For a cleanup step, `expect.stat
 
 Use `expect.statuscode=201` to check just the code or `expect.status="201 Created"` to match the full status. If you set both options, the response must match both. An `@assert` on the request doesn't change which codes the step accepts.
 
-Quote lists with spaces, as in `expect.statuscode="200, 201"`, or escape each space with `\ `. Codes must be integers. Resterm rejects empty values and missing codes such as `200,,201`.
+Quote lists with spaces, as in `expect.statuscode="200, 201"`, or escape each space with `\ `. Codes must be non-negative integers. Resterm rejects empty values and missing codes such as `200,,201`.
 
-A gRPC error such as `NotFound` still fails the step even if you list its code.
+A gRPC error such as `NotFound` still fails the step even if you list its code. The same applies when the server refuses an `@sse` or `@websocket` connection.
 
 ## Run variables
 

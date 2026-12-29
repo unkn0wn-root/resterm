@@ -211,6 +211,21 @@ func TestIsIdent(t *testing.T) {
 	}
 }
 
+func TestOptionName(t *testing.T) {
+	t.Parallel()
+
+	for _, word := range []string{"persist", "dry-run", "expect.status", "_x", "v2"} {
+		if !isOptionName(word) {
+			t.Errorf("isOptionName(%q) = false, want true", word)
+		}
+	}
+	for _, word := range []string{"", ",", ",401", "401", "-201", ".x", "|", "a,b", "two words", "é"} {
+		if isOptionName(word) {
+			t.Errorf("isOptionName(%q) = true, want false", word)
+		}
+	}
+}
+
 // Keys accept the separators identifiers reject, and nothing else.
 func TestIsKeyRune(t *testing.T) {
 	t.Parallel()

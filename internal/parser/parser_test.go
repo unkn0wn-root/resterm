@@ -3949,7 +3949,7 @@ GET https://example.com
 	for _, want := range []string{
 		"expect.status requires a value",
 		"expect.statuscode requires a value",
-		"expect.statuscode must be an integer",
+		"expect.statuscode must be a non-negative integer",
 	} {
 		found := false
 		for _, err := range doc.Errors {
@@ -3990,7 +3990,7 @@ GET https://example.com
 func TestParseWorkflowExpectStatusCodes(t *testing.T) {
 	malformed := func(got string) string {
 		return fmt.Sprintf(
-			`expect.statuscode must be an integer or a list such as 200,201 or "200, 201", got %q`,
+			`expect.statuscode must be a non-negative integer or a list such as 200,201 or "200, 201", got %q`,
 			got,
 		)
 	}
@@ -4012,6 +4012,7 @@ func TestParseWorkflowExpectStatusCodes(t *testing.T) {
 		{opt: `expect.statuscode="200 201"`, err: malformed("200 201")},
 		{opt: `expect.statuscode=200,ok`, err: malformed("200,ok")},
 		{opt: `expect.statuscode=200|201`, err: malformed("200|201")},
+		{opt: `expect.statuscode=-1`, err: malformed("-1")},
 		{opt: `expect.statuscode=" "`, err: "expect.statuscode requires a value"},
 		{
 			opt: `expect.statuscode=200 expect.statuscode=201`,
@@ -4038,33 +4039,58 @@ func TestParseWorkflowExpectStatusCodes(t *testing.T) {
 	}
 }
 
+func TestParseRepeatedStrayWord(t *testing.T) {
+	tests := []struct{ src, want string }{
+		{"# @workflow w , ,\n# @step One using=Req\n\n", `@workflow option "," is repeated`},
+		{"# @workflow w\n# @step One using=Req\n# @if true run=Req , ,\n\n", `@if option "," is repeated`},
+		{"# @retry count=2 401 401\n", `@retry option "401" is repeated`},
+		{"# @settings timeout=5s , ,\n", `@settings option "," is repeated`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.want, func(t *testing.T) {
+			doc := Parse("repeated.http", []byte(tt.src+"# @name Req\nGET https://example.com\n"))
+			if len(doc.Errors) != 1 || doc.Errors[0].Message != tt.want {
+				t.Fatalf("errors = %v, want %q", doc.Errors, tt.want)
+			}
+		})
+	}
+}
+
 func TestParseWorkflowStepLooseWords(t *testing.T) {
+	const loose = "@step contains text that is not an option. Use quotes around a value that has spaces"
 	tests := []struct {
 		opts string
-		bad  bool
+		errs []string
 	}{
 		{opts: `expect.statuscode="200, 201"`},
 		{opts: `expect.statuscode=200,201 dry-run`},
-		{opts: `expect.statuscode=200,201 ,401`, bad: true},
-		{opts: `expect.statuscode=200,201 , 401`, bad: true},
-		{opts: `expect.statuscode=200 ,201`, bad: true},
-		{opts: `expect.statuscode=200 201`, bad: true},
-		{opts: `expect.statuscode=200 or 201`, bad: true},
-		{opts: `vars.request.list=a ,b`, bad: true},
+		{opts: `expect.statuscode=200,201 401=1`},
+		{opts: `expect.statuscode=200,201 ,401`, errs: []string{loose}},
+		{opts: `expect.statuscode=200,201 , 401`, errs: []string{loose}},
+		{opts: `expect.statuscode=200 ,201`, errs: []string{loose}},
+		{opts: `expect.statuscode=200 , 401 , 403`, errs: []string{loose}},
+		{opts: `expect.statuscode=200 201`, errs: []string{loose}},
+		{opts: `expect.statuscode=200 401 401`, errs: []string{loose}},
+		{opts: `expect.statuscode=200, 401, 401, 403`, errs: []string{loose}},
+		{opts: `expect.statuscode=200 or 201`, errs: []string{loose}},
+		{opts: `expect.statuscode=200 |201`, errs: []string{loose}},
+		{opts: `expect.statuscode=200 -201`, errs: []string{loose}},
+		{opts: `vars.request.list=a ,b`, errs: []string{loose}},
+		{opts: `dry-run dry-run`, errs: []string{`@step option "dry-run" is repeated`}},
+		{
+			opts: `expect.status="" expect.statuscode=200 401`,
+			errs: []string{"expect.status requires a value", loose},
+		},
 	}
-	const want = "@step contains text that is not an option. Use quotes around a value that has spaces"
 	for _, tt := range tests {
 		t.Run(tt.opts, func(t *testing.T) {
 			src := "# @workflow demo\n# @step One using=Req " + tt.opts + "\n\n### Req\nGET https://example.com\n"
-			errs := Parse("loose.http", []byte(src)).Errors
-			if !tt.bad {
-				if len(errs) != 0 {
-					t.Fatalf("unexpected errors: %v", errs)
-				}
-				return
+			var got []string
+			for _, err := range Parse("loose.http", []byte(src)).Errors {
+				got = append(got, err.Message)
 			}
-			if len(errs) != 1 || errs[0].Message != want {
-				t.Fatalf("errors = %v, want %q", errs, want)
+			if !slices.Equal(got, tt.errs) {
+				t.Fatalf("errors = %q, want %q", got, tt.errs)
 			}
 		})
 	}
