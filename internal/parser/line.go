@@ -5,6 +5,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	grpcbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/grpc"
+	httpbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/http"
 	"github.com/unkn0wn-root/resterm/internal/str"
 )
 
@@ -177,6 +179,28 @@ func (ln line) cutHeader() (name, value string, col int) {
 	}
 	col = len(ln.raw) - len(str.TrimLeft(value)) + 1
 	return strings.TrimSpace(name), strings.TrimSpace(value), col
+}
+
+type requestLine struct {
+	httpbuilder.MethodLine
+	urlCol int
+	err    error
+}
+
+func (ln line) requestLine() (requestLine, bool) {
+	_, target := str.CutField(ln.text)
+	col := ln.indent + len(ln.text) - len(target) + 1
+	if grpcbuilder.IsMethodLine(ln.text) {
+		return requestLine{
+			MethodLine: httpbuilder.MethodLine{Method: grpcbuilder.Method, URL: target},
+			urlCol:     col,
+		}, true
+	}
+	if ml, ok, err := httpbuilder.ParseMethodLine(ln.raw); ok || err != nil {
+		return requestLine{MethodLine: ml, urlCol: col, err: err}, true
+	}
+	ml, ok, err := httpbuilder.ParseWebSocketURLLine(ln.text)
+	return requestLine{MethodLine: ml, urlCol: ln.indent + 1, err: err}, ok || err != nil
 }
 
 // off is a byte offset in body.

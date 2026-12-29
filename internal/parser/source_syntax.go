@@ -7,7 +7,6 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/http/header"
 	grpcbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/grpc"
-	httpbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/http"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
@@ -219,13 +218,12 @@ func (s *sourceScan) classify(ln line) SourceLine {
 		return s.bodyLine(ln)
 	}
 
-	switch readMethodLine(ln.raw) {
-	case methodLineOpens:
-		s.openRequest()
-		s.request.hasMethod = true
-		s.request.body.grpc = grpcbuilder.IsMethodLine(ln.raw)
-		return SourceLine{}
-	case methodLineRejected:
+	if rl, ok := ln.requestLine(); ok {
+		if rl.err == nil {
+			s.openRequest()
+			s.request.hasMethod = true
+			s.request.body.grpc = rl.Method == grpcbuilder.Method
+		}
 		return SourceLine{}
 	}
 
@@ -512,34 +510,6 @@ func (s *sourceScan) endHeaders() {
 // Keep cached directive results between sections.
 func (s *sourceScan) endSection() {
 	*s = sourceScan{effects: s.effects, lines: s.lines, separated: true}
-}
-
-type methodLineKind uint8
-
-const (
-	notMethodLine methodLineKind = iota
-	methodLineOpens
-	methodLineRejected
-)
-
-// Match handleMethodLine, including request lines that are rejected.
-func readMethodLine(raw string) methodLineKind {
-	if grpcbuilder.IsMethodLine(raw) {
-		return methodLineOpens
-	}
-
-	_, ok, err := httpbuilder.ParseMethodLine(raw)
-	if !ok && err == nil {
-		_, ok, err = httpbuilder.ParseWebSocketURLLine(raw)
-	}
-	switch {
-	case err != nil:
-		return methodLineRejected
-	case ok:
-		return methodLineOpens
-	default:
-		return notMethodLine
-	}
 }
 
 func sourceComment(ln line, c commentText, kind SourceLineKind, args directive.ArgKind) SourceLine {

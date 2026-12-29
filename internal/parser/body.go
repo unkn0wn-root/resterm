@@ -4,17 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"unicode"
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/http/header"
 	"github.com/unkn0wn-root/resterm/internal/http/version"
 	"github.com/unkn0wn-root/resterm/internal/parser/bodyref"
-	grpcbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/grpc"
-	httpbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/http"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
-	"github.com/unkn0wn-root/resterm/internal/str"
 )
 
 const idInvalidHeader diag.ID = "invalid-header"
@@ -71,39 +67,26 @@ func (b *documentBuilder) handleMultipartBodyLine(ln line) bool {
 }
 
 func (b *documentBuilder) handleMethodLine(ln line) bool {
-	if grpcbuilder.IsMethodLine(ln.raw) {
-		b.ensureRequest(ln.no)
-		method, target := str.CutField(ln.raw)
-		b.request.http.SetMethodAndURL(strings.ToUpper(method), target)
-		b.request.body.grpc = true
-		b.locateURL(ln, urlCol(ln.raw, true))
-		b.request.grpc.SetTarget(target)
+	rl, ok := ln.requestLine()
+	if !ok {
+		return false
+	}
+	if rl.err != nil {
+		b.addError(ln.no, rl.err.Error())
 		b.appendLine(ln.raw)
 		return true
 	}
 
-	ml, ok, err := httpbuilder.ParseMethodLine(ln.raw)
-	hasMethod := ok
-	if !ok && err == nil {
-		ml, ok, err = httpbuilder.ParseWebSocketURLLine(ln.raw)
+	b.ensureRequest(ln.no)
+	b.request.http.SetMethodAndURL(rl.Method, rl.URL)
+	b.request.body.grpc = b.request.isGRPC()
+	if b.request.isGRPC() {
+		b.request.grpc.SetTarget(rl.URL)
 	}
-	switch {
-	case err != nil:
-		b.addError(ln.no, err.Error())
-		b.appendLine(ln.raw)
-		return true
-	case ok:
-		b.ensureRequest(ln.no)
-
-		b.request.http.SetMethodAndURL(ml.Method, ml.URL)
-		b.request.body.grpc = false
-		b.locateURL(ln, urlCol(ln.raw, hasMethod))
-		b.request.settings = version.SetIfMissing(b.request.settings, ml.Version)
-		b.appendLine(ln.raw)
-		return true
-	}
-
-	return false
+	b.locateURL(ln, rl.urlCol)
+	b.request.settings = version.SetIfMissing(b.request.settings, rl.Version)
+	b.appendLine(ln.raw)
+	return true
 }
 
 func (b *documentBuilder) handleHeaderLine(ln line) bool {
@@ -166,18 +149,6 @@ func (b *documentBuilder) locateURL(ln line, col int) {
 	if col > 0 {
 		b.warnUnclosed(ln.raw[col-1:], diag.Pos{Line: ln.no, Col: col})
 	}
-}
-
-func urlCol(raw string, afterMethod bool) int {
-	rest := str.TrimLeft(raw)
-	if afterMethod {
-		i := strings.IndexFunc(rest, unicode.IsSpace)
-		if i < 0 {
-			return 0
-		}
-		rest = str.TrimLeft(rest[i:])
-	}
-	return len(raw) - len(rest) + 1
 }
 
 var bodyAliases = [][]string{

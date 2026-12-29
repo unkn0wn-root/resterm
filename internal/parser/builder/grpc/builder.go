@@ -9,6 +9,8 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
+const Method = "GRPC"
+
 type Builder struct {
 	request         *restfile.GRPCRequest
 	messageLines    []string
@@ -24,7 +26,7 @@ func IsMethodLine(line string) bool {
 	if len(fields) < 2 {
 		return false
 	}
-	return strings.EqualFold(fields[0], "GRPC")
+	return strings.EqualFold(fields[0], Method)
 }
 
 func (b *Builder) EnsureRequest() *restfile.GRPCRequest {

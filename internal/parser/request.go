@@ -105,7 +105,7 @@ func (r *requestBuilder) protoBodyLine(raw string) bool {
 }
 
 func (r *requestBuilder) isGRPC() bool {
-	return r.http.Method() == "GRPC"
+	return r.http.Method() == grpcbuilder.Method
 }
 
 func (r *requestBuilder) applyReqSettings(req *restfile.Request) {
