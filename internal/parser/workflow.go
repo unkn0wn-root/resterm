@@ -1,10 +1,10 @@
 package parser
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
-	"strconv"
 	"strings"
 	"unicode"
 
@@ -465,9 +465,7 @@ func (b *workflowBuilder) addStep(line int, rest string) error {
 	return expErr
 }
 
-// The alias is the first word. Quoting it lets it hold spaces or an equals sign,
-// while bare words after it stay options the way @step has always read them. The
-// name= option is a fallback for a step that opens with an option.
+// Use name= only when the step has no leading alias.
 func parseStepSpec(rest string) (string, directive.Options, error) {
 	if strings.TrimSpace(rest) == "" {
 		return "", directive.Options{}, errors.New("@step missing content")
@@ -475,7 +473,8 @@ func parseStepSpec(rest string) (string, directive.Options, error) {
 	name, tail := directive.CutName(rest)
 	opts, err := directive.ParseOptions(directive.Step, tail)
 	if fatalErr(err) {
-		return "", directive.Options{}, err
+		// Prefer the quoting hint for repeated commas in "200 , 401 , 403".
+		return "", directive.Options{}, cmp.Or(opts.Stray(directive.Step), err)
 	}
 	if nm := opts.Pop("name"); name == "" {
 		name = nm
@@ -488,6 +487,7 @@ func applyStepOpts(step *restfile.WorkflowStep, opts directive.Options) error {
 		return nil
 	}
 	var errs []error
+	var badCodes bool
 	var left map[string]string
 	// Expectations and vars take values. Other options keep a bare key as true.
 	raw := maps.Collect(opts.All())
@@ -507,17 +507,17 @@ func applyStepOpts(step *restfile.WorkflowStep, opts directive.Options) error {
 				}
 				step.Expect.Status = val
 			case "statuscode":
-				t := strings.TrimSpace(val)
-				if t == "" {
+				if strings.TrimSpace(val) == "" {
 					errs = append(errs, errors.New("expect.statuscode requires a value"))
 					continue
 				}
-				n, err := strconv.Atoi(t)
+				codes, err := parseStatusCodes(val)
 				if err != nil {
-					errs = append(errs, fmt.Errorf("expect.statuscode must be an integer, got %q", val))
+					badCodes = true
+					errs = append(errs, err)
 					continue
 				}
-				step.Expect.StatusCode = &n
+				step.Expect.StatusCodes = codes
 			default:
 				if step.Expect.Extra == nil {
 					step.Expect.Extra = make(map[string]string)
@@ -546,6 +546,10 @@ func applyStepOpts(step *restfile.WorkflowStep, opts directive.Options) error {
 	}
 	if len(left) > 0 {
 		step.Options = left
+	}
+	// Avoid a second error for "401" in an unquoted list like 200, 401.
+	if !badCodes {
+		errs = append(errs, opts.Stray(directive.Step))
 	}
 	return errors.Join(errs...)
 }
@@ -577,6 +581,22 @@ func parseWorkflowFailureMode(value string) (restfile.WorkflowFailureMode, bool)
 
 func workflowFailureModeError(name directive.Name) error {
 	return fmt.Errorf("%s on-failure must be stop or continue", name.Tag())
+}
+
+// directive.SplitCSV would silently drop the empty item in "200,,201".
+func parseStatusCodes(raw string) ([]int, error) {
+	var codes []int
+	for item := range strings.SplitSeq(raw, ",") {
+		n, err := directive.ParseNonNegativeInt(item)
+		if err != nil {
+			return nil, fmt.Errorf(
+				`expect.statuscode must be a non-negative integer or a list such as 200,201 or "200, 201", got %q`,
+				raw,
+			)
+		}
+		codes = append(codes, n)
+	}
+	return codes, nil
 }
 
 func parseTagList(text string) []string {

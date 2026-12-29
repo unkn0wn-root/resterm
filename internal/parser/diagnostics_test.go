@@ -61,6 +61,7 @@ func TestDiagnosticSourceSpans(t *testing.T) {
 		{"spaced workflow option", "# @workflow w region = eu\n# @step a using=A", "region", 1, diag.SeverityError},
 		{"spaced auth option", "# @auth command cmd = x\nGET http://x", "cmd", 1, diag.SeverityError},
 		{"spaced step option", "# @workflow w\n# @step a using=A vars.request.name = Ada", "vars.request.name", 2, diag.SeverityError},
+		{"loose step words", "# @workflow w\n# @step a using=A expect.statuscode=200 ,201 dry-run |204", ",201 |204", 2, diag.SeverityError},
 		{
 			"spaced branch option",
 			"# @workflow w\n# @step a using=A\n# @if last.status == 200 run=A\n# @else fail = nope",

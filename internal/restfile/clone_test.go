@@ -74,13 +74,12 @@ func TestRequestCloneIsIndependent(t *testing.T) {
 }
 
 func TestWorkflowCloneIsIndependent(t *testing.T) {
-	code := 200
 	wf := Workflow{
 		Tags:    []string{"smoke"},
 		Options: map[string]string{"mode": "one"},
 		RunVars: []RunVar{{Name: "suffix", Value: "one"}},
 		Steps: []WorkflowStep{{
-			Expect:  WorkflowExpect{StatusCode: &code, Extra: map[string]string{"x": "one"}},
+			Expect:  WorkflowExpect{StatusCodes: []int{200}, Extra: map[string]string{"x": "one"}},
 			Vars:    map[string]string{"id": "one"},
 			Options: map[string]string{"retry": "one"},
 			When:    &ConditionSpec{Expression: "one"},
@@ -101,7 +100,7 @@ func TestWorkflowCloneIsIndependent(t *testing.T) {
 	got.Options["mode"] = "two"
 	got.RunVars[0].Value = "two"
 	got.Steps[0].Expect.Extra["x"] = "two"
-	*got.Steps[0].Expect.StatusCode = 201
+	got.Steps[0].Expect.StatusCodes[0] = 201
 	got.Steps[0].Vars["id"] = "two"
 	got.Steps[0].Options["retry"] = "two"
 	got.Steps[0].When.Expression = "two"
@@ -116,7 +115,7 @@ func TestWorkflowCloneIsIndependent(t *testing.T) {
 		wf.Options["mode"] != "one" ||
 		wf.RunVars[0].Value != "one" ||
 		step.Expect.Extra["x"] != "one" ||
-		*step.Expect.StatusCode != 200 ||
+		step.Expect.StatusCodes[0] != 200 ||
 		step.Vars["id"] != "one" ||
 		step.Options["retry"] != "one" ||
 		step.When.Expression != "one" ||

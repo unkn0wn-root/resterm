@@ -508,6 +508,34 @@ func TestUnknownAfterPopping(t *testing.T) {
 	}
 }
 
+func TestStrayWords(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		input string
+		words []string
+	}{
+		{input: "a=1 dry-run"},
+		{input: "a=1 401=1"},
+		{input: "a=1 , 401", words: []string{",", "401"}},
+		{input: "a=1 dry-run |x", words: []string{"|x"}},
+	}
+	for _, tt := range tests {
+		opts, err := ParseOptions(Step, tt.input)
+		if err != nil {
+			t.Fatalf("ParseOptions(%q) error = %v", tt.input, err)
+		}
+		var got []string
+		var loose *LooseWordsError
+		if errors.As(opts.Stray(Step), &loose) {
+			got = loose.Words
+		}
+		if !slices.Equal(got, tt.words) {
+			t.Errorf("Stray(%q) = %q, want %q", tt.input, got, tt.words)
+		}
+	}
+}
+
 func TestLooseWords(t *testing.T) {
 	t.Parallel()
 

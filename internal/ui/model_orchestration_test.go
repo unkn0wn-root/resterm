@@ -355,7 +355,8 @@ func TestWorkflowRunBranchAndLoopProgression(t *testing.T) {
 			Kind:   restfile.WorkflowStepKindIf,
 			Branch: "branch",
 		},
-		Result: first,
+		Result:  first,
+		Verdict: core.StepVerdict{Outcome: core.StepPassed, Status: "200 OK"},
 	})
 	applyRunEvt(t, &m, core.WfStepStart{
 		Meta: core.NewMeta(pl.Run, at.Add(9*time.Millisecond)),
@@ -421,7 +422,8 @@ func TestWorkflowRunBranchAndLoopProgression(t *testing.T) {
 			Iter:  1,
 			Total: 2,
 		},
-		Result: second,
+		Result:  second,
+		Verdict: core.StepVerdict{Outcome: core.StepPassed, Status: "200 OK"},
 	})
 	applyRunEvt(t, &m, core.WfStepStart{
 		Meta: core.NewMeta(pl.Run, at.Add(19*time.Millisecond)),
@@ -484,7 +486,8 @@ func TestWorkflowRunBranchAndLoopProgression(t *testing.T) {
 			Iter:  2,
 			Total: 2,
 		},
-		Result: third,
+		Result:  third,
+		Verdict: core.StepVerdict{Outcome: core.StepPassed, Status: "200 OK"},
 	})
 	applyRunEvt(t, &m, core.RunDone{
 		Meta:    core.NewMeta(pl.Run, at.Add(31*time.Millisecond)),
@@ -596,7 +599,8 @@ func TestWorkflowRunCancelMarksRemainingStepsCanceled(t *testing.T) {
 			Name:  "One",
 			Kind:  restfile.WorkflowStepKindRequest,
 		},
-		Result: res,
+		Result:  res,
+		Verdict: core.StepVerdict{Outcome: core.StepCanceled, Message: "context canceled"},
 	})
 	applyRunEvt(t, &m, core.RunDone{
 		Meta:     core.NewMeta(pl.Run, at.Add(2*time.Millisecond)),
@@ -703,7 +707,8 @@ func TestWorkflowRunKeepsSpinnerActiveUntilRunDone(t *testing.T) {
 			Name:  "One",
 			Kind:  restfile.WorkflowStepKindRequest,
 		},
-		Result: res,
+		Result:  res,
+		Verdict: core.StepVerdict{Outcome: core.StepPassed, Status: "200 OK"},
 	})
 	if !m.sending {
 		t.Fatal("expected workflow spinner to stay active until run done")
@@ -792,7 +797,8 @@ func TestWorkflowRunHTTPServerErrorDoesNotOpenErrorModal(t *testing.T) {
 			Name:  "One",
 			Kind:  restfile.WorkflowStepKindRequest,
 		},
-		Result: res,
+		Result:  res,
+		Verdict: core.StepVerdict{Status: "502 Bad Gateway", Message: "unexpected status code 502"},
 	})
 	applyRunEvt(t, &m, core.RunDone{
 		Meta: core.NewMeta(pl.Run, at.Add(10*time.Millisecond)),
@@ -886,7 +892,8 @@ func TestWorkflowRunFinalExplainAggregatesAllSteps(t *testing.T) {
 			Name:  "One",
 			Kind:  restfile.WorkflowStepKindRequest,
 		},
-		Result: first,
+		Result:  first,
+		Verdict: core.StepVerdict{Outcome: core.StepPassed, Status: "200 OK"},
 	})
 	applyRunEvt(t, &m, core.WfStepStart{
 		Meta: core.NewMeta(pl.Run, at.Add(9*time.Millisecond)),
@@ -932,7 +939,8 @@ func TestWorkflowRunFinalExplainAggregatesAllSteps(t *testing.T) {
 			Name:  "Two",
 			Kind:  restfile.WorkflowStepKindRequest,
 		},
-		Result: second,
+		Result:  second,
+		Verdict: core.StepVerdict{Outcome: core.StepPassed, Status: "200 OK"},
 	})
 	applyRunEvt(t, &m, core.RunDone{
 		Meta:    core.NewMeta(pl.Run, at.Add(19*time.Millisecond)),

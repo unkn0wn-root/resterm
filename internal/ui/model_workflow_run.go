@@ -10,7 +10,6 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/unkn0wn-root/resterm/internal/engine"
 	"github.com/unkn0wn-root/resterm/internal/engine/core"
 	xplain "github.com/unkn0wn-root/resterm/internal/explain"
 	"github.com/unkn0wn-root/resterm/internal/history"
@@ -362,12 +361,7 @@ func (m *Model) handleWorkflowStepDone(st *workflowState, evt core.WfStepDone) {
 		return
 	}
 	step, _ := st.runtimeAt(evt.Step.Index)
-	res := workflowResultFromRun(
-		step,
-		evt.Step,
-		evt.Result,
-		st.stepDuration(evt.Meta.At),
-	)
+	res := workflowResultFromRun(step, evt, st.stepDuration(evt.Meta.At))
 	res.Explain = st.pendingExplain
 	st.pendingExplain = nil
 	res.Src = st.src.Clone()
@@ -413,18 +407,19 @@ func (st *workflowState) stepDuration(at time.Time) time.Duration {
 	return at.Sub(st.stepStart)
 }
 
-func workflowResultFromRun(
-	step restfile.WorkflowStep,
-	meta core.StepMeta,
-	res engine.RequestResult,
-	dur time.Duration,
-) workflowStepResult {
+func workflowResultFromRun(step restfile.WorkflowStep, evt core.WfStepDone, dur time.Duration) workflowStepResult {
+	res := evt.Result
 	out := workflowStepResult{
 		Step:       step,
+		Success:    evt.Verdict.Outcome == core.StepPassed,
+		Canceled:   evt.Verdict.Outcome == core.StepCanceled,
+		Skipped:    evt.Verdict.Outcome == core.StepSkipped,
+		Status:     evt.Verdict.Status,
 		Duration:   cmp.Or(res.Timing.Elapsed(), dur),
-		Iteration:  meta.Iter,
-		Total:      meta.Total,
-		Branch:     meta.Branch,
+		Message:    evt.Verdict.Message,
+		Iteration:  evt.Step.Iter,
+		Total:      evt.Step.Total,
+		Branch:     evt.Step.Branch,
 		Req:        res.Executed.Clone(),
 		HTTP:       cloneHTTPResponse(res.Response),
 		GRPC:       res.GRPC.Clone(),
@@ -434,100 +429,9 @@ func workflowResultFromRun(
 		ScriptErr:  res.ScriptErr,
 		Err:        res.Err,
 	}
-	if res.Skipped {
-		out.Skipped = true
-		out.Message = strings.TrimSpace(res.SkipReason)
-		return out
+	if out.Status == "" && (out.Stream != nil || len(out.Transcript) > 0) {
+		out.Status = cmp.Or(strings.TrimSpace(streamSummaryText(res.Stream)), "stream completed")
 	}
-	if res.Err != nil && isCanceled(res.Err) {
-		out.Canceled = true
-		out.Err = nil
-		return out
-	}
-
-	hasExp := step.Expect.HasStatus()
-	hasResp := res.Response != nil || res.GRPC != nil || res.Stream != nil ||
-		len(res.Transcript) > 0
-	hasProto := res.Response != nil || res.GRPC != nil
-	ok := true
-	switch {
-	case res.Response != nil:
-		out.Status = res.Response.Status
-		if res.Response.StatusCode >= 400 && res.Err == nil && !hasExp {
-			ok = false
-			out.Message = fmt.Sprintf("unexpected status code %d", res.Response.StatusCode)
-		}
-	case res.GRPC != nil:
-		out.Status = res.GRPC.StatusCode.String()
-	case res.Stream != nil || len(res.Transcript) > 0:
-		out.Status = strings.TrimSpace(streamSummaryText(res.Stream))
-		if out.Status == "" {
-			out.Status = "stream completed"
-		}
-	default:
-		if res.Err == nil {
-			ok = false
-			out.Message = "request failed"
-		}
-	}
-
-	if res.Err != nil {
-		ok = false
-		out.Status = res.Err.Error()
-		if out.Status == "" {
-			out.Status = "request failed"
-		}
-		out.Message = out.Status
-	}
-	if ok && res.ScriptErr != nil {
-		ok = false
-		out.Message = res.ScriptErr.Error()
-	}
-	if err := res.Stream.Failure(); ok && err != nil {
-		ok = false
-		out.Message = err.Error()
-	}
-	if ok {
-		for _, test := range res.Tests {
-			if !test.Passed {
-				ok = false
-				if strings.TrimSpace(test.Message) != "" {
-					out.Message = test.Message
-				} else {
-					out.Message = fmt.Sprintf("test failed: %s", test.Name)
-				}
-				break
-			}
-		}
-	}
-	if hasProto && res.Err == nil {
-		if step.Expect.Status != "" {
-			want := strings.TrimSpace(step.Expect.Status)
-			got := strings.TrimSpace(out.Status)
-			if got == "" || !strings.EqualFold(want, got) {
-				ok = false
-				out.Message = fmt.Sprintf("expected status %s", want)
-			}
-		}
-		if step.Expect.StatusCode != nil {
-			want := *step.Expect.StatusCode
-			got := 0
-			switch {
-			case res.Response != nil:
-				got = res.Response.StatusCode
-			case res.GRPC != nil:
-				got = int(res.GRPC.StatusCode)
-			}
-			if got != want {
-				ok = false
-				out.Message = fmt.Sprintf("expected status code %d", want)
-			}
-		}
-	}
-	if !hasResp && res.Err == nil {
-		ok = false
-	}
-	out.Success = ok
 	return out
 }
 

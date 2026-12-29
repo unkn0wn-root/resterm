@@ -45,11 +45,13 @@ func (r *wfRun) emitStepDone(
 	iter int,
 	total int,
 	res engine.RequestResult,
+	v StepVerdict,
 ) error {
 	return Emit(r.ectx, r.sink, WfStepDone{
-		Meta:   r.meta(time.Now()),
-		Step:   stepMeta(i, step, req, branch, iter, total),
-		Result: res,
+		Meta:    r.meta(time.Now()),
+		Step:    stepMeta(i, step, req, branch, iter, total),
+		Result:  res,
+		Verdict: v,
 	})
 }
 

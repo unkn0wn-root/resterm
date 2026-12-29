@@ -35,18 +35,6 @@ type WorkflowStepRuntime struct {
 	Req  *restfile.Request
 }
 
-// A finished step lands in exactly one of these states, and only a failure is
-// subject to the step's on-failure policy. Failure is the zero value so a state
-// that never got set does not read as success.
-type stepOutcome int
-
-const (
-	stepFailed stepOutcome = iota
-	stepPassed
-	stepSkipped
-	stepCanceled
-)
-
 type wfRun struct {
 	dep        Dep
 	sink       Sink
@@ -562,16 +550,16 @@ func (r *wfRun) emitManualStep(
 	iter int,
 	total int,
 	res engine.RequestResult,
-) (stepOutcome, error) {
+) (StepOutcome, error) {
 	if err := r.emitStepStart(r.idx, step, req, branch, iter, total); err != nil {
-		return stepFailed, err
+		return StepFailed, err
 	}
-	if err := r.emitStepDone(r.idx, step, req, branch, iter, total, res); err != nil {
-		return stepFailed, err
+	v := judgeStep(step.Expect, res)
+	if err := r.emitStepDone(r.idx, step, req, branch, iter, total, res, v); err != nil {
+		return StepFailed, err
 	}
-	out := evalReq(step, res)
-	r.note(out)
-	return out, nil
+	r.note(v.Outcome)
+	return v.Outcome, nil
 }
 
 // manualFinish emits a synthetic result and ends the step in one call. The
@@ -614,33 +602,33 @@ func (r *wfRun) executeStepRequest(
 	total int,
 	sc request.RunScope,
 	locals rts.Locals,
-) (stepOutcome, error) {
+) (StepOutcome, error) {
 	if err := r.emitStepStart(r.idx, step, req, branch, iter, total); err != nil {
-		return stepFailed, err
+		return StepFailed, err
 	}
 	res, err := r.execReq(ctx, r.idx, step, req, branch, iter, total, sc, locals)
 	if err != nil {
-		return stepFailed, err
+		return StepFailed, err
 	}
-	if err := r.emitStepDone(r.idx, step, req, branch, iter, total, res); err != nil {
-		return stepFailed, err
+	v := judgeStep(step.Expect, res)
+	if err := r.emitStepDone(r.idx, step, req, branch, iter, total, res, v); err != nil {
+		return StepFailed, err
 	}
-	out := evalReq(step, res)
-	r.note(out)
-	return out, nil
+	r.note(v.Outcome)
+	return v.Outcome, nil
 }
 
 // finishStep is the single place that decides whether a run continues, so no
 // individual branch can give itself a failure policy of its own. Cancellation is
 // not a failure and no policy may override it.
-func (r *wfRun) finishStep(step restfile.WorkflowStep, out stepOutcome, advance bool) bool {
+func (r *wfRun) finishStep(step restfile.WorkflowStep, out StepOutcome, advance bool) bool {
 	if advance {
 		r.idx++
 	}
-	if out == stepCanceled {
+	if out == StepCanceled {
 		return true
 	}
-	return out == stepFailed && step.OnFailure != restfile.WorkflowOnFailureContinue
+	return out == StepFailed && step.OnFailure != restfile.WorkflowOnFailureContinue
 }
 
 func (r *wfRun) evalStepValue(
@@ -760,85 +748,22 @@ func (r *wfRun) selectSwitchCase(
 	return step.Switch.Default, nil
 }
 
-func (r *wfRun) note(out stepOutcome) {
+func (r *wfRun) note(out StepOutcome) {
 	r.seen = true
-	if out == stepSkipped {
+	if out == StepSkipped {
 		return
 	}
 	r.skip = false
-	if out != stepPassed {
+	if out != StepPassed {
 		r.fail = true
 	}
-	if out == stepCanceled {
+	if out == StepCanceled {
 		r.canceled = true
 	}
 }
 
 func (r *wfRun) meta(at time.Time) EvtMeta {
 	return NewMeta(r.pl.Run, at)
-}
-
-func evalReq(step restfile.WorkflowStep, res engine.RequestResult) stepOutcome {
-	if res.Skipped {
-		return stepSkipped
-	}
-	if res.Err != nil {
-		if errors.Is(res.Err, context.Canceled) {
-			return stepCanceled
-		}
-		return stepFailed
-	}
-	if res.ScriptErr != nil {
-		return stepFailed
-	}
-	if res.Stream.Failure() != nil {
-		return stepFailed
-	}
-	for _, t := range res.Tests {
-		if !t.Passed {
-			return stepFailed
-		}
-	}
-	if step.Expect.Status != "" {
-		want := strings.TrimSpace(step.Expect.Status)
-		switch {
-		case res.Response != nil:
-			if !strings.EqualFold(want, strings.TrimSpace(res.Response.Status)) {
-				return stepFailed
-			}
-		case res.GRPC != nil:
-			if !strings.EqualFold(want, strings.TrimSpace(res.GRPC.StatusCode.String())) {
-				return stepFailed
-			}
-		default:
-			return stepFailed
-		}
-	}
-	if step.Expect.StatusCode != nil {
-		got := 0
-		switch {
-		case res.Response != nil:
-			got = res.Response.StatusCode
-		case res.GRPC != nil:
-			got = int(res.GRPC.StatusCode)
-		default:
-			return stepFailed
-		}
-		if got != *step.Expect.StatusCode {
-			return stepFailed
-		}
-	}
-	switch {
-	case res.Response != nil:
-		if res.Response.StatusCode >= 400 && !step.Expect.HasStatus() {
-			return stepFailed
-		}
-		return stepPassed
-	case res.GRPC != nil, res.Stream != nil, len(res.Transcript) > 0:
-		return stepPassed
-	default:
-		return stepFailed
-	}
 }
 
 func prepareWorkflow(

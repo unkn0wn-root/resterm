@@ -130,6 +130,16 @@ func IsKeyRune(r rune) bool {
 	return IsIdentRune(r) || r == '-' || r == '.'
 }
 
+// Bare options allow '-' and '.' after the first character.
+func isOptionName(word string) bool {
+	for i, r := range word {
+		if i == 0 && !isIdentStart(r) || !IsKeyRune(r) {
+			return false
+		}
+	}
+	return word != ""
+}
+
 func isIdentStart(r rune) bool {
 	return r == '_' || isAlpha(r)
 }

@@ -834,21 +834,21 @@ func (s WorkflowStep) Label() string {
 	}
 }
 
-// WorkflowExpect holds the parsed expect assertions of a workflow step.
-// StatusCode comes out of the parser already validated. Extra keeps
-// unrecognized expect keys so reporting can still show them.
+// WorkflowExpect holds a step's status checks. A response must match
+// Status and one of StatusCodes when both are set.
+// Extra preserves unknown expect.* options for the writer.
 type WorkflowExpect struct {
-	Status     string
-	StatusCode *int
-	Extra      map[string]string
+	Status      string
+	StatusCodes []int
+	Extra       map[string]string
 }
 
 func (e WorkflowExpect) HasStatus() bool {
-	return e.Status != "" || e.StatusCode != nil
+	return e.Status != "" || len(e.StatusCodes) > 0
 }
 
 func (e WorkflowExpect) Empty() bool {
-	return e.Status == "" && e.StatusCode == nil && len(e.Extra) == 0
+	return !e.HasStatus() && len(e.Extra) == 0
 }
 
 // WorkflowVarKeys returns the request and workflow scoped variable keys for a

@@ -1,47 +1,15 @@
 package headless
 
 import (
-	"errors"
-	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/unkn0wn-root/resterm/internal/engine"
+	"github.com/unkn0wn-root/resterm/internal/engine/core"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
-	"github.com/unkn0wn-root/resterm/internal/scriptapi"
-	"github.com/unkn0wn-root/resterm/internal/scripts"
 )
-
-func TestEvaluateStepStatusCode(t *testing.T) {
-	code := 404
-	res := wfStepRes{
-		step: restfile.WorkflowStep{
-			Expect: restfile.WorkflowExpect{StatusCode: &code},
-		},
-		dur: 1500 * time.Millisecond,
-		http: &httpx.Response{
-			Status:     http.StatusText(http.StatusNotFound),
-			StatusCode: http.StatusNotFound,
-			Duration:   400 * time.Millisecond,
-		},
-	}
-
-	got := evaluateStep(res)
-	if !got.ok {
-		t.Fatalf("expected step to pass, got %+v", got)
-	}
-	if got.msg != "" {
-		t.Fatalf("expected empty message, got %q", got.msg)
-	}
-	if got.status != http.StatusText(http.StatusNotFound) {
-		t.Fatalf("expected status %q, got %q", http.StatusText(http.StatusNotFound), got.status)
-	}
-	if got.dur != 1500*time.Millisecond {
-		t.Fatalf("expected duration %s, got %s", 1500*time.Millisecond, got.dur)
-	}
-}
 
 func TestWorkflowSummaryNamesOnlyATrailingFailure(t *testing.T) {
 	tests := []struct {
@@ -78,98 +46,62 @@ func TestWorkflowSummaryNamesOnlyATrailingFailure(t *testing.T) {
 	}
 }
 
-func TestEvaluateStepScriptErr(t *testing.T) {
-	res := wfStepRes{
-		dur: 250 * time.Millisecond,
-		http: &httpx.Response{
-			Status:     http.StatusText(http.StatusOK),
-			StatusCode: http.StatusOK,
-			Duration:   80 * time.Millisecond,
-		},
-		sErr: errors.New("script crashed"),
-	}
-
-	got := evaluateStep(res)
-	if got.ok {
-		t.Fatalf("expected step to fail, got %+v", got)
-	}
-	if got.msg != "script crashed" {
-		t.Fatalf("expected script error message, got %q", got.msg)
-	}
-	if got.status != http.StatusText(http.StatusOK) {
-		t.Fatalf("expected transport status to be preserved, got %q", got.status)
-	}
-	if got.dur != 250*time.Millisecond {
-		t.Fatalf("expected duration %s, got %s", 250*time.Millisecond, got.dur)
-	}
-}
-
-func TestEvaluateStepFailedStream(t *testing.T) {
-	ok := &httpx.Response{Status: http.StatusText(http.StatusOK), StatusCode: http.StatusOK}
-	broken := &scripts.StreamInfo{Kind: "sse", Err: errors.New("sse stream exceeded max-line-bytes")}
-	failed := []scriptapi.TestResult{{Name: "status", Message: "want 201"}}
+// The same 404 can pass or fail. The report must use the engine's verdict.
+func TestMakeStepResShowsTheVerdict(t *testing.T) {
+	took := 4 * time.Second
 	tests := []struct {
-		name   string
-		stream *scripts.StreamInfo
-		script error
-		tests  []scriptapi.TestResult
-		ok     bool
-		msg    string
+		name string
+		v    core.StepVerdict
+		want string
+		dur  time.Duration
 	}{
-		{name: "failed", stream: broken, msg: "sse stream exceeded max-line-bytes"},
-		{name: "clean", stream: &scripts.StreamInfo{Kind: "sse"}, ok: true},
-		{name: "script error first", stream: broken, script: errors.New("script crashed"), msg: "script crashed"},
-		{name: "stream before a failed test", stream: broken, tests: failed, msg: "sse stream exceeded max-line-bytes"},
+		{
+			name: "passed",
+			v:    core.StepVerdict{Outcome: core.StepPassed, Status: "404 Not Found"},
+			want: wfStatusPass,
+			dur:  took,
+		},
+		{
+			name: "failed",
+			v:    core.StepVerdict{Status: "404 Not Found", Message: "want 1"},
+			want: wfStatusFail,
+			dur:  took,
+		},
+		{name: "skipped", v: core.StepVerdict{Outcome: core.StepSkipped, Message: "not today"}, want: wfStatusSkipped},
+		{
+			name: "canceled",
+			v:    core.StepVerdict{Outcome: core.StepCanceled, Message: "stopped"},
+			want: wfStatusCanceled,
+			dur:  took,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := evaluateStep(wfStepRes{http: ok, stream: tt.stream, sErr: tt.script, tests: tt.tests})
-			if got.ok != tt.ok || got.msg != tt.msg {
-				t.Fatalf("ok, msg = %v, %q, want %v, %q", got.ok, got.msg, tt.ok, tt.msg)
+			res := makeStepRes(
+				restfile.WorkflowStep{},
+				&restfile.Request{Method: "GET", URL: "https://example.com/jobs/1"},
+				core.WfStepDone{
+					Verdict: tt.v,
+					Result: engine.RequestResult{
+						Response: &httpx.Response{Status: "404 Not Found", StatusCode: 404, Duration: time.Millisecond},
+						Timing:   engine.Timing{Total: took},
+					},
+				},
+			)
+			if got := workflowStatus(res); got != tt.want {
+				t.Errorf("workflowStatus() = %s, want %s", got, tt.want)
 			}
-			if got.status != http.StatusText(http.StatusOK) {
-				t.Fatalf("expected transport status to be preserved, got %q", got.status)
+			if res.status != tt.v.Status || res.msg != tt.v.Message || res.dur != tt.dur {
+				t.Errorf("status, msg, dur = %q, %q, %s, want %+v in %s", res.status, res.msg, res.dur, tt.v, tt.dur)
 			}
 		})
 	}
 }
 
-func TestMakeStepResReportsLogicalDuration(t *testing.T) {
-	res := makeStepRes(
-		restfile.WorkflowStep{},
-		&restfile.Request{Method: "GET", URL: "https://example.com/jobs/1"},
-		engine.RequestResult{
-			Response: &httpx.Response{
-				Status:     http.StatusText(http.StatusOK),
-				StatusCode: http.StatusOK,
-				Duration:   30 * time.Millisecond,
-			},
-			Timing: engine.Timing{Total: 4 * time.Second},
-		},
-		"",
-		0,
-		0,
-	)
-	if res.dur != 4*time.Second {
-		t.Fatalf("step duration = %s, want the whole request", res.dur)
-	}
-}
-
-func TestMakeStepResSkippedHasNoDuration(t *testing.T) {
-	res := makeStepRes(
-		restfile.WorkflowStep{},
-		&restfile.Request{Method: "GET", URL: "https://example.com/jobs/1"},
-		engine.RequestResult{
-			Skipped:    true,
-			SkipReason: "condition was false",
-			Timing:     engine.Timing{Total: 2 * time.Millisecond},
-		},
-		"",
-		0,
-		0,
-	)
-	if res.dur != 0 {
-		t.Fatalf("skipped step duration = %s, want none", res.dur)
+func TestManualStepResCanceled(t *testing.T) {
+	ev := core.WfStepDone{Verdict: core.StepVerdict{Outcome: core.StepCanceled, Message: "stopped"}}
+	if got := workflowStatus(manualStepRes(restfile.WorkflowStep{}, nil, ev)); got != wfStatusCanceled {
+		t.Fatalf("workflowStatus() = %s, want %s", got, wfStatusCanceled)
 	}
 }
 
@@ -178,7 +110,6 @@ func TestWorkflowReportIndentsEveryMessageLine(t *testing.T) {
 		wf:    restfile.Workflow{Name: "wf"},
 		steps: []wfRuntime{{step: restfile.WorkflowStep{Name: "Orders"}}},
 		res: []wfStepRes{{
-			step: restfile.WorkflowStep{Name: "Orders"},
 			name: "Orders",
 			msg:  "api.http:11: Order 0 has negative total\napi.http:11: Order 3 missing tracking",
 		}},
@@ -196,7 +127,6 @@ func TestWorkflowReportLeavesBlankMessageLinesEmpty(t *testing.T) {
 		wf:    restfile.Workflow{Name: "wf"},
 		steps: []wfRuntime{{step: restfile.WorkflowStep{Name: "Orders"}}},
 		res: []wfStepRes{{
-			step: restfile.WorkflowStep{Name: "Orders"},
 			name: "Orders",
 			msg:  "api.http:11: bad total \n\napi.http:12: next",
 		}},

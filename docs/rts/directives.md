@@ -113,19 +113,25 @@ Report failures with [`t.error` and `t.fatal`](host-objects.md#t). Runtime error
 Use these directives in workflows to choose which request runs based on a condition. `run=` names a request by its `@name`. Outside an active workflow, they are ignored and the parser shows a warning. After a line that ends a workflow by starting a request, such as plain text or `@name`, they are a parse error until the request line. Use `@when` or `@skip-if` to decide whether an ordinary request runs.
 
 ```http
+# @step Check using=CheckSession expect.statuscode=200,401,403
 # @if last.statusCode == 200 run=GetProfile
 # @elif last.statusCode == 401 run=RefreshToken
-# @else fail="unexpected status"
+# @else fail="no access"
 ```
+
+Without `expect.statuscode`, a `401` or `403` would stop the workflow at `Check`. Here a `401` runs `RefreshToken` and a `403` reaches `@else`, which reports `no access`.
 
 ## @switch, @case, and @default
 
 ```http
+# @step Check using=CheckSession on-failure=continue
 # @switch last.statusCode
 # @case 200 run=GetProfile
 # @case 401 run=RefreshToken
 # @default fail="unexpected status"
 ```
+
+On a `401`, `Check` fails. With `on-failure=continue`, `@switch` still runs `RefreshToken`. A successful refresh doesn't clear the earlier failure.
 
 These directives route workflow steps and are not the `switch` statement. They use the same equality rules, but each `@case` names a request to run instead of holding a statement list.
 

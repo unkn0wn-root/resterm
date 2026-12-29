@@ -313,12 +313,12 @@ func TestRunPlanCancelDuringChecksCancelsTheRun(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	var outs []stepOutcome
+	var outs []StepOutcome
 	canceled := false
 	sink := SinkFunc(func(_ context.Context, e Evt) error {
 		switch v := e.(type) {
 		case WfStepDone:
-			outs = append(outs, evalReq(restfile.WorkflowStep{}, v.Result))
+			outs = append(outs, v.Verdict.Outcome)
 		case RunDone:
 			canceled = v.Canceled
 		}
@@ -329,7 +329,7 @@ func TestRunPlanCancelDuringChecksCancelsTheRun(t *testing.T) {
 	if err := RunPlan(ctx, dep, sink, pl); err != nil {
 		t.Fatalf("RunPlan: %v", err)
 	}
-	if !slices.Equal(outs, []stepOutcome{stepCanceled}) {
+	if !slices.Equal(outs, []StepOutcome{StepCanceled}) {
 		t.Fatalf("step outcomes = %v, want one canceled step", outs)
 	}
 	if !canceled {
