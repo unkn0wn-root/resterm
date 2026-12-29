@@ -40,6 +40,10 @@ func TestParseRequestLine(t *testing.T) {
 		},
 		{line: "GET \t /a  b?q=c   d \t HTTP/1.1 ", method: "GET", url: "/a  b?q=c   d", ver: version.V11},
 		{line: "GET /a\u00a0HTTP/1.1", method: "GET", url: "/a", ver: version.V11},
+		{line: "  GET /a", method: "GET", url: "/a"},
+		{line: "\tpost /a", method: "POST", url: "/a"},
+		{line: "GET\u00a0/a", method: "GET", url: "/a"},
+		{line: "\u3000GET\u3000/a", method: "GET", url: "/a"},
 		{line: "GET /a\tb", method: "GET", url: "/a\tb"},
 		{line: `"https://example.com/a  b"`, method: "GET", url: "https://example.com/a  b"},
 		{line: "ws://example.com/a  b HTTP/1.1", method: "GET", url: "ws://example.com/a  b", ver: version.V11},
@@ -60,7 +64,16 @@ func TestParseRequestLine(t *testing.T) {
 }
 
 func TestParseRequestLineIgnoresNonRequests(t *testing.T) {
-	for _, line := range []string{"", "GET", "GET HTTP/1.1", "example.com", "we dropped HTTP/1.0", "{{base}}/two"} {
+	for _, line := range []string{
+		"",
+		"GET",
+		"GET HTTP/1.1",
+		"example.com",
+		"we dropped HTTP/1.0",
+		"{{base}}/two",
+		"\u200bGET /a",
+		"OPT\u0131ONS /a",
+	} {
 		ml, ok, err := ParseRequestLine(line)
 		if err != nil {
 			t.Fatalf("ParseRequestLine(%q): %v", line, err)

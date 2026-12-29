@@ -196,7 +196,7 @@ func (ln line) requestLine() (requestLine, bool) {
 			urlCol:     col,
 		}, true
 	}
-	if ml, ok, err := httpbuilder.ParseMethodLine(ln.raw); ok || err != nil {
+	if ml, ok, err := httpbuilder.ParseMethodLine(ln.text); ok || err != nil {
 		return requestLine{MethodLine: ml, urlCol: col, err: err}, true
 	}
 	ml, ok, err := httpbuilder.ParseWebSocketURLLine(ln.text)

@@ -345,6 +345,8 @@ func TestParseSecondRequestLine(t *testing.T) {
 		"GRPC below HTTP":          {src: head + "POST https://a.test\nGRPC localhost:1\n", method: "POST", line: 4},
 		"bad version":              {src: head + "GET https://a.test\nGET https://b.test HTTP/9\n", method: "GET", line: 4},
 		"text above the request":   {src: head + "Get the user\nPOST https://b.test\n", method: "GET", line: 4},
+		"indented":                 {src: head + "GET https://a.test\n  DELETE https://b.test\n", method: "GET", line: 4},
+		"indented text above":      {src: head + "  Get the user\nPOST https://b.test\n", method: "GET", line: 4},
 		"request line in the body": {src: head + "GET https://a.test\n\nPOST https://b.test\n", method: "GET"},
 		"two blocks":               {src: head + "GET https://a.test\n###\nPOST https://b.test\n", method: "GET"},
 		"note with #":              {src: head + "# Get the user\nPOST https://b.test\n", method: "POST"},
@@ -378,6 +380,27 @@ func TestParseSecondRequestLine(t *testing.T) {
 				t.Fatalf("request ends on line %d, want %d", req.LineRange.End, tt.line)
 			}
 		})
+	}
+}
+
+func TestParseRequestLineSpaces(t *testing.T) {
+	for line, col := range map[string]int{
+		"  GET https://a.test":              7,
+		"\tGET\thttps://a.test":             6,
+		"GET\u00a0https://a.test":           6,
+		"  ws://a.test":                     3,
+		"  GRPC   localhost:1 ":             10,
+		"\u3000POST  https://a.test HTTP/2": 10,
+	} {
+		doc := Parse("spaces.http", []byte("### A\n"+line+"\n"))
+		if len(doc.Requests) != 1 || len(doc.Errors) != 0 {
+			t.Errorf("%q: got %d requests, errors %v", line, len(doc.Requests), doc.Errors)
+			continue
+		}
+		req := doc.Requests[0]
+		if req.URLLine != 2 || req.URLCol != col || !strings.HasPrefix(line[col-1:], req.URL) {
+			t.Errorf("%q: url %q at %d:%d, want column %d", line, req.URL, req.URLLine, req.URLCol, col)
+		}
 	}
 }
 

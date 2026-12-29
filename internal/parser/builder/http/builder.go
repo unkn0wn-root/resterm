@@ -2,7 +2,7 @@ package http
 
 import (
 	stdhttp "net/http"
-	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/unkn0wn-root/resterm/internal/http/version"
@@ -10,14 +10,19 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/str"
 )
 
-// A method has to be followed by whitespace. A word boundary would also match
-// the colon in "ws://host", which reads that scheme as the WS method.
-var methodRe = regexp.MustCompile(
-	`^(?i)(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|TRACE|CONNECT|WS|WSS)(\s|$)`,
-)
-
-func isMethodLine(line string) bool {
-	return methodRe.MatchString(line)
+// WS and WSS both use GET for the handshake.
+var methods = []string{
+	stdhttp.MethodGet,
+	stdhttp.MethodPost,
+	stdhttp.MethodPut,
+	stdhttp.MethodPatch,
+	stdhttp.MethodDelete,
+	stdhttp.MethodHead,
+	stdhttp.MethodOptions,
+	stdhttp.MethodTrace,
+	stdhttp.MethodConnect,
+	"WS",
+	"WSS",
 }
 
 // MethodLine contains the parsed parts of a request line.
@@ -29,17 +34,18 @@ type MethodLine struct {
 
 // ParseMethodLine keeps the parsed fields on error so the caller can locate the request.
 func ParseMethodLine(line string) (ml MethodLine, ok bool, err error) {
-	if !isMethodLine(line) {
+	word, target := str.CutField(line)
+	i := slices.IndexFunc(methods, func(m string) bool { return strings.EqualFold(m, word) })
+	if i < 0 {
 		return MethodLine{}, false, nil
 	}
 
-	method, target := str.CutField(line)
 	url, ver, err := version.CutToken(target)
 	if err == nil && url == "" {
 		return MethodLine{}, false, nil
 	}
 
-	method = strings.ToUpper(method)
+	method := methods[i]
 	if method == "WS" || method == "WSS" {
 		method = stdhttp.MethodGet
 	}

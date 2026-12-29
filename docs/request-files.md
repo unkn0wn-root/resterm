@@ -6,7 +6,7 @@ A `.http` or `.rest` file holds requests, with a method, URL, headers, and an op
 
 Start each request with `###`. A second request line before the body is a parse error.
 
-Write notes as comments. Resterm reads `Get the user` as a GET request.
+Write notes as comments. Resterm reads `Get the user` as a GET request, even when indented.
 
 ### Comments and directives
 

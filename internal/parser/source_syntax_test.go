@@ -691,6 +691,7 @@ func TestSourceSyntaxMatchesRequestLines(t *testing.T) {
 		"GET https://a.test HTTP/9\nX-A: b\n\nbody\nGET https://b.test",
 		"ws://a.test HTTP/9\n\nbody",
 		"GET https://a.test\nDELETE https://b.test\n\nbody",
+		"  GET\u00a0https://a.test\n\nbody",
 		"POST https://a.test\nGRPC localhost:1\nnot a header\nX-A: b\n\nbody",
 	} {
 		src += "\n\n###\nGET https://c.test\n"
