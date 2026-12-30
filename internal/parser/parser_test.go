@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/eol"
 	"github.com/unkn0wn-root/resterm/internal/http/version"
@@ -7853,5 +7854,30 @@ func TestParseBodyLinesSkipComments(t *testing.T) {
 	}
 	if pos := req.LocateBody(4, 1); pos.Line != 0 {
 		t.Fatalf("LocateBody past the body = %+v, want zero", pos)
+	}
+}
+
+func TestMessagesMaskSecretInAnyCase(t *testing.T) {
+	const secret, lower = "hunter2SecretValue99x", "hunter2secretvalue99x"
+	for _, line := range []string{
+		"# @body " + secret,
+		"# @sse " + secret + "=1",
+		"# @websocket " + secret + "=1",
+		"# @ws " + secret,
+		"# @capture " + secret + " a 1",
+		"# @" + secret + " a",
+		"###\n# @mock path=/x method=" + secret + "@",
+	} {
+		doc := Parse(
+			"a.http",
+			[]byte("# @file-secret t "+secret+"\n\n### a\n# @websocket\n"+line+"\nGET ws://a.test\n"),
+		)
+		got := strings.Join(WarningTexts(doc), "\n")
+		if err := Check(doc); err != nil {
+			got += diag.Render(err)
+		}
+		if got == "" || strings.Contains(strings.ToLower(got), lower) {
+			t.Errorf("%q: messages = %q, want some without the secret", line, got)
+		}
 	}
 }

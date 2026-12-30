@@ -758,6 +758,9 @@ type Inline struct {
 
 // SecretValues are unresolved, as written in the file.
 func (d *Document) SecretValues() []string {
+	if d == nil {
+		return nil
+	}
 	var out []string
 	add := func(vs []Variable) {
 		for _, v := range vs {
@@ -770,7 +773,9 @@ func (d *Document) SecretValues() []string {
 	add(d.Globals)
 	add(d.Unused)
 	for _, req := range d.Requests {
-		add(req.Variables)
+		if req != nil {
+			add(req.Variables)
+		}
 	}
 	return out
 }

@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/net/http/httpguts"
 
-	"github.com/unkn0wn-root/resterm/internal/redact"
+	"github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
@@ -254,7 +254,7 @@ func docError(doc *restfile.Document) error {
 		if !e.Mock && !inMocks(doc.Mocks, line) {
 			continue
 		}
-		return fmt.Errorf("%s: %s", loc{doc.Path, line}, redact.New(doc.SecretValues()...).Text(e.Message))
+		return fmt.Errorf("%s: %s", loc{doc.Path, line}, parser.Secrets(doc).Text(e.Message))
 	}
 	return nil
 }

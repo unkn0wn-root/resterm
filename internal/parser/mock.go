@@ -169,7 +169,7 @@ func (b *documentBuilder) checkMockRoute(d parsedDirective, m *mockBuilder, vals
 	case m.method == "":
 		b.failMock(d, "@mock method is required")
 	case !httpguts.ValidHeaderFieldName(m.method):
-		b.failMock(d, fmt.Sprintf("invalid @mock method %q", m.method))
+		b.failMock(d, fmt.Sprintf("invalid @mock method %q", vals.Get("method")))
 	}
 	switch {
 	case vals.Bare("path"):
@@ -266,7 +266,7 @@ func (m *mockBuilder) addHeader(b *documentBuilder, ln line) {
 		return
 	}
 	if !httpguts.ValidHeaderFieldValue(value) {
-		b.addMockError(ln.no, fmt.Sprintf("invalid value for mock response header %q", name))
+		b.pushMockError(secretDiagnostic(ln.no, fmt.Sprintf("invalid value for mock response header %q", name)))
 		return
 	}
 	m.headers.Add(name, value)
@@ -360,18 +360,18 @@ func addMatchers[T restfile.MockQueryRule | restfile.MockHeaderRule](
 		return
 	}
 	for _, key := range slices.Sorted(maps.Keys(fields)) {
-		name := strings.TrimSpace(key)
-		if name == "" {
+		rawName := strings.TrimSpace(key)
+		if rawName == "" {
 			b.failMock(d, fmt.Sprintf("@match %s name cannot be empty", opt))
 			continue
 		}
-		name, err := canon(name)
+		name, err := canon(rawName)
 		if err != nil {
 			b.reportMock(d, err)
 			continue
 		}
 		if _, exists := dst[name]; exists {
-			b.failMock(d, fmt.Sprintf("@match %s %q is repeated", opt, name))
+			b.failMock(d, fmt.Sprintf("@match %s %q is repeated", opt, rawName))
 			continue
 		}
 		var rule T

@@ -139,7 +139,14 @@ var specs = []Spec{
 		ValueRequired: true,
 		Topic:         "requests",
 	},
-	{Name: Var, Summary: "Declare a request-scoped variable", Args: ArgText, Repeat: Many, Topic: "variables"},
+	{
+		Name:    Var,
+		Summary: "Declare a request-scoped variable",
+		Args:    ArgText,
+		Repeat:  Many,
+		Secret:  true,
+		Topic:   "variables",
+	},
 	{Name: Request, Summary: "Define a request-scoped variable", Args: ArgText, Repeat: Many, Topic: "variables"},
 	{
 		Name:    RequestSecret,

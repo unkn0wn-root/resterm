@@ -1023,10 +1023,36 @@ func TestMockErrorsMaskDeclaredSecret(t *testing.T) {
 		"# @mock method=GET path=/x\n# @var file-secret t " + secret + "\nHTTP/1.1 200 OK\n",
 		"# @mock method=GET path=/x\nHTTP/1.1 200 OK\n@file-secret t " + secret + "\n",
 		"# @mock method=GET path=/x\nHTTP/1.1 200 OK\n# @file-secret t " + secret + "\n",
+		"# @mock method=GET path=/x\nHTTP/1.1 200 OK\n/* @file-secret t " + secret + " */\n",
 	} {
 		doc := Parse("mock.http", []byte(src+"### B\n# @"+secret+" x\n"))
 		if got := WarningTexts(doc); len(got) == 0 || strings.Contains(strings.Join(got, "\n"), secret) {
 			t.Errorf("%q: warnings = %q, want some without the secret", src, got)
+		}
+	}
+
+	// Canonicalizing a header name can change the spelling of a secret.
+	const mixedSecret = "MySecretToken99999"
+	for name, src := range map[string]string{
+		"repeated match header": "# @file-secret tok " + mixedSecret + "\n" +
+			"# @mock method=GET path=/x\n" +
+			`# @match headers={"` + mixedSecret + `":"a","` + strings.ToLower(mixedSecret) + `":"b"}` + "\n" +
+			"HTTP/1.1 200 OK\n",
+		"invalid response header value": "# @mock method=GET path=/x\n" +
+			"HTTP/1.1 200 OK\n" +
+			"Authorization: Bearer " + mixedSecret + "\x01\n",
+		"malformed @var secret": "# @mock method=GET path=/x\n" +
+			"# @var file-secret =" + mixedSecret + "\n" +
+			"HTTP/1.1 200 OK\n",
+	} {
+		doc := Parse("mock.http", []byte(src))
+		err := Check(doc)
+		if err == nil {
+			t.Errorf("%s: expected error", name)
+			continue
+		}
+		if text := diag.Render(err); strings.Contains(strings.ToLower(text), strings.ToLower(mixedSecret)) {
+			t.Errorf("%s leaked secret:\n%s", name, text)
 		}
 	}
 }

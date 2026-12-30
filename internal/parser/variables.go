@@ -73,7 +73,10 @@ func (ln line) declared() (restfile.Variable, bool) {
 	if v, ok := ln.variable(); ok {
 		return v.declare(ln.no, false), true
 	}
-	c, _ := ln.comment()
+	c, ok := ln.comment()
+	if !ok && ln.isBlockCommentStart() {
+		c, _ = ln.blockComment(true)
+	}
 	call, ok := directive.Parse(c.text)
 	if !ok {
 		return restfile.Variable{}, false

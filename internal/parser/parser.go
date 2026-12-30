@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/eol"
@@ -51,12 +52,24 @@ func Parse(path string, data []byte) *restfile.Document {
 	return doc
 }
 
+// Secrets includes lowercase variants because the parser lowercases
+// directive and option names before reporting them.
+func Secrets(doc *restfile.Document) redact.Set {
+	vals := doc.SecretValues()
+	for _, v := range vals {
+		if lower := strings.ToLower(v); lower != v {
+			vals = append(vals, lower)
+		}
+	}
+	return redact.New(vals...)
+}
+
 // WarningTexts formats parse warnings with source locations and masks declared secrets.
 func WarningTexts(doc *restfile.Document) []string {
 	if doc == nil || len(doc.Warnings) == 0 {
 		return nil
 	}
-	sec := redact.New(doc.SecretValues()...)
+	sec := Secrets(doc)
 	out := make([]string, 0, len(doc.Warnings))
 	for _, warn := range doc.Warnings {
 		line, msg := warn.Span.Start.Line, sec.Text(warn.Message)
@@ -81,7 +94,7 @@ func Check(doc *restfile.Document) error {
 	for i := range rep.Items {
 		rep.Items[i].Notes = []diag.Note{note}
 	}
-	return diag.FromReport(rep.Redact(redact.New(doc.SecretValues()...).Text), nil)
+	return diag.FromReport(rep.Redact(Secrets(doc).Text), nil)
 }
 
 func parseNote(n int) string {
