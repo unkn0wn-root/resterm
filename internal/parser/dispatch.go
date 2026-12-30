@@ -205,7 +205,7 @@ func (b *documentBuilder) handleRequestDirective(d parsedDirective) directiveOut
 func (b *documentBuilder) applyRequestDirective(d parsedDirective) directiveOutcome {
 	out := b.claimRequestDirective(d)
 	// warnNoRequestLine reports each unused setting separately.
-	if out == directiveApplied && d.Name != directive.Setting && d.Name != directive.Settings {
+	if out != directiveIgnored && d.Name != directive.Setting && d.Name != directive.Settings {
 		b.request.needsLine = true
 	}
 	return out

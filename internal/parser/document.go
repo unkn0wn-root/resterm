@@ -3,6 +3,7 @@ package parser
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -374,13 +375,12 @@ func (b *documentBuilder) warnNoRequestLine(next directive.Name) {
 		}
 		b.pushWarning(secretDiagnostic(at, msg))
 	}
-	if !b.separated {
-		return
-	}
-
 	msg := " in a block without a request was ignored. Move it above the first ### to share it"
-	if next == directive.Workflow {
+	switch {
+	case next == directive.Workflow:
 		msg = " above @workflow was ignored. Move it below @workflow to share it"
+	case !b.separated:
+		msg = fmt.Sprintf(" in a block without a request was ignored. Move it above line %d to share it", r.startLine)
 	}
 	for _, u := range r.metadata.Uses {
 		b.addWarning(u.Line, directive.Use.Tag()+msg)

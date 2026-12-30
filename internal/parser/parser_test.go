@@ -441,13 +441,19 @@ func TestParseUnknownMethodPosition(t *testing.T) {
 	}
 }
 
-func TestParseErrorReplacesMissingRequestLineWarning(t *testing.T) {
-	for _, src := range []string{
-		"### A\n# @name A\nnotes\nGET HTTP/3\n",
-		"### A\nnotes\n# @retry-backoff 1s\n",
-	} {
-		if doc := Parse("block.http", []byte(src)); len(doc.Errors) != 1 || len(doc.Warnings) != 0 {
-			t.Errorf("%q: errors = %v, warnings = %v, want one error", src, doc.Errors, doc.Warnings)
+func TestParseRefusedRequestLineReplacesWarning(t *testing.T) {
+	doc := Parse("block.http", []byte("### A\n# @name A\nnotes\nGET HTTP/3\n"))
+	if len(doc.Errors) != 1 || len(doc.Warnings) != 0 {
+		t.Errorf("errors = %v, warnings = %v, want one error", doc.Errors, doc.Warnings)
+	}
+}
+
+func TestParseRejectedDirectiveKeepsWarning(t *testing.T) {
+	for _, line := range []string{"# @retry-backoff 1s", "# @auth broken", "# @name", "# @body x=y", "@k = env:"} {
+		doc := Parse("block.http", []byte("### A\nnotes\n"+line+"\n"))
+		if len(doc.Errors) != 1 || len(doc.Warnings) != 1 || doc.Warnings[0].Span.Start.Line != 2 {
+			t.Errorf("%q: errors = %v, warnings = %v, want an error and a warning on line 2",
+				line, doc.Errors, doc.Warnings)
 		}
 	}
 }
@@ -5994,6 +6000,7 @@ GET status
 func TestSettingsInBlockWithoutRequestWarn(t *testing.T) {
 	const (
 		block    = " in a block without a request was ignored. Move it above the first ### to share it"
+		above    = " in a block without a request was ignored. Move it above line "
 		workflow = " above @workflow was ignored. Move it below @workflow to share it"
 	)
 	tests := []struct {
@@ -6007,7 +6014,19 @@ func TestSettingsInBlockWithoutRequestWarn(t *testing.T) {
 		{"after @name", "### one\n# @name one\n# @setting timeout 1s\n", "@setting" + block, []int{3}},
 		{"setting and request", "### one\n# @setting timeout 1s\nGET http://x\n", "", nil},
 		{"preamble only", "# @setting timeout 1s\n", "", nil},
-		{"preamble after @name", "# @name pre\n# @setting timeout 1s\n### one\nGET http://x\n", "", nil},
+		{
+			"preamble after @name",
+			"# @name pre\n# @setting timeout 1s\n### one\nGET http://x\n",
+			"@setting" + above + "1 to share it",
+			[]int{2},
+		},
+		{
+			"preamble after text",
+			"# note\n\nnote\n# @setting timeout 1s\n# @setting insecure true\n### one\nGET http://x\n",
+			"@setting" + above + "3 to share it",
+			[]int{4, 5},
+		},
+		{"preamble above text", "# @setting timeout 1s\nnote\n### one\nGET http://x\n", "", nil},
 		{"timeout only", "### one\n# @timeout 5s\n", "", nil},
 		{"preamble timeout", "# @timeout 5s\n### one\nGET http://x\n", "", nil},
 		{
@@ -6043,6 +6062,7 @@ func TestSettingsInBlockWithoutRequestWarn(t *testing.T) {
 func TestUseInBlockWithoutRequestWarns(t *testing.T) {
 	const (
 		block    = " in a block without a request was ignored. Move it above the first ### to share it"
+		above    = " in a block without a request was ignored. Move it above line "
 		workflow = " above @workflow was ignored. Move it below @workflow to share it"
 	)
 	tests := []struct {
@@ -6054,7 +6074,13 @@ func TestUseInBlockWithoutRequestWarns(t *testing.T) {
 		{"use only", "### one\n# @use ./a.rts\n", "@use" + block, []int{2}},
 		{"use and request", "### one\n# @use ./a.rts\nGET http://x\n", "", nil},
 		{"preamble only", "# @use ./a.rts\n", "", nil},
-		{"preamble after @name", "# @name pre\n# @use ./a.rts\n### one\nGET http://x\n", "", nil},
+		{
+			"preamble after text",
+			"\nnote\n# @use ./a.rts\n### one\nGET http://x\n",
+			"@use" + above + "2 to share it",
+			[]int{3},
+		},
+		{"preamble above text", "# @use ./a.rts\nnote\n### one\nGET http://x\n", "", nil},
 		{
 			"before @workflow",
 			"### one\nGET http://x\n\n### flow\n# @use ./a.rts\n# @workflow flow\n# @step S using=one\n",
