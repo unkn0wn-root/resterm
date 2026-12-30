@@ -286,6 +286,7 @@ func (b *documentBuilder) openRequest(r *requestBuilder) {
 	if b.workflow != nil {
 		b.flushWorkflow(r.startLine - 1)
 		r.endsWorkflow = true
+		// A workflow can end without a ### separator.
 		b.refusedText = false
 	}
 	b.inRequest = true
@@ -381,8 +382,12 @@ func (b *documentBuilder) flushRequest(next directive.Name) {
 func (b *documentBuilder) warnNoRequestLine(next directive.Name) {
 	r := b.request
 	if r.needsLine && !r.refused && !b.refusedText {
-		b.pushWarning(secretDiagnostic(r.startLine, "this block has no request line, so its directives are not used. "+
-			"Add one such as GET https://example.com"))
+		text := "this block has no request line, so its directives are not used. Add one such as GET https://example.com"
+		if len(r.inline) > 0 {
+			text = "only the editor sends a curl command or URL, and without the directives of its block. " +
+				"Write it as a request line to use them"
+		}
+		b.pushWarning(secretDiagnostic(r.startLine, text))
 	}
 	msg := " in a block without a request was ignored. Move it above the first ### to share it"
 	switch {

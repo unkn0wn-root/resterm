@@ -16,7 +16,7 @@ Write spaces in paths as `%20`. Queries can contain spaces, as in `GET /search?q
 
 Write notes as comments on their own lines, even in blocks without a request. Stray text like `Delete account` or an indented request line stops the whole file from running.
 
-Resterm warns about request directives and scripts in a block without a request line.
+Resterm warns about request directives and scripts in a block without a request line. They do not apply to bare URLs or `curl` commands.
 
 ### Bare URLs and curl commands
 

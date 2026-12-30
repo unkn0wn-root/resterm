@@ -730,8 +730,6 @@ func TestParseBlockWithoutRequestLineWarns(t *testing.T) {
 		"above @workflow":   {src: "### A\n# @tag x\n# @workflow w\n# @step s using=B\n", line: 2},
 		"below a workflow":  {src: "### A\n# @workflow w\n# @step s using=B\n# @name A\n", line: 4},
 		"commented request": {src: "### A\n# @name A\n# GET https://a.test\n", line: 2},
-		"URL":               {src: "### A\n# @name A\nhttps://a.test\n", line: 2},
-		"curl":              {src: "### A\ncurl a.test \\\n -I\n# @timeout 1s\n", line: 2},
 
 		"no directives": {src: "### A\nhttps://a.test\ncurl https://a.test\n"},
 		"comment":       {src: "### A\n# note\nhttps://a.test\n"},

@@ -295,6 +295,8 @@ func TestParseCurlBackslashAfterQuote(t *testing.T) {
 }
 
 func TestParseInlineWarnsAboutDirectives(t *testing.T) {
+	const want = "only the editor sends a curl command or URL, and without the directives of its block. " +
+		"Write it as a request line to use them"
 	for src, line := range map[string]int{
 		"### A\n# @name A\nhttps://a.test\n":          2,
 		"### A\n# @name A\n# note\ncurl a.test\n":     2,
@@ -310,8 +312,8 @@ func TestParseInlineWarnsAboutDirectives(t *testing.T) {
 		if len(doc.Errors) != 0 || len(doc.Warnings) > 1 || got.Span.Start.Line != line {
 			t.Errorf("%q: errors = %v, warnings = %v, want one on line %d", src, doc.Errors, doc.Warnings, line)
 		}
-		if line > 0 && (got.Message != noRequestLine || !got.Secret) {
-			t.Errorf("%q: warning = %+v, want %q", src, got, noRequestLine)
+		if line > 0 && (got.Message != want || !got.Secret) {
+			t.Errorf("%q: warning = %+v, want %q", src, got, want)
 		}
 	}
 }
@@ -375,5 +377,36 @@ func TestSourceSyntaxCurl(t *testing.T) {
 		SourceLineLiteral,
 		SourceLineRequestSeparator,
 		SourceLineDirective,
+	})
+}
+
+func TestParseInlineEdgeCases(t *testing.T) {
+	t.Run("quoted angle-bracket curl text is allowed", func(t *testing.T) {
+		doc := Parse("inline.http", []byte("curl a.test -d 'x\n> curl https://b.test\n'\n"))
+		if len(doc.Errors) != 0 {
+			t.Fatalf("unexpected errors: %v", doc.Errors)
+		}
+		if len(doc.Inline) != 1 {
+			t.Fatalf("inline = %+v, want 1 curl item", doc.Inline)
+		}
+	})
+
+	t.Run("unindented curl below backslash is refused", func(t *testing.T) {
+		doc := Parse("inline.http", []byte("curl a.test \\\ncurl b.test\n"))
+		if len(doc.Errors) != 1 || doc.Errors[0].Message != errCurlLine.Error() {
+			t.Fatalf("errors = %+v, want %q", doc.Errors, errCurlLine.Error())
+		}
+	})
+
+	t.Run("invalid inline URL below valid request keeps protocol errors", func(t *testing.T) {
+		src := "# @grpc-proto foo.proto\nGET https://a.test\nhttps://b.test/a b\n"
+		doc := Parse("inline.http", []byte(src))
+		if len(doc.Errors) != 2 {
+			t.Fatalf("errors = %+v, want 2 (second request + grpc-proto error)", doc.Errors)
+		}
+		if !strings.Contains(doc.Errors[0].Message, "@grpc-proto") &&
+			!strings.Contains(doc.Errors[1].Message, "@grpc-proto") {
+			t.Fatalf("errors = %+v, want @grpc-proto error preserved", doc.Errors)
+		}
 	})
 }
