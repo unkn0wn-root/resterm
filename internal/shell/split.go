@@ -86,20 +86,29 @@ func (l *lexer) read(part string) error {
 		}
 
 		rest := src[i:]
-		switch {
-		case isSpace(rest[0]):
+		switch c, name := rest[0], placeholder(rest); {
+		case isSpace(c):
 			i++
 			l.flush(i-1, i)
-		case placeholder(rest) > 0:
-			n := placeholder(rest)
-			l.word.WriteString(rest[:n])
-			i += n
+		case name > 0:
+			l.word.WriteString(rest[:name])
+			i += name
 		case startsRedirect(rest):
 			i = l.redirect(i, rest)
-		case l.endsCommand(rest):
-			i = l.stop(i, rest)
+		case c == '|':
+			i = l.stop(i, i+1)
+		case c == '#' && l.empty():
+			i = l.stop(i, i+l.comment(rest))
+		case c == '&', c == ';':
+			run := separators(rest)
+			if l.endsCommand(rest[run:]) {
+				i = l.stop(i, i+run)
+				continue
+			}
+			l.word.WriteString(rest[:run])
+			i += run
 		default:
-			l.word.WriteByte(rest[0])
+			l.word.WriteByte(c)
 			i++
 		}
 	}
@@ -117,32 +126,36 @@ func (l *lexer) redirect(i int, rest string) int {
 	return end
 }
 
-func (l *lexer) stop(i int, rest string) int {
-	end := i + 1
+func (l *lexer) stop(i, end int) int {
 	l.flush(i, end)
-	if rest[0] == '#' && len(l.out) > 0 {
-		if n := strings.IndexAny(rest, "\r\n"); n >= 0 {
-			rest = rest[:n]
-		}
-		end = i + len(rest)
-	}
 	l.out = append(l.out, Token{Kind: Stop, Start: i, End: end})
 	return end
 }
 
-func (l *lexer) endsCommand(rest string) bool {
-	switch rest[0] {
-	case '|':
-		return true
-	case '#':
-		return l.empty()
-	case '&', ';':
-		next := strings.TrimLeft(rest, "&;")
-		return l.empty() || l.quoted || next == "" || isSpace(next[0]) || next == `\` ||
-			next[0] == '\\' && isLineBreak(next[1])
-	default:
-		return false
+// A leading # can be a root shell prompt.
+func (l *lexer) comment(rest string) int {
+	if len(l.out) == 0 {
+		return 1
 	}
+	if n := strings.IndexAny(rest, "\r\n"); n >= 0 {
+		return n
+	}
+	return len(rest)
+}
+
+// Leave the last & for the redirect operator in &> or &>>.
+func separators(rest string) int {
+	n := len(rest) - len(strings.TrimLeft(rest, "&;"))
+	if strings.HasPrefix(rest[n-1:], "&>") {
+		n--
+	}
+	return n
+}
+
+// Pasted URLs often lack quotes. Keep separators inside words like /a?b=1&c=2.
+func (l *lexer) endsCommand(next string) bool {
+	return l.empty() || l.quoted || next == "" || isSpace(next[0]) || next == `\` ||
+		next[0] == '\\' && isLineBreak(next[1])
 }
 
 // Treat <id> in a pasted URL as a placeholder before checking for redirects.
@@ -150,11 +163,11 @@ func placeholder(rest string) int {
 	if rest[0] != '<' {
 		return 0
 	}
-	end := strings.IndexAny(rest, "> \t\r\n")
-	if end < 2 || rest[end] != '>' {
+	end := strings.IndexAny(rest[1:], "<> \t\r\n")
+	if end < 1 || rest[1+end] != '>' {
 		return 0
 	}
-	return end + 1
+	return end + 2
 }
 
 func startsRedirect(rest string) bool {

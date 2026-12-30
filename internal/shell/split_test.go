@@ -3,7 +3,9 @@ package shell
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 )
 
 func splitWords(in string) ([]string, error) {
@@ -84,6 +86,8 @@ func TestSplitPositions(t *testing.T) {
 		{"curl 'é b' u", []string{word("curl", "curl"), word("é b", "'é b'"), word("u", "u")}},
 		{`é\ b  2>f`, []string{word("é b", `é\ b`), "redirect 2>", word("f", "f")}},
 		{"u ''\\\n x", []string{word("u", "u"), word("", "''\\\n"), word("x", "x")}},
+		{"a&&b; c &&&>f", []string{word("a&&b", "a&&b"), "stop ;", word("c", "c"), "stop &&", "redirect &>", word("f", "f")}},
+		{"u/<a<b>", []string{word("u/", "u/"), "redirect <", word("a<b>", "a<b>")}},
 		{"u?a=1&b=2 | jq", []string{word("u?a=1&b=2", "u?a=1&b=2"), "stop |", word("jq", "jq")}},
 		{"u/<id> # it's", []string{word("u/<id>", "u/<id>"), "stop # it's"}},
 		{"# curl u", []string{"stop #", word("curl", "curl"), word("u", "u")}},
@@ -109,6 +113,20 @@ func TestSplitPositions(t *testing.T) {
 		}
 		if !slices.Equal(got, tt.want) {
 			t.Errorf("Split(%q)\n got %s\nwant %s", tt.text, got, tt.want)
+		}
+	}
+}
+
+// The editor scans on every keystroke. Rescanning a run of separators makes that quadratic.
+func TestSplitLongRuns(t *testing.T) {
+	for _, run := range []string{"&", ";", "&;", "<a", "<", "a&", "<a>", "|", "#", "'a'", `\\`, "$'a'", "1>"} {
+		text := "curl u x" + strings.Repeat(run, 1<<18)
+		at := time.Now()
+		_, _ = Split(text)
+		var c Command
+		c.Add(text)
+		if d := time.Since(at); d > 5*time.Second {
+			t.Errorf("%q takes %v", run, d)
 		}
 	}
 }
