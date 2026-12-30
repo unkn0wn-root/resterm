@@ -124,8 +124,11 @@ func (b *documentBuilder) handleInlineLine(ln line) bool {
 	}
 
 	rl, ok := requestline.ParseURL(ln.text)
-	if !ok || hasComment(rl.URL) {
+	if !ok {
 		return false
+	}
+	if rl.Err == nil && hasComment(rl.URL) {
+		rl.Err = errComment
 	}
 	b.addInline(ln, restfile.Inline{Request: &restfile.Request{
 		Method:    rl.Method,
@@ -134,7 +137,7 @@ func (b *documentBuilder) handleInlineLine(ln line) bool {
 		Settings:  version.SetIfMissing(nil, rl.Version),
 	}})
 	if rl.Err != nil {
-		b.refuse(ln.no, rl.Err.Error())
+		b.refuse(ln.no, refusal(rl.Err))
 	}
 	return true
 }
@@ -143,9 +146,6 @@ func (b *documentBuilder) addInline(ln line, item restfile.Inline) {
 	b.ensureRequest(ln.no)
 	if b.request.http.HasMethod() {
 		b.failSecondRequest(ln.no)
-	}
-	if b.request.textLine == 0 {
-		b.request.textLine = ln.no
 	}
 	item.LineRange = restfile.LineRange{Start: ln.no, End: ln.no}
 	b.request.inline = append(b.request.inline, item)
@@ -173,7 +173,7 @@ func (b *documentBuilder) reportCurlLine(no int, err error) {
 	r := b.request
 	var quoted *quotedLineError
 	switch {
-	case r.refused:
+	case b.refused:
 	case !errors.As(err, &quoted) || !quoted.text:
 		b.refuse(no, err.Error())
 	case !r.curl.warned:
@@ -184,7 +184,7 @@ func (b *documentBuilder) reportCurlLine(no int, err error) {
 
 func (b *documentBuilder) endInline() {
 	r := b.request
-	if r.curl != nil && r.curl.cmd.Open() && !r.refused {
+	if r.curl != nil && r.curl.cmd.Open() && !b.refused {
 		b.refuse(r.curl.start, errCurlQuote.Error())
 	}
 	b.doc.Inline = append(b.doc.Inline, r.inline...)

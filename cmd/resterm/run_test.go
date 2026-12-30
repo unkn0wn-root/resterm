@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -549,8 +550,36 @@ func TestRunCmdMapsRunnerUsageErrorsToExitCodeTwo(t *testing.T) {
 	}
 }
 
+func TestRunCmdSendsNothingBesideText(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer srv.Close()
+	for _, line := range []string{
+		"get", "get HTTP/3", "ET users", "gte https://example.com", "https://example.com/a b HTTP/3", "note",
+	} {
+		for _, args := range [][]string{nil, {"--all"}, {"--request", "remove"}, {"--format", "json"}} {
+			file := filepath.Join(t.TempDir(), "a.http")
+			src := "### Read\n" + line + "\n### Remove\n# @name remove\nDELETE " + srv.URL + "/items\n"
+			if err := os.WriteFile(file, []byte(src), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := newRunCmd()
+			cmd.out, cmd.errOut = io.Discard, io.Discard
+			cmd.newClient = stubRunClient
+			if err := cmd.fs.Parse(append(args, file)); err != nil {
+				t.Fatal(err)
+			}
+			err := cmd.run()
+			if n := hits.Swap(0); cli.ExitCode(err) != cli.ExitUsage || n != 0 {
+				t.Errorf("%q with %q: sent %d requests, exit %d with %v, want none and %d",
+					line, args, n, cli.ExitCode(err), err, cli.ExitUsage)
+			}
+		}
+	}
+}
+
 func TestRunCmdPrintsWarningsWithoutReport(t *testing.T) {
-	const broken = "# @global-secret tok hunter2secret\n\n### One\n# @name one\n# @hunter2secret x\ngte https://example.com/one\n"
+	const broken = "# @global-secret tok hunter2secret\n\n### One\n# @name one\n# @hunter2secret x\n"
 	const two = "\n### Two\n# @name two\nGET https://example.com/two\n"
 	const noLine = "this block has no request line"
 	for _, tt := range []struct {
@@ -562,7 +591,7 @@ func TestRunCmdPrintsWarningsWithoutReport(t *testing.T) {
 	}{
 		{"only block is broken", broken, nil, "no requests found", true},
 		{"broken request by name", broken + two, []string{"--request", "one"}, `request "one" not found`, true},
-		{"broken request by line", broken + two, []string{"--line", "6"}, "line 6 did not match", true},
+		{"broken request by line", broken + two, []string{"--line", "4"}, "line 4 did not match", true},
 		{"no warnings", two, []string{"--request", "one"}, `request "one" not found`, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -591,7 +620,7 @@ func TestRunCmdPrintsWarningsWithoutReport(t *testing.T) {
 				}
 				return
 			}
-			if want := "Warning: " + file + ":6: " + noLine; !strings.Contains(got, want) {
+			if want := "Warning: " + file + ":4: " + noLine; !strings.Contains(got, want) {
 				t.Fatalf("stderr = %q, want %q", got, want)
 			}
 			if strings.Contains(got, "hunter2secret") || strings.Count(got, "\n") != 2 {

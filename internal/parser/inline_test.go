@@ -16,11 +16,11 @@ func TestParseInline(t *testing.T) {
 		src  string
 		want []item
 	}{
-		"URL":                    {"https://a.test\nnote\n", []item{{url: "https://a.test", start: 1, end: 1}}},
+		"URL":                    {"https://a.test\n", []item{{url: "https://a.test", start: 1, end: 1}}},
 		"quoted URL and version": {`"https://a.test" HTTP/1.1`, []item{{url: "https://a.test", start: 1, end: 1}}},
 		"curl":                   {"curl a.test", []item{{curl: "curl a.test", start: 1, end: 1}}},
-		"curl and a blank line":  {"curl a.test\n\n\nnote\n", []item{{curl: "curl a.test", start: 1, end: 1}}},
-		"curl and a note":        {"curl a.test\n# note\nnote\n\nx\n", []item{{curl: "curl a.test", start: 1, end: 1}}},
+		"curl and a blank line":  {"curl a.test\n\n\n", []item{{curl: "curl a.test", start: 1, end: 1}}},
+		"curl and a note":        {"curl a.test\n# note\n\n// x\n", []item{{curl: "curl a.test", start: 1, end: 1}}},
 		"indented": {"  curl a.test\n  https://b.test\n", []item{
 			{curl: "curl a.test", start: 1, end: 1}, {url: "https://b.test", start: 2, end: 2},
 		}},
@@ -57,7 +57,6 @@ func TestParseInline(t *testing.T) {
 			}},
 		},
 
-		"text":            {"note\nsee https://a.test\nhttps://a.test explains it\nhttps://a.test?a=b # note\n", nil},
 		"line comment":    {"# curl a.test\n// https://a.test\n", nil},
 		"block comment":   {"/*\ncurl a.test\nhttps://a.test\n*/\n", nil},
 		"script":          {"> {%\ncurl a.test\nhttps://a.test\n%}\n", nil},
@@ -120,7 +119,7 @@ func TestParseCurlOpenQuote(t *testing.T) {
 		requests int
 	}{
 		"###":             {"### A\ncurl isn't needed\nDelete account\n### B\nGET https://b.test\n", 1},
-		"indented ###":    {"### A\ncurl a.test -d 'x\n  ### B\n'\n", 0},
+		"indented ###":    {"### A\ncurl a.test -d 'x\n  ### B\n# '\n", 0},
 		"end of the file": {"### A\ncurl a.test -d \"x\n\n# note\n", 0},
 		"backslash":       {"### A\ncurl a.test \\\n  -d $'x \\\n", 0},
 	} {
@@ -287,11 +286,9 @@ func TestParseCurlBackslashAfterQuote(t *testing.T) {
 }
 
 func TestParseInlineWarnsAboutDirectives(t *testing.T) {
-	const want = "this block has no request line, so its directives are not used. " +
-		"Add one such as GET https://example.com"
 	for src, line := range map[string]int{
-		"### A\n# @name A\nhttps://a.test\n":          3,
-		"### A\n# @name A\nnote\ncurl a.test\n":       4,
+		"### A\n# @name A\nhttps://a.test\n":          2,
+		"### A\n# @name A\n# note\ncurl a.test\n":     2,
 		"### A\ncurl a.test \\\n -I\n# @timeout 1s\n": 2,
 		"### A\ncurl a.test\n":                        0,
 		"### A\n# note\nhttps://a.test\n":             0,
@@ -304,8 +301,8 @@ func TestParseInlineWarnsAboutDirectives(t *testing.T) {
 		if len(doc.Errors) != 0 || len(doc.Warnings) > 1 || got.Span.Start.Line != line {
 			t.Errorf("%q: errors = %v, warnings = %v, want one on line %d", src, doc.Errors, doc.Warnings, line)
 		}
-		if line > 0 && (got.Message != want || !got.Secret) {
-			t.Errorf("%q: warning = %+v, want %q", src, got, want)
+		if line > 0 && (got.Message != noRequestLine || !got.Secret) {
+			t.Errorf("%q: warning = %+v, want %q", src, got, noRequestLine)
 		}
 	}
 }

@@ -14,9 +14,9 @@ Use uppercase for relative paths like `GET users`. Lowercase also works with a h
 
 Write spaces in paths as `%20`. Queries can contain spaces, as in `GET /search?q=two words`. A trailing comment such as `GET /search?q=two # note` is a parse error. This also applies to `//` and `--`.
 
-Write notes as comments. Both `Delete account` and an indented `GET /users` are ambiguous, so Resterm rejects the file.
+Write notes as comments on their own lines, even in blocks without a request. Stray text like `Delete account` or an indented request line stops the whole file from running.
 
-If a block contains directives or a script but no request line, check the first warning for a typo like `gte https://example.com`.
+Resterm warns about request directives and scripts in a block without a request line.
 
 ### Bare URLs and curl commands
 
@@ -36,7 +36,7 @@ A missing quote could send the next request as part of the payload. Inside a mul
 - A block comment starts with `/*` at the beginning of a line and ends at `*/`. Directives inside it are read like any other comment, and a leading `*` on each line is skipped, so a `/** ... */` block with `* @name login` lines works. A block comment that is never closed is a parse error.
 - A standalone comment whose content starts with `@name` is treated as a directive.
 - At file or request scope, an unknown directive is ignored with a warning. A known directive used in the wrong place is handled the same way.
-- Between `@workflow` and the next request, an unknown directive is a parse error. This catches mistakes such as `@stpe` that would otherwise remove a workflow step. Directives attached to requests are still request-scoped, even when a workflow runs those requests. A request directive such as `@name` or `@grpc-proto`, a `>` script line, or a line of plain text starts the next request, so a later `@step`, `@if`, or `@switch` before the request line is a parse error. Blank lines and plain comments keep the workflow open.
+- Inside a [workflow](workflows.md#where-a-workflow-ends), an unknown directive like `@stpe` is a parse error. Keep all steps above the next request's `@name`, script or `curl` command.
 - After `@mock` and before the response, only `@match` and `@expect` are allowed. Any other directive-shaped comment is a parse error.
 - To write a comment that starts like a directive, add another comment marker, for example `## @if ...`.
 - If a directive problem does not make the file invalid, Resterm reports a warning and keeps parsing. For example, it drops an unknown option on `@ssh`, `@k8s`, `@sse`, or `@websocket` but keeps the rest of the directive. A mistake in `@body` is always an error, because it changes what is sent. An extra word on `@ssh` is an error too, because it is usually the rest of a password that needs quotes.

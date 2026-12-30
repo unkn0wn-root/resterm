@@ -32,6 +32,7 @@ type documentBuilder struct {
 	file                 fileScope
 	inBlock              bool
 	blockStartLine       int
+	refused              bool // already reported a possible request line error
 	inScriptBlock        bool
 	scriptBlockStartLine int
 }
@@ -224,7 +225,15 @@ func (b *documentBuilder) processLine(no int, raw, term string) {
 	if b.handleHeaderLine(ln) {
 		return
 	}
-	b.handleDescriptionLine(ln)
+	b.refuseText(ln)
+}
+
+// Stray text could be a mistyped request. Report it once per block.
+func (b *documentBuilder) refuseText(ln line) {
+	if !b.refused {
+		b.refuse(ln.no, "this line is not a request. Start it with a method such as GET"+orComment)
+	}
+	b.appendLine(ln.raw)
 }
 
 func (b *documentBuilder) handleSeparator(ln line) bool {
@@ -239,6 +248,7 @@ func (b *documentBuilder) handleSeparator(ln line) bool {
 	b.file.flushSettings(b.doc)
 	b.pendingTitle = strings.TrimSpace(strings.TrimPrefix(ln.text, "###"))
 	b.separated = true
+	b.refused = false
 	return true
 }
 
@@ -319,7 +329,7 @@ func (b *documentBuilder) flushRequest(next directive.Name) {
 			for _, d := range b.request.protocols {
 				b.fail(d, d.Spelling.Tag()+" cannot be combined with a GRPC request line")
 			}
-		} else if !b.request.refused {
+		} else if !b.refused {
 			for _, d := range b.request.grpcDirectives {
 				b.fail(d, d.Spelling.Tag()+" requires a GRPC request line")
 			}
@@ -367,16 +377,9 @@ func (b *documentBuilder) flushRequest(next directive.Name) {
 
 func (b *documentBuilder) warnNoRequestLine(next directive.Name) {
 	r := b.request
-	// An empty block may still be a work in progress.
-	if r.needsLine && r.textLine > 0 && !r.refused {
-		at := r.textLine
-		msg := "this block has no request line, so it is not a request. Add one such as GET https://example.com"
-		if len(r.inline) > 0 {
-			at = r.inline[0].LineRange.Start
-			msg = "this block has no request line, so its directives are not used. " +
-				"Add one such as GET https://example.com"
-		}
-		b.pushWarning(secretDiagnostic(at, msg))
+	if r.needsLine && !b.refused {
+		b.pushWarning(secretDiagnostic(r.startLine, "this block has no request line, so its directives are not used. "+
+			"Add one such as GET https://example.com"))
 	}
 	msg := " in a block without a request was ignored. Move it above the first ### to share it"
 	switch {

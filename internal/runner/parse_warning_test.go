@@ -127,7 +127,7 @@ GET https://example.com/last
 func TestBuildRejectsStepAfterALineThatStartsARequestInWorkflow(t *testing.T) {
 	tests := []struct{ name, lines, cause string }{
 		{"directive", "# @grpc-import-path protos\n", "@grpc-import-path on line 3"},
-		{"text", "Deploy notes\n", "line 3"},
+		{"URL", "https://a.test\n", "line 3"},
 	}
 
 	for _, tt := range tests {

@@ -486,16 +486,116 @@ func TestParseUnknownMethodPosition(t *testing.T) {
 	}
 }
 
-func TestParseRefusedRequestLineReplacesWarning(t *testing.T) {
-	doc := Parse("block.http", []byte("### A\n# @name A\nnotes\nGET HTTP/3\n"))
-	if len(doc.Errors) != 1 || len(doc.Warnings) != 0 {
-		t.Errorf("errors = %v, warnings = %v, want one error", doc.Errors, doc.Warnings)
+var refusedLines = []string{
+	"get",
+	"Get",
+	"Delete",
+	"get HTTP/3",
+	"get HTTP/1.1",
+	"delete HTTP/9",
+	"ws HTTP/3",
+	"grpc",
+	"GET",
+	"GET HTTP/3",
+	"GRPC",
+	"Get users",
+	"Delete the user",
+	"ET users",
+	"ET /users",
+	"ET https://a.test",
+	"GETusers",
+	"GEThttps://a.test",
+	"gte https://a.test",
+	"Gte http://a.test/users",
+	"query https://a.test",
+	"QUERY https://a.test",
+	"https://a.test/a b",
+	"https://a.test/a b HTTP/3",
+	"https://a.test HTTP/3",
+	"https://a.test?q=1 # x",
+	"ws://a.test HTTP/3",
+	"a.test/x",
+	"localhost:80/x",
+	"{{base}}/x",
+	"/users",
+	"Curl https://a.test",
+	"wget https://a.test",
+	"- GET https://a.test",
+	"1. GET https://a.test",
+	"`GET https://a.test`",
+	"\"GET https://a.test\"",
+	"=> GET https://a.test",
+	"\u200bGET https://a.test",
+	"G\u0415T https://a.test",
+	"$ GET https://a.test",
+	"note",
+	"Users API",
+	"  note",
+	"X-A: b",
+	`{"a":1}`,
+	"%}",
+	"*/",
+	"HTTP/1.1 200 OK",
+	"import a.http",
+	"< ./a.json",
+	"< {%",
+	"@x",
+	"@ x",
+	"@name",
+	"''",
+}
+
+func TestParseRefusesText(t *testing.T) {
+	for place, tmpl := range map[string]string{
+		"top of the file":      "LINE\n### B\nGET https://b.test\n",
+		"block":                "### A\nGET https://a.test\n### L\nLINE\n### B\nGET https://b.test\n",
+		"last block":           "### A\nGET https://a.test\n### L\nLINE",
+		"above a request line": "### A\nLINE\nGET https://b.test\n",
+		"below a directive":    "### A\n# @name a\nLINE\nGET https://b.test\n",
+		"above a directive":    "### A\nLINE\n# @name a\nGET https://b.test\n",
+		"below a comment":      "### A\n/* a\n*/\nLINE\n### B\nGET https://b.test\n",
+		"below a script":       "### A\n> {%\nlet a = 1\n%}\nLINE\nGET https://b.test\n",
+		"below a variable":     "@a = 1\nLINE\n### B\nGET https://b.test\n",
+		"in a workflow":        "# @workflow w\nLINE\n# @step s using=B\n### B\n# @name B\nGET https://b.test\n",
+		"below a step":         "# @workflow w\n# @step s using=B\nLINE\n### B\n# @name B\nGET https://b.test\n",
+		"below a curl command": "### A\ncurl https://a.test\nLINE\n### B\nGET https://b.test\n",
+		"below a URL":          "### A\nhttps://a.test\n\nLINE\n### B\nGET https://b.test\n",
+	} {
+		above, _, _ := strings.Cut(tmpl, "LINE")
+		no := strings.Count(above, "\n") + 1
+		for _, line := range refusedLines {
+			doc := Parse("text.http", []byte(strings.Replace(tmpl, "LINE", line, 1)))
+			if !slices.ContainsFunc(
+				doc.Errors,
+				func(e restfile.ParseDiagnostic) bool { return e.Span.Start.Line == no },
+			) {
+				t.Errorf("%s: %q: errors = %q, want one on line %d", place, line, findings(doc.Errors), no)
+			}
+		}
+	}
+}
+
+func TestParseRefusesTextOncePerBlock(t *testing.T) {
+	const src = "### A\n# @name A\nnotes\nmore\n\nGET HTTP/3\n### B\nnotes\nGET https://b.test\n### C\nGET https://c.test\n"
+	doc := Parse("block.http", []byte(src))
+	want := []string{
+		"3:0 " + notRequest,
+		`6:0 unsupported HTTP version "HTTP/3" (use HTTP/1.1 or HTTP/2)`,
+		"8:0 " + notRequest,
+	}
+	if got := findings(doc.Errors); !slices.Equal(got, want) || len(doc.Warnings) != 0 {
+		t.Errorf("errors = %q, warnings = %v, want %q", got, doc.Warnings, want)
+	}
+	for _, e := range doc.Errors {
+		if !e.Secret {
+			t.Errorf("%+v shows the line, which may hold a credential", e)
+		}
 	}
 }
 
 func TestParseRejectedProfileNeedsNoRequest(t *testing.T) {
 	for _, line := range []string{"# @ssh file a", "# @ssh global a user=b", "# @k8s file a port=1", "# @k8s global a"} {
-		doc := Parse("block.http", []byte("### A\nnotes\n"+line+"\n"))
+		doc := Parse("block.http", []byte("### A\n"+line+"\n"))
 		if len(doc.Errors) != 1 || len(doc.Warnings) != 0 {
 			t.Errorf("%q: errors = %v, warnings = %v, want only an error", line, doc.Errors, doc.Warnings)
 		}
@@ -504,10 +604,10 @@ func TestParseRejectedProfileNeedsNoRequest(t *testing.T) {
 
 func TestParseRejectedDirectiveKeepsWarning(t *testing.T) {
 	for _, line := range []string{
-		"# @retry-backoff 1s", "# @auth broken", "# @name", "# @body x=y", "@k = env:",
+		"# @retry-backoff 1s", "# @auth broken", "# @name", "# @body x=y", "@request k = env:",
 		"# @ssh", "# @ssh request", "# @ssh host=a host=b", "# @k8s", "# @k8s request port=1",
 	} {
-		doc := Parse("block.http", []byte("### A\nnotes\n"+line+"\n"))
+		doc := Parse("block.http", []byte("### A\n"+line+"\n"))
 		if len(doc.Errors) != 1 || len(doc.Warnings) != 1 || doc.Warnings[0].Span.Start.Line != 2 {
 			t.Errorf("%q: errors = %v, warnings = %v, want an error and a warning on line 2",
 				line, doc.Errors, doc.Warnings)
@@ -515,38 +615,34 @@ func TestParseRejectedDirectiveKeepsWarning(t *testing.T) {
 	}
 }
 
+const (
+	notRequest = "this line is not a request. Start it with a method such as GET, " +
+		"or start the line with # to make it a comment"
+	noRequestLine = "this block has no request line, so its directives are not used. " +
+		"Add one such as GET https://example.com"
+)
+
 func TestParseBlockWithoutRequestLineWarns(t *testing.T) {
 	const next = "\n###\nGET https://b.test\n"
 	for name, tt := range map[string]struct {
 		src  string
 		line int
 	}{
-		"no space, lower case":    {src: "### A\n# @name A\ngethttps://a.test\nAccept: x\n", line: 3},
-		"colon after the method":  {src: "### A\n# @name A\nGET: https://a.test\n", line: 3},
-		"lower-case typo":         {src: "### A\n# @name A\ngte https://a.test\n", line: 3},
-		"URL without a scheme":    {src: "### A\n# @grpc a.B/C\nGRP a.test\n", line: 3},
-		"zero-width space":        {src: "### A\n# @name A\n\u200bget https://a.test\n", line: 3},
-		"space in the URL":        {src: "### A\n# @name A\nET https://a.test/b c\n", line: 3},
-		"only headers and a body": {src: "### A\n# @name A\n\nAccept: x\n\n{}\n", line: 4},
-		"before the first ###":    {src: "# @name A\ngte https://a.test\n", line: 2},
-		"text first, @assert":     {src: "### A\ngte https://a.test\n# @assert true\n", line: 2},
-		"text first, @auth":       {src: "### A\ngte https://a.test\n# @auth bearer x\n", line: 2},
-		"text first, @var":        {src: "### A\ngte https://a.test\n# @var request k v\n", line: 2},
-		"text first, @k=v":        {src: "### A\ngte https://a.test\n@k = v\n", line: 2},
-		"text first, @ssh":        {src: "### A\ngte https://a.test\n# @ssh host=h\n", line: 2},
-		"text first, @k8s":        {src: "### A\ngte https://a.test\n# @k8s target=pod/a port=1\n", line: 2},
-		"text first, script":      {src: "### A\ngte https://a.test\n> x()\n", line: 2},
-		"script block first":      {src: "### A\n> {%\nx()\n%}\ngte https://a.test\n", line: 5},
-		"above @workflow":         {src: "### A\n# @tag x\nnotes\n# @workflow w\n# @step s using=B\n", line: 3},
+		"directives":        {src: "### A\n# @name A\n# @tag x\n", line: 2},
+		"script":            {src: "### A\n> x()\n", line: 2},
+		"script block":      {src: "### A\n\n> {%\nx()\n%}\n", line: 3},
+		"variable":          {src: "### A\n@request k = v\n", line: 2},
+		"timeout":           {src: "# @timeout 5s\n", line: 1},
+		"above @workflow":   {src: "### A\n# @tag x\n# @workflow w\n# @step s using=B\n", line: 2},
+		"below a workflow":  {src: "### A\n# @workflow w\n# @step s using=B\n# @name A\n", line: 4},
+		"commented request": {src: "### A\n# @name A\n# GET https://a.test\n", line: 2},
+		"URL":               {src: "### A\n# @name A\nhttps://a.test\n", line: 2},
+		"curl":              {src: "### A\ncurl a.test \\\n -I\n# @timeout 1s\n", line: 2},
 
-		"directives only":          {src: "### A\n# @name A\n# @tag x\n"},
-		"script only":              {src: "### A\n> x()\n"},
-		"text only":                {src: "### A\nnotes\nhttps://a.test\ncurl https://a.test\n"},
-		"notes about a file value": {src: "### A\nnotes\n# @global k v\n"},
-		"notes about a constant":   {src: "### A\nnotes\n# @const k v\n"},
-		"notes above the request":  {src: "### A\nnotes\n# @name A\nGET https://a.test\n"},
-		"notes below a workflow":   {src: "### A\n# @workflow w\n# @step s using=B\nnotes\n"},
-		"commented request":        {src: "### A\n# @name A\n# GET https://a.test\n"},
+		"no directives": {src: "### A\nhttps://a.test\ncurl https://a.test\n"},
+		"comment":       {src: "### A\n# note\nhttps://a.test\n"},
+		"file values":   {src: "### A\n# @global k v\n# @const c v\n@file f = v\n"},
+		"request line":  {src: "### A\n# @name A\nGET https://a.test\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			doc := Parse("block.http", []byte(tt.src+next))
@@ -559,13 +655,11 @@ func TestParseBlockWithoutRequestLineWarns(t *testing.T) {
 				}
 				return
 			}
-			const want = "this block has no request line, so it is not a request. " +
-				"Add one such as GET https://example.com"
 			if len(doc.Warnings) != 1 {
 				t.Fatalf("warnings = %v, want one", doc.Warnings)
 			}
-			if w := doc.Warnings[0]; w.Message != want || w.Span.Start.Line != tt.line || !w.Secret {
-				t.Fatalf("warning = %+v, want %q on line %d without the line itself", w, want, tt.line)
+			if w := doc.Warnings[0]; w.Message != noRequestLine || w.Span.Start.Line != tt.line || !w.Secret {
+				t.Fatalf("warning = %+v, want %q on line %d without the line itself", w, noRequestLine, tt.line)
 			}
 		})
 	}
@@ -614,7 +708,6 @@ func TestIndentedRequestLine(t *testing.T) {
 		}
 	}
 	for _, src := range []string{
-		"### A\n  note\n  see https://a.test\nGET https://b.test\n",
 		"### A\nPOST https://b.test\n\n  DELETE https://a.test\n",
 		"### A\n  # DELETE https://a.test\nGET https://b.test\n",
 	} {
@@ -5224,10 +5317,6 @@ func TestParseGRPCImportPathWithoutProtoWarns(t *testing.T) {
 			src:     []string{"# @grpc-import-path vendor", "# @grpc-proto svc.proto", "GRPC localhost:9000"},
 			imports: []string{"vendor"},
 		},
-		{
-			name: "block without a request",
-			src:  []string{"### one", "# @grpc-import-path vendor", "### two", "GRPC localhost:9000"},
-		},
 	}
 
 	for _, tt := range tests {
@@ -6068,24 +6157,22 @@ func TestSettingsInBlockWithoutRequestWarn(t *testing.T) {
 	}{
 		{"setting only", "### one\n# @setting timeout 1s\n", "@setting" + block, []int{2}},
 		{"settings only", "### one\n# note\n# @settings timeout=1s insecure\n", "@settings" + block, []int{3}},
-		{"after @name", "### one\n# @name one\n# @setting timeout 1s\n", "@setting" + block, []int{3}},
+		{"after @global", "### one\n# @global a b\n# @setting timeout 1s\n", "@setting" + block, []int{3}},
 		{"setting and request", "### one\n# @setting timeout 1s\nGET http://x\n", "", nil},
 		{"preamble only", "# @setting timeout 1s\n", "", nil},
 		{
-			"preamble after @name",
-			"# @name pre\n# @setting timeout 1s\n### one\nGET http://x\n",
+			"preamble after a URL",
+			"http://a\n# @setting timeout 1s\n### one\nGET http://x\n",
 			"@setting" + above + "1 to share it",
 			[]int{2},
 		},
 		{
-			"preamble after text",
-			"# note\n\nnote\n# @setting timeout 1s\n# @setting insecure true\n### one\nGET http://x\n",
+			"preamble after a comment and a URL",
+			"# note\n\nhttp://a\n# @setting timeout 1s\n# @setting insecure true\n### one\nGET http://x\n",
 			"@setting" + above + "3 to share it",
 			[]int{4, 5},
 		},
-		{"preamble above text", "# @setting timeout 1s\nnote\n### one\nGET http://x\n", "", nil},
-		{"timeout only", "### one\n# @timeout 5s\n", "", nil},
-		{"preamble timeout", "# @timeout 5s\n### one\nGET http://x\n", "", nil},
+		{"preamble above a URL", "# @setting timeout 1s\nhttp://a\n### one\nGET http://x\n", "", nil},
 		{
 			"before @workflow",
 			"### flow\n# @setting timeout 1s\n# @workflow flow\n# @step S using=one\n",
@@ -6093,8 +6180,8 @@ func TestSettingsInBlockWithoutRequestWarn(t *testing.T) {
 			[]int{2},
 		},
 		{
-			"@settings after @name before @workflow",
-			"### flow\n# @name x\n# @settings timeout=1s\n# @workflow flow\n# @step S using=one\n",
+			"@settings after a URL before @workflow",
+			"### flow\nhttp://a\n# @settings timeout=1s\n# @workflow flow\n# @step S using=one\n",
 			"@settings" + workflow,
 			[]int{3},
 		},
@@ -6132,12 +6219,12 @@ func TestUseInBlockWithoutRequestWarns(t *testing.T) {
 		{"use and request", "### one\n# @use ./a.rts\nGET http://x\n", "", nil},
 		{"preamble only", "# @use ./a.rts\n", "", nil},
 		{
-			"preamble after text",
-			"\nnote\n# @use ./a.rts\n### one\nGET http://x\n",
+			"preamble after a URL",
+			"\nhttp://a\n# @use ./a.rts\n### one\nGET http://x\n",
 			"@use" + above + "2 to share it",
 			[]int{3},
 		},
-		{"preamble above text", "# @use ./a.rts\nnote\n### one\nGET http://x\n", "", nil},
+		{"preamble above a URL", "# @use ./a.rts\nhttp://a\n### one\nGET http://x\n", "", nil},
 		{
 			"before @workflow",
 			"### one\nGET http://x\n\n### flow\n# @use ./a.rts\n# @workflow flow\n# @step S using=one\n",
@@ -7001,11 +7088,11 @@ func TestParseGRPCDirectiveLeavesTheBodyToTheRequestLine(t *testing.T) {
 	}
 }
 
-func TestParseGRPCDirectiveInABlockWithoutARequestIsSilent(t *testing.T) {
+func TestParseGRPCDirectiveInABlockWithoutARequestWarnsOnce(t *testing.T) {
 	src := "### one\n# @grpc pkg.Svc/Get\n# @grpc-descriptor svc.protoset\n### two\nGET https://example.com\n"
 	doc := Parse("block.http", []byte(src))
-	if len(doc.Errors) != 0 || len(doc.Warnings) != 0 {
-		t.Fatalf("errors = %v, warnings = %v, want none", doc.Errors, doc.Warnings)
+	if want := []string{"2:0 " + noRequestLine}; len(doc.Errors) != 0 || !slices.Equal(findings(doc.Warnings), want) {
+		t.Fatalf("errors = %v, warnings = %v, want only %q", doc.Errors, doc.Warnings, want)
 	}
 }
 

@@ -809,11 +809,16 @@ func TestArgKindComesFromCatalog(t *testing.T) {
 }
 
 // The final "# note" is literal response data only if @mock can start here.
-func TestSourceSyntaxHeaderAboveRequest(t *testing.T) {
-	for _, line := range []string{"note", "X-A: b"} {
+func TestSourceSyntaxTextStartsNoRequest(t *testing.T) {
+	for line, want := range map[string]SourceLineKind{
+		"https://a.test": SourceLineComment,
+		"curl a.test":    SourceLineComment,
+		"note":           SourceLineLiteral,
+		"X-A: b":         SourceLineLiteral,
+	} {
 		src := line + "\n# @mock method=GET path=/x\nHTTP/1.1 200 OK\n\n# note"
-		if got := classifySource(src)[4].Kind; got != SourceLineComment {
-			t.Errorf("%q: the last line is %v, want a comment", line, got)
+		if got := classifySource(src)[4].Kind; got != want {
+			t.Errorf("%q: the last line is %v, want %v", line, got, want)
 		}
 	}
 }

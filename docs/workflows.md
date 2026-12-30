@@ -42,11 +42,18 @@ Key directives and tokens:
   If a step's list may be missing, make it optional with `((try json.file("_data/users.json")).value ?? [])`. An empty list skips the step. You cannot put a loop on both a step and the request it uses. [Directives](rts/directives.md) covers the expressions.
 - `@run var <name> = <value>` gives the steps one shared value. See [Run variables](#run-variables).
 - Resterm keeps unknown `@workflow` and `@step` options as metadata. For example, `dry-run` sets `dry-run=true` in `Options` and the request still runs. Bare flags on `@step` start with an ASCII letter or `_`. Digits, `-` and `.` are also allowed after the first character.
-- An unknown directive, or a workflow directive such as `@step` written without a comment marker, between `@workflow` and the next request is a parse error. Directives attached to requests remain request-scoped, even when the workflow runs those requests. A request directive such as `@name` or `@grpc-proto`, a `>` script line, or a line of plain text starts the next request, so a later `@step`, `@if`, or `@switch` before the request line is a parse error. Blank lines and plain comments keep the workflow open. Resterm continues parsing valid workflow steps to report other problems, but it will not run the file until the error is fixed.
 
 > **Tip:** Workflow assignments are expanded when a request runs. Use `@run var` when every step needs the same value from a helper such as `{{$uuid}}`.
 
 Every workflow run is saved in History next to regular requests. The newest entry is highlighted, so you can open the generated `@workflow` definition and results from the History pane right after the run.
+
+## Where a workflow ends
+
+Blank lines and ordinary comments keep a workflow open. A request directive such as `@name` or `@grpc-proto`, a `>` script line or a `curl` command ends it. Directives on a request still belong to that request when a workflow runs it.
+
+Keep `@step`, `@if` and `@switch` above the next request's directives. For example, putting `# @step` between `# @name` and `GET` is a parse error.
+
+Write steps as `# @step`. A missing comment marker or a typo such as `# @stpe` is a parse error. Resterm checks the remaining steps, but the file cannot run until you fix the errors.
 
 ## Expected status
 

@@ -12,19 +12,6 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/str"
 )
 
-func (b *documentBuilder) handleDescriptionLine(ln line) bool {
-	b.ensureRequest(ln.no)
-	if b.request.http.HasMethod() {
-		return false
-	}
-	if b.request.textLine == 0 {
-		b.request.textLine = ln.no
-	}
-	b.request.metadata.Description = appendDesc(b.request.metadata.Description, ln.text)
-	b.appendLine(ln.raw)
-	return true
-}
-
 func (b *documentBuilder) handleRequestMetadataDirective(d parsedDirective) directiveOutcome {
 	rest := d.Args
 	switch d.Name {

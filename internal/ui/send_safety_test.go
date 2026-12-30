@@ -94,10 +94,14 @@ func TestRequestAtCursorStaysInBlock(t *testing.T) {
 		"http://a.test/a\nDELETE http://a.test/b":                          "error",
 		"DELETE http://a.test/a\ncurl http://a.test/b":                     "error",
 
-		"":                            "",
-		"note":                        "",
-		"dlete http://a.test/items":   "",
-		"http://a.test/items is gone": "",
+		"note":                           "error",
+		"get HTTP/3":                     "error",
+		"dlete http://a.test/items":      "error",
+		"http://a.test/items is gone":    "error",
+		"http://a.test/items/a b HTTP/3": "error",
+
+		"":       "",
+		"# note": "",
 	} {
 		src := "### Above\nDELETE /above\n\n### Curl\ncurl -X DELETE http://a.test/above\n" +
 			"### B\n" + line + "\n\n### Below\nDELETE /below\n"
@@ -108,13 +112,13 @@ func TestRequestAtCursorStaysInBlock(t *testing.T) {
 			}
 			continue
 		}
-		got := ""
 		for at := 7; at <= 7+strings.Count(line, "\n"); at++ {
 			req, err := requestAtCursor(doc, cursorAt(src, at))
 			if err != nil {
 				t.Errorf("%q: %v", line, err)
 				break
 			}
+			got := ""
 			if req != nil {
 				got = req.Method + " " + req.URL
 			}
@@ -129,13 +133,15 @@ func TestSendOnlyRequests(t *testing.T) {
 	const base = "# @setting base-url http://HOST/\n### View\n# @name View\n"
 	for name, tt := range map[string]struct {
 		src    string
-		editor []string // expected request at each cursor position
+		editor string
+		from   int      // first line where the editor sends this request
+		to     int      // last cursor line, inclusive
 		all    []string // requests sent by --all
 	}{
 		"request": {
 			src:    base + "# Delete account\nGET /profile\n",
-			editor: []string{"GET /profile"},
-			all:    []string{"GET /profile"},
+			editor: "GET /profile", from: 2, to: 6,
+			all: []string{"GET /profile"},
 		},
 		"note":            {src: base + "Delete account\n\nGET /profile\n"},
 		"indented note":   {src: base + "  Delete account\n\nGET /profile\n"},
@@ -150,12 +156,12 @@ func TestSendOnlyRequests(t *testing.T) {
 		"request below users'":      {src: "curl the users' API\nDELETE http://HOST/items\n\nthe users' data\n"},
 		"quoted curl data": {
 			src:    "curl http://HOST/ingest --data 'audit:\n  DELETE http://HOST/items\nDelete account\n\nend'",
-			editor: []string{"POST /ingest"},
+			editor: "POST /ingest", from: 1, to: 5,
 		},
 		"request in curl data": {src: "curl http://HOST/ingest --data 'audit:\nDELETE http://HOST/items\n'\n"},
 		"continued curl": {
 			src:    "curl -H 'X-Flag: yes' -d payload -X \\\n  PUT http://HOST/ingest\n",
-			editor: []string{"PUT /ingest"},
+			editor: "PUT /ingest", from: 1, to: 3,
 		},
 		"commented block below curl": {
 			src: "curl http://HOST/a \\\n/*\n### Old\nDELETE http://HOST/items\n\n*/\n### Next\nGET http://HOST/next\n",
@@ -163,24 +169,42 @@ func TestSendOnlyRequests(t *testing.T) {
 		"commented block": {src: "### Old\n/*\nDELETE http://HOST/items\ncurl -X DELETE http://HOST/items\n*/\n"},
 		"mock":            {src: "# @mock method=GET path=/x\nHTTP/1.1 200 OK\n\nDELETE http://HOST/items\n"},
 		"block below curl": {
-			src:    "### Old\ncurl -X DELETE http://HOST/items\n### Next\n# @name Next\ngte http://HOST/health\n",
-			editor: []string{"DELETE /items"},
+			src:    "### Old\ncurl -X DELETE http://HOST/items\n### Next\n# @name Next\n# GET http://HOST/health\n",
+			editor: "DELETE /items", from: 2, to: 2,
+		},
+		"URL with a space below curl":   {src: "curl -X DELETE http://HOST/items\nhttp://HOST/users/My File\n"},
+		"URL with a comment below curl": {src: "curl -X DELETE http://HOST/items\nhttp://HOST/users?q=test # note\n"},
+		"URL with a version below curl": {src: "curl -X DELETE http://HOST/items\nhttp://HOST/users HTTP/9\n"},
+		"block comment below curl": {
+			src:    "curl -X DELETE http://HOST/items\n/*\nhttp://HOST/users\n*/\n",
+			editor: "DELETE /items", from: 1, to: 1,
+		},
+		"script below curl": {
+			src:    "curl -X DELETE http://HOST/items\n> {%\nhttp://HOST/users\n%}\n",
+			editor: "DELETE /items", from: 1, to: 1,
+		},
+		"URL below a note": {
+			src:    "# curl -X DELETE http://HOST/items\nhttp://HOST/users\n",
+			editor: "GET /users", from: 2, to: 3,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			var sent []string
 			var r *navigatorRun
-			for line := range strings.Count(tt.src, "\n") + 1 {
+			for line := 1; line <= strings.Count(tt.src, "\n")+1; line++ {
 				r = newNavigatorRun(t, tt.src)
 				_ = r.setFocus(focusEditor)
-				r.moveCursorToLine(line + 1)
+				r.moveCursorToLine(line)
 				r.press("ctrl+j")
+				got, want := "", ""
 				if r.sending {
-					sent = append(sent, r.received())
+					got = r.received()
 				}
-			}
-			if sent = slices.Compact(sent); !slices.Equal(sent, tt.editor) {
-				t.Errorf("the editor sent %v, want %v", sent, tt.editor)
+				if tt.from <= line && line <= tt.to {
+					want = tt.editor
+				}
+				if got != want {
+					t.Errorf("line %d sends %q, want %q", line, got, want)
+				}
 			}
 
 			_, _ = runner.RunContext(t.Context(), runner.Options{
@@ -188,7 +212,7 @@ func TestSendOnlyRequests(t *testing.T) {
 				FileContent: []byte(r.src),
 				Select:      runner.Select{All: true},
 			})
-			sent = nil
+			var sent []string
 			for len(r.hits) > 0 {
 				sent = append(sent, <-r.hits)
 			}
@@ -226,5 +250,66 @@ func TestSendNothingFromOtherFiles(t *testing.T) {
 	if req, err := requestAtCursor(m.syncDocument(), m.editor); err != nil || req == nil ||
 		req.URL != "http://a.test/x" {
 		t.Errorf("a new file without a name: request %+v, err %v, want the URL", req, err)
+	}
+}
+
+func TestRequestAtCursorNilDocument(t *testing.T) {
+	req, err := requestAtCursor(nil, cursorAt("GET https://example.test\n", 1))
+	if req != nil || err != nil {
+		t.Fatalf("requestAtCursor(nil) = (%+v, %v), want (nil, nil)", req, err)
+	}
+}
+
+func TestSyncDocumentCachesNonRequestFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "body.json")
+	const body = "{\"ok\":true}\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := New(Config{WorkspaceRoot: dir, FilePath: path, InitialContent: body})
+	t.Cleanup(m.fileWatcher.Stop)
+
+	first := m.syncDocument()
+	second := m.syncDocument()
+	if first == nil || first != second {
+		t.Fatalf("syncDocument() rebuilt non-request doc: first=%p second=%p", first, second)
+	}
+	if m.docMatchesEditor() {
+		t.Fatal("non-request file should not report docMatchesEditor() == true")
+	}
+}
+
+func TestWorkflowTrailingNewlineLineResolution(t *testing.T) {
+	const src = "### One\n# @name one\nGET https://example.test/one\n\n### W\n# @workflow demo\n# @step s using=one\n"
+	dir := t.TempDir()
+	path := filepath.Join(dir, "wf.http")
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := New(Config{WorkspaceRoot: dir, FilePath: path, InitialContent: src})
+	t.Cleanup(m.fileWatcher.Stop)
+	_ = m.setFocus(focusEditor)
+	m.setActiveRequest(m.doc.Requests[0])
+
+	trailingLine := strings.Count(src, "\n") + 1
+	m.moveCursorToLine(trailingLine)
+
+	// The cursor is still in the workflow, even though "one" is active.
+	msgs := collectMsgs(m.previewActiveRequest())
+	gotWarn := false
+	for _, msg := range msgs {
+		if ev, ok := msg.(editorEvent); ok && ev.status != nil &&
+			ev.status.level == statusWarn && ev.status.text == "No request at cursor" {
+			gotWarn = true
+		}
+	}
+	if !gotWarn {
+		t.Fatalf("previewActiveRequest() on workflow trailing line = %+v, want No request at cursor warning", msgs)
+	}
+
+	m.selectNavigatorRowAtCursor()
+	if sel := m.navigator.Selected(); sel == nil || sel.ID != navigatorWorkflowID(m.navigatorPath(), 0) {
+		t.Fatalf("navigator selected = %+v, want workflow 0", sel)
 	}
 }

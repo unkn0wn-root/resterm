@@ -264,9 +264,6 @@ func TestParseURL(t *testing.T) {
 		"example.com",
 		"ws://example.com",
 		"see https://example.com",
-		"https://example.com explains it",
-		"https://example.com dropped HTTP/1.0",
-		`"https://example.com/a  b"`,
 	} {
 		if ln, ok := ParseURL(line); ok {
 			t.Errorf("ParseURL(%q) = %+v, want no URL line", line, ln)
@@ -277,6 +274,11 @@ func TestParseURL(t *testing.T) {
 		var unsupported *version.UnsupportedError
 		if !ok || !errors.As(ln.Err, &unsupported) || ln.URL != "http://example.com" {
 			t.Errorf("ParseURL(%q) = %+v, %v, want an unsupported version", line, ln, ok)
+		}
+	}
+	for _, line := range []string{"https://example.com explains it", `"https://example.com/a  b"`} {
+		if ln, ok := ParseURL(line); !ok || ln.Err != errSpace {
+			t.Errorf("ParseURL(%q) = %+v, %v, want %v", line, ln, ok, errSpace)
 		}
 	}
 }

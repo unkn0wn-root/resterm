@@ -48,9 +48,6 @@ var (
 // Check headers first where allowed, since POSTcode:12345 can look like a request.
 func Parse(text string) (Line, bool) {
 	if ln, ok := parseURL(text, wsSchemes); ok {
-		if ln.Err == nil && hasSpace(ln.URL) {
-			ln.Err = errSpace
-		}
 		return ln, true
 	}
 	word, rest := str.CutField(text)
@@ -87,11 +84,7 @@ func Parse(text string) (Line, bool) {
 
 // ParseURL handles bare HTTP URLs for the editor. Parse handles bare WebSocket URLs.
 func ParseURL(text string) (Line, bool) {
-	ln, ok := parseURL(text, httpSchemes)
-	if !ok || hasSpace(ln.URL) {
-		return Line{}, false
-	}
-	return ln, true
+	return parseURL(text, httpSchemes)
 }
 
 // StartsURL recognizes HTTP and WebSocket URLs, even with a leading quote
@@ -110,6 +103,9 @@ func parseURL(text string, schemes []string) (Line, bool) {
 	url = unwrapMatchingQuotes(url)
 	if !hasScheme(url, schemes) {
 		return Line{}, false
+	}
+	if err == nil {
+		err = checkURL(url)
 	}
 	return Line{Method: "GET", URL: url, Version: ver, Err: err}, true
 }

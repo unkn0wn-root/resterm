@@ -248,15 +248,17 @@ func (s *sourceScan) classify(ln line) SourceLine {
 		return SourceLine{}
 	}
 
+	if _, ok := requestline.ParseURL(ln.text); ok {
+		s.openRequest()
+		return SourceLine{}
+	}
+
 	if s.request.hasMethod {
 		s.observeHeader(ln.raw)
 		if s.request.headersDone {
 			return s.bodyLine(ln)
 		}
-		return SourceLine{}
 	}
-
-	s.openRequest()
 	return SourceLine{}
 }
 

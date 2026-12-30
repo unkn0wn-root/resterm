@@ -111,16 +111,8 @@ func TestRequestAtCursorURL(t *testing.T) {
 		{line: " https://example.com/v1/users ", url: "https://example.com/v1/users"},
 		{line: "https://a.test/?q=b  c  HTTP/1.1", url: "https://a.test/?q=b  c", version: "1.1"},
 		{line: "http://example.com HTTP/1.1", url: "http://example.com", version: "1.1"},
-		{line: "example.com"},
-		{line: "https://a.test explains it"},
 	} {
 		req := inlineAt(t, "# note\n\n"+tt.line+"\n", 3)
-		if tt.url == "" {
-			if req != nil {
-				t.Errorf("%q: got %s %s, want no request", tt.line, req.Method, req.URL)
-			}
-			continue
-		}
 		if req == nil || req.Method != "GET" || req.URL != tt.url || req.Settings["http-version"] != tt.version ||
 			req.LineRange != (restfile.LineRange{Start: 3, End: 3}) {
 			t.Errorf("%q: got %+v, want GET %s on line 3", tt.line, req, tt.url)
@@ -159,9 +151,8 @@ func TestRequestAtCursorAfterLastRequest(t *testing.T) {
 		{"title", "\n### second\n", 4, ""},
 		{"empty line above a request", "\n### second\n\nGET https://example.com/two\n", 5, "https://example.com/two"},
 		{"directive", "\n### second\n# @name second\n", 5, ""},
-		{"broken request line", "\n### second\n# @name second\ngte https://example.com/two\n", 6, ""},
-		{"empty line after a broken request line", "\n### second\ngte https://example.com/two\n", 6, ""},
-		{"text", "\n### notes\nplain text\n", 5, ""},
+		{"no request line", "\n### second\n# @name second\n# note\n", 6, ""},
+		{"empty line after a comment", "\n### second\n# GET https://example.com/two\n", 6, ""},
 		{"step", "\n### flow\n# @workflow flow\n# @step one using=first\n", 6, ""},
 		{"step without a separator", "# @workflow flow\n# @step one using=first\n", 4, ""},
 		{"mock", "\n### mock\n# @mock method=GET path=/x\nHTTP/1.1 200 OK\n", 5, ""},
@@ -282,10 +273,10 @@ func TestRequestAtCursorBelowCurlCommand(t *testing.T) {
 		{"URL under a note and a failing command", first + bad + "# note\n" + four, 7, "GET", "https://example.com/four"},
 		{"URL under a command", first + good + four, 6, "GET", "https://example.com/four"},
 		{"command above a URL", first + good + four, 5, "PUT", "https://example.com/three"},
-		{"empty line under a command", first + good + "\nnote\n", 6, "PUT", "https://example.com/three"},
-		{"line of spaces under a command", first + good + "  \nnote\n", 6, "PUT", "https://example.com/three"},
+		{"empty line under a command", first + good + "\n# note\n", 6, "PUT", "https://example.com/three"},
+		{"line of spaces under a command", first + good + "  \n# note\n", 6, "PUT", "https://example.com/three"},
 		{"last empty line under a command", first + good, 6, "PUT", "https://example.com/three"},
-		{"empty line under a URL", first + four + "\nnote\n", 6, "GET", "https://example.com/four"},
+		{"empty line under a URL", first + four + "\n# note\n", 6, "GET", "https://example.com/four"},
 		{"last empty line under a URL", first + four, 6, "GET", "https://example.com/four"},
 		{"URL line of a split command", first + split, 6, "PUT", "https://example.com/three"},
 	} {
@@ -306,8 +297,7 @@ func TestRequestAtCursorBelowCurlCommand(t *testing.T) {
 func TestRequestAtCursorNotBelowCurlCommand(t *testing.T) {
 	const curl = "curl -X DELETE https://a.test\n"
 	for _, text := range []string{
-		"note", "# note", "// http://b.test", "X-A: b", "ET users", "dlete http://b.test",
-		"http://b.test/new item", "http://b.test/new item HTTP/3", "http://b.test?q=a # note", "b.test/new",
+		"# note", "// http://b.test", "-- note", "# @name x", "@request k = v", "> x()",
 	} {
 		content := curl + text + "\n\n### B\nGET https://b.test\n"
 		doc := parser.Parse("sample.http", []byte(content))
@@ -323,20 +313,23 @@ func TestRequestAtCursorNotBelowCurlCommand(t *testing.T) {
 		content string
 		line    int
 	}{
-		"note after an empty line":         {curl + "\nnote\n", 3},
-		"second empty line":                {curl + "\n\nnote\n", 3},
-		"empty line after a note and one":  {curl + "note\n\n\nnote\n", 4},
+		"note after an empty line":         {curl + "\n# note\n", 3},
+		"second empty line":                {curl + "\n\n# note\n", 3},
+		"empty line after a note":          {curl + "# note\n\n# note\n", 3},
 		"separator":                        {curl + "### B\n# note\n", 2},
 		"note in the next block":           {curl + "### B\n# note\n", 3},
-		"line above":                       {"note\n" + curl, 1},
+		"line above":                       {"# note\n" + curl, 1},
 		"second empty line at the end":     {curl + "\n", 3},
 		"third empty line at the end":      {curl + "\n\n", 4},
-		"second empty line below a URL":    {"https://a.test\n\n\nnote\n", 3},
-		"note below a URL":                 {"https://a.test\nnote\n", 2},
-		"note between a URL and a command": {"https://a.test\nnote\n" + curl, 2},
-		"note below a command and a URL":   {curl + "https://a.test\nnote\n", 3},
+		"second empty line below a URL":    {"https://a.test\n\n\n# note\n", 3},
+		"note below a URL":                 {"https://a.test\n# note\n", 2},
+		"note between a URL and a command": {"https://a.test\n# note\n" + curl, 2},
+		"note below a command and a URL":   {curl + "https://a.test\n# note\n", 3},
 	} {
 		doc := parser.Parse("sample.http", []byte(tt.content))
+		if err := parser.Check(doc); err != nil {
+			t.Fatal(err)
+		}
 		if req, err := requestAtCursor(doc, cursorAt(tt.content, tt.line)); err != nil || req != nil {
 			t.Errorf("%s: got %+v, %v, want no request", name, req, err)
 		}
