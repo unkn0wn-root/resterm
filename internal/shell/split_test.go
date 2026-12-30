@@ -115,17 +115,53 @@ func TestSplitPositions(t *testing.T) {
 
 func TestSplitErrors(t *testing.T) {
 	for text, want := range map[string]error{
-		`u \`:         errEscape,
-		"u 'a":        errQuote,
-		"u | jq '.a":  errQuote,
-		`u $'\x4'`:    errHex,
-		`u $'\u00zz'`: errHex,
-		`u $'\x+1'`:   errHex,
-		`u $'\x4`:     errHex,
-		"u # it's":    nil,
+		`u \`:               errEscape,
+		"u 'a":              errQuote,
+		"u | jq '.a":        errQuote,
+		`u $'\x4`:           errQuote,
+		`u $'a\0b'`:         errCode,
+		`u $'\x00'`:         errCode,
+		`u $'\400'`:         errCode,
+		`u $'\ud83d'`:       errCode,
+		`u $'\ud83d\u0041'`: errCode,
+		`u $'\ude00\ud83d'`: errCode,
+		`u $'\U00110000'`:   errCode,
+		"u # it's":          nil,
+		`u # $'\0'`:         nil,
 	} {
 		if _, err := Split(text); err != want {
 			t.Errorf("Split(%q) error = %v, want %v", text, err, want)
 		}
+	}
+}
+
+// Bash 5.3 supplies the expected values except for the UTF-16 surrogate pair.
+func TestSplitAnsiEscapes(t *testing.T) {
+	for in, want := range map[string]string{
+		`\a\b\e\E\f\n\r\t\v`: "\a\b\x1b\x1b\f\n\r\t\v",
+		`\\\'\"\?`:           "\\'\"?",
+		`\1\101\1012\8`:      "\x01AA2\\8",
+		`\x4\x41\x414\xg`:    "\x04AA4\\xg",
+		`\xc3\xa9`:           "é",
+		`\xe9`:               "\xe9",
+		`\u41\u0041f\ug`:     "AAf\\ug",
+		`\u00e9`:             "é",
+		`\U1F600\U0001F600a`: "😀😀a",
+		`\ud83d\ude00`:       "😀",
+		`\cA\ca\c?\c\\a`:     "\x01\x01\x7f\x1ca",
+		`\c`:                 `\c`,
+		`\q\ \$\!\é`:         `\q\ \$\!\é`,
+		"a\\\nb":             "a\\\nb",
+	} {
+		toks, err := Split("$'" + in + "'")
+		if err != nil || len(toks) != 1 || toks[0].Text != want {
+			t.Errorf("$'%s' = %q, %v, want %q", in, toks, err, want)
+		}
+	}
+	if toks, err := Split(
+		`$"a b" a$"c"`,
+	); err != nil || len(toks) != 2 || toks[0].Text != "a b" ||
+		toks[1].Text != "ac" {
+		t.Errorf("$\"a b\" = %q, %v", toks, err)
 	}
 }
