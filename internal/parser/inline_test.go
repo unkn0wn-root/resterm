@@ -32,6 +32,13 @@ func TestParseInline(t *testing.T) {
 		"two blocks": {"### A\ncurl a.test\n### B\n# note\nhttps://b.test\n", []item{
 			{curl: "curl a.test", start: 2, end: 2}, {url: "https://b.test", start: 5, end: 5},
 		}},
+		"quote in a comment": {"curl a.test # don't\n\ncurl b.test\n", []item{
+			{curl: "curl a.test # don't", start: 1, end: 1}, {curl: "curl b.test", start: 3, end: 3},
+		}},
+		"escaped space": {
+			"curl a.test -d a\\ #b \\\n  -I\n",
+			[]item{{curl: "curl a.test -d a\\ #b \\\n  -I", start: 1, end: 2}},
+		},
 		"continued": {"curl -X \\\n  POST a.test\n", []item{{curl: "curl -X \\\n  POST a.test", start: 1, end: 2}}},
 		"SQL and a log": {
 			"curl a.test -d 'x\nDELETE FROM a WHERE b = c\nURL https://b.test\nET https://b.test\n'\n",

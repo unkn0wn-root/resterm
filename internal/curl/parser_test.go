@@ -691,6 +691,10 @@ func TestCurlArgsShellText(t *testing.T) {
 		{"curl u?a=1&&b=2", []string{"u?a=1&&b=2"}, ""},
 		{"curl u/p;v=1", []string{"u/p;v=1"}, ""},
 		{"curl u#frag", []string{"u#frag"}, ""},
+		{"curl u # it's", []string{"u"}, "# it's"},
+		{"curl u # say \"hi", []string{"u"}, "# say \"hi"},
+		{"curl u; # it's", []string{"u"}, "; # it's"},
+		{"curl u -d \\ #a", []string{"u", "-d", " #a"}, ""},
 
 		{"curl u > o.json -H 'X: 1'", []string{"u", "-H", "X: 1"}, "> o.json"},
 		{"curl u >o.json", []string{"u"}, ">o.json"},
@@ -741,7 +745,7 @@ func TestCurlArgsShellText(t *testing.T) {
 		}
 	}
 
-	for _, line := range []string{"curl u # it's", "curl u | jq '.a"} {
+	for _, line := range []string{"curl u -d 'a # b", "curl u | jq '.a"} {
 		if _, _, err := curlArgs(line); err == nil || err.Error() != "unterminated quoted string" {
 			t.Errorf("%s: err = %v, want an open quote to fail", line, err)
 		}
@@ -770,6 +774,14 @@ func TestCurlArgsLineBreaks(t *testing.T) {
 		{"curl u \\\n\n-I", []string{"u"}},
 		{"curl u \\\n\\\n", []string{"u"}},
 		{"curl u -d 'a'\\\n \\\n\\\n\n-I", []string{"u", "-d", "a"}},
+		{"curl u -d a\\ #b \\\n  -I", []string{"u", "-d", "a #b", "-I"}},
+		{"curl u -d a#b \\\n  -I", []string{"u", "-d", "a#b", "-I"}},
+		{"curl u -A ''#b \\\n  -I", []string{"u", "-A", "#b", "-I"}},
+		{"curl u -d 'a # b' \\\n  -I", []string{"u", "-d", "a # b", "-I"}},
+		{"curl u # it's \\\n-I", []string{"u"}},
+		{"curl u # say \"hi\n-I", []string{"u"}},
+		{"curl u \\\n  # it's\n-I", []string{"u"}},
+		{"curl u;\\\n-I", []string{"u"}},
 
 		// Allow trailing whitespace after a continuation backslash in pasted commands.
 		{"curl u \\ \t\n  -I", []string{"u", "-I"}},

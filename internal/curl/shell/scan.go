@@ -21,7 +21,7 @@ var promptPrefixes = []string{"$", "%", ">", "!"}
 
 // Command collects a pasted command across lines.
 type Command struct {
-	state     tokenState
+	lex       lexState
 	text      strings.Builder
 	continued bool
 }
@@ -39,33 +39,23 @@ func (c *Command) Add(line string) (more bool) {
 		c.text.WriteByte('\n')
 	}
 
-	comment := c.scan(line)
-	c.continued = false
-	if !c.Open() {
-		line = strings.TrimRight(line, " \t")
-		if lineContinues(line) {
-			line = line[:len(line)-1]
-			c.continued = !comment
-		}
+	body := strings.TrimRight(line, " \t")
+	_ = c.lex.read([]rune("\n" + body))
+	c.continued = !c.Open() && c.lex.token.escaping()
+	switch {
+	case c.Open():
+		_ = c.lex.read([]rune(line[len(body):]))
+		body = line
+	case c.continued:
+		body = body[:len(body)-1]
 	}
-	c.text.WriteString(line)
+	c.text.WriteString(body)
 	return c.continued || c.Open()
-}
-
-func (c *Command) scan(line string) (comment bool) {
-	rs := []rune("\n" + line)
-	for i := 0; i < len(rs); i++ {
-		if rs[i] == '#' && !c.Open() && isWhitespace(rs[i-1]) {
-			return true
-		}
-		_, _ = c.state.advance(rs, &i, tokenOptions{})
-	}
-	return false
 }
 
 // Open reports whether the next line starts inside a quoted argument.
 func (c *Command) Open() bool {
-	return c.state.open()
+	return c.lex.token.open()
 }
 
 // Split needs the newline to recognize a continuation backslash.
@@ -104,17 +94,6 @@ func TrimPrompt(token string) string {
 		}
 	}
 	return trimmed
-}
-
-func lineContinues(v string) bool {
-	if v == "" {
-		return false
-	}
-	count := 0
-	for i := len(v) - 1; i >= 0 && v[i] == '\\'; i-- {
-		count++
-	}
-	return count%2 == 1
 }
 
 func stripCurlPrefixes(line string) string {

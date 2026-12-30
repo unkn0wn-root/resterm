@@ -23,6 +23,7 @@ type Token struct {
 
 type lexState struct {
 	token  tokenState
+	decode bool
 	rs     []rune
 	start  int
 	buf    strings.Builder
@@ -70,7 +71,7 @@ func (st *lexState) endsCommand(rest []rune) bool {
 		return st.empty()
 	case '&', ';':
 		next := slices.IndexFunc(rest, func(r rune) bool { return r != '&' && r != ';' })
-		return st.empty() || st.quoted || next < 0 || isWhitespace(rest[next])
+		return st.empty() || st.quoted || next < 0 || isWhitespace(rest[next]) || isContinuation(rest[next:])
 	default:
 		return false
 	}
@@ -78,14 +79,32 @@ func (st *lexState) endsCommand(rest []rune) bool {
 
 // Split tokenizes a pasted shell command.
 func Split(rs []rune) ([]Token, error) {
-	st := &lexState{rs: rs}
-	opts := tokenOptions{decodeANSI: true, allowLineContinuation: true}
+	st := &lexState{decode: true}
+	if err := st.read(rs); err != nil {
+		return nil, err
+	}
 
-	for i := 0; i < len(rs); i++ {
+	if st.token.escaping() {
+		return nil, fmt.Errorf("unterminated escape sequence")
+	}
+
+	if st.token.open() {
+		return nil, fmt.Errorf("unterminated quoted string")
+	}
+
+	st.flush(len(rs), len(rs))
+	return st.out, nil
+}
+
+func (st *lexState) read(part []rune) error {
+	i := len(st.rs)
+	st.rs = append(st.rs, part...)
+	rs, opts := st.rs, tokenOptions{decodeANSI: st.decode, allowLineContinuation: true}
+	for ; i < len(rs); i++ {
 		r := rs[i]
 		step, err := st.token.advance(rs, &i, opts)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if step.handled {
 			if step.emit {
@@ -117,23 +136,21 @@ func Split(rs []rune) ([]Token, error) {
 		case startsRedirect(rs[i:]):
 			i = st.redirect(i) - 1
 		case st.endsCommand(rs[i:]):
-			st.flush(i, i+1)
-			st.out = append(st.out, Token{Kind: Stop, Start: i, End: i + 1})
+			end := i + 1
+			st.flush(i, end)
+			// A leading # can be a root shell prompt.
+			if r == '#' && len(st.out) > 0 {
+				for end < len(rs) && !isLineBreak(rs[end]) {
+					end++
+				}
+			}
+			st.out = append(st.out, Token{Kind: Stop, Start: i, End: end})
+			i = end - 1
 		default:
 			st.add(r)
 		}
 	}
-
-	if st.token.escaping() {
-		return nil, fmt.Errorf("unterminated escape sequence")
-	}
-
-	if st.token.open() {
-		return nil, fmt.Errorf("unterminated quoted string")
-	}
-
-	st.flush(len(rs), len(rs))
-	return st.out, nil
+	return nil
 }
 
 // Treat <id> in a pasted URL as a placeholder before checking for redirects.
@@ -208,6 +225,10 @@ func hexVal(r rune) (int, bool) {
 	default:
 		return 0, false
 	}
+}
+
+func isContinuation(rest []rune) bool {
+	return rest[0] == '\\' && (len(rest) == 1 || isLineBreak(rest[1]))
 }
 
 func isLineBreak(r rune) bool {

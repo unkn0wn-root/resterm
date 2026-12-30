@@ -100,6 +100,18 @@ func TestImportWarnsAboutIgnoredShellText(t *testing.T) {
 	}
 }
 
+func TestImportKeepsOptionsBelowEscapedSpace(t *testing.T) {
+	const cmd = "curl https://example.com/echo --data hello\\ #tag \\\n  -X PUT -H 'X-Tag: present'"
+	doc, warnings, err := buildDoc(cmd)
+	if err != nil || len(warnings) != 0 || len(doc.Requests) != 1 {
+		t.Fatalf("got %+v, warnings %v, %v, want one request", doc, warnings, err)
+	}
+	req := doc.Requests[0]
+	if req.Method != "PUT" || req.Headers.Get("X-Tag") != "present" || req.Body.Text != "hello #tag" {
+		t.Errorf("got %s, headers %v, body %q", req.Method, req.Headers, req.Body.Text)
+	}
+}
+
 func TestGenerateHTTPFileRefusesChangedRequest(t *testing.T) {
 	const body = "a request file cannot hold this body unchanged"
 	const badURL = "the URL has control or replacement characters"

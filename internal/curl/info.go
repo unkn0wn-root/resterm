@@ -57,7 +57,7 @@ func curlArgs(line string) (args []string, ignored string, err error) {
 		}
 		if t.Kind == shell.Stop {
 			// A lone separator drops nothing. Chrome ends each copied command with ; or &.
-			if i+1 < len(toks) {
+			if i+1 < len(toks) || t.End > t.Start+1 {
 				skip(t.Start, len(rs))
 			}
 			break
