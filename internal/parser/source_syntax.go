@@ -22,6 +22,7 @@ const (
 	SourceLineRequestSeparator
 	SourceLineLiteral
 	SourceLineScript
+	SourceLineRequest
 )
 
 func (k SourceLineKind) String() string {
@@ -40,6 +41,8 @@ func (k SourceLineKind) String() string {
 		return "literal"
 	case SourceLineScript:
 		return "script"
+	case SourceLineRequest:
+		return "request"
 	default:
 		return "unknown"
 	}
@@ -236,7 +239,7 @@ func (s *sourceScan) classify(ln line) SourceLine {
 			s.request.hasMethod = true
 			s.request.body.grpc = rl.Method == requestline.GRPC
 		}
-		return SourceLine{}
+		return SourceLine{Kind: SourceLineRequest}
 	}
 
 	if shell.IsCurl(ln.text) {

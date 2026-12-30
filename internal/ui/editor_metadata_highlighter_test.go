@@ -563,6 +563,42 @@ func assertMetadataTokenNotColor(t *testing.T, styles []lipgloss.Style, line, to
 	}
 }
 
+func TestMetadataRuneStylerFollowsParser(t *testing.T) {
+	palette := theme.DefaultTheme().EditorMetadata
+	for _, tt := range []struct {
+		src  string // highlight the last line
+		want bool
+	}{
+		{"GET https://a.test", true},
+		{"get https://a.test", true},
+		{"ws://a.test/s", true},
+		{"GRPC a.test:1", true},
+		{"GET", true},
+		{"Delete account", true},
+		{"ET https://a.test", true},
+		{"GET https://a.test\nPOST https://b.test", true},
+
+		{"Delete", false},
+		{"note", false},
+		{"https://a.test", false},
+		{"curl a.test", false},
+		{"GET https://a.test\nTrace : 1", false},
+		{"GET https://a.test\nPOSTcode:12345", false},
+		{"GET https://a.test\n\nGET https://b.test", false},
+		{"curl a.test -d '\nDelete account", false},
+		{"> {%\nGET https://a.test", false},
+	} {
+		s := newMetadataRuneStyler(palette)
+		s.SetSource(tt.src)
+		no := strings.Count(tt.src, "\n")
+		line := []rune(tt.src[strings.LastIndexByte(tt.src, '\n')+1:])
+		styles := s.StylesForLine(line, no)
+		if got := len(styles) > 0 && styles[0].GetForeground() == s.requestLineStyle.GetForeground(); got != tt.want {
+			t.Errorf("%q: the last line has the color of a request line: %v, want %v", tt.src, got, tt.want)
+		}
+	}
+}
+
 func TestMetadataRuneStylerRequestSeparator(t *testing.T) {
 	palette := theme.DefaultTheme().EditorMetadata
 	styler := newMetadataRuneStyler(palette)
@@ -613,4 +649,28 @@ func TestMetadataRuneStylerRequestSeparator(t *testing.T) {
 func styleLine(styler *metadataRuneStyler, line string) []lipgloss.Style {
 	styler.SetSource(line)
 	return styler.StylesForLine([]rune(line), 0)
+}
+
+func TestSelectEditorRuneStylerByPath(t *testing.T) {
+	th := theme.DefaultTheme()
+	palette := th.EditorMetadata
+
+	for _, path := range []string{"", "requests.http", "requests.REST"} {
+		if _, ok := selectEditorRuneStyler(path, palette).(*metadataRuneStyler); !ok {
+			t.Errorf("selectEditorRuneStyler(%q) is not *metadataRuneStyler", path)
+		}
+	}
+	if _, ok := selectEditorRuneStyler("helpers.rts", palette).(*rtsRuneStyler); !ok {
+		t.Error("selectEditorRuneStyler(helpers.rts) is not *rtsRuneStyler")
+	}
+	for _, path := range []string{"README.md", "notes.txt", "body.json", "query.graphql"} {
+		if got := selectEditorRuneStyler(path, palette); got != nil {
+			t.Errorf("selectEditorRuneStyler(%q) = %T, want nil", path, got)
+		}
+		diagStyler := newEditorDiagnosticStyler(nil, th)
+		diagStyler.SetSource("GET https://example.test\n")
+		if styles := diagStyler.StylesForLine([]rune("GET https://example.test"), 0); styles != nil {
+			t.Errorf("diagnostic styler with nil base styled %q: %v", path, styles)
+		}
+	}
 }

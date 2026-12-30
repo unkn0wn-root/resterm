@@ -363,3 +363,22 @@ func TestAnalyzeRejectsCaretBeforeBraces(t *testing.T) {
 		t.Fatalf("did not expect a variable context before the braces")
 	}
 }
+
+func TestAnalyzeRequestUsesSourceSyntax(t *testing.T) {
+	for name, lines := range map[string][]string{
+		"prose word":    {"Options", "Auth"},
+		"block comment": {"/*", "GET https://a.test", "*/", "Auth"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, ok := Analyze(testLines(lines), len(lines)-1, 4)
+			if ok && ctx.Kind == KindHeaderName {
+				t.Fatalf("got header completion below %s: %+v", name, ctx)
+			}
+		})
+	}
+
+	ctx, ok := Analyze(testLines{`"ws://example.com"`, "Auth"}, 1, 4)
+	if !ok || ctx.Kind != KindHeaderName {
+		t.Fatalf("quoted ws request line: got %+v ok=%v, want KindHeaderName", ctx, ok)
+	}
+}

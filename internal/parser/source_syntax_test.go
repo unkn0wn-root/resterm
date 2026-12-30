@@ -35,7 +35,7 @@ func TestSourceSyntaxComments(t *testing.T) {
 		SourceLineDirective,
 		SourceLineComment,
 		SourceLineRequestSeparator,
-		SourceLineCode,
+		SourceLineRequest,
 	})
 
 	for no, want := range []string{
@@ -322,7 +322,10 @@ func TestSourceSyntaxReuseAndBounds(t *testing.T) {
 	if syntax.Len() != 2 {
 		t.Fatalf("classified %d lines, want 2", syntax.Len())
 	}
-	for _, no := range []int{0, 1, 7} {
+	if kind := syntax.Line(0).Kind; kind != SourceLineRequest {
+		t.Fatalf("line 1 kind = %v, want request", kind)
+	}
+	for _, no := range []int{1, 7} {
 		if kind := syntax.Line(no).Kind; kind != SourceLineCode {
 			t.Fatalf("line %d kind = %v, want code", no+1, kind)
 		}
@@ -821,7 +824,7 @@ func TestSourceSyntaxSecondRequestLineStartsNoBody(t *testing.T) {
 		t.Fatalf("message = %q, want {}", got)
 	}
 	got := classifySource(src)
-	assertSourceKinds(t, got[2:], []SourceLineKind{SourceLineCode, SourceLineLiteral})
+	assertSourceKinds(t, got[2:], []SourceLineKind{SourceLineRequest, SourceLineLiteral})
 }
 
 func classifySource(source string) []SourceLine {

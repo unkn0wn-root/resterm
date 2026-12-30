@@ -9,7 +9,6 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/unkn0wn-root/resterm/internal/directive"
-	"github.com/unkn0wn-root/resterm/internal/intellisense"
 	"github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/theme"
 	"github.com/unkn0wn-root/resterm/internal/ui/textarea"
@@ -106,8 +105,12 @@ func newMetadataRuneStyler(p theme.EditorMetadataPalette) *metadataRuneStyler {
 }
 
 func selectEditorRuneStyler(path string, palette theme.EditorMetadataPalette) textarea.RuneStyler {
-	if strings.EqualFold(filepath.Ext(strings.TrimSpace(path)), ".rts") {
+	p := strings.TrimSpace(path)
+	if strings.EqualFold(filepath.Ext(p), ".rts") {
 		return newRTSRuneStyler(palette)
+	}
+	if !isEditableRequestFile(p) {
+		return nil
 	}
 	return newMetadataRuneStyler(palette)
 }
@@ -145,7 +148,7 @@ func (s *metadataRuneStyler) computeStyles(line []rune, syntax parser.SourceLine
 	}
 
 	switch syntax.Kind {
-	case parser.SourceLineCode:
+	case parser.SourceLineRequest:
 		return s.requestLineStyles(line, start)
 	case parser.SourceLineComment:
 		return s.proseStyles(line, start)
@@ -342,7 +345,7 @@ func hashRunes(runes []rune) uint64 {
 }
 
 func (s *metadataRuneStyler) requestLineStyles(line []rune, start int) []lipgloss.Style {
-	if !s.requestLineEnabled || !isRequestLine(line, start) {
+	if !s.requestLineEnabled {
 		return nil
 	}
 	return fillFrom(line, start, s.requestLineStyle)
@@ -393,17 +396,4 @@ func readToken(line []rune, start, end int) int {
 		i++
 	}
 	return i
-}
-
-func isRequestLine(line []rune, start int) bool {
-	if start >= len(line) {
-		return false
-	}
-
-	end := readToken(line, start, len(line))
-	if end <= start {
-		return false
-	}
-
-	return intellisense.IsMethodKeyword(string(line[start:end]))
 }

@@ -45,7 +45,10 @@ func (s *editorDiagnosticStyler) sourceLine(line int) parser.SourceLine {
 }
 
 func (s *editorDiagnosticStyler) StylesForLine(line []rune, index int) []lipgloss.Style {
-	styles := s.base.StylesForLine(line, index)
+	var styles []lipgloss.Style
+	if s.base != nil {
+		styles = s.base.StylesForLine(line, index)
+	}
 	if s.overlay == nil {
 		return styles
 	}

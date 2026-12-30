@@ -13,11 +13,6 @@ func methodItems() []Item {
 	return items
 }
 
-func IsMethodKeyword(token string) bool {
-	_, ok := requestline.Lookup(token)
-	return ok
-}
-
 type methodSource struct{}
 
 func (methodSource) Provide(ctx Context, _ Scope) []Item {

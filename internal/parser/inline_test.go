@@ -337,7 +337,7 @@ func TestSourceSyntaxCurlBackslash(t *testing.T) {
 		SourceLineComment,
 		SourceLineComment,
 		SourceLineCode,
-		SourceLineCode,
+		SourceLineRequest,
 		SourceLineCode,
 		SourceLineLiteral,
 	})
