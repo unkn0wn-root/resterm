@@ -1,14 +1,14 @@
 package js
 
 import (
-	"bytes"
 	"slices"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 )
 
 var regexKeywords = []string{
-	"await", "case", "delete", "do", "else", "in", "instanceof",
+	"await", "case", "default", "delete", "do", "else", "in", "instanceof",
 	"new", "of", "return", "throw", "typeof", "void", "yield",
 }
 
@@ -19,53 +19,76 @@ var regexKeywords = []string{
 // The slash check can mistake division for a regular expression and hide
 // code on the rest of that line.
 func MaskText(src string) string {
-	m := masker{b: []byte(src)}
+	m := masker{src: src, out: []byte(src)}
 	m.code(false)
-	return string(m.b)
+	return string(m.out)
+}
+
+// Comments returns the byte ranges [start, end) of the comments in src in
+// sorted, non-overlapping order.
+//
+// Like MaskText, the slash check can mistake division for a regular expression
+// and miss a comment later on the same line.
+func Comments(src string) [][2]int {
+	m := masker{src: src, collect: true}
+	m.code(false)
+	return m.comments
 }
 
 type masker struct {
-	b []byte
-	i int
+	src      string
+	out      []byte
+	i        int
+	collect  bool
+	comments [][2]int
 }
 
 // In ${...}, stop at the matching closing brace.
 func (m *masker) code(sub bool) {
 	depth := 0
 	regex := true
-	for m.i < len(m.b) {
-		r, size := utf8.DecodeRune(m.b[m.i:])
+	member := false
+	for m.i < len(m.src) {
+		r, size := utf8.DecodeRuneInString(m.src[m.i:])
 		switch {
 		case r == '/' && m.peek() == '/':
-			end := len(m.b)
-			if n := bytes.IndexByte(m.b[m.i:], '\n'); n >= 0 {
+			end := len(m.src)
+			if n := strings.IndexByte(m.src[m.i:], '\n'); n >= 0 {
 				end = m.i + n
 			}
-			m.blankTo(end)
+			m.comment(end)
 		case r == '/' && m.peek() == '*':
-			end := len(m.b)
-			if n := bytes.Index(m.b[m.i+2:], []byte("*/")); n >= 0 {
+			end := len(m.src)
+			if n := strings.Index(m.src[m.i+2:], "*/"); n >= 0 {
 				end = m.i + 2 + n + 2
 			}
-			m.blankTo(end)
+			m.comment(end)
 		case r == '/' && regex:
 			m.regex()
 			regex = false
+			member = false
 		case r == '\'' || r == '"':
 			m.quoted(byte(r))
 			regex = false
+			member = false
 		case r == '`':
 			m.template()
 			regex = false
+			member = false
 		case isIdentifierPart(r):
 			start := m.i
-			for m.i < len(m.b) && isIdentifierPart(r) {
+			for m.i < len(m.src) && isIdentifierPart(r) {
 				m.i += size
-				r, size = utf8.DecodeRune(m.b[m.i:])
+				r, size = utf8.DecodeRuneInString(m.src[m.i:])
 			}
-			regex = slices.Contains(regexKeywords, string(m.b[start:m.i]))
+			regex = !member && slices.Contains(regexKeywords, m.src[start:m.i])
+			member = false
 		case r == '}' && sub && depth == 0:
 			return
+		case strings.HasPrefix(m.src[m.i:], "..."):
+			member = false
+			regex = true
+			m.i += 3
 		default:
 			switch r {
 			case '{':
@@ -74,81 +97,98 @@ func (m *masker) code(sub bool) {
 				depth = max(depth-1, 0)
 			}
 			if !unicode.IsSpace(r) {
-				regex = r != ')' && r != ']'
+				member = r == '.'
+				regex = r != ')' && r != ']' && r != '.'
 			}
 			m.i += size
 		}
 	}
 }
 
+func (m *masker) comment(end int) {
+	if m.collect {
+		m.comments = append(m.comments, [2]int{m.i, end})
+	}
+	m.skipTo(end)
+}
+
 func (m *masker) quoted(quote byte) {
-	m.blankTo(m.i + 1)
-	for m.i < len(m.b) {
-		switch m.b[m.i] {
+	m.skipTo(m.i + 1)
+	for m.i < len(m.src) {
+		switch m.src[m.i] {
 		case '\\':
-			m.blankTo(m.i + 2)
+			m.skipTo(m.i + 2)
 		case quote:
-			m.blankTo(m.i + 1)
+			m.skipTo(m.i + 1)
 			return
 		case '\n':
 			return
 		default:
-			m.blankTo(m.i + 1)
+			m.skipTo(m.i + 1)
 		}
 	}
 }
 
 func (m *masker) template() {
-	m.blankTo(m.i + 1)
-	for m.i < len(m.b) {
+	m.skipTo(m.i + 1)
+	for m.i < len(m.src) {
 		switch {
-		case m.b[m.i] == '\\':
-			m.blankTo(m.i + 2)
-		case m.b[m.i] == '`':
-			m.blankTo(m.i + 1)
+		case m.src[m.i] == '\\':
+			m.skipTo(m.i + 2)
+		case m.src[m.i] == '`':
+			m.skipTo(m.i + 1)
 			return
-		case m.b[m.i] == '$' && m.peek() == '{':
-			m.blankTo(m.i + 2)
+		case m.src[m.i] == '$' && m.peek() == '{':
+			m.skipTo(m.i + 2)
 			m.code(true)
-			m.blankTo(m.i + 1)
+			m.skipTo(m.i + 1)
 		default:
-			m.blankTo(m.i + 1)
+			m.skipTo(m.i + 1)
 		}
 	}
 }
 
 func (m *masker) regex() {
-	m.blankTo(m.i + 1)
+	m.skipTo(m.i + 1)
 	class := false
-	for m.i < len(m.b) {
-		switch c := m.b[m.i]; {
+	for m.i < len(m.src) {
+		switch c := m.src[m.i]; {
 		case c == '\\':
-			m.blankTo(m.i + 2)
+			if m.peek() == '\n' {
+				m.skipTo(m.i + 1)
+				return
+			}
+			m.skipTo(m.i + 2)
 		case c == '\n':
 			return
 		case c == '/' && !class:
-			m.blankTo(m.i + 1)
+			m.skipTo(m.i + 1)
 			return
 		case c == '[' || c == ']':
 			class = c == '['
-			m.blankTo(m.i + 1)
+			m.skipTo(m.i + 1)
 		default:
-			m.blankTo(m.i + 1)
+			m.skipTo(m.i + 1)
 		}
 	}
 }
 
 func (m *masker) peek() byte {
-	if m.i+1 < len(m.b) {
-		return m.b[m.i+1]
+	if m.i+1 < len(m.src) {
+		return m.src[m.i+1]
 	}
 	return 0
 }
 
-func (m *masker) blankTo(end int) {
-	for ; m.i < min(end, len(m.b)); m.i++ {
-		if m.b[m.i] != '\n' {
-			m.b[m.i] = ' '
+func (m *masker) skipTo(end int) {
+	end = min(end, len(m.src))
+	if m.out == nil {
+		m.i = end
+		return
+	}
+	for ; m.i < end; m.i++ {
+		if m.out[m.i] != '\n' {
+			m.out[m.i] = ' '
 		}
 	}
 }

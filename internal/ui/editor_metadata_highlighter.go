@@ -109,10 +109,13 @@ func selectEditorRuneStyler(path string, palette theme.EditorMetadataPalette) te
 	if strings.EqualFold(filepath.Ext(p), ".rts") {
 		return newRTSRuneStyler(palette)
 	}
-	if !isEditableRequestFile(p) {
-		return nil
+	if isEditableRequestFile(p) {
+		return newMetadataRuneStyler(palette)
 	}
-	return newMetadataRuneStyler(palette)
+	if find := commentFinderFor(p); find != nil && palette.CommentMarker != "" {
+		return newCommentRuneStyler(find, palette.CommentMarker)
+	}
+	return nil
 }
 
 func (s *metadataRuneStyler) SetSource(source string) {

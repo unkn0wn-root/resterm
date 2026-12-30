@@ -12,6 +12,9 @@ import (
 
 type sourceStyler interface {
 	SetSource(source string)
+}
+
+type sourceClassifier interface {
 	sourceLine(line int) parser.SourceLine
 }
 
@@ -38,7 +41,7 @@ func (s *editorDiagnosticStyler) SetSource(source string) {
 }
 
 func (s *editorDiagnosticStyler) sourceLine(line int) parser.SourceLine {
-	if base, ok := s.base.(sourceStyler); ok {
+	if base, ok := s.base.(sourceClassifier); ok {
 		return base.sourceLine(line)
 	}
 	return parser.SourceLine{Kind: parser.SourceLineLiteral}

@@ -663,7 +663,7 @@ func TestSelectEditorRuneStylerByPath(t *testing.T) {
 	if _, ok := selectEditorRuneStyler("helpers.rts", palette).(*rtsRuneStyler); !ok {
 		t.Error("selectEditorRuneStyler(helpers.rts) is not *rtsRuneStyler")
 	}
-	for _, path := range []string{"README.md", "notes.txt", "body.json", "query.graphql"} {
+	for _, path := range []string{"README.md", "notes.txt", "body.json", "resterm.env.json"} {
 		if got := selectEditorRuneStyler(path, palette); got != nil {
 			t.Errorf("selectEditorRuneStyler(%q) = %T, want nil", path, got)
 		}

@@ -115,11 +115,91 @@ func parseDotEnv(r io.Reader, path string) (map[string]string, error) {
 	return values, nil
 }
 
-func parseDotEnvAssignment(line string, lineNumber int) (string, string, error) {
-	lower := strings.ToLower(line)
-	if strings.HasPrefix(lower, "export ") || strings.HasPrefix(lower, "export\t") {
-		line = strings.TrimSpace(line[len("export"):])
+// DotEnvComments returns the non-empty byte ranges [start, end) of comments in
+// a dotenv file in sorted, non-overlapping order, using the same rules as the
+// dotenv loader.
+func DotEnvComments(src string) [][2]int {
+	var out [][2]int
+	start := 0
+	for line := range strings.SplitSeq(src, "\n") {
+		if at := dotEnvLineCommentOffset(line, start == 0); at >= 0 {
+			out = append(out, [2]int{start + at, start + len(line)})
+		}
+		start += len(line) + 1
 	}
+	return out
+}
+
+func dotEnvLineCommentOffset(line string, first bool) int {
+	lead := 0
+	if first && strings.HasPrefix(line, str.BOM) {
+		lead = len(str.BOM)
+	}
+	lead += len(line[lead:]) - len(str.TrimLeft(line[lead:]))
+	if lead >= len(line) {
+		return -1
+	}
+	if line[lead] == '#' || line[lead] == ';' {
+		return lead
+	}
+
+	eq := strings.IndexByte(line[lead:], '=')
+	if eq < 0 {
+		return -1
+	}
+	key := stripExportPrefix(line[lead : lead+eq])
+	if strings.TrimSpace(key) == "" {
+		return -1
+	}
+
+	off := lead + eq + 1
+	for off < len(line) && (line[off] == ' ' || line[off] == '\t') {
+		off++
+	}
+	if off >= len(line) {
+		return -1
+	}
+	if quote := line[off]; quote == '"' || quote == '\'' {
+		for i := off + 1; i < len(line); i++ {
+			switch line[i] {
+			case '\\':
+				i++
+			case quote:
+				if at, ok := dotEnvTrailingComment(line[i+1:]); ok && at >= 0 {
+					return i + 1 + at
+				}
+				return -1
+			}
+		}
+		return -1
+	}
+
+	if at := inlineCommentOffset(line[off:]); at >= 0 {
+		return off + at
+	}
+	return -1
+}
+
+func stripExportPrefix(s string) string {
+	if len(s) > 6 && strings.EqualFold(s[:6], "export") && (s[6] == ' ' || s[6] == '\t') {
+		return s[6:]
+	}
+	return s
+}
+
+func dotEnvTrailingComment(after string) (off int, valid bool) {
+	at := len(after) - len(str.TrimLeft(after))
+	if at >= len(after) {
+		return -1, true
+	}
+	if after[at] == '#' || after[at] == ';' {
+		return at, true
+	}
+	return -1, false
+}
+
+func parseDotEnvAssignment(line string, lineNumber int) (string, string, error) {
+	line = strings.TrimSpace(stripExportPrefix(line))
 
 	key, value, ok := strings.Cut(line, "=")
 	if !ok {
@@ -182,8 +262,7 @@ func parseQuotedValue(input string, mode quoteMode, lineNumber int) (string, err
 			continue
 		}
 		if ch == quote {
-			rest := strings.TrimSpace(input[i+1:])
-			if rest != "" && rest[0] != '#' && rest[0] != ';' {
+			if _, ok := dotEnvTrailingComment(input[i+1:]); !ok {
 				return "", diag.Newf(
 					diag.ClassParse,
 					"dotenv line %d: unexpected content after quoted value",
@@ -201,7 +280,7 @@ func parseQuotedValue(input string, mode quoteMode, lineNumber int) (string, err
 	)
 }
 
-func stripInlineComment(value string) string {
+func inlineCommentOffset(value string) int {
 	inWhitespace := false
 	for i := 0; i < len(value); i++ {
 		switch value[i] {
@@ -209,12 +288,19 @@ func stripInlineComment(value string) string {
 			inWhitespace = true
 		case '#', ';':
 			if i == 0 || inWhitespace {
-				return strings.TrimSpace(value[:i])
+				return i
 			}
 			inWhitespace = false
 		default:
 			inWhitespace = false
 		}
+	}
+	return -1
+}
+
+func stripInlineComment(value string) string {
+	if i := inlineCommentOffset(value); i >= 0 {
+		value = value[:i]
 	}
 	return strings.TrimSpace(value)
 }
