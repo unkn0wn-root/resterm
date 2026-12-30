@@ -90,18 +90,18 @@ func inlineAt(t *testing.T, content string, line int) *restfile.Request {
 	if err := parser.Check(doc); err != nil {
 		t.Fatal(err)
 	}
-	req, err := requestAtCursor(doc, line)
+	req, err := requestAtCursor(doc, cursorAt(content, line))
 	if err != nil {
 		t.Fatalf("requestAtCursor: %v", err)
 	}
 	return req
 }
 
-func fileLine(content string, line int) int {
+func cursorAt(content string, line int) requestEditor {
 	ed := newRequestEditor()
 	ed.SetValue(content)
 	ed.JumpTo(line - 1)
-	return currentFileLine(ed)
+	return ed
 }
 
 func TestRequestAtCursorURL(t *testing.T) {
@@ -132,7 +132,7 @@ func TestRequestAtCursorBeforeRequestsReturnsNil(t *testing.T) {
 	content := "# preface\n\n### first\nGET https://example.com/one\n"
 	doc := parser.Parse("sample.http", []byte(content))
 
-	req, err := requestAtCursor(doc, 1)
+	req, err := requestAtCursor(doc, cursorAt(content, 1))
 	if err != nil {
 		t.Fatalf("requestAtCursor: %v", err)
 	}
@@ -173,7 +173,7 @@ func TestRequestAtCursorAfterLastRequest(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			req, err := requestAtCursor(doc, fileLine(content, tt.line))
+			req, err := requestAtCursor(doc, cursorAt(content, tt.line))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -250,12 +250,11 @@ func TestRequestAtCursorReportsCurlError(t *testing.T) {
 		{"bad option value", first + bad, 5, `curl: time: invalid duration "abc"`},
 		{"no URL", first + "curl\n", 5, "curl: curl command missing URL"},
 		{"blank line under the command", first + bad + "\n", 6, `curl: time: invalid duration "abc"`},
-		{"note under the command", first + bad + "# note\n", 6, `curl: time: invalid duration "abc"`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			doc := parser.Parse("sample.http", []byte(tt.content))
 
-			req, err := requestAtCursor(doc, tt.line)
+			req, err := requestAtCursor(doc, cursorAt(tt.content, tt.line))
 			if err == nil || err.Error() != tt.want {
 				t.Fatalf("err = %v, want %s (req=%+v)", err, tt.want, req)
 			}
@@ -283,13 +282,17 @@ func TestRequestAtCursorBelowCurlCommand(t *testing.T) {
 		{"URL under a note and a failing command", first + bad + "# note\n" + four, 7, "GET", "https://example.com/four"},
 		{"URL under a command", first + good + four, 6, "GET", "https://example.com/four"},
 		{"command above a URL", first + good + four, 5, "PUT", "https://example.com/three"},
-		{"note under a command", first + good + "# note\n", 6, "PUT", "https://example.com/three"},
+		{"empty line under a command", first + good + "\nnote\n", 6, "PUT", "https://example.com/three"},
+		{"line of spaces under a command", first + good + "  \nnote\n", 6, "PUT", "https://example.com/three"},
+		{"last empty line under a command", first + good, 6, "PUT", "https://example.com/three"},
+		{"empty line under a URL", first + four + "\nnote\n", 6, "GET", "https://example.com/four"},
+		{"last empty line under a URL", first + four, 6, "GET", "https://example.com/four"},
 		{"URL line of a split command", first + split, 6, "PUT", "https://example.com/three"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			doc := parser.Parse("sample.http", []byte(tt.content))
 
-			req, err := requestAtCursor(doc, tt.line)
+			req, err := requestAtCursor(doc, cursorAt(tt.content, tt.line))
 			if err != nil {
 				t.Fatalf("requestAtCursor: %v", err)
 			}
@@ -302,6 +305,20 @@ func TestRequestAtCursorBelowCurlCommand(t *testing.T) {
 
 func TestRequestAtCursorNotBelowCurlCommand(t *testing.T) {
 	const curl = "curl -X DELETE https://a.test\n"
+	for _, text := range []string{
+		"note", "# note", "// http://b.test", "X-A: b", "ET users", "dlete http://b.test",
+		"http://b.test/new item", "http://b.test/new item HTTP/3", "http://b.test?q=a # note", "b.test/new",
+	} {
+		content := curl + text + "\n\n### B\nGET https://b.test\n"
+		doc := parser.Parse("sample.http", []byte(content))
+		if err := parser.Check(doc); err != nil {
+			t.Fatal(err)
+		}
+		if req, err := requestAtCursor(doc, cursorAt(content, 2)); err != nil || req != nil {
+			t.Errorf("%q: got %+v, %v, want no request", text, req, err)
+		}
+	}
+
 	for name, tt := range map[string]struct {
 		content string
 		line    int
@@ -312,12 +329,15 @@ func TestRequestAtCursorNotBelowCurlCommand(t *testing.T) {
 		"separator":                        {curl + "### B\n# note\n", 2},
 		"note in the next block":           {curl + "### B\n# note\n", 3},
 		"line above":                       {"note\n" + curl, 1},
+		"second empty line at the end":     {curl + "\n", 3},
+		"third empty line at the end":      {curl + "\n\n", 4},
+		"second empty line below a URL":    {"https://a.test\n\n\nnote\n", 3},
 		"note below a URL":                 {"https://a.test\nnote\n", 2},
 		"note between a URL and a command": {"https://a.test\nnote\n" + curl, 2},
 		"note below a command and a URL":   {curl + "https://a.test\nnote\n", 3},
 	} {
 		doc := parser.Parse("sample.http", []byte(tt.content))
-		if req, err := requestAtCursor(doc, tt.line); err != nil || req != nil {
+		if req, err := requestAtCursor(doc, cursorAt(tt.content, tt.line)); err != nil || req != nil {
 			t.Errorf("%s: got %+v, %v, want no request", name, req, err)
 		}
 	}
@@ -327,7 +347,7 @@ func TestRequestAtCursorSkipsNonCurlLine(t *testing.T) {
 	content := "### first\nDELETE https://example.com/one\n\n###\ncurly https://example.com/three\n"
 	doc := parser.Parse("sample.http", []byte(content))
 
-	req, err := requestAtCursor(doc, 5)
+	req, err := requestAtCursor(doc, cursorAt(content, 5))
 	if err != nil {
 		t.Fatalf("requestAtCursor: %v", err)
 	}
@@ -357,7 +377,8 @@ func TestInlineCurlShellTail(t *testing.T) {
 			t.Errorf("%s: request = %+v, want only the curl command", tail, req)
 		}
 	}
-	req, err := requestAtCursor(parser.Parse("sample.http", []byte("curl "+url+" https://example.com/four")), 1)
+	two := "curl " + url + " https://example.com/four"
+	req, err := requestAtCursor(parser.Parse("sample.http", []byte(two)), cursorAt(two, 1))
 	if err == nil || req != nil {
 		t.Errorf("two URLs: request = %+v, err = %v, want an error", req, err)
 	}

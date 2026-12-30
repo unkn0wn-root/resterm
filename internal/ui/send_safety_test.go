@@ -58,7 +58,7 @@ func TestRequestAtCursorIgnoresText(t *testing.T) {
 				continue
 			}
 			for at := range strings.Count(src, "\n") + 1 {
-				req, err := requestAtCursor(doc, at+1)
+				req, err := requestAtCursor(doc, cursorAt(src, at+1))
 				if err != nil || req != nil && !strings.HasSuffix(req.URL, "/safe") {
 					t.Errorf("%s with %q: line %d sends %+v, err %v", place, line, at+1, req, err)
 				}
@@ -110,7 +110,7 @@ func TestRequestAtCursorStaysInBlock(t *testing.T) {
 		}
 		got := ""
 		for at := 7; at <= 7+strings.Count(line, "\n"); at++ {
-			req, err := requestAtCursor(doc, at)
+			req, err := requestAtCursor(doc, cursorAt(src, at))
 			if err != nil {
 				t.Errorf("%q: %v", line, err)
 				break
@@ -223,10 +223,7 @@ func TestSendNothingFromOtherFiles(t *testing.T) {
 	t.Cleanup(m.fileWatcher.Stop)
 	m.editor.SetValue("http://a.test/x\n")
 	m.moveCursorToLine(2)
-	if req, err := requestAtCursor(
-		m.syncDocument(),
-		currentFileLine(m.editor),
-	); err != nil || req == nil ||
+	if req, err := requestAtCursor(m.syncDocument(), m.editor); err != nil || req == nil ||
 		req.URL != "http://a.test/x" {
 		t.Errorf("a new file without a name: request %+v, err %v, want the URL", req, err)
 	}

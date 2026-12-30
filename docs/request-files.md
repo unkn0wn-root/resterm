@@ -20,7 +20,7 @@ If a block contains directives or a script but no request line, check the first 
 
 ### Bare URLs and curl commands
 
-To send a URL by itself or a pasted `curl` command, use the editor. Place the cursor on the URL or command. The lines just below a command also work. Press `Ctrl+Enter`.
+To send a URL by itself or a pasted `curl` command, use the editor. Place the cursor on the URL, anywhere in the command or on the blank line just below it. Press `Ctrl+Enter`.
 
 Use a separate `###` block for pasted commands and bare URLs. Mixing them with a request line is a parse error. Inside a request body, they count as data.
 

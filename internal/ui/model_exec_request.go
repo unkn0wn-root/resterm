@@ -2,7 +2,6 @@ package ui
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/unkn0wn-root/resterm/internal/curl"
@@ -11,20 +10,27 @@ import (
 
 // Use the parser's ranges. Reading the cursor line in isolation could send
 // a request embedded in a comment, script or body.
-func requestAtCursor(doc *restfile.Document, line int) (*restfile.Request, error) {
-	if req, _ := requestAtLine(doc, line); req != nil {
+func requestAtCursor(doc *restfile.Document, ed requestEditor) (*restfile.Request, error) {
+	if req, _ := requestAtLine(doc, currentFileLine(ed)); req != nil {
 		return req, nil
 	}
-	return inlineAtLine(doc, line)
+	return inlineAtCursor(doc, ed)
 }
 
-func inlineAtLine(doc *restfile.Document, line int) (*restfile.Request, error) {
-	for _, item := range slices.Backward(doc.Inline) {
-		if line < item.LineRange.Start {
-			continue
+// Pasting a command with a final newline leaves the cursor one line below it.
+func inlineAtCursor(doc *restfile.Document, ed requestEditor) (*restfile.Request, error) {
+	if doc == nil {
+		return nil, nil
+	}
+	line := currentCursorLine(ed)
+	empty := strings.TrimSpace(string(ed.LineRunes(line-1))) == ""
+	for _, item := range doc.Inline {
+		end := item.LineRange.End
+		if empty {
+			end++
 		}
-		if line > item.LineRange.End && !isBelowCurl(doc, item, line) {
-			return nil, nil
+		if line < item.LineRange.Start || line > end {
+			continue
 		}
 		if item.Request != nil {
 			return item.Request, nil
@@ -37,12 +43,4 @@ func inlineAtLine(doc *restfile.Document, line int) (*restfile.Request, error) {
 		return req, nil
 	}
 	return nil, nil
-}
-
-func isBelowCurl(doc *restfile.Document, item restfile.Inline, line int) bool {
-	if item.Request != nil || line > item.Block.End {
-		return false
-	}
-	between := strings.Split(string(doc.Raw), "\n")[item.LineRange.End : line-1]
-	return !slices.ContainsFunc(between, func(s string) bool { return strings.TrimSpace(s) == "" })
 }

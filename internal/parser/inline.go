@@ -187,8 +187,5 @@ func (b *documentBuilder) endInline() {
 	if r.curl != nil && r.curl.cmd.Open() && !r.refused {
 		b.refuse(r.curl.start, errCurlQuote.Error())
 	}
-	for _, item := range r.inline {
-		item.Block = restfile.LineRange{Start: r.startLine, End: r.startLine + len(r.originalLines) - 1}
-		b.doc.Inline = append(b.doc.Inline, item)
-	}
+	b.doc.Inline = append(b.doc.Inline, r.inline...)
 }

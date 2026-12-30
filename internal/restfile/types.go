@@ -753,7 +753,6 @@ type Inline struct {
 	Curl      string
 	Request   *Request
 	LineRange LineRange
-	Block     LineRange
 }
 
 // SecretValues are unresolved, as written in the file.
