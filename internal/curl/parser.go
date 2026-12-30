@@ -67,16 +67,6 @@ func splitHeader(header string) (string, string) {
 	return name, value
 }
 
-func stripPromptPrefix(token string) string {
-	trimmed := strings.TrimSpace(token)
-	for _, prefix := range promptPrefixes {
-		if strings.HasPrefix(trimmed, prefix) {
-			trimmed = strings.TrimSpace(trimmed[len(prefix):])
-		}
-	}
-	return trimmed
-}
-
 func sanitizeURL(raw string) string {
 	return strings.Trim(raw, urlQuoteChars)
 }

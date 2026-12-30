@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/unkn0wn-root/resterm/internal/curl"
+	"github.com/unkn0wn-root/resterm/internal/curl/shell"
 	"github.com/unkn0wn-root/resterm/internal/http/version"
 	httpbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/http"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
@@ -44,7 +45,7 @@ func inlineCurlRequest(lines []string, lineNumber int) (*restfile.Request, error
 		return nil, nil
 	}
 
-	start, end, command := curl.ExtractCommand(lines, idx)
+	start, end, command := shell.ExtractCommand(lines, idx)
 	if command == "" {
 		return nil, nil
 	}

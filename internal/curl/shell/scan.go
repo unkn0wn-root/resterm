@@ -1,27 +1,75 @@
-package curl
+package shell
 
 import (
 	"strings"
 )
 
+const (
+	cmdCurl    = "curl"
+	cmdSudo    = "sudo"
+	cmdEnv     = "env"
+	cmdCommand = "command"
+	cmdTime    = "time"
+	cmdNoGlob  = "noglob"
+)
+
+const shortOptTokenLen = 2 // length of "-x" when the value is separate
+
+var promptPrefixes = []string{"$", "%", ">", "!"}
+
+// Command collects a pasted command across lines.
+type Command struct {
+	state tokenState
+	text  strings.Builder
+}
+
+// Add reports whether an open quote or trailing backslash requires another line.
+func (c *Command) Add(line string) (more bool) {
+	quoted := c.Open()
+	if !quoted {
+		line = strings.Trim(line, " \t")
+	}
+	if c.text.Len() > 0 {
+		sep := byte(' ')
+		if quoted {
+			sep = '\n'
+		}
+		c.text.WriteByte(sep)
+	}
+
+	more = lineContinues(line)
+	if more {
+		line = line[:len(line)-1]
+	}
+	c.text.WriteString(line)
+	rs := []rune(line)
+	for i := 0; i < len(rs); i++ {
+		_, _ = c.state.advance(rs, &i, tokenOptions{})
+	}
+	return more || c.Open()
+}
+
+// Open reports whether the next line starts inside a quoted argument.
+func (c *Command) Open() bool {
+	return c.state.open()
+}
+
+func (c *Command) String() string {
+	return strings.TrimSpace(c.text.String())
+}
+
 func SplitCommands(src string) []string {
 	lines := strings.Split(src, "\n")
-	out := make([]string, 0, len(lines))
-	for i := 0; i < len(lines); {
-		line := strings.TrimSpace(lines[i])
-		if line == "" || !IsStartLine(line) {
-			i++
+	var out []string
+	for i := 0; i < len(lines); i++ {
+		if !IsCurl(lines[i]) {
 			continue
 		}
-		_, e, cmd := ExtractCommand(lines, i)
-		if cmd != "" {
-			out = append(out, cmd)
-		}
-		if e <= i {
+		var c Command
+		for c.Add(lines[i]) && i+1 < len(lines) {
 			i++
-		} else {
-			i = e + 1
 		}
+		out = append(out, c.String())
 	}
 	return out
 }
@@ -36,7 +84,7 @@ func ExtractCommand(lines []string, cursor int) (start int, end int, cmd string)
 			}
 			break
 		}
-		if IsStartLine(trimmed) {
+		if IsCurl(trimmed) {
 			start = i
 			break
 		}
@@ -45,81 +93,34 @@ func ExtractCommand(lines []string, cursor int) (start int, end int, cmd string)
 		return -1, -1, ""
 	}
 
-	st := &scanState{}
-	var b strings.Builder
-	end = start
+	var c Command
 	for i := start; i < len(lines); i++ {
-		line := lines[i]
-		openBefore := st.open()
-		if strings.TrimSpace(line) == "" && i > start && !openBefore {
+		if i > start && !c.Open() && strings.TrimSpace(lines[i]) == "" {
 			break
 		}
-
-		seg := line
-		if !openBefore {
-			seg = strings.TrimLeft(seg, " \t")
-		}
-		if !openBefore {
-			seg = strings.TrimRight(seg, " \t")
-		}
-
-		cont := lineContinues(seg)
-		if cont {
-			seg = seg[:len(seg)-1]
-		}
-
-		if b.Len() > 0 {
-			if openBefore {
-				b.WriteByte('\n')
-			} else {
-				b.WriteByte(' ')
-			}
-		}
-
-		b.WriteString(seg)
-		st.consume(seg)
 		end = i
-		if cont {
-			st.resetEsc()
-			continue
+		if !c.Add(lines[i]) {
+			break
 		}
-		if st.open() {
-			continue
-		}
-		break
 	}
-
-	return start, end, strings.TrimSpace(b.String())
+	return start, end, c.String()
 }
 
-func IsStartLine(line string) bool {
-	line = strings.TrimSpace(line)
-	if line == "" {
-		return false
-	}
-	line = stripPromptPrefix(line)
-	line = stripCurlPrefixes(line)
-	line = strings.TrimSpace(line)
+// IsCurl looks past shell prompts and wrappers such as sudo.
+func IsCurl(line string) bool {
+	line = strings.TrimSpace(stripCurlPrefixes(TrimPrompt(line)))
 	return strings.HasPrefix(line, cmdCurl+" ") || line == cmdCurl
 }
 
-type scanState struct {
-	token TokenState
-}
-
-func (s *scanState) consume(v string) {
-	rs := []rune(v)
-	for i := 0; i < len(rs); i++ {
-		_, _ = s.token.advance(rs, &i, tokenOptions{})
+// TrimPrompt strips prompt markers followed by whitespace.
+func TrimPrompt(token string) string {
+	trimmed := strings.TrimSpace(token)
+	for _, prefix := range promptPrefixes {
+		if strings.HasPrefix(trimmed, prefix) {
+			trimmed = strings.TrimSpace(trimmed[len(prefix):])
+		}
 	}
-}
-
-func (s *scanState) open() bool {
-	return s.token.Open()
-}
-
-func (s *scanState) resetEsc() {
-	s.token.ResetEscape()
+	return trimmed
 }
 
 func lineContinues(v string) bool {
@@ -180,7 +181,7 @@ func nextTok(line string) (string, string) {
 	// parse a single shell style token to handle quoted prefix args without splitting on spaces.
 	rs := []rune(line)
 	var b strings.Builder
-	var st TokenState
+	var st tokenState
 	i := 0
 	for i < len(rs) {
 		r := rs[i]
@@ -195,7 +196,7 @@ func nextTok(line string) (string, string) {
 			i++
 			continue
 		}
-		if !st.InQuote() && isWhitespace(r) {
+		if !st.inQuote() && isWhitespace(r) {
 			break
 		}
 		b.WriteRune(r)

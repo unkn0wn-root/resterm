@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/unkn0wn-root/resterm/internal/curl/shell"
 	"github.com/unkn0wn-root/resterm/internal/str"
 )
 
@@ -34,12 +35,12 @@ func ParseCommandsInfo(command string) ([]Res, error) {
 // redirects and later commands that are no part of the request.
 func curlArgs(line string) (args []string, ignored string, err error) {
 	rs := []rune(line)
-	toks, err := splitTokens(rs)
+	toks, err := shell.Split(rs)
 	if err != nil {
 		return nil, "", err
 	}
-	at := slices.IndexFunc(toks, func(t token) bool {
-		return t.kind == tokWord && strings.EqualFold(stripPromptPrefix(t.text), cmdCurl)
+	at := slices.IndexFunc(toks, func(t shell.Token) bool {
+		return t.Kind == shell.Word && strings.EqualFold(shell.TrimPrompt(t.Text), cmdCurl)
 	})
 	if at < 0 {
 		return nil, "", errNotCurlCommand
@@ -50,21 +51,21 @@ func curlArgs(line string) (args []string, ignored string, err error) {
 	toks = toks[at+1:]
 	for i := 0; i < len(toks); i++ {
 		t := toks[i]
-		if t.kind == tokWord {
-			args = append(args, t.text)
+		if t.Kind == shell.Word {
+			args = append(args, t.Text)
 			continue
 		}
-		if t.kind == tokEnd {
+		if t.Kind == shell.End {
 			// A lone separator drops nothing. Chrome ends each copied command with ; or &.
 			if i+1 < len(toks) {
-				skip(t.start, len(rs))
+				skip(t.Start, len(rs))
 			}
 			break
 		}
-		if i+1 < len(toks) && toks[i+1].kind == tokWord {
+		if i+1 < len(toks) && toks[i+1].Kind == shell.Word {
 			i++
 		}
-		skip(t.start, toks[i].end)
+		skip(t.Start, toks[i].End)
 	}
 	return args, str.FoldLines(strings.Join(skipped, " ")), nil
 }

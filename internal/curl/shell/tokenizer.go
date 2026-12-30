@@ -1,4 +1,4 @@
-package curl
+package shell
 
 import (
 	"fmt"
@@ -6,27 +6,27 @@ import (
 	"strings"
 )
 
-type tokenKind uint8
+type Kind uint8
 
 const (
-	tokWord     tokenKind = iota
-	tokRedirect           // such as > or 2>>, the next word is its target
-	tokEnd                // |, &, ; or #, where a shell command ends
+	Word     Kind = iota
+	Redirect      // includes the file descriptor in 2>>
+	End           // command separator or comment
 )
 
-// token is one piece of a shell command line. It spans the runes from start to end.
-type token struct {
-	kind       tokenKind
-	text       string
-	start, end int
+// Token offsets count runes in the original command.
+type Token struct {
+	Kind       Kind
+	Text       string
+	Start, End int
 }
 
 type lexState struct {
-	token  TokenState
+	token  tokenState
 	rs     []rune
 	start  int
 	buf    strings.Builder
-	out    []token
+	out    []Token
 	quoted bool // the word has a quoted or escaped rune
 }
 
@@ -38,18 +38,15 @@ func (st *lexState) empty() bool {
 	return st.buf.Len() == 0 && !st.quoted
 }
 
-// flush ends the current word at i. The next one starts at next.
 func (st *lexState) flush(i, next int) {
 	if !st.empty() {
-		st.out = append(st.out, token{kind: tokWord, text: st.buf.String(), start: st.start, end: i})
+		st.out = append(st.out, Token{Kind: Word, Text: st.buf.String(), Start: st.start, End: i})
 	}
 	st.buf.Reset()
 	st.quoted = false
 	st.start = next
 }
 
-// redirect reads the operator at i, with the descriptor in front of it, and
-// returns the position after it.
 func (st *lexState) redirect(i int) int {
 	end := i + 1
 	for end < len(st.rs) && strings.ContainsRune("<>&|", st.rs[end]) {
@@ -60,12 +57,11 @@ func (st *lexState) redirect(i int) int {
 		st.buf.Reset()
 	}
 	st.flush(i, end)
-	st.out = append(st.out, token{kind: tokRedirect, start: i, end: end})
+	st.out = append(st.out, Token{Kind: Redirect, Start: i, End: end})
 	return end
 }
 
-// endsCommand reports whether the shell command ends at rest. Inside a word
-// without quotes & and ; are text, as in a pasted URL such as /a?b=1&c=2.
+// Pasted URLs often lack quotes. Keep separators inside words like /a?b=1&c=2.
 func (st *lexState) endsCommand(rest []rune) bool {
 	switch rest[0] {
 	case '|':
@@ -80,10 +76,8 @@ func (st *lexState) endsCommand(rest []rune) bool {
 	}
 }
 
-// Shell-style tokenization with single quotes (literal), double quotes (escape-aware),
-// ANSI-C $'...' quoting, and backslash escaping. Single quotes disable escaping.
-// Double quotes respect backslashes so you can have \"inside\" strings.
-func splitTokens(rs []rune) ([]token, error) {
+// Split tokenizes a pasted shell command.
+func Split(rs []rune) ([]Token, error) {
 	st := &lexState{rs: rs}
 	opts := tokenOptions{decodeANSI: true, allowLineContinuation: true}
 
@@ -101,18 +95,17 @@ func splitTokens(rs []rune) ([]token, error) {
 				st.add(step.r)
 			}
 			switch {
-			case step.emit || st.token.Open():
-				// A quote makes a word even when it stays empty, as in -A ''.
+			case step.emit || st.token.open():
+				// Preserve empty arguments such as -A ''.
 				st.quoted = true
-			case st.empty() && !st.token.Escaping():
-				// A line continuation before a word is not part of it.
+			case st.empty() && !st.token.escaping():
 				st.start = i + 1
 			}
 			continue
 		}
 
 		switch {
-		case st.token.InQuote():
+		case st.token.inQuote():
 			st.add(r)
 		case isWhitespace(r):
 			st.flush(i, i+1)
@@ -125,17 +118,17 @@ func splitTokens(rs []rune) ([]token, error) {
 			i = st.redirect(i) - 1
 		case st.endsCommand(rs[i:]):
 			st.flush(i, i+1)
-			st.out = append(st.out, token{kind: tokEnd, start: i, end: i + 1})
+			st.out = append(st.out, Token{Kind: End, Start: i, End: i + 1})
 		default:
 			st.add(r)
 		}
 	}
 
-	if st.token.Escaping() {
+	if st.token.escaping() {
 		return nil, fmt.Errorf("unterminated escape sequence")
 	}
 
-	if st.token.Open() {
+	if st.token.open() {
 		return nil, fmt.Errorf("unterminated quoted string")
 	}
 
@@ -143,8 +136,7 @@ func splitTokens(rs []rune) ([]token, error) {
 	return st.out, nil
 }
 
-// startsPlaceholder reports whether rest starts a placeholder such as <id>. It
-// is text, because copied examples leave it unquoted.
+// Treat <id> in a pasted URL as a placeholder before checking for redirects.
 func startsPlaceholder(rest []rune) bool {
 	if rest[0] != '<' {
 		return false

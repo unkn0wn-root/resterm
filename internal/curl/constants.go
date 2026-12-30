@@ -1,15 +1,6 @@
 package curl
 
-const (
-	cmdCurl    = "curl"
-	cmdSudo    = "sudo"
-	cmdEnv     = "env"
-	cmdCommand = "command"
-	cmdTime    = "time"
-	cmdNoGlob  = "noglob"
-)
-
-var promptPrefixes = []string{"$", "%", ">", "!"}
+const cmdCurl = "curl"
 
 const (
 	headerContentType    = "Content-Type"
@@ -35,5 +26,4 @@ const (
 	boundaryHashLength       = 12 // bytes of SHA-256 used for multipart boundary
 	urlQuoteChars            = "\"'"
 	authHeaderBasicPrefix    = "Basic "
-	shortOptTokenLen         = 2 // length of "-x" when the value is separate
 )

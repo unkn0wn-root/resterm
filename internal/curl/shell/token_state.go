@@ -1,4 +1,4 @@
-package curl
+package shell
 
 type tokenOptions struct {
 	decodeANSI            bool
@@ -12,7 +12,7 @@ type tokenStep struct {
 	handled bool
 }
 
-type TokenState struct {
+type tokenState struct {
 	inSingle bool
 	inDouble bool
 	inANSI   bool
@@ -20,24 +20,19 @@ type TokenState struct {
 	skipLF   bool
 }
 
-func (s *TokenState) Open() bool {
+func (s *tokenState) open() bool {
 	return s.inSingle || s.inDouble || s.inANSI
 }
 
-func (s *TokenState) InQuote() bool {
+func (s *tokenState) inQuote() bool {
 	return s.inSingle || s.inDouble
 }
 
-func (s *TokenState) Escaping() bool {
+func (s *tokenState) escaping() bool {
 	return s.escape
 }
 
-func (s *TokenState) ResetEscape() {
-	s.escape = false
-	s.skipLF = false
-}
-
-func (s *TokenState) advance(rs []rune, i *int, opts tokenOptions) (tokenStep, error) {
+func (s *tokenState) advance(rs []rune, i *int, opts tokenOptions) (tokenStep, error) {
 	r := rs[*i]
 
 	if s.skipLF {
