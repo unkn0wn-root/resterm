@@ -11,6 +11,14 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
+func dataValues(src map[string]string) vars.NameMap[vars.Value] {
+	var out vars.NameMap[vars.Value]
+	for name, text := range src {
+		out.Set(name, vars.Value{Text: text, Final: true})
+	}
+	return out
+}
+
 func TestStandaloneRequestEvaluatesRunVarsPerExecution(t *testing.T) {
 	doc, req := parseDoc(t, `### one
 # @name one

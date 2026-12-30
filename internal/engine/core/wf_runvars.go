@@ -15,7 +15,8 @@ type runVarSet struct {
 }
 
 func (r *wfRun) evalWorkflowRunVars(ctx context.Context) {
-	sc := request.RunScope{Overlay: r.vars}
+	overlay, _ := r.overlay(ctx, restfile.WorkflowStep{Line: r.pl.Workflow.LineRange.Start}, nil, nil)
+	sc := request.RunScope{Overlay: overlay}
 	r.wfRunVars.vals, r.wfRunVars.err = r.dep.EvalRunVars(
 		ctx,
 		r.doc,
@@ -30,7 +31,7 @@ func (r *wfRun) evalWorkflowRunVars(ctx context.Context) {
 func (r *wfRun) runVarsFor(
 	ctx context.Context,
 	req *restfile.Request,
-	overlay vars.NameMap[string],
+	overlay vars.NameMap[vars.Value],
 ) (vars.NameMap[string], error) {
 	wf := r.wfRunVars
 	if wf.err != nil || req == nil {

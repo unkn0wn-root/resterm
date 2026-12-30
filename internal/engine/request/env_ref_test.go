@@ -10,7 +10,6 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/rts"
-	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
 func absentKey(t *testing.T, label string) string {
@@ -184,7 +183,7 @@ GET http://example.test
 X-Template: {{token}}
 `)
 		sent := sendRequest(t, doc, req, envWith(t, "dev", nil), ExecOptions{
-			Run: &RunScope{Overlay: vars.CollectNames(map[string]string{"token": literal})},
+			Run: &RunScope{Overlay: dataValues(map[string]string{"token": literal})},
 		})
 		if got := sent.wire.Header.Get("X-Template"); got != literal {
 			t.Fatalf("workflow value = %q, want the text unchanged", got)

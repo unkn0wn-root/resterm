@@ -675,6 +675,9 @@ func (f flow) RunPreRequest() *xexec.RequestResult {
 	if !x.preview() && x.req.InteractiveWebSocket() && x.onWS == nil {
 		return x.rejectInteractiveWebSocket()
 	}
+	if err := x.run.Err; err != nil {
+		return x.fail(err, "Workflow value evaluation failed")
+	}
 	x.eng.ResolveInheritedAuth(x.doc, x.req)
 
 	vv := cloneStringMap(x.baseVars)

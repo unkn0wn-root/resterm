@@ -7,7 +7,6 @@ import (
 	engcfg "github.com/unkn0wn-root/resterm/internal/engine"
 	"github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/rts"
-	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
 const namedRefTarget = "RESTERM_NAMED_TARGET"
@@ -64,7 +63,7 @@ GET http://example.test
 X-Token: {{token}}
 `)
 		sent := sendRequest(t, doc, req, envWith(t, "dev", nil), ExecOptions{
-			Run: &RunScope{Overlay: vars.CollectNames(map[string]string{"picked": "RESTERM_NAMED_HIJACK"})},
+			Run: &RunScope{Overlay: dataValues(map[string]string{"picked": "RESTERM_NAMED_HIJACK"})},
 		})
 		if got := sent.wire.Header.Get("X-Token"); got != "declared-value" {
 			t.Fatalf("X-Token = %q, want the declared name to stand", got)
@@ -226,7 +225,7 @@ func TestOnlyDocumentSourcesMayNameAReference(t *testing.T) {
 		if !s.traits().allowsEnvRef {
 			t.Fatalf("%s disallows references; its values would stop naming them", s.traits().label)
 		}
-		if len(declarations(s, nil, nil)) != 0 {
+		if len(declarations(s, varSources{})) != 0 {
 			t.Fatalf("%s produced declarations from an empty document", s.traits().label)
 		}
 	}

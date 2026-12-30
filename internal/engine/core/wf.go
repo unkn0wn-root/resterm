@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -43,7 +42,7 @@ type wfRun struct {
 	doc        request.RunDoc
 	idx        int
 	seq        int
-	vars       vars.NameMap[string]
+	vars       vars.NameMap[vars.Value]
 	wfRunVars  runVarSet
 	reqRunVars map[*restfile.Request]runVarSet
 	done       bool
@@ -142,7 +141,6 @@ func RunPlan(ctx context.Context, dep Dep, sink Sink, pl *WorkflowPlan) error {
 		ectx:       emitCtx(ctx),
 		pl:         pl,
 		doc:        dep.RunDoc(pl.Doc),
-		vars:       vars.CollectNames(pl.Vars),
 		reqRunVars: make(map[*restfile.Request]runVarSet),
 		skip:       true,
 	}
@@ -208,6 +206,7 @@ func (r *wfRun) runReqStep(
 		})
 	}
 
+	before := r.vars.Clone()
 	sc, vv, err := r.stepScope(ctx, step, req)
 	if err != nil {
 		return r.failStep(ctx, step, req, branch, err)
@@ -284,6 +283,8 @@ func (r *wfRun) runReqStep(
 		})
 	}
 
+	// The step's own values are evaluated again for each item.
+	r.vars = before
 	reqKey, wfKey := restfile.WorkflowVarKeys(spec.Var, r.pl.WfVars)
 	at := r.doc.At(req, spec.Line)
 	for i, item := range items {
@@ -313,14 +314,7 @@ func (r *wfRun) runReqStep(
 		}
 
 		loop := sc
-		loop.Overlay = sc.Overlay.Clone()
-		if wfKey != "" {
-			r.vars.Set(wfKey, itemStr)
-			loop.Overlay.Set(wfKey, itemStr)
-		}
-		if reqKey != "" {
-			loop.Overlay.Set(reqKey, itemStr)
-		}
+		loop.Overlay, loop.Err = r.overlay(ctx, step, req, map[string]string{wfKey: itemStr, reqKey: itemStr})
 		loc := rts.Local(spec.Var, item)
 		vv := r.dep.CollectVariables(r.pl.Doc, req, r.pl.Run.Env, loop)
 
@@ -533,14 +527,49 @@ func (r *wfRun) stepScope(
 	step restfile.WorkflowStep,
 	req *restfile.Request,
 ) (request.RunScope, map[string]string, error) {
-	applyVars(&r.vars, step.Vars)
-	sc := request.RunScope{Overlay: stepExtras(r.vars, step.Vars)}
+	var sc request.RunScope
+	sc.Overlay, sc.Err = r.overlay(ctx, step, req, nil)
 	run, err := r.runVarsFor(ctx, req, sc.Overlay)
 	if err != nil {
 		return sc, nil, err
 	}
 	sc.RunVars = run
 	return sc, r.dep.CollectVariables(r.pl.Doc, req, r.pl.Run.Env, sc), nil
+}
+
+// overlay resolves step variables over workflow defaults. Loop items take
+// precedence over both and are always literal. Only step errors are fatal
+// here, since a workflow default may depend on a later response.
+func (r *wfRun) overlay(
+	ctx context.Context,
+	step restfile.WorkflowStep,
+	req *restfile.Request,
+	item map[string]string,
+) (vars.NameMap[vars.Value], error) {
+	var loop vars.NameMap[vars.Value]
+	for name, text := range item {
+		loop.Set(name, vars.Value{Text: text, Final: true})
+	}
+	eval := func(base vars.NameMap[vars.Value], written map[string]string) (vars.NameMap[vars.Value], error) {
+		sc := request.RunScope{Overlay: base, RunVars: r.wfRunVars.vals}
+		return r.dep.EvalWorkflowVars(ctx, r.doc, req, r.pl.Run.Env, sc, written, step.Line)
+	}
+
+	out := r.vars.Clone()
+	out.Merge(loop)
+	written := maps.Clone(r.pl.Vars)
+	maps.DeleteFunc(written, func(name, _ string) bool { return out.Has(name) })
+	out, _ = eval(out, written)
+	out, err := eval(out, step.Vars)
+	out.Merge(loop)
+
+	for name, val := range out.All() {
+		_, byStep := step.Vars[name]
+		if restfile.IsWorkflowScopedVar(name) && (byStep || loop.Has(name)) {
+			r.vars.Set(name, val)
+		}
+	}
+	return out, err
 }
 
 func (r *wfRun) emitManualStep(
@@ -955,20 +984,6 @@ func normWfStep(step *restfile.WorkflowStep, fail restfile.WorkflowFailureMode) 
 	if step.OnFailure == "" {
 		step.OnFailure = fail
 	}
-}
-
-func applyVars(dst *vars.NameMap[string], vals map[string]string) {
-	for _, k := range slices.Sorted(maps.Keys(vals)) {
-		if restfile.IsWorkflowScopedVar(k) {
-			dst.Set(k, vals[k])
-		}
-	}
-}
-
-func stepExtras(base vars.NameMap[string], vals map[string]string) vars.NameMap[string] {
-	out := base.Clone()
-	out.SetMap(vals)
-	return out
 }
 
 // Branch and iteration details need to look the same in engine events, reports, and the UI.

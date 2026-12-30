@@ -35,6 +35,7 @@ Key directives and tokens:
 - `@step <optional-alias>` defines an execution step. Supply `using=<RequestName>` (required, `run=` works too), `on-failure=<...>` for per-step overrides, `expect.status` / `expect.statuscode`, and any number of `vars.*` assignments. The alias is the first word, so quote it when it holds spaces or an equals sign (`@step "Create Account" using=CreateUser`). `name=` sets it instead when the step starts with an option.
 - `vars.request.*` keys add step-scoped values that are available as `{{vars.request.<name>}}` during that request. They do not rewrite existing `@var` declarations automatically, so reference the namespaced token (or copy it in a pre-request script) when you want the override.
 - `vars.workflow.*` keys persist between steps and are available anywhere in the workflow as `{{vars.workflow.<name>}}`, so later requests can reuse or change shared values such as `vars.workflow.userId`.
+- `vars.*` assignments accept templates and expressions such as `vars.request.id="{{= last.json('id') }}"`. Resterm expands `@workflow` defaults for each step and evaluates `@step` assignments once per request. An unresolved `@step` assignment fails the step before it sends the request. Loop items are literal text, even if they contain `{{...}}`.
 - Put `@when` or `@skip-if`, and `@for-each`, above a `@step` to apply them to that step. A step takes one of each, in either order. A false `@when` or a true `@skip-if` skips the step; `@for-each` runs it once per item.
 
   If the step has its own `@for-each`, its condition is checked for each item and can read the loop variable. If the loop is on the request instead, the step's condition is checked once before the loop starts. The loop variable does not exist yet, so reading it fails. Put the condition on the request to check each item in that loop.
@@ -43,7 +44,7 @@ Key directives and tokens:
 - `@run var <name> = <value>` gives the steps one shared value. See [Run variables](#run-variables).
 - Resterm keeps unknown `@workflow` and `@step` options as metadata. For example, `dry-run` sets `dry-run=true` in `Options` and the request still runs. Bare flags on `@step` start with an ASCII letter or `_`. Digits, `-` and `.` are also allowed after the first character.
 
-> **Tip:** Workflow assignments are expanded when a request runs. Use `@run var` when every step needs the same value from a helper such as `{{$uuid}}`.
+> **Tip:** Use `@run var id = {{$uuid}}` on the workflow to share one UUID across all steps.
 
 Every workflow run is saved in History next to regular requests. The newest entry is highlighted, so you can open the generated `@workflow` definition and results from the History pane right after the run.
 

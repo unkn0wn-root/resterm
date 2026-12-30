@@ -257,9 +257,27 @@ func (d *fakeDep) CollectVariables(
 			out[v.Name] = v.Value
 		}
 	}
-	maps.Copy(out, sc.Overlay.Map())
+	for name, v := range sc.Overlay.All() {
+		out[name] = v.Text
+	}
 	maps.Copy(out, sc.RunVars.Map())
 	return out
+}
+
+func (d *fakeDep) EvalWorkflowVars(
+	ctx context.Context,
+	doc request.RunDoc,
+	req *restfile.Request,
+	env vars.Environment,
+	sc request.RunScope,
+	written map[string]string,
+	line int,
+) (vars.NameMap[vars.Value], error) {
+	out := sc.Overlay.Clone()
+	for name, text := range written {
+		out.Set(name, vars.Value{Text: text, Final: true})
+	}
+	return out, nil
 }
 
 // Number evaluations so tests can spot a value that was evaluated again.

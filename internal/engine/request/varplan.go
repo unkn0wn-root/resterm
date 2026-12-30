@@ -40,7 +40,7 @@ var sourceTable = [...]sourceTraits{
 	sourceUnknown:        {},
 	sourceConst:          {label: "const", template: true, hidden: true, allowsEnvRef: true},
 	sourceScript:         {label: "script"},
-	sourceWorkflow:       {label: "workflow"},
+	sourceWorkflow:       {label: "workflow", template: true},
 	sourceRun:            {label: "run"},
 	sourceRequestCapture: {label: "request"},
 	sourceRequest:        {label: "request", template: true, allowsEnvRef: true},
@@ -111,7 +111,7 @@ func (e *Engine) layerPlan(src varSources, env vars.ResolvedEnv, consts []variab
 	plan := variablePlan{layers: make([]variableLayer, 0, len(sourceTable)), sec: src.sec}
 	plan.add(sourceConst, consts)
 	plan.addLiteral(sourceScript, src.run.scripts)
-	plan.addLiteral(sourceWorkflow, src.run.Overlay)
+	plan.add(sourceWorkflow, entries(sourceWorkflow, src, refs))
 	plan.addLiteral(sourceRun, src.run.RunVars)
 	plan.add(sourceRequestCapture, nil)
 	plan.add(sourceRequest, entries(sourceRequest, src, refs))
@@ -244,7 +244,7 @@ func declaredNames(doc *restfile.Document, req *restfile.Request, env vars.Envir
 				vals.Set(name, vars.Value{Text: text})
 			}
 		}
-		for _, d := range declarations(variableSource(i), doc, req) {
+		for _, d := range declarations(variableSource(i), varSources{doc: doc, req: req}) {
 			if d.authored {
 				vals.Set(d.name, vars.Value{Text: d.text})
 			}
@@ -265,13 +265,16 @@ type declaration struct {
 
 // declarations is the one reading of a source, so the variable plan and the
 // reference-name lookup cannot disagree about which values a run produced.
-func declarations(
-	source variableSource,
-	doc *restfile.Document,
-	req *restfile.Request,
-) []declaration {
+func declarations(source variableSource, src varSources) []declaration {
+	doc, req := src.doc, src.req
 	var xs []restfile.Variable
 	switch source {
+	case sourceWorkflow:
+		out := make([]declaration, 0, src.run.Overlay.Len())
+		for name, v := range src.run.Overlay.All() {
+			out = append(out, declaration{name: name, text: v.Text, authored: !v.Final})
+		}
+		return out
 	case sourceConst:
 		if doc == nil {
 			return nil
@@ -315,7 +318,7 @@ func declarations(
 // Unlike a -secret value, a withheld env: reference keeps shadowing lower
 // sources, so it stays in the layer.
 func entries(source variableSource, src varSources, refs *vars.EnvRefs) []variableEntry {
-	ds := declarations(source, src.doc, src.req)
+	ds := declarations(source, src)
 	out := make([]variableEntry, 0, len(ds))
 	for _, d := range ds {
 		if src.sec == omitSecrets && d.secret && !isEnvRef(d.authored, d.text) {
@@ -325,7 +328,11 @@ func entries(source variableSource, src varSources, refs *vars.EnvRefs) []variab
 		if pinned, ok := src.run.helpers[declKey{source: source, name: d.name, text: d.text}]; ok && d.authored {
 			text = pinned
 		}
-		out = append(out, variableEntry{name: d.name, val: declaredValue(refs, d.authored, text)})
+		val := vars.Value{Text: text, Final: !d.authored}
+		if source.traits().allowsEnvRef {
+			val = declaredValue(refs, d.authored, text)
+		}
+		out = append(out, variableEntry{name: d.name, val: val})
 	}
 	return out
 }
@@ -342,7 +349,7 @@ func (e *Engine) pinHelpers(src varSources) map[declKey]string {
 		if !t.template || source == sourceConst {
 			continue
 		}
-		for _, d := range declarations(source, src.doc, src.req) {
+		for _, d := range declarations(source, src) {
 			text, ok := renderHelpers(res, d)
 			if !ok {
 				continue
@@ -357,7 +364,7 @@ func (e *Engine) pinHelpers(src varSources) map[declKey]string {
 }
 
 func (e *Engine) constEntries(src varSources, env vars.ResolvedEnv) []variableEntry {
-	ds := declarations(sourceConst, src.doc, src.req)
+	ds := declarations(sourceConst, src)
 	if len(ds) == 0 {
 		return nil
 	}
