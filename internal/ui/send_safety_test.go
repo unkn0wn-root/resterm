@@ -144,6 +144,7 @@ func TestSendOnlyRequests(t *testing.T) {
 			all: []string{"GET /profile"},
 		},
 		"note":            {src: base + "Delete account\n\nGET /profile\n"},
+		"comment target":  {src: "# @setting base-url http://HOST/users/\n\n### remove the test user\nDELETE #123\n"},
 		"indented note":   {src: base + "  Delete account\n\nGET /profile\n"},
 		"text in path":    {src: base + "DELETE /users/1 removes the user\n"},
 		"unknown method":  {src: base + "ET HOST/health\n\n### Other\nGET /other\n"},

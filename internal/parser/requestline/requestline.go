@@ -131,8 +131,11 @@ func checkURL(url string) error {
 		return errNoURL
 	}
 	plain := vars.ReplacePlaceholders(url, "0")
+	fields := strings.Fields(plain)
 	switch {
-	case hasCommentPlain(plain):
+	case len(fields) == 0 || isCommentToken(fields[0]):
+		return errNoURL
+	case slices.ContainsFunc(fields[1:], isCommentToken):
 		return ErrComment
 	case hasSpacePlain(plain):
 		return errSpace
@@ -141,10 +144,15 @@ func checkURL(url string) error {
 }
 
 func checkTarget(addr string) error {
-	switch {
-	case addr == "":
+	if addr == "" {
 		return errNoTarget
-	case strings.ContainsFunc(vars.ReplacePlaceholders(addr, "0"), unicode.IsSpace):
+	}
+	plain := vars.ReplacePlaceholders(addr, "0")
+	fields := strings.Fields(plain)
+	switch {
+	case len(fields) == 0 || isCommentToken(fields[0]):
+		return errNoTarget
+	case strings.ContainsFunc(plain, unicode.IsSpace):
 		return errTargetSpace
 	}
 	return nil
@@ -246,15 +254,10 @@ func hasSpacePlain(url string) bool {
 	return strings.ContainsFunc(path, unicode.IsSpace)
 }
 
-// Keep // and -- inside words so queries like ?q=git --version work.
-func hasCommentPlain(url string) bool {
-	fields := strings.Fields(url)
-	if len(fields) < 2 {
-		return false
-	}
-	return slices.ContainsFunc(fields[1:], func(word string) bool {
-		return strings.HasPrefix(word, "#") || word == "//" || word == "--"
-	})
+// Match // and -- only as whole words so //host/path and ?q=git --version work.
+// A leading # always starts a comment because HTTP omits fragments.
+func isCommentToken(word string) bool {
+	return strings.HasPrefix(word, "#") || word == "//" || word == "--"
 }
 
 func unwrapMatchingQuotes(s string) (string, bool) {

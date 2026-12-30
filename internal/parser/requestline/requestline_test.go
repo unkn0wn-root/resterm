@@ -22,9 +22,9 @@ func TestParse(t *testing.T) {
 		{line: "GET users?page=2", method: "GET", url: "users?page=2"},
 		{line: "GET ../health", method: "GET", url: "../health"},
 		{line: "GET ?page=2", method: "GET", url: "?page=2"},
-		{line: "GET #section", method: "GET", url: "#section"},
-		{line: "GET --", method: "GET", url: "--"},
-		{line: "GET //", method: "GET", url: "//"},
+		{line: "GET /users#section", method: "GET", url: "/users#section"},
+		{line: "GET ?page=2#top", method: "GET", url: "?page=2#top"},
+		{line: "GET /a?q=git --version", method: "GET", url: "/a?q=git --version"},
 		{line: "GET //uploads.example.com/x", method: "GET", url: "//uploads.example.com/x"},
 		{line: "GET localhost:8080", method: "GET", url: "localhost:8080"},
 		{line: "GET /users HTTP/1.1", method: "GET", url: "/users", ver: version.V11},
@@ -85,12 +85,13 @@ func TestParse(t *testing.T) {
 
 func TestParseRefuses(t *testing.T) {
 	const (
-		word   = " can be a method or a word in a note. Write "
-		space  = "the URL has a space in its path. Write it as %20"
-		noURL  = "the request line has no URL. Add one such as https://example.com"
-		glued  = " needs a space after it"
-		target = "the target has text after it. Remove it"
-		ver    = `unsupported HTTP version "HTTP/3" (use HTTP/1.1 or HTTP/2)`
+		word     = " can be a method or a word in a note. Write "
+		space    = "the URL has a space in its path. Write it as %20"
+		noURL    = "the request line has no URL. Add one such as https://example.com"
+		glued    = " needs a space after it"
+		target   = "the target has text after it. Remove it"
+		noTarget = "the request line has no target. Add one such as localhost:50051"
+		ver      = `unsupported HTTP version "HTTP/3" (use HTTP/1.1 or HTTP/2)`
 	)
 	for _, tt := range []struct {
 		line, method, url, err string
@@ -116,6 +117,16 @@ func TestParseRefuses(t *testing.T) {
 		{"GET http://example.com/a http/foo", "GET", "http://example.com/a http/foo", space},
 
 		{"DELETE", "DELETE", "", noURL},
+		{"DELETE #123", "DELETE", "#123", noURL},
+		{"DELETE # remove user", "DELETE", "# remove user", noURL},
+		{"DELETE #123 HTTP/1.1", "DELETE", "#123", noURL},
+		{"DELETE #{{id}}", "DELETE", "#{{id}}", noURL},
+		{"GET #section", "GET", "#section", noURL},
+		{"GET --", "GET", "--", noURL},
+		{"GET -- note", "GET", "-- note", noURL},
+		{"GET //", "GET", "//", noURL},
+		{"GET // note", "GET", "// note", noURL},
+		{"delete //", "DELETE", "//", noURL},
 		{"GET HTTP/1.1", "GET", "", noURL},
 		{"WS", "GET", "", noURL},
 
@@ -140,8 +151,15 @@ func TestParseRefuses(t *testing.T) {
 		{"grpc note about {{env}}", "GRPC", "note about {{env}}", target},
 		{"GRPC my service", "GRPC", "my service", target},
 		{"GRPC a.test:1 # note", "GRPC", "a.test:1 # note", target},
+		{"GRPC #123", "GRPC", "#123", noTarget},
+		{"GRPC #a.test:1", "GRPC", "#a.test:1", noTarget},
+		{"GRPC # note", "GRPC", "# note", noTarget},
+		{"GRPC //", "GRPC", "//", noTarget},
+		{"GRPC // note", "GRPC", "// note", noTarget},
+		{"GRPC --", "GRPC", "--", noTarget},
+		{"GRPC -- note", "GRPC", "-- note", noTarget},
 		{"GRPC a.test:1 HTTP/2", "GRPC", "a.test:1 HTTP/2", target},
-		{"GRPC", "GRPC", "", "the request line has no target. Add one such as localhost:50051"},
+		{"GRPC", "GRPC", "", noTarget},
 	} {
 		ln, ok := Parse(tt.line)
 		if !ok || ln.Err == nil || ln.Err.Error() != tt.err {
