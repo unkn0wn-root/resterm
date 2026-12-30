@@ -395,3 +395,21 @@ func TestExportNamesFromMethodAndPath(t *testing.T) {
 		t.Fatalf("description %q", desc)
 	}
 }
+
+func TestEntryRequestMethod(t *testing.T) {
+	for method, want := range map[string]Issue{
+		"GET":   "",
+		"TRACE": "",
+		"get":   issueRequestMethodCase,
+		"QUERY": issueRequestMethod,
+		"WS":    issueRequestMethod,
+		"WSS":   issueRequestMethod,
+		"GRPC":  issueRequestMethod,
+	} {
+		e := Entry{Method: method, URL: "https://a.test/x"}
+		req, issue := entryRequest(e, "base", "https://a.test", restfile.Names{})
+		if issue != want || want == "" && req.Method != method {
+			t.Errorf("%s: request = %+v, issue = %q, want %q", method, req, issue, want)
+		}
+	}
+}

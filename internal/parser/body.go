@@ -80,8 +80,8 @@ func (b *documentBuilder) handleMethodLine(ln line) bool {
 
 	b.ensureRequest(ln.no)
 	switch {
-	case rl.err != nil:
-		b.refuse(ln.no, rl.refusal())
+	case rl.Err != nil:
+		b.refuse(ln.no, refusal(rl.Err))
 	case len(b.request.inline) > 0:
 		b.failSecondRequest(ln.no)
 	}
@@ -90,7 +90,7 @@ func (b *documentBuilder) handleMethodLine(ln line) bool {
 	if b.request.isGRPC() {
 		b.request.grpc.SetTarget(rl.URL)
 	}
-	b.locateURL(ln, rl.urlCol)
+	b.locateURL(ln, ln.indent+rl.URLAt+1)
 	b.request.settings = version.SetIfMissing(b.request.settings, rl.Version)
 	b.appendLine(ln.raw)
 	return true

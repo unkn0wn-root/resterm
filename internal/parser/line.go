@@ -6,11 +6,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	httptarget "github.com/unkn0wn-root/resterm/internal/http/target"
 	"github.com/unkn0wn-root/resterm/internal/http/version"
-	grpcbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/grpc"
-	httpbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/http"
+	"github.com/unkn0wn-root/resterm/internal/parser/requestline"
 	"github.com/unkn0wn-root/resterm/internal/str"
+	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
 // line stores the raw text, a trimmed form for matching, and its line ending.
@@ -184,12 +183,6 @@ func (ln line) cutHeader() (name, value string, col int) {
 	return strings.TrimSpace(name), strings.TrimSpace(value), col
 }
 
-type requestLine struct {
-	httpbuilder.MethodLine
-	urlCol int
-	err    error
-}
-
 const orComment = ", or start the line with # to make it a comment"
 
 var (
@@ -198,46 +191,38 @@ var (
 )
 
 // In the header section, an unknown method is more likely a header missing its colon.
-func (ln line) requestLine(below bool) (requestLine, bool) {
-	rl, ok := ln.parseRequestLine()
-	var unknown *httpbuilder.UnknownMethodError
-	if !ok || below && errors.As(rl.err, &unknown) {
-		return requestLine{}, false
+func (ln line) requestLine(below bool) (requestline.Line, bool) {
+	rl, ok := requestline.Parse(ln.text)
+	var unknown *requestline.UnknownMethodError
+	if !ok || below && errors.As(rl.Err, &unknown) {
+		return requestline.Line{}, false
 	}
-	switch {
-	case rl.err != nil:
-	case ln.indent > 0:
-		rl.err = errIndent
-	case hasComment(rl.URL):
-		rl.err = errComment
+	if rl.Err == nil {
+		rl.Err = ln.checkRequestLine(rl.URL)
 	}
 	return rl, true
 }
 
-func (ln line) parseRequestLine() (requestLine, bool) {
-	_, target := str.CutField(ln.text)
-	col := ln.indent + len(ln.text) - len(target) + 1
-	if addr, ok, err := grpcbuilder.ParseMethodLine(ln.text); ok || err != nil {
-		ml := httpbuilder.MethodLine{Method: grpcbuilder.Method, URL: addr}
-		return requestLine{MethodLine: ml, urlCol: col, err: err}, true
+func (ln line) checkRequestLine(url string) error {
+	switch {
+	case ln.indent > 0:
+		return errIndent
+	case hasComment(url):
+		return errComment
 	}
-	if ml, ok, err := httpbuilder.ParseWebSocketURLLine(ln.text); ok || err != nil {
-		return requestLine{MethodLine: ml, urlCol: ln.indent + 1, err: err}, true
-	}
-	ml, ok, err := httpbuilder.ParseMethodLine(ln.text)
-	return requestLine{MethodLine: ml, urlCol: col, err: err}, ok || err != nil
+	return nil
 }
 
-func (rl requestLine) refusal() string {
+func refusal(err error) string {
 	var unsupported *version.UnsupportedError
-	if errors.As(rl.err, &unsupported) || errors.Is(rl.err, errComment) {
-		return rl.err.Error()
+	if errors.As(err, &unsupported) || errors.Is(err, errComment) {
+		return err.Error()
 	}
-	return rl.err.Error() + orComment
+	return err.Error() + orComment
 }
 
 func hasComment(url string) bool {
-	_, rest := str.CutField(httptarget.Mask(url))
+	_, rest := str.CutField(vars.ReplacePlaceholders(url, "0"))
 	for rest != "" {
 		if IsComment(rest) {
 			return true

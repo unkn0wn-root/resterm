@@ -61,6 +61,19 @@ func Placeholders(input string) [][]int {
 	return out
 }
 
+// ReplacePlaceholders substitutes repl for each complete placeholder.
+func ReplacePlaceholders(input, repl string) string {
+	var sb strings.Builder
+	last := 0
+	for _, ph := range Placeholders(input) {
+		sb.WriteString(input[last:ph[0]])
+		sb.WriteString(repl)
+		last = ph[1]
+	}
+	sb.WriteString(input[last:])
+	return sb.String()
+}
+
 func CompileTemplate(input string) Template {
 	var segs []tplSeg
 	last := 0

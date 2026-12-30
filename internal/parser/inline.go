@@ -10,7 +10,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/curl/shell"
 	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/http/version"
-	httpbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/http"
+	"github.com/unkn0wn-root/resterm/internal/parser/requestline"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
@@ -90,7 +90,7 @@ func (ln line) isActive() (active, text bool) {
 		return true, m[1] == "" && m[4] != ""
 	}
 	rl, ok := ln.requestLine(false)
-	return ok, rl.err != nil
+	return ok, rl.Err != nil
 }
 
 // After a backslash, indentation lets curl take a method as an argument to -X.
@@ -123,18 +123,18 @@ func (b *documentBuilder) handleInlineLine(ln line) bool {
 		return true
 	}
 
-	ml, ok, err := httpbuilder.ParseHTTPURLLine(ln.text)
-	if !ok && err == nil || hasComment(ml.URL) {
+	rl, ok := requestline.ParseURL(ln.text)
+	if !ok || hasComment(rl.URL) {
 		return false
 	}
 	b.addInline(ln, restfile.Inline{Request: &restfile.Request{
-		Method:    ml.Method,
-		URL:       ml.URL,
+		Method:    rl.Method,
+		URL:       rl.URL,
 		LineRange: restfile.LineRange{Start: ln.no, End: ln.no},
-		Settings:  version.SetIfMissing(nil, ml.Version),
+		Settings:  version.SetIfMissing(nil, rl.Version),
 	}})
-	if err != nil {
-		b.refuse(ln.no, err.Error())
+	if rl.Err != nil {
+		b.refuse(ln.no, rl.Err.Error())
 	}
 	return true
 }

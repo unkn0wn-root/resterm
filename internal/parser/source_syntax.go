@@ -7,7 +7,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/curl/shell"
 	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/http/header"
-	grpcbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/grpc"
+	"github.com/unkn0wn-root/resterm/internal/parser/requestline"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
@@ -229,7 +229,7 @@ func (s *sourceScan) classify(ln line) SourceLine {
 		if !s.request.hasMethod {
 			s.openRequest()
 			s.request.hasMethod = true
-			s.request.body.grpc = rl.Method == grpcbuilder.Method
+			s.request.body.grpc = rl.Method == requestline.GRPC
 		}
 		return SourceLine{}
 	}

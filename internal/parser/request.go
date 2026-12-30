@@ -10,6 +10,7 @@ import (
 	httpbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/http"
 	ssebuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/sse"
 	wsbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/websocket"
+	"github.com/unkn0wn-root/resterm/internal/parser/requestline"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
@@ -110,7 +111,7 @@ func (r *requestBuilder) protoBodyLine(raw string) bool {
 }
 
 func (r *requestBuilder) isGRPC() bool {
-	return r.http.Method() == grpcbuilder.Method
+	return r.http.Method() == requestline.GRPC
 }
 
 func (r *requestBuilder) applyReqSettings(req *restfile.Request) {
