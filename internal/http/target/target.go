@@ -8,13 +8,30 @@ import (
 type Form int
 
 const (
+	// Reference needs a base URL, as in /users or ?page=2.
 	Reference Form = iota
+	// Absolute includes a scheme.
 	Absolute
 	// Authority omits the scheme, as in localhost:8080/users.
 	Authority
 	// Credentials includes userinfo before a schemeless host.
 	Credentials
 )
+
+func (f Form) String() string {
+	switch f {
+	case Reference:
+		return "reference"
+	case Absolute:
+		return "absolute"
+	case Authority:
+		return "authority"
+	case Credentials:
+		return "credentials"
+	default:
+		return "unknown"
+	}
+}
 
 // FormOf looks for a scheme or port only in the first segment.
 // A query or fragment can contain a URL of its own.

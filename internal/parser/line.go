@@ -203,20 +203,14 @@ func (ln line) requestLine(below bool) (requestline.Line, bool) {
 	if !ok || below && errors.As(rl.Err, &unknown) {
 		return requestline.Line{}, false
 	}
-	if rl.Err == nil {
-		rl.Err = ln.checkRequestLine(rl.URL)
+	switch {
+	case rl.Err != nil:
+	case ln.indent > 0:
+		rl.Err = errIndent
+	case hasComment(rl.URL):
+		rl.Err = errComment
 	}
 	return rl, true
-}
-
-func (ln line) checkRequestLine(url string) error {
-	switch {
-	case ln.indent > 0:
-		return errIndent
-	case hasComment(url):
-		return errComment
-	}
-	return nil
 }
 
 func refusal(err error) string {

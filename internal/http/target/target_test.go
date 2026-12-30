@@ -74,16 +74,38 @@ func TestFormOf(t *testing.T) {
 
 	tests = append(tests, credentials...)
 
-	names := map[Form]string{
-		Reference:   "reference",
-		Absolute:    "absolute",
-		Authority:   "authority",
-		Credentials: "credentials",
-	}
 	for _, tt := range tests {
 		t.Run(tt.raw, func(t *testing.T) {
 			if got := FormOf(tt.raw); got != tt.want {
-				t.Fatalf("FormOf(%q) = %s, want %s", tt.raw, names[got], names[tt.want])
+				t.Fatalf("FormOf(%q) = %s, want %s", tt.raw, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestFormParse(t *testing.T) {
+	for _, tt := range []struct {
+		raw    string
+		form   Form
+		scheme string
+		host   string
+		path   string
+	}{
+		{raw: "/users", form: Reference, path: "/users"},
+		{raw: "https://example.com/x", form: Absolute, scheme: "https", host: "example.com", path: "/x"},
+		{raw: "localhost:8080/users", form: Authority, scheme: "http", host: "localhost:8080", path: "/users"},
+		{raw: "[::1]:8080/x", form: Authority, scheme: "http", host: "[::1]:8080", path: "/x"},
+	} {
+		t.Run(tt.raw, func(t *testing.T) {
+			u, err := tt.form.Parse(tt.raw)
+			if err != nil {
+				t.Fatalf("%s.Parse(%q) err = %v", tt.form, tt.raw, err)
+			}
+			if u.Scheme != tt.scheme || u.Host != tt.host || u.Path != tt.path {
+				t.Fatalf(
+					"%s.Parse(%q) = (%q, %q, %q), want (%q, %q, %q)",
+					tt.form, tt.raw, u.Scheme, u.Host, u.Path, tt.scheme, tt.host, tt.path,
+				)
 			}
 		})
 	}

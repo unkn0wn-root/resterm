@@ -11,7 +11,7 @@ type Kind uint8
 const (
 	Word     Kind = iota
 	Redirect      // includes the file descriptor in 2>>
-	End           // command separator or comment
+	Stop          // command separator or comment
 )
 
 // Token offsets count runes in the original command.
@@ -118,7 +118,7 @@ func Split(rs []rune) ([]Token, error) {
 			i = st.redirect(i) - 1
 		case st.endsCommand(rs[i:]):
 			st.flush(i, i+1)
-			st.out = append(st.out, Token{Kind: End, Start: i, End: i + 1})
+			st.out = append(st.out, Token{Kind: Stop, Start: i, End: i + 1})
 		default:
 			st.add(r)
 		}

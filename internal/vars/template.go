@@ -63,6 +63,9 @@ func Placeholders(input string) [][]int {
 
 // ReplacePlaceholders substitutes repl for each complete placeholder.
 func ReplacePlaceholders(input, repl string) string {
+	if !HasPlaceholder(input) {
+		return input
+	}
 	var sb strings.Builder
 	last := 0
 	for _, ph := range Placeholders(input) {

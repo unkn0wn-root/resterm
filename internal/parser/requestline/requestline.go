@@ -3,7 +3,6 @@ package requestline
 import (
 	"errors"
 	"fmt"
-	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -46,6 +45,7 @@ var (
 
 // Parse expects a trimmed line. It returns true even for a malformed request
 // so callers can report Line.Err and keep the request in its block.
+// Check headers first where allowed, since POSTcode:12345 can look like a request.
 func Parse(text string) (Line, bool) {
 	if ln, ok := parseURL(text, wsSchemes); ok {
 		if ln.Err == nil && hasSpace(ln.URL) {
@@ -111,7 +111,7 @@ func parseURL(text string, schemes []string) (Line, bool) {
 	if !hasScheme(url, schemes) {
 		return Line{}, false
 	}
-	return Line{Method: http.MethodGet, URL: url, Version: ver, Err: err}, true
+	return Line{Method: "GET", URL: url, Version: ver, Err: err}, true
 }
 
 func checkURL(url string) error {
@@ -228,6 +228,7 @@ func unwrapMatchingQuotes(s string) string {
 }
 
 func hasScheme(url string, schemes []string) bool {
-	lower := strings.ToLower(url)
-	return slices.ContainsFunc(schemes, func(s string) bool { return strings.HasPrefix(lower, s) })
+	return slices.ContainsFunc(schemes, func(s string) bool {
+		return len(url) >= len(s) && strings.EqualFold(url[:len(s)], s)
+	})
 }
