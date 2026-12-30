@@ -32,7 +32,7 @@ func TestParseInline(t *testing.T) {
 		"two blocks": {"### A\ncurl a.test\n### B\n# note\nhttps://b.test\n", []item{
 			{curl: "curl a.test", start: 2, end: 2}, {url: "https://b.test", start: 5, end: 5},
 		}},
-		"backslash and a blank line": {"curl a.test \\\n\n\n# note\n", []item{{curl: "curl a.test", start: 1, end: 1}}},
+		"backslash and a blank line": {"curl a.test \\\n\n\n# note\n", []item{{curl: "curl a.test ", start: 1, end: 1}}},
 		"quote in a comment": {"curl a.test # don't\n\ncurl b.test\n", []item{
 			{curl: "curl a.test # don't", start: 1, end: 1}, {curl: "curl b.test", start: 3, end: 3},
 		}},
@@ -278,7 +278,7 @@ func TestParseCurlBelowBackslash(t *testing.T) {
 			!doc.Errors[0].Secret {
 			t.Errorf("%q: errors = %+v, want %q on line 3", line, doc.Errors, want)
 		}
-		if len(doc.Inline) > 0 && doc.Inline[0].Curl != "curl a.test" {
+		if len(doc.Inline) > 0 && doc.Inline[0].Curl != "curl a.test " {
 			t.Errorf("%q: command = %q, want it to end above the line", line, doc.Inline[0].Curl)
 		}
 	}

@@ -37,7 +37,7 @@ func (c *Command) Open() bool {
 func (c *Command) String() string {
 	text := c.lex.src.String()
 	if !c.Open() && c.lex.quote.escaped {
-		text = strings.TrimRight(text[:len(text)-1], " \t")
+		text = text[:len(text)-1]
 	}
 	return str.TrimLeft(text)
 }

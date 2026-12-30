@@ -774,6 +774,7 @@ func TestCurlArgsLineBreaks(t *testing.T) {
 		{"curl u \\\n\\\n", []string{"u"}},
 		{"curl u -d 'a'\\\n \\\n\\\n\n-I", []string{"u", "-d", "a"}},
 		{"curl u -d a\\ #b \\\n  -I", []string{"u", "-d", "a #b", "-I"}},
+		{"curl u -d a\\ \\\n\n-I", []string{"u", "-d", "a "}},
 		{"curl u -d a#b \\\n  -I", []string{"u", "-d", "a#b", "-I"}},
 		{"curl u -A ''#b \\\n  -I", []string{"u", "-A", "#b", "-I"}},
 		{"curl u -d 'a # b' \\\n  -I", []string{"u", "-d", "a # b", "-I"}},
