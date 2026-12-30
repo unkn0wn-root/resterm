@@ -26,6 +26,8 @@ Most curl flags have a direct equivalent:
 
 Several data flags are joined with `&`, and a `--json` value is added without a separator. A file, as in `-d @body.json`, cannot be combined with other data. Resterm sends it as it is, while curl removes the line breaks for `-d`. The data is sent as a form (`application/x-www-form-urlencoded`), even when it looks like JSON, and `--json` sets `Content-Type` and `Accept` to `application/json`. A `-H` header with the same name wins.
 
+The importer rejects spaces in URL paths. Encode each space as `%20`, as in `/files/my%20report.pdf`.
+
 A body has to stay the same in a request file. If a line would read as a comment, script or directive there, the import stops and writes nothing. That is a line that starts with `#`, `//`, `--`, `/*` or `>`, also after spaces. In a multipart body only `###` counts. A body of only spaces, or with control characters, is refused too. Save the text in a file next to the request file and use `--data-binary @file`. Lines of only spaces become empty lines, with a warning.
 
 `-A ''` becomes an empty `User-Agent:` header, so the request sends no User-Agent, as curl does. Several `-b` values are joined into one `Cookie` header, as curl does. A `-b` value without `=` names a cookie file, as in curl, and the file is not read.
