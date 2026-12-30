@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/unkn0wn-root/resterm/internal/delay"
+	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
@@ -986,5 +987,46 @@ func TestMockUnknownOptionsScale(t *testing.T) {
 	}
 	if col := rep.Items[0].Span.Start.Col; col != len("# @mock method=GET path=/x ")+1 {
 		t.Fatalf("first finding at column %d, want the first unknown option", col)
+	}
+}
+
+func TestMockErrorsMaskDeclaredSecret(t *testing.T) {
+	const secret = "dummy482value"
+	for _, decl := range []string{
+		"# @file-secret t " + secret,
+		"# @var file-secret t " + secret,
+		"// @VAR request-secret t = " + secret,
+		"/* @var global-secret t " + secret + " */",
+		"# @var file-secret t (\n#   " + secret + "\n# )",
+		"@file-secret t " + secret,
+		"@request-secret t = " + secret,
+		"  @global-secret t: " + secret,
+	} {
+		for place, src := range map[string]string{
+			"above the status": "# @mock method=GET path=/x\nDECL\nHTTP/1.1 200 OK\n",
+			"in the headers":   "# @mock method=GET path=/x\nHTTP/1.1 200 OK\nDECL\n\nbody\n",
+			"second response":  "# @mock method=GET path=/x sequence=s\nHTTP/1.1 200 OK\n---\nDECL\nHTTP/1.1 200 OK\n",
+		} {
+			doc := Parse("mock.http", []byte(strings.Replace(src, "DECL", decl, 1)))
+			err := Check(doc)
+			if err == nil {
+				t.Errorf("%s: %q is accepted", place, decl)
+			} else if text := diag.Render(err); strings.Contains(text, secret) {
+				t.Errorf("%s: %q is shown:\n%s", place, decl, text)
+			}
+		}
+	}
+
+	// Reuse the rejected secret as a directive name in the next block.
+	for _, src := range []string{
+		"# @mock method=GET path=/x\n@file-secret t " + secret + "\nHTTP/1.1 200 OK\n",
+		"# @mock method=GET path=/x\n# @var file-secret t " + secret + "\nHTTP/1.1 200 OK\n",
+		"# @mock method=GET path=/x\nHTTP/1.1 200 OK\n@file-secret t " + secret + "\n",
+		"# @mock method=GET path=/x\nHTTP/1.1 200 OK\n# @file-secret t " + secret + "\n",
+	} {
+		doc := Parse("mock.http", []byte(src+"### B\n# @"+secret+" x\n"))
+		if got := WarningTexts(doc); len(got) == 0 || strings.Contains(strings.Join(got, "\n"), secret) {
+			t.Errorf("%q: warnings = %q, want some without the secret", src, got)
+		}
 	}
 }

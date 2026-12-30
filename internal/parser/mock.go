@@ -22,6 +22,14 @@ func (b *documentBuilder) addMockError(line int, msg string) {
 	b.pushMockError(lineDiagnostic(line, msg))
 }
 
+// Keep rejected declarations so diagnostics elsewhere still mask their secrets.
+func (b *documentBuilder) refuseMockText(ln line, msg string) {
+	if v, ok := ln.declared(); ok {
+		b.doc.Unused = append(b.doc.Unused, v)
+	}
+	b.pushMockError(secretDiagnostic(ln.no, msg))
+}
+
 func (b *documentBuilder) failMock(d parsedDirective, msg string) {
 	b.pushMockError(d.diagnostic(msg, nil))
 }
@@ -207,7 +215,7 @@ func (b *documentBuilder) handleMockBlockLine(ln line) {
 	case ln.text == "":
 		m.inBody = true
 	default:
-		m.addHeader(b, ln.no, ln.raw)
+		m.addHeader(b, ln)
 	}
 }
 
@@ -221,7 +229,7 @@ func (m *mockBuilder) parsePreamble(b *documentBuilder, ln line) {
 
 	status, recognized, err := parseMockStatusLine(ln.text)
 	if !recognized {
-		b.addMockError(ln.no, "expected an HTTP response status line in @mock block")
+		b.refuseMockText(ln, "expected an HTTP response status line in @mock block")
 	} else if err != nil {
 		b.addMockError(ln.no, err.Error())
 	} else {
@@ -238,24 +246,27 @@ func (m *mockBuilder) declare(b *documentBuilder, d parsedDirective) {
 	case d.Name == directive.Match || d.Name == directive.Expect:
 		b.failMock(d, d.Name.Tag()+" must be declared before the first sequence response")
 	default:
+		if v, ok := d.variable(); ok {
+			b.doc.Unused = append(b.doc.Unused, v)
+		}
 		b.failMock(d, fmt.Sprintf("directive %s is not valid before a mock response", d.Spelling.Tag()))
 	}
 }
 
-func (m *mockBuilder) addHeader(b *documentBuilder, ln int, line string) {
-	if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
-		b.addMockError(ln, "folded response headers are not supported")
+func (m *mockBuilder) addHeader(b *documentBuilder, ln line) {
+	if strings.HasPrefix(ln.raw, " ") || strings.HasPrefix(ln.raw, "\t") {
+		b.refuseMockText(ln, "folded response headers are not supported")
 		return
 	}
-	name, value, ok := strings.Cut(line, ":")
+	name, value, ok := strings.Cut(ln.raw, ":")
 	name = strings.TrimSpace(name)
 	value = strings.TrimSpace(value)
 	if !ok || !httpguts.ValidHeaderFieldName(name) {
-		b.addMockError(ln, "invalid mock response header")
+		b.refuseMockText(ln, "invalid mock response header")
 		return
 	}
 	if !httpguts.ValidHeaderFieldValue(value) {
-		b.addMockError(ln, fmt.Sprintf("invalid value for mock response header %q", name))
+		b.addMockError(ln.no, fmt.Sprintf("invalid value for mock response header %q", name))
 		return
 	}
 	m.headers.Add(name, value)

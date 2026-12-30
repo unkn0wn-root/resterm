@@ -49,6 +49,38 @@ func (v variableLine) resolve(inRequest bool) (scope directive.Scope, secret boo
 	}
 }
 
+func (v variableLine) declare(line int, inRequest bool) restfile.Variable {
+	scope, secret := v.resolve(inRequest)
+	return restfile.Variable{Name: v.name, Value: v.value, Line: line, Scope: scope, Secret: secret, Authored: true}
+}
+
+func (d parsedDirective) variable() (restfile.Variable, bool) {
+	token, args := d.Name.String(), d.Args
+	if d.Name == directive.Var {
+		token, args = str.CutField(d.Args)
+	}
+	scope, secret, ok := directive.ParseSecretScope(token)
+	if !ok {
+		return restfile.Variable{}, false
+	}
+	name, value := directive.ParseNameValue(args)
+	return restfile.Variable{
+		Name: name, Value: value, Line: d.lines.Start, Scope: scope, Secret: secret, Authored: true,
+	}, true
+}
+
+func (ln line) declared() (restfile.Variable, bool) {
+	if v, ok := ln.variable(); ok {
+		return v.declare(ln.no, false), true
+	}
+	c, _ := ln.comment()
+	call, ok := directive.Parse(c.text)
+	if !ok {
+		return restfile.Variable{}, false
+	}
+	return newParsedDirective(call, restfile.LineRange{Start: ln.no, End: ln.no}).variable()
+}
+
 func (b *documentBuilder) handleVariableLine(ln line) bool {
 	if b.inRequest && b.request.http.HeaderDone() && b.request.body.sendsVariableLines() {
 		return false
@@ -73,57 +105,34 @@ func (b *documentBuilder) handleVariableLine(ln line) bool {
 			return true
 		}
 	}
-	scope, secret := v.resolve(b.inRequest)
-	b.addScopedVariable(v.name, v.value, ln.no, scope, secret)
+	b.addVariable(v.declare(ln.no, b.inRequest))
 	b.warnUnclosed(v.value, diag.Pos{Line: ln.no, Col: ln.indent + len(ln.text) - len(v.value) + 1})
 	b.appendLine(ln.raw)
 	return true
 }
 
-func (b *documentBuilder) addScopedVariable(
-	name, value string,
-	line int,
-	scope directive.Scope,
-	secret bool,
-) {
-	if name == "" {
+func (b *documentBuilder) addVariable(v restfile.Variable) {
+	if v.Name == "" {
 		return
 	}
-	b.checkEnvRef(line, value)
-	variable := restfile.Variable{
-		Name:     name,
-		Value:    value,
-		Line:     line,
-		Scope:    scope,
-		Secret:   secret,
-		Authored: true,
-	}
-	switch scope {
+	b.checkEnvRef(v.Line, v.Value)
+	switch v.Scope {
 	case directive.ScopeGlobal:
-		b.file.globals = append(b.file.globals, variable)
+		b.file.globals = append(b.file.globals, v)
 	case directive.ScopeFile:
-		b.file.vars = append(b.file.vars, variable)
+		b.file.vars = append(b.file.vars, v)
 	case directive.ScopeRequest:
-		b.needRequest(line)
-		b.request.variables = append(b.request.variables, variable)
+		b.needRequest(v.Line)
+		b.request.variables = append(b.request.variables, v)
 	}
 }
 
 func (b *documentBuilder) handleScopedVariableDirective(d parsedDirective) directiveOutcome {
-	token, args := d.Name.String(), d.Args
-	if d.Name == directive.Var {
-		token, args = str.CutField(d.Args)
-		if token == "" {
-			return directiveIgnored
-		}
-	}
-
-	scope, secret, ok := directive.ParseSecretScope(token)
+	v, ok := d.variable()
 	if !ok {
 		return directiveIgnored
 	}
-	name, value := directive.ParseNameValue(args)
-	b.addScopedVariable(name, value, d.lines.Start, scope, secret)
+	b.addVariable(v)
 	return directiveApplied
 }
 

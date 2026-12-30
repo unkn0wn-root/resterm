@@ -106,16 +106,8 @@ func (b *documentBuilder) addRequestTags(rest string) {
 
 func (b *documentBuilder) addRequestVar(no int, rest string) {
 	name, value := directive.ParseNameValue(rest)
-	if name == "" {
-		return
-	}
-	b.checkEnvRef(no, value)
-	b.request.variables = append(b.request.variables, restfile.Variable{
-		Name:     name,
-		Value:    value,
-		Line:     no,
-		Scope:    directive.ScopeRequest,
-		Authored: true,
+	b.addVariable(restfile.Variable{
+		Name: name, Value: value, Line: no, Scope: directive.ScopeRequest, Authored: true,
 	})
 }
 

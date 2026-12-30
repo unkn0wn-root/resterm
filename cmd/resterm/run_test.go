@@ -586,6 +586,8 @@ func TestRunCmdNeverPrintsDeclaredSecret(t *testing.T) {
 	decls := []string{
 		"# @request-secret t " + secret + "\n" + unknown,
 		"# @var request-secret t " + secret + "\n" + unknown,
+		"/* @var file-secret t " + secret + " */\n" + unknown,
+		"  @file-secret t " + secret + "\n" + unknown,
 		"@request-secret t = " + secret + "\n" + unknown,
 		"@file-secret t = " + secret + "\n" + unknown,
 		"# @global-secret t " + secret + "\n" + unknown,
