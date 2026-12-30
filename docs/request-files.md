@@ -12,7 +12,7 @@ Start the method in column one, followed by a space and the URL. Resterm rejects
 
 Use uppercase for relative paths like `GET users`. Lowercase works with a host (`get https://example.com`), a placeholder at the start (`get {{base}}/users`) or a leading slash (`get /users`).
 
-Write spaces in paths as `%20`. Queries can contain spaces, as in `GET /search?q=two words`. A trailing comment such as `GET /search?q=two # note` is a parse error. This also applies to `//` and `--`.
+Write spaces in paths as `%20`. Queries can contain spaces, as in `GET /search?q=two words`. A trailing comment such as `GET /search?q=two # note` is a parse error. In a query, `//` and `--` start comments only as separate words, so `GET /search?q=git --version` works.
 
 Write notes as comments on their own lines, even in blocks without a request. Stray text like `Delete account` or an indented request line stops the whole file from running.
 

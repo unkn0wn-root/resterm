@@ -2,6 +2,7 @@ package parser
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -221,15 +222,11 @@ func refusal(err error) string {
 	return err.Error() + orComment
 }
 
+// Keep // and -- inside words so queries like ?q=git --version work.
 func hasComment(url string) bool {
-	_, rest := str.CutField(vars.ReplacePlaceholders(url, "0"))
-	for rest != "" {
-		if IsComment(rest) {
-			return true
-		}
-		_, rest = str.CutField(rest)
-	}
-	return false
+	return slices.ContainsFunc(strings.Fields(vars.ReplacePlaceholders(url, "0")), func(word string) bool {
+		return strings.HasPrefix(word, "#") || word == "//" || word == "--"
+	})
 }
 
 // off is a byte offset in body.

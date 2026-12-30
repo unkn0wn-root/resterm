@@ -297,6 +297,43 @@ func TestParseWebSocketURLLineRejectsUnsupportedHTTPVersion(t *testing.T) {
 	}
 }
 
+func TestParseCommentInQuery(t *testing.T) {
+	for url, ok := range map[string]bool{
+		"/s?q=git --version":     true,
+		"/s?q=a //b":             true,
+		"/s?q=a -- b":            false,
+		"/s?q=a // b":            false,
+		"/s?q=a --":              false,
+		"/s?q=a //":              false,
+		"/s?q=a # b":             false,
+		"/s?q=a #b":              false,
+		"/s?q=a  b\t#b":          false,
+		"/s?q=a#b":               true,
+		"/s?q=http://b.test -b":  true,
+		"/s?q={{ # a }}":         true,
+		"/s?q={{ a }} # b":       false,
+		"/s?$filter=a eq '//' b": true,
+	} {
+		for _, line := range []string{"GET " + url, "get https://a.test" + url, "ws://a.test" + url, "https://a.test" + url} {
+			doc := Parse("query.http", []byte(line+"\n"))
+			if ok != (len(doc.Errors) == 0) {
+				t.Errorf("%q: errors = %v, want none: %v", line, doc.Errors, ok)
+				continue
+			}
+			var got string
+			switch {
+			case len(doc.Requests) == 1:
+				got = doc.Requests[0].URL
+			case len(doc.Inline) == 1:
+				got = doc.Inline[0].Request.URL
+			}
+			if !strings.HasSuffix(got, url) {
+				t.Errorf("%q: URL = %q, want all of it", line, got)
+			}
+		}
+	}
+}
+
 func TestParseRefusedRequestLineKeepsRequest(t *testing.T) {
 	const (
 		badVersion = `unsupported HTTP version "HTTP/9" (use HTTP/1.1 or HTTP/2)`
