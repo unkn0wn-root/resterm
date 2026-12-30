@@ -809,10 +809,13 @@ func TestArgKindComesFromCatalog(t *testing.T) {
 }
 
 // The final "# note" is literal response data only if @mock can start here.
-func TestSourceSyntaxTextStartsNoRequest(t *testing.T) {
+func TestSourceSyntaxStartsRequest(t *testing.T) {
 	for line, want := range map[string]SourceLineKind{
 		"https://a.test": SourceLineComment,
 		"curl a.test":    SourceLineComment,
+		"@request a = 1": SourceLineComment,
+		"@file a = 1":    SourceLineLiteral,
+		"@a = 1":         SourceLineLiteral,
 		"note":           SourceLineLiteral,
 		"X-A: b":         SourceLineLiteral,
 	} {

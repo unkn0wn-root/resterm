@@ -90,9 +90,9 @@ func (ln line) isActive() (active, text bool) {
 		call, ok := directive.Parse(c.text)
 		return ok && call.Name.Known(), false
 	}
-	if m := variableLineRe.FindStringSubmatch(ln.text); m != nil {
+	if v, ok := ln.variable(); ok {
 		// "@channel we are done" also matches the variable syntax.
-		return true, m[1] == "" && m[4] != ""
+		return true, v.scope == "" && !v.assigned
 	}
 	rl, ok := ln.requestLine(false)
 	return ok, rl.Err != nil
@@ -108,7 +108,9 @@ func checkContinuation(ln line) error {
 	case ln.indent > 0:
 		return nil
 	}
-	if _, ok := ln.requestLine(false); ok || variableLineRe.MatchString(ln.text) {
+	_, request := ln.requestLine(false)
+	_, variable := ln.variable()
+	if request || variable {
 		return errCurlLine
 	}
 	return nil

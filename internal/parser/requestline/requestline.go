@@ -3,7 +3,6 @@ package requestline
 import (
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -41,6 +40,8 @@ var (
 var (
 	httpSchemes = []string{"http://", "https://"}
 	wsSchemes   = []string{"ws://", "wss://"}
+
+	relativePrefixes = []string{"/", "./", "../", "?"}
 )
 
 // Parse expects a trimmed line. It returns true even for a malformed request
@@ -90,7 +91,7 @@ func ParseURL(text string) (Line, bool) {
 // StartsURL recognizes HTTP and WebSocket URLs, even with a leading quote
 // or a missing space after the method, as in GEThttps://a.test.
 func StartsURL(text string) bool {
-	hasURL := func(s string) bool { return hasScheme(s, httpSchemes) || hasScheme(s, wsSchemes) }
+	hasURL := func(s string) bool { return hasPrefix(s, httpSchemes) || hasPrefix(s, wsSchemes) }
 	return hasURL(strings.TrimLeft(text, `'"`)) || slices.ContainsFunc(methods, func(m Method) bool {
 		url, ok := strings.CutPrefix(text, m.Name)
 		return ok && hasURL(url)
@@ -101,7 +102,7 @@ func parseURL(text string, schemes []string) (Line, bool) {
 	url, ver, err := version.CutToken(text)
 	// A version token alone can also end a line of prose.
 	url = unwrapMatchingQuotes(url)
-	if !hasScheme(url, schemes) {
+	if !hasPrefix(url, schemes) {
 		return Line{}, false
 	}
 	if err == nil {
@@ -150,8 +151,9 @@ func parseBrokenMethod(text, word, rest string) (Line, bool) {
 	text, _, _ = version.CutToken(text)
 	for _, m := range methods {
 		url, ok := strings.CutPrefix(text, m.Name)
-		// Avoid splitting POSTGRES:5432 at a method prefix.
-		if first, _ := utf8.DecodeRuneInString(url); !ok || unicode.IsUpper(first) || !looksLikeURL(url) {
+		first, _ := utf8.DecodeRuneInString(url)
+		// Avoid splitting POSTGRES:5432 or WS-Version:13 at a method prefix.
+		if !ok || first == '-' || unicode.IsUpper(first) || !looksLikeURL(url) {
 			continue
 		}
 		err := fmt.Errorf("%s needs a space after it", m.Name)
@@ -176,10 +178,8 @@ func looksLikeMethod(word string) bool {
 	return upper
 }
 
-var relativeURLRe = regexp.MustCompile(`^(\.{0,2}/|\?\S)`)
-
 func looksLikeURL(s string) bool {
-	return (namesHost(s) || relativeURLRe.MatchString(s)) && !hasSpace(s)
+	return (namesHost(s) || hasPrefix(s, relativePrefixes)) && !hasSpace(s)
 }
 
 func namesHost(raw string) bool {
@@ -223,8 +223,8 @@ func unwrapMatchingQuotes(s string) string {
 	return s
 }
 
-func hasScheme(url string, schemes []string) bool {
-	return slices.ContainsFunc(schemes, func(s string) bool {
-		return len(url) >= len(s) && strings.EqualFold(url[:len(s)], s)
+func hasPrefix(s string, prefixes []string) bool {
+	return slices.ContainsFunc(prefixes, func(p string) bool {
+		return len(s) >= len(p) && strings.EqualFold(s[:len(p)], p)
 	})
 }

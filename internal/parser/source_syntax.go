@@ -344,24 +344,15 @@ func (s *sourceScan) multipartBodyLine(ln line) bool {
 	return ln.text != "" && m != nil && m.bodyLine(ln.text)
 }
 
-// An unscoped variable uses request scope inside a request and file scope elsewhere.
 func (s *sourceScan) variableLine(ln line) bool {
 	if s.request.headersDone && s.request.body.sendsVariableLines() {
 		return false
 	}
-	matches := variableLineRe.FindStringSubmatch(ln.text)
-	if matches == nil {
+	v, ok := ln.variable()
+	if !ok {
 		return false
 	}
-
-	scope, _, ok := directive.ParseSecretScope(matches[1])
-	if !ok {
-		scope = directive.ScopeFile
-		if s.request.open {
-			scope = directive.ScopeRequest
-		}
-	}
-	if scope == directive.ScopeRequest {
+	if scope, _ := v.resolve(s.request.open); scope == directive.ScopeRequest {
 		s.openRequest()
 	}
 	return true
