@@ -29,6 +29,12 @@ func TestParseOverlayRejectsOpenComment(t *testing.T) {
 	}
 }
 
+func TestParseOverlayRejectsUnknownMethod(t *testing.T) {
+	if doc, err := ParseOverlay("buffer.http", "ET https://example.org/a\n"); err == nil || doc != nil {
+		t.Fatalf("ParseOverlay() = %v, %v, want an error", doc, err)
+	}
+}
+
 func BenchmarkAppendBuffer(b *testing.B) {
 	src := strings.Repeat("### test\nPOST https://example.invalid/x\nContent-Type: text/plain\n\nhello\n\n", 200)
 	before, err := ParseOverlay("buffer.http", src)

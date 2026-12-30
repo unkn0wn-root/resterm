@@ -298,6 +298,17 @@ func TestCheckMasksDeclaredSecrets(t *testing.T) {
 	}
 }
 
+func TestWarningTextsMaskSecretOfUnusedBlock(t *testing.T) {
+	doc := Parse("a.http", []byte("### A\n# @request-secret t dummy482value\n# @dummy482value x\n"))
+	want := []string{
+		"a.http:2: " + noRequestLine,
+		"a.http:3: @••• is not a known Resterm directive and was ignored",
+	}
+	if got := WarningTexts(doc); !slices.Equal(got, want) {
+		t.Errorf("WarningTexts() = %q, want %q", got, want)
+	}
+}
+
 // Check, WarningTexts, and the editor all read the same span.
 func TestDiagnosticsShareLocationsWithCheck(t *testing.T) {
 	source := "# @mock method=GET path=/x\n# @match query={\n# \"one\":\"two\"} typo=x typo=y\nHTTP/1.1 200 OK"

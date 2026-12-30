@@ -110,7 +110,9 @@ Report failures with [`t.error` and `t.fatal`](host-objects.md#t). Runtime error
 
 ## @if, @elif, and @else
 
-Use these directives in workflows to choose which request runs based on a condition. `run=` names a request by its `@name`. Outside an active workflow, they are ignored and the parser shows a warning. After a line that ends a workflow by starting a request, such as plain text or `@name`, they are a parse error until the request line. Use `@when` or `@skip-if` to decide whether an ordinary request runs.
+Use `run=` to select a request by its `@name` when a workflow condition matches. For a condition on an individual request, use `@when` or `@skip-if`.
+
+Keep conditions inside the [workflow block](../workflows.md#where-a-workflow-ends). Outside a workflow, Resterm usually ignores `@if`, `@elif` and `@else` with a warning. If a request directive such as `@name` ends the workflow, a condition between that directive and the request line is a parse error.
 
 ```http
 # @step Check using=CheckSession expect.statuscode=200,401,403

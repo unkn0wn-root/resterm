@@ -21,7 +21,7 @@ func TestDiagnosticStylerCopiesSyntaxCacheAndClearsAfterEdit(t *testing.T) {
 	before := base.StylesForLine(line, 0)
 	styler.overlay = newDiagnosticSnapshot(
 		diagnosticKey{},
-		parser.Diagnostics(parser.Parse("test.http", []byte(source))),
+		parser.Diagnostics(parser.Parse("test.http", []byte(source+"\nGET https://example.com"))),
 	).overlay
 	styles := styler.StylesForLine(line, 0)
 	start := utf8.RuneCountInString(source[:strings.Index(source, "max-event")])

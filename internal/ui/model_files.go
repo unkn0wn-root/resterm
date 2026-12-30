@@ -314,10 +314,14 @@ func (m *Model) refreshNavigator() {
 
 // Reusing the parsed document keeps @const values stable between runs.
 func (m *Model) syncDocument() *restfile.Document {
-	if m.docMatchesEditor() && m.doc.Path == m.currentFile && string(m.doc.Raw) == m.editor.Value() {
+	if m.doc != nil &&
+		(m.docParsed || !isEditableRequestFile(m.currentFile)) &&
+		m.docRev == m.editor.Revision() &&
+		m.doc.Path == m.currentFile &&
+		string(m.doc.Raw) == m.editor.Value() {
 		return m.doc
 	}
-	m.installDocument(parser.Parse(m.currentFile, []byte(m.editor.Value())), true)
+	m.installDocument(parseEditableDocument(m.currentFile, []byte(m.editor.Value())))
 	m.syncNavigatorRows()
 	return m.doc
 }
@@ -358,10 +362,15 @@ func (m *Model) updateEditorStyler(path string) {
 	m.editor.setDiagnosticOverlay(m.visibleDiagnostics())
 }
 
+func isEditableRequestFile(path string) bool {
+	p := strings.TrimSpace(path)
+	return p == "" || files.IsRequest(p)
+}
+
 // Normalize before parsing so opening a file doesn't invalidate its rows.
 func parseEditableDocument(path string, data []byte) (*restfile.Document, bool) {
 	data = []byte(editorText(string(data)))
-	if path != "" && !files.IsRequest(path) {
+	if !isEditableRequestFile(path) {
 		return &restfile.Document{Path: path, Raw: data}, false
 	}
 	return parser.Parse(path, data), true

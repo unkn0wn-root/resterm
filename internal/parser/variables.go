@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"cmp"
 	"regexp"
 	"strings"
 
@@ -16,17 +17,84 @@ var variableLineRe = regexp.MustCompile(
 	`^@(?:(global(?:-secret)?|file(?:-secret)?|request(?:-secret)?)\s+)?([A-Za-z0-9_.-]+)(?:\s*(?::|=)\s*(.*?)|\s+(\S.*))$`,
 )
 
+type variableLine struct {
+	scope    string
+	name     string
+	value    string
+	assigned bool // explicit = or : delimiter
+}
+
+func (ln line) variable() (variableLine, bool) {
+	m := variableLineRe.FindStringSubmatch(ln.text)
+	if m == nil {
+		return variableLine{}, false
+	}
+	return variableLine{
+		scope:    m[1],
+		name:     m[2],
+		value:    strings.TrimSpace(cmp.Or(m[3], m[4])),
+		assigned: m[4] == "",
+	}, true
+}
+
+func (v variableLine) resolve(inRequest bool) (scope directive.Scope, secret bool) {
+	scope, secret, ok := directive.ParseSecretScope(v.scope)
+	switch {
+	case ok:
+		return scope, secret
+	case inRequest:
+		return directive.ScopeRequest, false
+	default:
+		return directive.ScopeFile, false
+	}
+}
+
+func (v variableLine) declare(line int, inRequest bool) restfile.Variable {
+	scope, secret := v.resolve(inRequest)
+	return restfile.Variable{Name: v.name, Value: v.value, Line: line, Scope: scope, Secret: secret, Authored: true}
+}
+
+func (d parsedDirective) variable() (restfile.Variable, bool) {
+	token, args := d.Name.String(), d.Args
+	if d.Name == directive.Var {
+		token, args = str.CutField(d.Args)
+	}
+	scope, secret, ok := directive.ParseSecretScope(token)
+	if !ok {
+		return restfile.Variable{}, false
+	}
+	name, value := directive.ParseNameValue(args)
+	return restfile.Variable{
+		Name: name, Value: value, Line: d.lines.Start, Scope: scope, Secret: secret, Authored: true,
+	}, true
+}
+
+func (ln line) declared() (restfile.Variable, bool) {
+	if v, ok := ln.variable(); ok {
+		return v.declare(ln.no, false), true
+	}
+	c, ok := ln.comment()
+	if !ok && ln.isBlockCommentStart() {
+		c, _ = ln.blockComment(true)
+	}
+	call, ok := directive.Parse(c.text)
+	if !ok {
+		return restfile.Variable{}, false
+	}
+	return newParsedDirective(call, restfile.LineRange{Start: ln.no, End: ln.no}).variable()
+}
+
 func (b *documentBuilder) handleVariableLine(ln line) bool {
 	if b.inRequest && b.request.http.HeaderDone() && b.request.body.sendsVariableLines() {
 		return false
 	}
-	matches := variableLineRe.FindStringSubmatch(ln.text)
-	if matches == nil {
+	v, ok := ln.variable()
+	if !ok {
 		return false
 	}
 	// A workflow reads these names as directives, so a variable here would silently drop one.
-	if b.workflow != nil && matches[1] == "" {
-		spelling := directive.Name(strings.ToLower(matches[2]))
+	if b.workflow != nil && v.scope == "" {
+		spelling := directive.Name(strings.ToLower(v.name))
 		if name := spelling.Canonical(); name == directive.Step || isWorkflowDirective(name) {
 			tag, col := spelling.Tag(), ln.indent+1
 			b.pushError(restfile.ParseDiagnostic{
@@ -40,71 +108,34 @@ func (b *documentBuilder) handleVariableLine(ln line) bool {
 			return true
 		}
 	}
-	name := matches[2]
-	valueCandidate := matches[3]
-	if valueCandidate == "" {
-		valueCandidate = matches[4]
-	}
-	value := strings.TrimSpace(valueCandidate)
-
-	// A shorthand variable without a scope belongs to whichever block it sits in.
-	scope, secret, ok := directive.ParseSecretScope(matches[1])
-	if !ok {
-		scope = directive.ScopeRequest
-		if !b.inRequest {
-			scope = directive.ScopeFile
-		}
-	}
-	b.addScopedVariable(name, value, ln.no, scope, secret)
-	b.warnUnclosed(value, diag.Pos{Line: ln.no, Col: ln.indent + len(ln.text) - len(value) + 1})
+	b.addVariable(v.declare(ln.no, b.inRequest))
+	b.warnUnclosed(v.value, diag.Pos{Line: ln.no, Col: ln.indent + len(ln.text) - len(v.value) + 1})
 	b.appendLine(ln.raw)
 	return true
 }
 
-func (b *documentBuilder) addScopedVariable(
-	name, value string,
-	line int,
-	scope directive.Scope,
-	secret bool,
-) {
-	if name == "" {
+func (b *documentBuilder) addVariable(v restfile.Variable) {
+	if v.Name == "" {
 		return
 	}
-	b.checkEnvRef(line, value)
-	variable := restfile.Variable{
-		Name:     name,
-		Value:    value,
-		Line:     line,
-		Scope:    scope,
-		Secret:   secret,
-		Authored: true,
-	}
-	switch scope {
+	b.checkEnvRef(v.Line, v.Value)
+	switch v.Scope {
 	case directive.ScopeGlobal:
-		b.file.globals = append(b.file.globals, variable)
+		b.file.globals = append(b.file.globals, v)
 	case directive.ScopeFile:
-		b.file.vars = append(b.file.vars, variable)
+		b.file.vars = append(b.file.vars, v)
 	case directive.ScopeRequest:
-		b.ensureRequest(line)
-		b.request.variables = append(b.request.variables, variable)
+		b.needRequest(v.Line)
+		b.request.variables = append(b.request.variables, v)
 	}
 }
 
 func (b *documentBuilder) handleScopedVariableDirective(d parsedDirective) directiveOutcome {
-	token, args := d.Name.String(), d.Args
-	if d.Name == directive.Var {
-		token, args = str.CutField(d.Args)
-		if token == "" {
-			return directiveIgnored
-		}
-	}
-
-	scope, secret, ok := directive.ParseSecretScope(token)
+	v, ok := d.variable()
 	if !ok {
 		return directiveIgnored
 	}
-	name, value := directive.ParseNameValue(args)
-	b.addScopedVariable(name, value, d.lines.Start, scope, secret)
+	b.addVariable(v)
 	return directiveApplied
 }
 

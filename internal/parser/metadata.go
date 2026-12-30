@@ -12,16 +12,6 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/str"
 )
 
-func (b *documentBuilder) handleDescriptionLine(ln line) bool {
-	b.ensureRequest(ln.no)
-	if b.request.http.HasMethod() {
-		return false
-	}
-	b.request.metadata.Description = appendDesc(b.request.metadata.Description, ln.text)
-	b.appendLine(ln.raw)
-	return true
-}
-
 func (b *documentBuilder) handleRequestMetadataDirective(d parsedDirective) directiveOutcome {
 	rest := d.Args
 	switch d.Name {
@@ -116,16 +106,8 @@ func (b *documentBuilder) addRequestTags(rest string) {
 
 func (b *documentBuilder) addRequestVar(no int, rest string) {
 	name, value := directive.ParseNameValue(rest)
-	if name == "" {
-		return
-	}
-	b.checkEnvRef(no, value)
-	b.request.variables = append(b.request.variables, restfile.Variable{
-		Name:     name,
-		Value:    value,
-		Line:     no,
-		Scope:    directive.ScopeRequest,
-		Authored: true,
+	b.addVariable(restfile.Variable{
+		Name: name, Value: value, Line: no, Scope: directive.ScopeRequest, Authored: true,
 	})
 }
 

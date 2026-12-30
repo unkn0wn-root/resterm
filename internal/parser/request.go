@@ -10,6 +10,7 @@ import (
 	httpbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/http"
 	ssebuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/sse"
 	wsbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/websocket"
+	"github.com/unkn0wn-root/resterm/internal/parser/requestline"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
@@ -17,6 +18,10 @@ type requestBuilder struct {
 	startLine         int
 	opener            directive.Name
 	endsWorkflow      bool
+	refused           bool // already reported a request line error
+	needsLine         bool // warn if this block ends without a request line
+	inline            []restfile.Inline
+	curl              *curlSpan
 	sourcePath        string
 	metadata          restfile.RequestMetadata
 	variables         []restfile.Variable
@@ -105,7 +110,7 @@ func (r *requestBuilder) protoBodyLine(raw string) bool {
 }
 
 func (r *requestBuilder) isGRPC() bool {
-	return r.http.Method() == "GRPC"
+	return r.http.Method() == requestline.GRPC
 }
 
 func (r *requestBuilder) applyReqSettings(req *restfile.Request) {

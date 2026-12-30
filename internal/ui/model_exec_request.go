@@ -5,97 +5,42 @@ import (
 	"strings"
 
 	"github.com/unkn0wn-root/resterm/internal/curl"
-	"github.com/unkn0wn-root/resterm/internal/http/version"
-	httpbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/http"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
-func (m *Model) requestAtCursor(
-	doc *restfile.Document,
-	content string,
-	cursorLine int,
-) (*restfile.Request, bool, error) {
-	if req, _ := requestAtLine(doc, cursorLine); req != nil {
-		return req, false, nil
+// Use the parser's ranges. Reading the cursor line in isolation could send
+// a request embedded in a comment, script or body.
+func requestAtCursor(doc *restfile.Document, ed requestEditor) (*restfile.Request, error) {
+	if req, _ := requestAtLine(doc, currentFileLine(ed)); req != nil {
+		return req, nil
 	}
-	// A line the parser refused is still the line the user is on, so report why
-	// instead of falling back to the last request and running something else.
-	inline, err := buildInlineRequest(content, cursorLine)
-	if err != nil {
-		return nil, false, err
+	return inlineAtCursor(doc, ed)
+}
+
+// Pasting a command with a final newline leaves the cursor one line below it.
+func inlineAtCursor(doc *restfile.Document, ed requestEditor) (*restfile.Request, error) {
+	if doc == nil {
+		return nil, nil
 	}
-	if inline != nil {
-		return inline, true, nil
-	}
-	if doc != nil && len(doc.Requests) > 0 {
-		last := doc.Requests[len(doc.Requests)-1]
-		if last != nil && cursorLine > last.LineRange.End {
-			return last, false, nil
+	line := currentCursorLine(ed)
+	empty := strings.TrimSpace(string(ed.LineRunes(line-1))) == ""
+	for _, item := range doc.Inline {
+		end := item.LineRange.End
+		if empty {
+			end++
 		}
-	}
-	return nil, false, nil
-}
-
-func buildInlineRequest(content string, lineNumber int) (*restfile.Request, error) {
-	if lineNumber < 1 {
-		return nil, nil
-	}
-
-	lines := strings.Split(content, "\n")
-	if req, err := inlineCurlRequest(lines, lineNumber); req != nil || err != nil {
-		return req, err
-	}
-
-	if lineNumber > len(lines) {
-		return nil, nil
-	}
-	return inlineRequestFromLine(lines[lineNumber-1], lineNumber)
-}
-
-func inlineCurlRequest(lines []string, lineNumber int) (*restfile.Request, error) {
-	idx := lineNumber - 1
-	if idx < 0 || idx >= len(lines) {
-		return nil, nil
-	}
-
-	start, end, command := curl.ExtractCommand(lines, idx)
-	if command == "" {
-		return nil, nil
-	}
-	if idx > end {
-		// The command ends above the cursor, so the cursor line is tried as a request first.
-		if req, err := inlineRequestFromLine(lines[idx], lineNumber); req != nil || err != nil {
-			return req, err
+		if line < item.LineRange.Start || line > end {
+			continue
 		}
+		if item.Request != nil {
+			return item.Request, nil
+		}
+		req, err := curl.ParseCommand(item.Curl)
+		if err != nil {
+			return nil, fmt.Errorf("curl: %w", err)
+		}
+		req.LineRange = item.LineRange
+		return req, nil
 	}
-
-	parsed, err := curl.ParseCommand(command)
-	if err != nil {
-		return nil, fmt.Errorf("curl: %w", err)
-	}
-	parsed.LineRange = restfile.LineRange{Start: start + 1, End: end + 1}
-	parsed.OriginalText = strings.Join(lines[start:end+1], "\n")
-	return parsed, nil
-}
-
-// Use the parser grammar so unsupported versions cannot look like non-requests.
-func inlineRequestFromLine(raw string, lineNumber int) (*restfile.Request, error) {
-	ml, ok, err := httpbuilder.ParseRequestLine(raw)
-	if err != nil {
-		return nil, err
-	}
-	if !ok {
-		return nil, nil
-	}
-
-	return &restfile.Request{
-		Method: ml.Method,
-		URL:    ml.URL,
-		LineRange: restfile.LineRange{
-			Start: lineNumber,
-			End:   lineNumber,
-		},
-		OriginalText: raw,
-		Settings:     version.SetIfMissing(nil, ml.Version),
-	}, nil
+	return nil, nil
 }

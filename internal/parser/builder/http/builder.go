@@ -2,106 +2,10 @@ package http
 
 import (
 	stdhttp "net/http"
-	"regexp"
 	"strings"
 
-	"github.com/unkn0wn-root/resterm/internal/http/version"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
-	"github.com/unkn0wn-root/resterm/internal/str"
 )
-
-// A method has to be followed by whitespace. A word boundary would also match
-// the colon in "ws://host", which reads that scheme as the WS method.
-var methodRe = regexp.MustCompile(
-	`^(?i)(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|TRACE|CONNECT|WS|WSS)(\s|$)`,
-)
-
-func isMethodLine(line string) bool {
-	return methodRe.MatchString(line)
-}
-
-// MethodLine contains the parsed parts of a request line.
-type MethodLine struct {
-	Method  string
-	URL     string
-	Version version.HTTP
-}
-
-// ParseMethodLine parses an HTTP request line.
-func ParseMethodLine(line string) (ml MethodLine, ok bool, err error) {
-	if !isMethodLine(line) {
-		return MethodLine{}, false, nil
-	}
-
-	method, target := str.CutField(line)
-	url, ver, err := version.CutToken(target)
-	if err != nil || url == "" {
-		return MethodLine{}, false, err
-	}
-
-	method = strings.ToUpper(method)
-	if method == "WS" || method == "WSS" {
-		method = stdhttp.MethodGet
-	}
-	return MethodLine{
-		Method:  method,
-		URL:     url,
-		Version: ver,
-	}, true, nil
-}
-
-// ParseRequestLine parses a method request or a bare HTTP/WebSocket URL.
-func ParseRequestLine(line string) (MethodLine, bool, error) {
-	if ml, ok, err := ParseMethodLine(line); ok || err != nil {
-		return ml, ok, err
-	}
-	return parseURLLine(line, requestSchemes)
-}
-
-// ParseWebSocketURLLine parses a bare WebSocket request line.
-func ParseWebSocketURLLine(line string) (MethodLine, bool, error) {
-	return parseURLLine(line, webSocketSchemes)
-}
-
-var (
-	requestSchemes   = []string{"http://", "https://", "ws://", "wss://"}
-	webSocketSchemes = []string{"ws://", "wss://"}
-)
-
-func parseURLLine(line string, schemes []string) (MethodLine, bool, error) {
-	url, ver, err := version.CutToken(line)
-	// Check the scheme before reporting a version error so prose ending in
-	// HTTP/<number> is not mistaken for a request.
-	url = unwrapMatchingQuotes(url)
-	if !hasScheme(url, schemes) {
-		return MethodLine{}, false, nil
-	}
-	if err != nil {
-		return MethodLine{}, false, err
-	}
-	return MethodLine{Method: stdhttp.MethodGet, URL: url, Version: ver}, true, nil
-}
-
-func unwrapMatchingQuotes(s string) string {
-	if len(s) < 2 {
-		return s
-	}
-	first, last := s[0], s[len(s)-1]
-	if first == last && (first == '"' || first == '\'') {
-		return s[1 : len(s)-1]
-	}
-	return s
-}
-
-func hasScheme(url string, schemes []string) bool {
-	lower := strings.ToLower(url)
-	for _, scheme := range schemes {
-		if strings.HasPrefix(lower, scheme) {
-			return true
-		}
-	}
-	return false
-}
 
 type bodyLine struct {
 	no   int
@@ -133,12 +37,7 @@ func (b *Builder) HasMethod() bool {
 }
 
 func (b *Builder) SetMethodAndURL(method, url string) {
-	m := str.UpperTrim(method)
-	if m == "WS" || m == "WSS" {
-		m = stdhttp.MethodGet
-	}
-	b.method = m
-	b.url = strings.TrimSpace(url)
+	b.method, b.url = method, url
 }
 
 func (b *Builder) Method() string {

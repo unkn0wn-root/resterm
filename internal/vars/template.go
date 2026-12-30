@@ -61,6 +61,28 @@ func Placeholders(input string) [][]int {
 	return out
 }
 
+// ReplacePlaceholders substitutes repl for each complete placeholder.
+func ReplacePlaceholders(input, repl string) string {
+	if !HasPlaceholder(input) {
+		return input
+	}
+	var sb strings.Builder
+	last := 0
+	for start, end := range openings(input) {
+		if end == 0 {
+			continue
+		}
+		sb.WriteString(input[last:start])
+		sb.WriteString(repl)
+		last = end
+	}
+	if last == 0 {
+		return input
+	}
+	sb.WriteString(input[last:])
+	return sb.String()
+}
+
 func CompileTemplate(input string) Template {
 	var segs []tplSeg
 	last := 0
@@ -372,8 +394,9 @@ type Unclosed struct {
 	Span diag.Span
 }
 
-func (u Unclosed) Message() string {
-	return "placeholder " + u.Text + " is not closed with }}"
+// The unfinished placeholder may contain part of a secret.
+func (Unclosed) Message() string {
+	return "a placeholder is not closed with }}"
 }
 
 // UnclosedPlaceholders reports unfinished placeholders relative to start.

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/unkn0wn-root/resterm/internal/restfile"
+	"github.com/unkn0wn-root/resterm/internal/shell"
 )
 
 func TestParseCommandSimpleGET(t *testing.T) {
@@ -658,39 +659,6 @@ func TestParseCommandIgnoresEmptyArgs(t *testing.T) {
 	}
 }
 
-func splitWords(in string) ([]string, error) {
-	toks, err := splitTokens([]rune(in))
-	var words []string
-	for _, tok := range toks {
-		words = append(words, tok.text)
-	}
-	return words, err
-}
-
-func TestSplitTokensEmptyQuoted(t *testing.T) {
-	for _, tt := range []struct {
-		in   string
-		want []string
-	}{
-		{"curl -A '' u", []string{"curl", "-A", "", "u"}},
-		{`curl -A "" u`, []string{"curl", "-A", "", "u"}},
-		{"curl -A $'' u", []string{"curl", "-A", "", "u"}},
-		{"curl -A ''  u", []string{"curl", "-A", "", "u"}},
-		{"curl -A ''", []string{"curl", "-A", ""}},
-		{"curl '' ''", []string{"curl", "", ""}},
-		{"curl -A'' u", []string{"curl", "-A", "u"}},
-		{"curl a''b", []string{"curl", "ab"}},
-		{"curl   -A   x   u  ", []string{"curl", "-A", "x", "u"}},
-		{"curl -A x \\\n u", []string{"curl", "-A", "x", "u"}},
-		{"curl -A x\\\nu", []string{"curl", "-A", "xu"}},
-	} {
-		got, err := splitWords(tt.in)
-		if err != nil || !slices.Equal(got, tt.want) {
-			t.Errorf("splitWords(%q) = %q, %v, want %q", tt.in, got, err, tt.want)
-		}
-	}
-}
-
 func TestCurlArgsShellText(t *testing.T) {
 	for _, tt := range []struct {
 		line    string
@@ -723,6 +691,10 @@ func TestCurlArgsShellText(t *testing.T) {
 		{"curl u?a=1&&b=2", []string{"u?a=1&&b=2"}, ""},
 		{"curl u/p;v=1", []string{"u/p;v=1"}, ""},
 		{"curl u#frag", []string{"u#frag"}, ""},
+		{"curl u # it's", []string{"u"}, "# it's"},
+		{"curl u # say \"hi", []string{"u"}, "# say \"hi"},
+		{"curl u; # it's", []string{"u"}, "; # it's"},
+		{"curl u -d \\ #a", []string{"u", "-d", " #a"}, ""},
 
 		{"curl u > o.json -H 'X: 1'", []string{"u", "-H", "X: 1"}, "> o.json"},
 		{"curl u >o.json", []string{"u"}, ">o.json"},
@@ -773,9 +745,56 @@ func TestCurlArgsShellText(t *testing.T) {
 		}
 	}
 
-	for _, line := range []string{"curl u # it's", "curl u | jq '.a"} {
-		if _, _, err := curlArgs(line); err == nil || err.Error() != "unterminated quoted string" {
+	for _, line := range []string{"curl u -d 'a # b", "curl u | jq '.a"} {
+		if _, _, err := curlArgs(line); !errors.Is(err, shell.ErrQuote) {
 			t.Errorf("%s: err = %v, want an open quote to fail", line, err)
+		}
+	}
+}
+
+func TestCurlArgsLineBreaks(t *testing.T) {
+	for _, tt := range []struct {
+		src  string
+		args []string
+	}{
+		{"curl u -d 'a\\\nb'", []string{"u", "-d", "a\\\nb"}},
+		{"curl u -d \"a\\\nb\"", []string{"u", "-d", "ab"}},
+		{"curl u -d $'a\\\nb'", []string{"u", "-d", "a\\\nb"}},
+		{"curl u -d \"a\\\n\" -I", []string{"u", "-d", "a", "-I"}},
+		{"curl u -d a\\\nb", []string{"u", "-d", "ab"}},
+		{"curl u -d a\\\n  b", []string{"u", "-d", "a", "b"}},
+		{"curl u \\\n  -d 'a'", []string{"u", "-d", "a"}},
+		{"curl u -d 'a' \\\n\\\n -I", []string{"u", "-d", "a", "-I"}},
+		{"curl u -d 'a\\\\\nb'", []string{"u", "-d", "a\\\\\nb"}},
+		{"curl u -d \"a\\\\\nb\"", []string{"u", "-d", "a\\\nb"}},
+		{"curl u -d 'a  \n  b'", []string{"u", "-d", "a  \n  b"}},
+		{"curl u -d \"a \\\n b\"", []string{"u", "-d", "a  b"}},
+		{"curl u -d 'a\\' \\\n -I", []string{"u", "-d", "a\\", "-I"}},
+		{"curl u -d '\\\n'", []string{"u", "-d", "\\\n"}},
+		{"curl u \\\n\n-I", []string{"u"}},
+		{"curl u \\\n\\\n", []string{"u"}},
+		{"curl u -d 'a'\\\n \\\n\\\n\n-I", []string{"u", "-d", "a"}},
+		{"curl u -d a\\ #b \\\n  -I", []string{"u", "-d", "a #b", "-I"}},
+		{"curl u -d a\\ \\\n\n-I", []string{"u", "-d", "a "}},
+		{"curl u -d a#b \\\n  -I", []string{"u", "-d", "a#b", "-I"}},
+		{"curl u -A ''#b \\\n  -I", []string{"u", "-A", "#b", "-I"}},
+		{"curl u -d 'a # b' \\\n  -I", []string{"u", "-d", "a # b", "-I"}},
+		{"curl u # it's \\\n-I", []string{"u"}},
+		{"curl u # say \"hi\n-I", []string{"u"}},
+		{"curl u \\\n  # it's\n-I", []string{"u"}},
+		{"curl u;\\\n-I", []string{"u"}},
+
+		// Allow trailing whitespace after a continuation backslash in pasted commands.
+		{"curl u \\ \t\n  -I", []string{"u", "-I"}},
+		{"curl u \\", []string{"u"}},
+	} {
+		cmds, _ := SplitCommands(tt.src)
+		if len(cmds) != 1 {
+			t.Errorf("%q: got %d commands, want 1", tt.src, len(cmds))
+			continue
+		}
+		if args, _, err := curlArgs(cmds[0]); err != nil || !slices.Equal(args, tt.args) {
+			t.Errorf("%q: got %q, %v, want %q", tt.src, args, err, tt.args)
 		}
 	}
 }
@@ -811,40 +830,6 @@ func TestParseCommandMissingURL(t *testing.T) {
 		if res, err := ParseCommandsInfo(cmd); !errors.Is(err, errMissingURL) {
 			t.Errorf("%s: got %+v, err %v, want %v", cmd, res, err, errMissingURL)
 		}
-	}
-}
-
-func TestSplitTokensUnterminatedQuote(t *testing.T) {
-	for _, in := range []string{"curl 'a", `curl "a`, "curl $'a", "curl ''a'"} {
-		if _, err := splitWords(in); err == nil || err.Error() != "unterminated quoted string" {
-			t.Errorf("splitWords(%q) err = %v, want unterminated quoted string", in, err)
-		}
-	}
-}
-
-func TestSplitTokensAnsiQuote(t *testing.T) {
-	tok, err := splitWords("curl $'first\\nsecond'")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(tok) != 2 {
-		t.Fatalf("unexpected token count: %d", len(tok))
-	}
-	if tok[1] != "first\nsecond" {
-		t.Fatalf("unexpected ansi token: %q", tok[1])
-	}
-}
-
-func TestSplitTokensAnsiHex(t *testing.T) {
-	tok, err := splitWords("curl $'pre\\x41post'")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(tok) != 2 {
-		t.Fatalf("unexpected token count: %d", len(tok))
-	}
-	if tok[1] != "preApost" {
-		t.Fatalf("unexpected ansi hex token: %q", tok[1])
 	}
 }
 

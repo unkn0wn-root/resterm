@@ -314,6 +314,9 @@ func ResolveEnvironment(
 		for _, v := range doc.Globals {
 			read(v.Authored, v.Value)
 		}
+		for _, v := range doc.Unused {
+			read(v.Authored, v.Value)
+		}
 	}
 	if req != nil {
 		for _, v := range req.Variables {

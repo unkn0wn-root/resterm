@@ -241,14 +241,14 @@ func analyzeBodyPath(cur []rune, col int) (Context, bool) {
 
 func analyzeRequest(lines Lines, line int, cur []rune, col int) (Context, bool) {
 	methodLine := -1
+scan:
 	for i := line - 1; i >= 0; i-- {
-		s := string(lines.LineRunes(i))
-		if strings.HasPrefix(strings.TrimSpace(s), "###") {
-			break
-		}
-		if looksLikeRequestLine(s) {
+		switch lines.SourceLine(i).Kind {
+		case parser.SourceLineRequestSeparator:
+			break scan
+		case parser.SourceLineRequest:
 			methodLine = i
-			break
+			break scan
 		}
 	}
 
@@ -379,22 +379,6 @@ func skipPartial(cur []rune, i int, want string) int {
 
 func clamp(v, lo, hi int) int {
 	return min(max(v, lo), hi)
-}
-
-func looksLikeRequestLine(line string) bool {
-	t := strings.TrimSpace(line)
-	if t == "" {
-		return false
-	}
-	token := t
-	if i := strings.IndexFunc(t, unicode.IsSpace); i >= 0 {
-		token = t[:i]
-	}
-	if IsMethodKeyword(token) {
-		return true
-	}
-	lower := strings.ToLower(t)
-	return strings.HasPrefix(lower, "ws://") || strings.HasPrefix(lower, "wss://")
 }
 
 func hasRunePrefix(s []rune, prefix string) bool {

@@ -44,8 +44,8 @@ func (e *UnsupportedError) Error() string {
 	)
 }
 
-// CutToken trims s and removes a supported HTTP version from its end.
-// Unsupported version tokens return an error.
+// CutToken strips a trailing numeric HTTP version, even if unsupported.
+// Other suffixes, such as http/foo, stay in the URL.
 func CutToken(s string) (string, HTTP, error) {
 	s = strings.TrimSpace(s)
 	before := strings.TrimRightFunc(s, func(r rune) bool { return !unicode.IsSpace(r) })
@@ -53,11 +53,12 @@ func CutToken(s string) (string, HTTP, error) {
 	if !isTokenForm(last) {
 		return s, Unknown, nil
 	}
+	before = strings.TrimSpace(before)
 	v, ok := ParseToken(last)
 	if !ok {
-		return s, Unknown, &UnsupportedError{Token: last}
+		return before, Unknown, &UnsupportedError{Token: last}
 	}
-	return strings.TrimSpace(before), v, nil
+	return before, v, nil
 }
 
 func isTokenForm(raw string) bool {

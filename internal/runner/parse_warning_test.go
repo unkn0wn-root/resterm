@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/unkn0wn-root/resterm/internal/parser"
 )
 
 const warnSource = `### one
@@ -127,7 +129,7 @@ GET https://example.com/last
 func TestBuildRejectsStepAfterALineThatStartsARequestInWorkflow(t *testing.T) {
 	tests := []struct{ name, lines, cause string }{
 		{"directive", "# @grpc-import-path protos\n", "@grpc-import-path on line 3"},
-		{"text", "Deploy notes\n", "line 3"},
+		{"URL", "https://a.test\n", "line 3"},
 	}
 
 	for _, tt := range tests {
@@ -404,5 +406,35 @@ func TestRunPlanNDJSONEffectiveContentType(t *testing.T) {
 				t.Fatalf("server got ct=%q body=%q, want ct=%q body=%q", gotCT, gotBody, tt.wantCT, tt.wantBody)
 			}
 		})
+	}
+}
+
+func TestWarningsAndWarningsFor(t *testing.T) {
+	if got := Warnings(nil); got != nil {
+		t.Fatalf("Warnings(nil) = %v, want nil", got)
+	}
+	if got := WarningsFor(nil, Select{}); got != nil {
+		t.Fatalf("WarningsFor(nil) = %v, want nil", got)
+	}
+
+	const src = "### Curl\ncurl https://example.com/c\n\n### One\n# @name One\n# @nosuch x\nGET https://example.com/one\n"
+	doc := parser.Parse("a.http", []byte(src))
+
+	matched := WarningsFor(doc, Select{Request: "One"})
+	if !containsAny(matched, "@nosuch") {
+		t.Fatalf("matched warnings = %v, want parse warning", matched)
+	}
+	if containsAny(matched, "only the editor") {
+		t.Fatalf("matched warnings = %v, should omit editor-only notice", matched)
+	}
+
+	missed := WarningsFor(doc, Select{Request: "Missing"})
+	if !containsAny(missed, "only the editor") {
+		t.Fatalf("missed warnings = %v, want editor-only notice", missed)
+	}
+
+	whole := WarningsFor(doc, Select{All: true})
+	if !containsAny(whole, "only the editor") {
+		t.Fatalf("whole-file warnings = %v, want editor-only notice", whole)
 	}
 }

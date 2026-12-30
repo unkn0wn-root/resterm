@@ -62,8 +62,8 @@ func TestContextHelpResolvesTemplateAndKeyword(t *testing.T) {
 
 func TestContextHelpNoMatchReturnsGuidance(t *testing.T) {
 	model := New(Config{})
-	model.editor.SetValue("unrecognized")
-	model.editor.MoveTo(0, 3)
+	model.editor.SetValue("POST https://example.com\n\nunrecognized")
+	model.editor.MoveTo(2, 3)
 
 	_ = model.syncDiagnostics()
 	completeDiagnosticParse(t, &model)
@@ -80,7 +80,7 @@ func TestContextHelpBindingOpensTopicOnlyInEditorNormalMode(t *testing.T) {
 	model := New(Config{})
 	model.ready = true
 	model.focus = focusEditor
-	model.editor.SetValue("# @auth bearer token")
+	model.editor.SetValue("# @auth bearer token\nGET https://example.com")
 	model.editor.MoveTo(0, 3)
 	_ = model.setInsertMode(false, false)
 	_ = model.syncDiagnostics()

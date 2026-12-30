@@ -3,6 +3,7 @@ package parser
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -31,6 +32,7 @@ type documentBuilder struct {
 	file                 fileScope
 	inBlock              bool
 	blockStartLine       int
+	refusedText          bool // already reported stray text in this block
 	inScriptBlock        bool
 	scriptBlockStartLine int
 }
@@ -101,6 +103,13 @@ func lineDiagnostic(line int, msg string) restfile.ParseDiagnostic {
 	return restfile.ParseDiagnostic{Message: msg, Span: diag.Span{Start: diag.Pos{Line: line}}}
 }
 
+// secretDiagnostic suppresses the source excerpt, which may contain credentials.
+func secretDiagnostic(line int, msg string) restfile.ParseDiagnostic {
+	item := lineDiagnostic(line, msg)
+	item.Secret = true
+	return item
+}
+
 // leaves flattens joined errors but keeps a single-error wrapper as one leaf.
 func leaves(err error) []error {
 	if err == nil {
@@ -163,6 +172,9 @@ func fatalErr(err error) bool {
 
 func (b *documentBuilder) processLine(no int, raw, term string) {
 	ln := makeLine(no, raw, term)
+	if b.readCurlLine(ln) {
+		return
+	}
 	b.closeOpenDirective(ln)
 
 	if b.inBlock {
@@ -204,13 +216,25 @@ func (b *documentBuilder) processLine(no int, raw, term string) {
 	if b.handleBodyContinuation(ln) {
 		return
 	}
-	if b.handleMethodLine(ln) {
+	if ln.isHeader() && b.handleHeaderLine(ln) {
+		return
+	}
+	if b.handleMethodLine(ln) || b.handleInlineLine(ln) {
 		return
 	}
 	if b.handleHeaderLine(ln) {
 		return
 	}
-	b.handleDescriptionLine(ln)
+	b.refuseText(ln)
+}
+
+// Stray text could be a mistyped request. Report it once per block.
+func (b *documentBuilder) refuseText(ln line) {
+	if !b.refusedText && (!b.inRequest || !b.request.refused) {
+		b.refusedText = true
+		b.pushError(secretDiagnostic(ln.no, "this line is not a request. Start it with a method such as GET"+orComment))
+	}
+	b.appendLine(ln.raw)
 }
 
 func (b *documentBuilder) handleSeparator(ln line) bool {
@@ -225,6 +249,7 @@ func (b *documentBuilder) handleSeparator(ln line) bool {
 	b.file.flushSettings(b.doc)
 	b.pendingTitle = strings.TrimSpace(strings.TrimPrefix(ln.text, "###"))
 	b.separated = true
+	b.refusedText = false
 	return true
 }
 
@@ -252,10 +277,17 @@ func (b *documentBuilder) ensureRequest(line int) {
 	})
 }
 
+func (b *documentBuilder) needRequest(line int) {
+	b.ensureRequest(line)
+	b.request.needsLine = true
+}
+
 func (b *documentBuilder) openRequest(r *requestBuilder) {
 	if b.workflow != nil {
 		b.flushWorkflow(r.startLine - 1)
 		r.endsWorkflow = true
+		// A workflow can end without a ### separator.
+		b.refusedText = false
 	}
 	b.inRequest = true
 	b.request = r
@@ -300,7 +332,7 @@ func (b *documentBuilder) flushRequest(next directive.Name) {
 			for _, d := range b.request.protocols {
 				b.fail(d, d.Spelling.Tag()+" cannot be combined with a GRPC request line")
 			}
-		} else {
+		} else if !b.request.refused {
 			for _, d := range b.request.grpcDirectives {
 				b.fail(d, d.Spelling.Tag()+" requires a GRPC request line")
 			}
@@ -337,21 +369,39 @@ func (b *documentBuilder) flushRequest(next directive.Name) {
 			gr.ImportPaths = nil
 		}
 		b.doc.Requests = append(b.doc.Requests, req)
-	} else if b.separated {
-		msg := " in a block without a request was ignored. Move it above the first ### to share it"
-		if next == directive.Workflow {
-			msg = " above @workflow was ignored. Move it below @workflow to share it"
-		}
-		for _, u := range req.Metadata.Uses {
-			b.addWarning(u.Line, directive.Use.Tag()+msg)
-		}
-		for _, d := range b.request.settingDirectives {
-			b.warn(d, d.Spelling.Tag()+msg)
-		}
+	} else {
+		b.endInline()
+		b.doc.Unused = append(b.doc.Unused, b.request.variables...)
+		b.warnNoRequestLine(next)
 	}
 
 	b.inRequest = false
 	b.request = nil
+}
+
+func (b *documentBuilder) warnNoRequestLine(next directive.Name) {
+	r := b.request
+	if r.needsLine && !r.refused && !b.refusedText {
+		text := "this block has no request line, so its directives are not used. Add one such as GET https://example.com"
+		if len(r.inline) > 0 {
+			text = "only the editor sends a curl command or URL, and without the directives of its block. " +
+				"Write it as a request line to use them"
+		}
+		b.pushWarning(secretDiagnostic(r.startLine, text))
+	}
+	msg := " in a block without a request was ignored. Move it above the first ### to share it"
+	switch {
+	case next == directive.Workflow:
+		msg = " above @workflow was ignored. Move it below @workflow to share it"
+	case !b.separated:
+		msg = fmt.Sprintf(" in a block without a request was ignored. Move it above line %d to share it", r.startLine)
+	}
+	for _, u := range r.metadata.Uses {
+		b.addWarning(u.Line, directive.Use.Tag()+msg)
+	}
+	for _, d := range r.settingDirectives {
+		b.warn(d, d.Spelling.Tag()+msg)
+	}
 }
 
 func (b *documentBuilder) flushWorkflow(line int) {
@@ -373,10 +423,8 @@ func (b *documentBuilder) flushWorkflow(line int) {
 
 func (b *documentBuilder) finish(line int) {
 	if b.inBlock {
-		// The opening line may contain a secret. The rest can hide a mock.
-		item := lineDiagnostic(b.blockStartLine, "block comment missing */")
-		item.Secret = true
-		b.pushMockError(item)
+		// An unclosed comment can hide a mock, so the mock server needs this error too.
+		b.pushMockError(secretDiagnostic(b.blockStartLine, "block comment missing */"))
 	}
 	if cut := b.reader.abandon(); cut != nil {
 		b.failOpenDirective(cut)
@@ -405,6 +453,7 @@ func (b *documentBuilder) startWorkflow(d parsedDirective) error {
 		b.flushRequest(directive.Workflow)
 	}
 	b.flushWorkflow(line - 1)
+	b.refusedText = false
 	sb := newWorkflowBuilder(line, nameToken)
 	opts, err := directive.ParseOptions(directive.Workflow, remainder)
 	b.report(d, errors.Join(err, sb.applyOptions(opts)))

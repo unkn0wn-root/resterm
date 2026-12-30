@@ -29,6 +29,7 @@ func (s SecretSources) Secrets() []string {
 	if s.Doc != nil {
 		addSecretDecls(&out, s.Doc.Variables)
 		addSecretDecls(&out, s.Doc.Globals)
+		addSecretDecls(&out, s.Doc.Unused)
 	}
 	for _, v := range s.Files.Snapshot(s.Env.Scope(), s.FilePath) {
 		if v.Secret {
@@ -59,16 +60,20 @@ func ShortSecrets(doc *restfile.Document, env vars.Environment, n int) []string 
 	for name, text := range env.Values() {
 		check(name, text, true, false)
 	}
-	for _, c := range doc.Constants {
-		check(c.Name, c.Value, c.Authored, false)
-	}
-	lists := [][]restfile.Variable{doc.Variables, doc.Globals}
-	for _, req := range doc.Requests {
-		lists = append(lists, req.Variables)
-	}
-	for _, vs := range lists {
-		for _, v := range vs {
-			check(v.Name, v.Value, v.Authored, v.Secret)
+	if doc != nil {
+		for _, c := range doc.Constants {
+			check(c.Name, c.Value, c.Authored, false)
+		}
+		lists := [][]restfile.Variable{doc.Variables, doc.Globals, doc.Unused}
+		for _, req := range doc.Requests {
+			if req != nil {
+				lists = append(lists, req.Variables)
+			}
+		}
+		for _, vs := range lists {
+			for _, v := range vs {
+				check(v.Name, v.Value, v.Authored, v.Secret)
+			}
 		}
 	}
 	slices.Sort(out)

@@ -88,6 +88,7 @@ func checkDocumentDeclarations(after, before, added *restfile.Document) error {
 		{"patch", len(after.Patches), len(before.Patches) + len(added.Patches)},
 		{"use", len(after.Uses), len(before.Uses) + len(added.Uses)},
 		{"workflow", len(after.Workflows), len(before.Workflows) + len(added.Workflows)},
+		{"inline item", len(after.Inline), len(before.Inline) + len(added.Inline)},
 	} {
 		if err := checkCount(decl.kind, decl.got, decl.want); err != nil {
 			return err

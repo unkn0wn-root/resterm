@@ -78,7 +78,7 @@ The segmented bottom bar uses `[status_bar]` for section backgrounds and text co
 Setting `editor_metadata.directive_default` recolors every built-in directive (such as `@name` and `@tag`) that still uses the inherited default. Add entries inside `[editor_metadata.directive_colors]` only when a directive needs a different color.
 
 Set `editor_metadata.request_line` to recolor the full request line (`POST https://…`). If you omit it, Resterm falls back to the directive default.
-Use `editor_metadata.request_separator` for the `###` section dividers. `editor_metadata.comment_marker` colors ordinary `#`, `//`, `--`, and `/* … */` comments. Directive names and values keep their metadata colors. Comment markers inside multipart bodies, mock responses, and script blocks are treated as data and are not colored.
+Use `editor_metadata.request_separator` for the `###` section dividers. `editor_metadata.comment_marker` colors ordinary `#`, `//`, `--`, and `/* … */` comments, and the comments in the other files that Resterm opens, such as `.js`, `.graphql`, `.proto`, and `.env`. Directive names and values keep their metadata colors. Comment markers inside multipart bodies, mock responses, and script blocks are treated as data and are not colored.
 
 `styles.stream_*` keys control the transcript viewer (events, timestamps, direction badges). `styles.stream_console_*` keys style the interactive WebSocket console (prompt, status line, input field).
 

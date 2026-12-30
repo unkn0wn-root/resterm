@@ -742,13 +742,25 @@ type Document struct {
 	Requests  []*Request
 	Mocks     []*Mock
 	Workflows []Workflow
+	Inline    []Inline
+	Unused    []Variable // retained for secret masking only
 	Errors    []ParseDiagnostic
 	Warnings  []ParseDiagnostic
 	Raw       []byte
 }
 
+// Inline holds either a curl command or a bare HTTP URL for the editor.
+type Inline struct {
+	Curl      string
+	Request   *Request
+	LineRange LineRange
+}
+
 // SecretValues are unresolved, as written in the file.
 func (d *Document) SecretValues() []string {
+	if d == nil {
+		return nil
+	}
 	var out []string
 	add := func(vs []Variable) {
 		for _, v := range vs {
@@ -759,8 +771,11 @@ func (d *Document) SecretValues() []string {
 	}
 	add(d.Variables)
 	add(d.Globals)
+	add(d.Unused)
 	for _, req := range d.Requests {
-		add(req.Variables)
+		if req != nil {
+			add(req.Variables)
+		}
 	}
 	return out
 }

@@ -4,17 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"unicode"
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/http/header"
 	"github.com/unkn0wn-root/resterm/internal/http/version"
 	"github.com/unkn0wn-root/resterm/internal/parser/bodyref"
-	grpcbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/grpc"
-	httpbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/http"
+	"github.com/unkn0wn-root/resterm/internal/parser/requestline"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
-	"github.com/unkn0wn-root/resterm/internal/str"
 )
 
 const idInvalidHeader diag.ID = "invalid-header"
@@ -71,39 +68,62 @@ func (b *documentBuilder) handleMultipartBodyLine(ln line) bool {
 }
 
 func (b *documentBuilder) handleMethodLine(ln line) bool {
-	if grpcbuilder.IsMethodLine(ln.raw) {
-		b.ensureRequest(ln.no)
-		method, target := str.CutField(ln.raw)
-		b.request.http.SetMethodAndURL(strings.ToUpper(method), target)
-		b.request.body.grpc = true
-		b.locateURL(ln, urlCol(ln.raw, true))
-		b.request.grpc.SetTarget(target)
+	below := b.inRequest && b.request.http.HasMethod()
+	var (
+		rl requestline.Line
+		ok bool
+	)
+	if below {
+		rl, ok = ln.requestLineBelow()
+	} else {
+		rl, ok = ln.requestLine()
+	}
+	if !ok {
+		return false
+	}
+	if below {
+		b.failSecondRequest(ln.no)
 		b.appendLine(ln.raw)
 		return true
 	}
 
-	ml, ok, err := httpbuilder.ParseMethodLine(ln.raw)
-	hasMethod := ok
-	if !ok && err == nil {
-		ml, ok, err = httpbuilder.ParseWebSocketURLLine(ln.raw)
-	}
+	b.ensureRequest(ln.no)
 	switch {
-	case err != nil:
-		b.addError(ln.no, err.Error())
-		b.appendLine(ln.raw)
-		return true
-	case ok:
-		b.ensureRequest(ln.no)
-
-		b.request.http.SetMethodAndURL(ml.Method, ml.URL)
-		b.request.body.grpc = false
-		b.locateURL(ln, urlCol(ln.raw, hasMethod))
-		b.request.settings = version.SetIfMissing(b.request.settings, ml.Version)
-		b.appendLine(ln.raw)
-		return true
+	case rl.Err != nil:
+		b.refuse(ln.no, refusal(rl.Err))
+	case len(b.request.inline) > 0:
+		b.failSecondRequest(ln.no)
 	}
+	b.request.http.SetMethodAndURL(rl.Method, rl.URL)
+	b.request.body.grpc = b.request.isGRPC()
+	if b.request.isGRPC() {
+		b.request.grpc.SetTarget(rl.URL)
+	}
+	b.locateURL(ln, ln.indent+rl.URLAt+1)
+	b.request.settings = version.SetIfMissing(b.request.settings, rl.Version)
+	b.appendLine(ln.raw)
+	return true
+}
 
-	return false
+func (b *documentBuilder) refuse(no int, msg string) {
+	b.request.refused = true
+	b.pushError(secretDiagnostic(no, msg))
+}
+
+func (b *documentBuilder) failSecondRequest(no int) {
+	if b.request.refused {
+		return
+	}
+	first, _ := b.request.http.URLPos()
+	if first == 0 {
+		first = b.request.inline[0].LineRange.Start
+	}
+	msg := fmt.Sprintf(
+		"this block already has a request on line %d. "+
+			"Start a new block with ###, or make one of the lines a comment with #",
+		first,
+	)
+	b.pushError(secretDiagnostic(no, msg))
 }
 
 func (b *documentBuilder) handleHeaderLine(ln line) bool {
@@ -131,9 +151,8 @@ func (b *documentBuilder) handleHeaderLine(ln line) bool {
 	}
 	// Header names are never expanded, so nothing later can rescue the line.
 	// A name is still recorded so the request stays what the file says.
-	item := lineDiagnostic(ln.no, "invalid header name. Write Name: value, or put a blank line before the body")
+	item := secretDiagnostic(ln.no, "invalid header name. Write Name: value, or put a blank line before the body")
 	item.ID = idInvalidHeader
-	item.Secret = true
 	b.pushError(item)
 	if name != "" {
 		b.request.http.AddHeader(name, value, ln.no, valueCol)
@@ -166,18 +185,6 @@ func (b *documentBuilder) locateURL(ln line, col int) {
 	if col > 0 {
 		b.warnUnclosed(ln.raw[col-1:], diag.Pos{Line: ln.no, Col: col})
 	}
-}
-
-func urlCol(raw string, afterMethod bool) int {
-	rest := str.TrimLeft(raw)
-	if afterMethod {
-		i := strings.IndexFunc(rest, unicode.IsSpace)
-		if i < 0 {
-			return 0
-		}
-		rest = str.TrimLeft(rest[i:])
-	}
-	return len(raw) - len(rest) + 1
 }
 
 var bodyAliases = [][]string{

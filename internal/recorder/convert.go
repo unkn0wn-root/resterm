@@ -10,7 +10,7 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/mock"
 	"github.com/unkn0wn-root/resterm/internal/parser"
-	httpbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/http"
+	"github.com/unkn0wn-root/resterm/internal/parser/requestline"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/restwriter"
 )
@@ -30,8 +30,7 @@ func entryRequest(e Entry, base, upstream string, names restfile.Names) (*restfi
 	if strings.Contains(e.URL, "{{") {
 		return nil, issueRequestTemplate
 	}
-	if _, ok, err := httpbuilder.ParseMethodLine(e.Method + " " + e.URL); !ok || err != nil ||
-		e.Method == "WS" || e.Method == "WSS" {
+	if !requestline.SendsHTTP(e.Method) {
 		return nil, issueRequestMethod
 	}
 	for _, values := range e.Request.Headers {

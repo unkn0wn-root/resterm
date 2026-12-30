@@ -560,3 +560,18 @@ func TestTemplateExprs(t *testing.T) {
 		})
 	}
 }
+
+func TestReplacePlaceholders(t *testing.T) {
+	for raw, want := range map[string]string{
+		"":                      "",
+		"/a b":                  "/a b",
+		"{{ a b }}/x?q={{c}}":   "0/x?q=0",
+		"{{= f({a: {b: 1}}) }}": "0",
+		"/a{{b":                 "/a{{b",
+		"é{{a}}é":               "é0é",
+	} {
+		if got := ReplacePlaceholders(raw, "0"); got != want {
+			t.Errorf("ReplacePlaceholders(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}

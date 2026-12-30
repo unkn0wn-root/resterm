@@ -108,14 +108,14 @@ func TestFindingsOnOneLineKeepTheirOrder(t *testing.T) {
 			want: []string{
 				`2:8 unknown @sse option "max-event"`,
 				`2:20 unknown @sse option "{{x"`,
-				"2:20 placeholder {{x is not closed with }}",
+				"2:20 a placeholder is not closed with }}",
 			},
 		},
 		{
 			name: "a request end finding after a placeholder",
 			src:  "GRPC localhost:9000\n# @grpc-import-path vendor {{x\n",
 			want: []string{
-				"2:28 placeholder {{x is not closed with }}",
+				"2:28 a placeholder is not closed with }}",
 				"2:3 @grpc-import-path without @grpc-proto was ignored",
 			},
 		},
@@ -323,8 +323,8 @@ func TestWorkflowDirectiveAfterALineThatStartsARequestIsAnError(t *testing.T) {
 		{"@auth", "# @auth bearer t\n", 4, "@auth on line 3"},
 		{"@ssh", "# @ssh host=h\n", 4, "@ssh on line 3"},
 		{"@k8s", "# @k8s pod=api port=8080\n", 4, "@k8s on line 3"},
-		{"text", "Deploy notes\n", 4, "line 3"},
-		{"header-shaped text", "Content-Type: application/json\n", 4, "line 3"},
+		{"URL", "https://a.test\n", 4, "line 3"},
+		{"curl", "curl a.test\n", 4, "line 3"},
 		{"script line", "> client.log(1)\n", 4, "line 3"},
 		{"inline script", "> {% client.log(1) %}\n", 4, "line 3"},
 		{"include", "> < ./check.js\n", 4, "line 3"},
@@ -343,8 +343,12 @@ func TestWorkflowDirectiveAfterALineThatStartsARequestIsAnError(t *testing.T) {
 			if got := findings(doc.Errors); !slices.Equal(got, want) {
 				t.Fatalf("errors = %q, want %q", got, want)
 			}
-			if len(doc.Warnings) != 0 {
-				t.Fatalf("warnings = %v, want none", doc.Warnings)
+			var warned []string
+			if c.name != "URL" && c.name != "curl" {
+				warned = []string{"3:0 " + noRequestLine}
+			}
+			if got := findings(doc.Warnings); !slices.Equal(got, warned) {
+				t.Fatalf("warnings = %q, want %q", got, warned)
 			}
 			if len(doc.Workflows) != 1 || len(doc.Workflows[0].Steps) != 1 {
 				t.Fatalf("workflows = %+v, want one workflow with the step above the closer", doc.Workflows)
@@ -356,7 +360,7 @@ func TestWorkflowDirectiveAfterALineThatStartsARequestIsAnError(t *testing.T) {
 func TestStepAfterALineThatStartsARequestAloneIsAnError(t *testing.T) {
 	tests := []struct{ name, lines, cause string }{
 		{"directive", "# @name x\n", "@name on line 2"},
-		{"text", "Deploy notes\n", "line 2"},
+		{"URL", "https://a.test\n", "line 2"},
 	}
 
 	for _, tt := range tests {
@@ -376,7 +380,7 @@ func TestStepAfterALineThatStartsARequestAloneIsAnError(t *testing.T) {
 func TestWorkflowDirectiveAfterTheRequestLineStillWarns(t *testing.T) {
 	tests := []struct{ name, lines string }{
 		{"directive", "# @name x\n"},
-		{"text", "Deploy notes\n"},
+		{"variable", "@request x = 1\n"},
 	}
 
 	for _, tt := range tests {
@@ -397,7 +401,7 @@ func TestWorkflowDirectiveAfterTheRequestLineStillWarns(t *testing.T) {
 func TestStepAfterALineThatStartsARequestWithoutAWorkflowWarns(t *testing.T) {
 	tests := []struct{ name, lines string }{
 		{"directive", "# @name x\n"},
-		{"text", "Deploy notes\n"},
+		{"variable", "@request x = 1\n"},
 	}
 
 	for _, tt := range tests {
@@ -519,16 +523,29 @@ func TestDirectiveNamedVariablesOutsideAWorkflowStayVariables(t *testing.T) {
 	}
 }
 
+func TestTextInAWorkflowIsOneError(t *testing.T) {
+	for _, text := range []string{"Deploy notes\n", "Content-Type: application/json\n", "gte https://a.test\nmore\n"} {
+		doc := Parse("workflow.http", []byte("# @workflow deploy\n# @step Create using=Create\n"+text+
+			"# @step Verify using=Verify\n"))
+		if want := []string{"3:0 " + notRequest}; !slices.Equal(findings(doc.Errors), want) || len(doc.Warnings) != 0 {
+			t.Errorf("%q: errors = %q, warnings = %v, want %q", text, findings(doc.Errors), doc.Warnings, want)
+		}
+		if len(doc.Workflows) != 1 || len(doc.Workflows[0].Steps) != 2 {
+			t.Errorf("%q: workflows = %+v, want both steps", text, doc.Workflows)
+		}
+	}
+}
+
 func TestStepErrorNamesTheLineThatEndedTheWorkflow(t *testing.T) {
 	tests := []struct{ name, lines, want string }{
 		{
-			"text then directive",
-			"Deploy notes\n# @name x\n",
+			"URL then directive",
+			"https://a.test\n# @name x\n",
 			"5:3 @step is outside the workflow because line 3 starts a request",
 		},
 		{
-			"directive then text",
-			"# @name x\nDeploy notes\n",
+			"directive then URL",
+			"# @name x\nhttps://a.test\n",
 			"5:3 @step is outside the workflow because @name on line 3 starts a request",
 		},
 	}

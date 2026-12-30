@@ -488,12 +488,20 @@ func renderRequestVariables(w directiveWriter, vars []restfile.Variable) {
 	}
 }
 
-func writeReqLine(b *output, req *restfile.Request) {
+func requestMethod(req *restfile.Request) string {
 	m := strings.ToUpper(strings.TrimSpace(req.Method))
 	if m == "" {
-		m = "GET"
+		return "GET"
 	}
-	line := m + " " + strings.TrimSpace(req.URL)
+	return m
+}
+
+func requestLine(req *restfile.Request) string {
+	return requestMethod(req) + " " + strings.TrimSpace(req.URL)
+}
+
+func writeReqLine(b *output, req *restfile.Request) {
+	line := requestLine(req)
 	b.oneLine("request line", line)
 	b.WriteString(line)
 	b.WriteString("\n")

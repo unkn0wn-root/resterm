@@ -432,7 +432,8 @@ func TestMergeIntoBufferRefusesBlocksThatDoNotReadBack(t *testing.T) {
 	}}
 	existing := "### a\nGET https://x.example/a\n"
 	res, err := openapi.MergeIntoBuffer("a.http", existing, doc, openapi.MergeOptions{})
-	want := `request "queryEvents" does not read back as written. Nothing was inserted`
+	want := `parse error at line 3: unknown method "QUERY". ` +
+		"Use one such as GET or POST, or start the line with # to make it a comment. Nothing was inserted"
 	if err == nil || !strings.HasSuffix(err.Error(), want) {
 		t.Fatalf("err = %v, text %q, want %q", err, res.Text, want)
 	}

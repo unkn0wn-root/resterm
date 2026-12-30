@@ -1,6 +1,8 @@
 # gRPC
 
-Start a gRPC request with a line such as `GRPC host:port`. Use the directives below to choose the method, provide service descriptors, and configure the connection. Directives that start with `@grpc` apply only to a `GRPC` request line and are a parse error on any other request line, such as `GET` or `POST`. On a `GRPC` request line, `@graphql`, `@sse`, `@websocket`, and `@ws` are parse errors, except when they turn a protocol off, as with `@sse off`.
+Start with `GRPC` followed by one target, as in `GRPC localhost:50051`. A missing target or extra text after it is a parse error. Use the directives below to choose the method, provide service descriptors and configure the connection.
+
+Only `GRPC` requests accept directives that start with `@grpc`. Resterm rejects `@graphql`, `@sse`, `@websocket` and `@ws` on a gRPC request unless they turn the protocol off, as in `@sse off`.
 
 | Directive | Description |
 | --- | --- |

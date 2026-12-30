@@ -129,13 +129,19 @@ func TestCheckReadBack(t *testing.T) {
 			err:  "the file does not read back as written",
 		},
 		{
-			name: "request the parser drops",
+			name: "method the parser refuses",
 			doc:  func(d *restfile.Document) { d.Requests[0].Method = "QUERY" },
-			err:  `request "addPet" does not read back as written`,
+			err: `the file does not read back as written: parse error at line 10: unknown method "QUERY". ` +
+				"Use one such as GET or POST, or start the line with # to make it a comment",
 		},
 		{
 			name: "extra request",
 			text: func(s string) string { return strings.Replace(s, "### Mock", "###\nGET "+evil+"\n\n### Mock", 1) },
+			err:  "the file does not read back as written",
+		},
+		{
+			name: "extra curl command",
+			text: func(s string) string { return strings.Replace(s, "### Mock", "###\ncurl "+evil+"\n\n### Mock", 1) },
 			err:  "the file does not read back as written",
 		},
 		{

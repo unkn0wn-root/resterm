@@ -35,7 +35,7 @@ func TestSourceSyntaxComments(t *testing.T) {
 		SourceLineDirective,
 		SourceLineComment,
 		SourceLineRequestSeparator,
-		SourceLineCode,
+		SourceLineRequest,
 	})
 
 	for no, want := range []string{
@@ -322,7 +322,10 @@ func TestSourceSyntaxReuseAndBounds(t *testing.T) {
 	if syntax.Len() != 2 {
 		t.Fatalf("classified %d lines, want 2", syntax.Len())
 	}
-	for _, no := range []int{0, 1, 7} {
+	if kind := syntax.Line(0).Kind; kind != SourceLineRequest {
+		t.Fatalf("line 1 kind = %v, want request", kind)
+	}
+	for _, no := range []int{1, 7} {
 		if kind := syntax.Line(no).Kind; kind != SourceLineCode {
 			t.Fatalf("line %d kind = %v, want code", no+1, kind)
 		}
@@ -685,6 +688,47 @@ func TestSourceSyntaxInExprAgreesWithParser(t *testing.T) {
 	}
 }
 
+func TestSourceSyntaxMatchesRequestLines(t *testing.T) {
+	for _, src := range []string{
+		"GET https://a.test\n\nbody\nGET https://b.test",
+		"GET https://a.test HTTP/9\nX-A: b\n\nbody\nGET https://b.test",
+		"ws://a.test HTTP/9\n\nbody",
+		"GET https://a.test\nDELETE https://b.test\n\nbody",
+		"  GET\u00a0https://a.test\n\nbody",
+		"ET https://a.test\nX-A: b\n\nbody\nGET https://b.test",
+		"GET https://a.test\nAUTHORIZATION {{token}}\n\nbody",
+		"# @grpc a.B/C\nET grpc://a.test\nnot a header\nX-A: b\n\nbody",
+		"POST https://a.test\nGRPC localhost:1\nnot a header\nX-A: b\n\nbody",
+	} {
+		src += "\n\n###\nGET https://c.test\n"
+		body := make(map[int]bool)
+		for _, req := range Parse("agree.http", []byte(src)).Requests {
+			text := strings.Split(req.Body.Text, "\n")
+			for i, no := range req.Body.Lines {
+				body[no] = text[i] != ""
+			}
+		}
+		for no, got := range classifySource(src) {
+			if inBody := got.Kind == SourceLineLiteral; inBody != body[no+1] {
+				t.Errorf("%q line %d in body = %t, parser has %t", src, no+1, inBody, body[no+1])
+			}
+		}
+	}
+}
+
+func TestSourceSyntaxGRPCBodyLooksLikeUnknownMethod(t *testing.T) {
+	const body = "ET {{a}}\n{}"
+	src := "GRPC localhost:1\n" + body
+	if got := firstRequest(t, Parse("grpc.http", []byte("# @grpc a.B/C\n"+src))).GRPC.Message; got != body {
+		t.Fatalf("message = %q, want %q", got, body)
+	}
+	for no, got := range classifySource(src)[1:] {
+		if got.Kind != SourceLineLiteral {
+			t.Errorf("body line %d is not read as a body", no+1)
+		}
+	}
+}
+
 func TestSourceSyntaxScriptArgsAgreesWithParser(t *testing.T) {
 	captures := []string{
 		"# @capture file id response.json.id",
@@ -762,6 +806,33 @@ func TestArgKindComesFromCatalog(t *testing.T) {
 			t.Fatalf("argKind(%q) = %d, want %d", name, got, want)
 		}
 	}
+}
+
+// The final "# note" is literal response data only if @mock can start here.
+func TestSourceSyntaxStartsRequest(t *testing.T) {
+	for line, want := range map[string]SourceLineKind{
+		"https://a.test": SourceLineComment,
+		"curl a.test":    SourceLineComment,
+		"@request a = 1": SourceLineComment,
+		"note":           SourceLineComment,
+		"X-A: b":         SourceLineComment,
+		"@file a = 1":    SourceLineLiteral,
+		"@a = 1":         SourceLineLiteral,
+	} {
+		src := line + "\n# @mock method=GET path=/x\nHTTP/1.1 200 OK\n\n# note"
+		if got := classifySource(src)[4].Kind; got != want {
+			t.Errorf("%q: the last line is %v, want %v", line, got, want)
+		}
+	}
+}
+
+func TestSourceSyntaxSecondRequestLineStartsNoBody(t *testing.T) {
+	const src = "# @grpc a.B/C\nGRPC localhost:1\nPOST https://b.test\n{}"
+	if got := firstRequest(t, Parse("grpc.http", []byte(src))).GRPC.Message; got != "{}" {
+		t.Fatalf("message = %q, want {}", got)
+	}
+	got := classifySource(src)
+	assertSourceKinds(t, got[2:], []SourceLineKind{SourceLineRequest, SourceLineLiteral})
 }
 
 func classifySource(source string) []SourceLine {

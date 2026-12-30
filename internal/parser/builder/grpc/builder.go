@@ -19,14 +19,6 @@ func New() *Builder {
 	return &Builder{}
 }
 
-func IsMethodLine(line string) bool {
-	fields := strings.Fields(line)
-	if len(fields) < 2 {
-		return false
-	}
-	return strings.EqualFold(fields[0], "GRPC")
-}
-
 func (b *Builder) EnsureRequest() *restfile.GRPCRequest {
 	if b.request == nil {
 		b.request = &restfile.GRPCRequest{

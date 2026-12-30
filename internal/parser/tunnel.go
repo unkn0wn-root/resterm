@@ -18,12 +18,15 @@ func (b *documentBuilder) handleSSHDirective(d parsedDirective) directiveOutcome
 	b.report(d, err)
 	if fatalErr(err) {
 		b.addInvalidSSHProfile(d.lines.Start, res.Profile, withoutWarnings(err))
+		if res.Profile.Scope == directive.ScopeRequest {
+			b.needRequest(d.lines.Start)
+		}
 		return directiveRejected
 	}
 
 	switch res.Scope {
 	case directive.ScopeRequest:
-		b.ensureRequest(d.lines.Start)
+		b.needRequest(d.lines.Start)
 		if b.request.k8s != nil {
 			return b.reject(d, "@ssh cannot be combined with @k8s on the same request")
 		}
@@ -58,12 +61,15 @@ func (b *documentBuilder) handleK8sDirective(d parsedDirective) directiveOutcome
 	b.report(d, err)
 	if fatalErr(err) {
 		b.addInvalidK8sProfile(d.lines.Start, res.Profile, withoutWarnings(err))
+		if res.Profile.Scope == directive.ScopeRequest {
+			b.needRequest(d.lines.Start)
+		}
 		return directiveRejected
 	}
 
 	switch res.Scope {
 	case directive.ScopeRequest:
-		b.ensureRequest(d.lines.Start)
+		b.needRequest(d.lines.Start)
 		if b.request.ssh != nil {
 			return b.reject(d, "@k8s cannot be combined with @ssh on the same request")
 		}

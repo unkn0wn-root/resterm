@@ -59,6 +59,7 @@ func TestHoldsSecret(t *testing.T) {
 		RequestSecret: true,
 		FileSecret:    true,
 		GlobalSecret:  true,
+		Var:           true,
 		"atuh":        true,
 		Assert:        false,
 		Match:         false,

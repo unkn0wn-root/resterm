@@ -12,9 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/eol"
 	"github.com/unkn0wn-root/resterm/internal/http/version"
+	"github.com/unkn0wn-root/resterm/internal/parser/requestline"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
@@ -236,8 +238,8 @@ func TestParseMethodLineRejectsUnsupportedHTTPVersion(t *testing.T) {
 	for _, token := range []string{"HTTP/9.9", "HTTP/3", "http/0.9", "HTTP/1.0"} {
 		t.Run(token, func(t *testing.T) {
 			doc := Parse("bad.http", []byte("GET http://example.com/bad "+token+"\n"))
-			if len(doc.Requests) != 0 {
-				t.Fatalf("expected no request, got %q", doc.Requests[0].URL)
+			if req := firstRequest(t, doc); req.URL != "http://example.com/bad" {
+				t.Fatalf("url = %q", req.URL)
 			}
 			if len(doc.Errors) != 1 {
 				t.Fatalf("expected 1 parse error, got %#v", doc.Errors)
@@ -250,14 +252,14 @@ func TestParseMethodLineRejectsUnsupportedHTTPVersion(t *testing.T) {
 }
 
 func TestParseWebSocketURLLineKeepsURLWhole(t *testing.T) {
-	doc := Parse("ws.http", []byte("ws://example.com/s b\n"))
+	doc := Parse("ws.http", []byte("ws://example.com/s?q=a b\n"))
 	if len(doc.Errors) != 0 {
 		t.Fatalf("unexpected parse errors: %#v", doc.Errors)
 	}
 	if len(doc.Requests) != 1 {
 		t.Fatalf("expected 1 request, got %d", len(doc.Requests))
 	}
-	if req := doc.Requests[0]; req.Method != http.MethodGet || req.URL != "ws://example.com/s b" {
+	if req := doc.Requests[0]; req.Method != http.MethodGet || req.URL != "ws://example.com/s?q=a b" {
 		t.Fatalf("request = %s %q", req.Method, req.URL)
 	}
 }
@@ -283,8 +285,8 @@ func TestParseWebSocketURLLineRejectsUnsupportedHTTPVersion(t *testing.T) {
 	for _, token := range []string{"HTTP/1.0", "HTTP/3"} {
 		t.Run(token, func(t *testing.T) {
 			doc := Parse("ws.http", []byte("### Socket\nws://example.com/chat "+token+"\n"))
-			if len(doc.Requests) != 0 {
-				t.Fatalf("expected no request, got %q", doc.Requests[0].URL)
+			if req := firstRequest(t, doc); req.URL != "ws://example.com/chat" {
+				t.Fatalf("url = %q", req.URL)
 			}
 			if len(doc.Errors) != 1 {
 				t.Fatalf("expected 1 parse error, got %#v", doc.Errors)
@@ -296,15 +298,542 @@ func TestParseWebSocketURLLineRejectsUnsupportedHTTPVersion(t *testing.T) {
 	}
 }
 
+func TestParseCommentInQuery(t *testing.T) {
+	for url, ok := range map[string]bool{
+		"/s?q=git --version":     true,
+		"/s?q=a //b":             true,
+		"/s?q=a -- b":            false,
+		"/s?q=a // b":            false,
+		"/s?q=a --":              false,
+		"/s?q=a //":              false,
+		"/s?q=a # b":             false,
+		"/s?q=a #b":              false,
+		"/s?q=a  b\t#b":          false,
+		"/s?q=a#b":               true,
+		"/s?q=http://b.test -b":  true,
+		"/s?q={{ # a }}":         true,
+		"/s?q={{ a }} # b":       false,
+		"/s?$filter=a eq '//' b": true,
+	} {
+		for _, line := range []string{"GET " + url, "get https://a.test" + url, "ws://a.test" + url, "https://a.test" + url} {
+			doc := Parse("query.http", []byte(line+"\n"))
+			if ok != (len(doc.Errors) == 0) {
+				t.Errorf("%q: errors = %v, want none: %v", line, doc.Errors, ok)
+				continue
+			}
+			var got string
+			switch {
+			case len(doc.Requests) == 1:
+				got = doc.Requests[0].URL
+			case len(doc.Inline) == 1:
+				got = doc.Inline[0].Request.URL
+			}
+			if !strings.HasSuffix(got, url) {
+				t.Errorf("%q: URL = %q, want all of it", line, got)
+			}
+		}
+	}
+}
+
+func TestParseRefusedRequestLineKeepsRequest(t *testing.T) {
+	const (
+		badVersion = `unsupported HTTP version "HTTP/9" (use HTTP/1.1 or HTTP/2)`
+		comment    = ", or start the line with # to make it a comment"
+		badMethod  = ". Use one such as GET or POST" + comment
+		word       = " can be a method or a word in a note. Write "
+		space      = "the URL has a space in its path. Write it as %20" + comment
+		urlComment = "the URL has a comment after it. Write the comment on its own line, or the space as %20"
+	)
+	for _, tt := range []struct {
+		line, method, url, err string
+	}{
+		{"ET https://a.test", "ET", "https://a.test", `unknown method "ET"` + badMethod},
+		{"GRP grpc://a.test", "GRP", "grpc://a.test", `unknown method "GRP"` + badMethod},
+		{"G\u0415T https://a.test", "G\u0415T", "https://a.test", `unknown method "G\u0415T"` + badMethod},
+		{"\u200bGET https://a.test", "\u200bGET", "https://a.test", `unknown method "\u200bGET"` + badMethod},
+		{"POST https://a.test HTTP/9", "POST", "https://a.test", badVersion},
+		{"ws://a.test HTTP/9", "GET", "ws://a.test", badVersion},
+		{"ws://a.test is up", "GET", "ws://a.test is up", space},
+		{"Delete account", "DELETE", "account", `"Delete"` + word + "DELETE to send a request" + comment},
+		{"  Delete account", "DELETE", "account", `"Delete"` + word + "DELETE to send a request" + comment},
+		{"grpc is used here", "GRPC", "is used here", `"grpc"` + word + "GRPC to send a request" + comment},
+		{"GRPC my service", "GRPC", "my service", "the target has text after it. Remove it" + comment},
+		{"DELETE /users/1 removes it", "DELETE", "/users/1 removes it", space},
+		{"GET /x?a=b # note", "GET", "/x?a=b # note", urlComment},
+		{"GET /x?a=b  c // note", "GET", "/x?a=b  c // note", urlComment},
+		{"GET /x?a=b -- note", "GET", "/x?a=b -- note", urlComment},
+		{"ws://a.test?a=b # note", "GET", "ws://a.test?a=b # note", urlComment},
+	} {
+		t.Run(tt.line, func(t *testing.T) {
+			src := "### A\n# @name A\n# @grpc-plaintext true\n" + tt.line +
+				"\nX-A: b\nGET https://d.test\n\nGET https://b.test\nmore\n\n### B\nGET https://c.test\n"
+			doc := Parse("refused.http", []byte(src))
+			if len(doc.Requests) != 2 {
+				t.Fatalf("got %d requests, want A and B", len(doc.Requests))
+			}
+			req := doc.Requests[0]
+			if req.Metadata.Name != "A" || req.Method != tt.method || req.URL != tt.url {
+				t.Fatalf("request = %q %s %q, want A %s %q", req.Metadata.Name, req.Method, req.URL, tt.method, tt.url)
+			}
+			if req.URLLine != 4 || !strings.HasPrefix(tt.line[req.URLCol-1:], tt.url) {
+				t.Fatalf("url at %d:%d, want it on %q in line 4", req.URLLine, req.URLCol, tt.url)
+			}
+			if got := req.Headers.Get("X-A"); got != "b" {
+				t.Fatalf("X-A = %q, want b", got)
+			}
+			if want := "GET https://b.test\nmore"; req.Body.Text != want {
+				t.Fatalf("body = %q, want %q", req.Body.Text, want)
+			}
+			if len(doc.Errors) != 1 || doc.Errors[0].Message != tt.err || doc.Errors[0].Span.Start.Line != 4 {
+				t.Fatalf("errors = %+v, want only %q on line 4", doc.Errors, tt.err)
+			}
+			if !doc.Errors[0].Secret {
+				t.Fatal("the error quotes the line, which can hold a credential")
+			}
+		})
+	}
+}
+
+func TestParseSecondRequestLine(t *testing.T) {
+	const head = "### A\n# @name A\n"
+	for name, tt := range map[string]struct {
+		src    string
+		method string
+		line   int
+	}{
+		"two methods":              {src: head + "GET https://a.test\nDELETE https://b.test\n", method: "GET", line: 4},
+		"below a header":           {src: head + "GET https://a.test\nX-A: b\nPOST https://b.test\n", method: "GET", line: 5},
+		"bare WebSocket URL":       {src: head + "GET https://a.test\nws://b.test\n", method: "GET", line: 4},
+		"HTTP below GRPC":          {src: head + "GRPC localhost:1\nPOST https://b.test\n", method: "GRPC", line: 4},
+		"GRPC below HTTP":          {src: head + "POST https://a.test\nGRPC localhost:1\n", method: "POST", line: 4},
+		"bad version":              {src: head + "GET https://a.test\nGET https://b.test HTTP/9\n", method: "GET", line: 4},
+		"indented":                 {src: head + "GET https://a.test\n  DELETE https://b.test\n", method: "GET", line: 4},
+		"header like a host":       {src: head + "GET https://a.test\nDELETElocalhost:8080/x\n", method: "GET"},
+		"no space below":           {src: head + "GET https://a.test\nGEThttps://b.test\n", method: "GET", line: 4},
+		"quoted URL below":         {src: head + "GET https://a.test\n'https://b.test'\n", method: "GET", line: 4},
+		"no space, WebSocket":      {src: head + "GET https://a.test\nWSSwss://b.test\n", method: "GET", line: 4},
+		"URL below":                {src: head + "GET https://a.test\nhttps://b.test\n", method: "GET", line: 4},
+		"curl below":               {src: head + "GET https://a.test\ncurl -d 'X-A: b' https://b.test\n", method: "GET", line: 4},
+		"below a URL":              {src: head + "https://a.test\nPOST https://b.test\n", method: "POST", line: 4},
+		"below curl":               {src: head + "curl https://a.test\nPOST https://b.test\n", method: "POST", line: 4},
+		"below a note about curl":  {src: head + "curl is used here\nPOST https://b.test\n", method: "POST", line: 4},
+		"request line in the body": {src: head + "GET https://a.test\n\nPOST https://b.test\n", method: "GET"},
+		"two blocks":               {src: head + "GET https://a.test\n###\nPOST https://b.test\n", method: "GET"},
+		"note with #":              {src: head + "# Get the user\nPOST https://b.test\n", method: "POST"},
+		"note with //":             {src: head + "// Get the user\nPOST https://b.test\n", method: "POST"},
+		"note with --":             {src: head + "-- Get the user\nPOST https://b.test\n", method: "POST"},
+		"note in /* */":            {src: head + "/* Get the user */\nPOST https://b.test\n", method: "POST"},
+		"note in a comment block":  {src: head + "/*\nGet the user\n*/\nPOST https://b.test\n", method: "POST"},
+		"script":                   {src: head + "POST https://b.test\n> {%\nGET https://a.test\n%}\n", method: "POST"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			doc := Parse("second.http", []byte(tt.src))
+			req := firstRequest(t, doc)
+			if req.Metadata.Name != "A" || req.Method != tt.method {
+				t.Fatalf("request = %q %s, want A %s", req.Metadata.Name, req.Method, tt.method)
+			}
+			if tt.line == 0 {
+				if len(doc.Errors) != 0 || len(doc.Warnings) != 0 {
+					t.Fatalf("errors = %v, warnings = %v, want none", doc.Errors, doc.Warnings)
+				}
+				return
+			}
+			const want = "this block already has a request on line 3. " +
+				"Start a new block with ###, or make one of the lines a comment with #"
+			if len(doc.Requests) != 1 || len(doc.Errors) != 1 {
+				t.Fatalf("got %d requests and errors %v, want 1 and 1", len(doc.Requests), doc.Errors)
+			}
+			if err := doc.Errors[0]; err.Message != want || err.Span.Start.Line != tt.line || !err.Secret {
+				t.Fatalf("error = %+v, want %q on line %d without the line itself", err, want, tt.line)
+			}
+			if req.LineRange.End != tt.line {
+				t.Fatalf("request ends on line %d, want %d", req.LineRange.End, tt.line)
+			}
+		})
+	}
+}
+
+func TestParseHeaderNames(t *testing.T) {
+	names := []string{"X-A", "curl", "sudo", "time", "http", "News"}
+	for _, m := range requestline.Methods() {
+		lower := strings.ToLower(m.Name)
+		for _, name := range []string{m.Name, lower, m.Name[:1] + lower[1:]} {
+			names = append(names, name, name+"code", name+"-Code", name+"_1", "X-"+name)
+		}
+	}
+	for _, name := range names {
+		for _, sep := range []string{":", ": ", " : ", " :"} {
+			for _, value := range []string{"", "1", "12345", "abc", "/x", "?a", "'x", "localhost:80/x", "https://a.test", "//a.test"} {
+				line := name + sep + value
+				if value == "//a.test" && sep == ":" &&
+					slices.Contains([]string{"http", "ws", "wss"}, strings.ToLower(name)) {
+					continue // These combinations form URLs like ws://a.test.
+				}
+				src := "GET https://a.test\n" + line + "\nX-B: b\n\nbody"
+				doc := Parse("headers.http", []byte(src))
+				if len(doc.Errors) != 0 || len(doc.Warnings) != 0 || len(doc.Requests) != 1 {
+					t.Errorf(
+						"%q: errors = %v, warnings = %v, requests = %d",
+						line,
+						doc.Errors,
+						doc.Warnings,
+						len(doc.Requests),
+					)
+					continue
+				}
+				req := doc.Requests[0]
+				if got := req.Headers.Values(name); req.URL != "https://a.test" || !slices.Equal(got, []string{value}) {
+					t.Errorf("%q: %s has %s = %q, want %q", line, req.URL, name, got, value)
+				}
+				kinds := classifySource(src)
+				if kinds[1].Kind != SourceLineCode || kinds[2].Kind != SourceLineCode ||
+					kinds[4].Kind != SourceLineLiteral {
+					t.Errorf("%q: the editor reads lines 2, 3 and 5 as %v, %v and %v",
+						line, kinds[1].Kind, kinds[2].Kind, kinds[4].Kind)
+				}
+			}
+		}
+	}
+}
+
+func TestParseUnknownMethodPosition(t *testing.T) {
+	for name, src := range map[string]string{
+		"body":            "POST https://a.test\n\nET https://b.test\n",
+		"script":          "GET https://a.test\n> {%\nET https://b.test\n%}\n",
+		"note with #":     "# TODO https://b.test\nGET https://a.test\n",
+		"note with //":    "// TODO https://b.test\nGET https://a.test\n",
+		"note with --":    "-- TODO https://b.test\nGET https://a.test\n",
+		"note in /* */":   "/* TODO https://b.test */\nGET https://a.test\n",
+		"block of notes":  "/*\nTODO https://b.test\n*/\nGET https://a.test\n",
+		"mock response":   "# @mock method=GET path=/a\nHTTP/1.1 200 OK\n\nET https://b.test\n\n###\nGET https://a.test\n",
+		"gRPC body":       "# @grpc a.B/C\nGRPC localhost:1\n{}\nET https://b.test\n",
+		"multi-line name": "# @description (\n#   ET https://b.test\n# )\nGET https://a.test\n",
+	} {
+		doc := Parse("position.http", []byte(src))
+		if len(doc.Requests) != 1 || len(doc.Errors) != 0 {
+			t.Errorf("%s: got %d requests, errors %v", name, len(doc.Requests), doc.Errors)
+		}
+	}
+
+	for first, want := range map[string]int{"GET https://a.test": 1, "ET https://a.test": 2} {
+		doc := Parse("header.http", []byte(first+"\nAUTHORIZATION {{token}}\nX-A: b\n"))
+		req := firstRequest(t, doc)
+		if len(doc.Errors) != want || doc.Errors[want-1].ID != idInvalidHeader || req.Headers.Get("X-A") != "b" {
+			t.Errorf("%s: errors = %v, headers = %v, want one invalid header", first, doc.Errors, req.Headers)
+		}
+	}
+}
+
+var refusedLines = []string{
+	"get",
+	"Get",
+	"Delete",
+	"get HTTP/3",
+	"get HTTP/1.1",
+	"delete HTTP/9",
+	"ws HTTP/3",
+	"grpc",
+	"GET",
+	"GET HTTP/3",
+	"GRPC",
+	"Get users",
+	"Delete the user",
+	"ET users",
+	"ET /users",
+	"ET https://a.test",
+	"GETusers",
+	"GEThttps://a.test",
+	"gte https://a.test",
+	"Gte http://a.test/users",
+	"query https://a.test",
+	"QUERY https://a.test",
+	"https://a.test/a b",
+	"https://a.test/a b HTTP/3",
+	"https://a.test HTTP/3",
+	"https://a.test?q=1 # x",
+	"ws://a.test HTTP/3",
+	"a.test/x",
+	"localhost:80/x",
+	"{{base}}/x",
+	"/users",
+	"Curl https://a.test",
+	"wget https://a.test",
+	"- GET https://a.test",
+	"1. GET https://a.test",
+	"`GET https://a.test`",
+	"\"GET https://a.test\"",
+	"=> GET https://a.test",
+	"\u200bGET https://a.test",
+	"G\u0415T https://a.test",
+	"$ GET https://a.test",
+	"note",
+	"Users API",
+	"  note",
+	"X-A: b",
+	`{"a":1}`,
+	"%}",
+	"*/",
+	"HTTP/1.1 200 OK",
+	"import a.http",
+	"< ./a.json",
+	"< {%",
+	"@x",
+	"@ x",
+	"@name",
+	"''",
+}
+
+func TestParseRefusesText(t *testing.T) {
+	for place, tmpl := range map[string]string{
+		"top of the file":      "LINE\n### B\nGET https://b.test\n",
+		"block":                "### A\nGET https://a.test\n### L\nLINE\n### B\nGET https://b.test\n",
+		"last block":           "### A\nGET https://a.test\n### L\nLINE",
+		"above a request line": "### A\nLINE\nGET https://b.test\n",
+		"below a directive":    "### A\n# @name a\nLINE\nGET https://b.test\n",
+		"above a directive":    "### A\nLINE\n# @name a\nGET https://b.test\n",
+		"below a comment":      "### A\n/* a\n*/\nLINE\n### B\nGET https://b.test\n",
+		"below a script":       "### A\n> {%\nlet a = 1\n%}\nLINE\nGET https://b.test\n",
+		"below a variable":     "@a = 1\nLINE\n### B\nGET https://b.test\n",
+		"in a workflow":        "# @workflow w\nLINE\n# @step s using=B\n### B\n# @name B\nGET https://b.test\n",
+		"below a step":         "# @workflow w\n# @step s using=B\nLINE\n### B\n# @name B\nGET https://b.test\n",
+		"below a curl command": "### A\ncurl https://a.test\nLINE\n### B\nGET https://b.test\n",
+		"below a URL":          "### A\nhttps://a.test\n\nLINE\n### B\nGET https://b.test\n",
+	} {
+		above, _, _ := strings.Cut(tmpl, "LINE")
+		no := strings.Count(above, "\n") + 1
+		for _, line := range refusedLines {
+			doc := Parse("text.http", []byte(strings.Replace(tmpl, "LINE", line, 1)))
+			if !slices.ContainsFunc(
+				doc.Errors,
+				func(e restfile.ParseDiagnostic) bool { return e.Span.Start.Line == no },
+			) {
+				t.Errorf("%s: %q: errors = %q, want one on line %d", place, line, findings(doc.Errors), no)
+			}
+		}
+	}
+}
+
+func TestParseRefusesTextOncePerBlock(t *testing.T) {
+	const src = "### A\n# @name A\nnotes\nmore\n\nGET HTTP/3\n### B\nnotes\nGET https://b.test\n### C\nGET https://c.test\n"
+	doc := Parse("block.http", []byte(src))
+	want := []string{
+		"3:0 " + notRequest,
+		`6:0 unsupported HTTP version "HTTP/3" (use HTTP/1.1 or HTTP/2)`,
+		"8:0 " + notRequest,
+	}
+	if got := findings(doc.Errors); !slices.Equal(got, want) || len(doc.Warnings) != 0 {
+		t.Errorf("errors = %q, warnings = %v, want %q", got, doc.Warnings, want)
+	}
+	for _, e := range doc.Errors {
+		if !e.Secret {
+			t.Errorf("%+v shows the line, which may hold a credential", e)
+		}
+	}
+}
+
+func TestParseRejectedProfileNeedsNoRequest(t *testing.T) {
+	for _, line := range []string{"# @ssh file a", "# @ssh global a user=b", "# @k8s file a port=1", "# @k8s global a"} {
+		doc := Parse("block.http", []byte("### A\n"+line+"\n"))
+		if len(doc.Errors) != 1 || len(doc.Warnings) != 0 {
+			t.Errorf("%q: errors = %v, warnings = %v, want only an error", line, doc.Errors, doc.Warnings)
+		}
+	}
+}
+
+func TestParseRejectedDirectiveKeepsWarning(t *testing.T) {
+	for _, line := range []string{
+		"# @retry-backoff 1s", "# @auth broken", "# @name", "# @body x=y", "@request k = env:",
+		"# @ssh", "# @ssh request", "# @ssh host=a host=b", "# @k8s", "# @k8s request port=1",
+	} {
+		doc := Parse("block.http", []byte("### A\n"+line+"\n"))
+		if len(doc.Errors) != 1 || len(doc.Warnings) != 1 || doc.Warnings[0].Span.Start.Line != 2 {
+			t.Errorf("%q: errors = %v, warnings = %v, want an error and a warning on line 2",
+				line, doc.Errors, doc.Warnings)
+		}
+	}
+}
+
+const (
+	notRequest = "this line is not a request. Start it with a method such as GET, " +
+		"or start the line with # to make it a comment"
+	noRequestLine = "this block has no request line, so its directives are not used. " +
+		"Add one such as GET https://example.com"
+)
+
+func TestParseErrorHidesNothingBelow(t *testing.T) {
+	const next = "# @workflow w\n# @step s using=x\n"
+	for name, tt := range map[string]struct {
+		src     string
+		errors  []int // line numbers
+		warning int
+	}{
+		"second request":       {src: "GET https://b.test\nPOST https://c.test\n", errors: []int{1, 5}},
+		"gRPC directive":       {src: "# @grpc-proto a.proto\nGET https://b.test\n", errors: []int{1, 4}},
+		"open curl quote":      {src: "curl https://b.test -d 'x\n", errors: []int{1, 4}},
+		"no request line":      {src: "# @name later\n", errors: []int{1}, warning: 4},
+		"text":                 {src: "note\n", errors: []int{1, 4}},
+		"request below a text": {src: "note\nGET https://b.test\nPOST https://c.test\n", errors: []int{1, 4, 6}},
+	} {
+		doc := Parse("block.http", []byte("ET https://a.test\n"+next+tt.src))
+		var errs []int
+		for _, e := range doc.Errors {
+			errs = append(errs, e.Span.Start.Line)
+		}
+		if !slices.Equal(errs, tt.errors) {
+			t.Errorf("%s: errors = %q, want lines %v", name, findings(doc.Errors), tt.errors)
+		}
+		if tt.warning > 0 && (len(doc.Warnings) != 1 || doc.Warnings[0].Span.Start.Line != tt.warning) {
+			t.Errorf("%s: warnings = %q, want line %d", name, findings(doc.Warnings), tt.warning)
+		}
+	}
+}
+
+func TestParseTextErrorHidesNothingBelow(t *testing.T) {
+	const flow = "# @workflow w\n# @step s using=x\n"
+	for src, want := range map[string]string{
+		"note\n" + flow + "more\n":                       "E1 E4",
+		"note\n" + flow + "# @name later\n":              "E1 W4",
+		"note\nGET https://a.test\n\n" + flow + "more\n": "E1 E6",
+		flow + "note\n# @name later\n":                   "E3 W4",
+		flow + "note\n# @name later\nmore\n":             "E3 E5",
+		"# @name a\nnote\n" + flow + "# @name b\n":       "E2 W5",
+		"note\nmore\n":                                   "E1",
+		"note\n# @name later\n":                          "E1",
+		"note\n\nmore\n" + flow:                          "E1",
+		flow + "note\nmore\n":                            "E3",
+		"note\n" + flow + "# @mock method=GET path=/x\n": "E1 E4",
+	} {
+		doc := Parse("block.http", []byte(src))
+		var got []string
+		for _, e := range doc.Errors {
+			got = append(got, fmt.Sprintf("E%d", e.Span.Start.Line))
+		}
+		for _, w := range doc.Warnings {
+			got = append(got, fmt.Sprintf("W%d", w.Span.Start.Line))
+		}
+		if s := strings.Join(got, " "); s != want {
+			t.Errorf("%q: findings on %s, want %s", src, s, want)
+		}
+	}
+}
+
+func TestParseBlockWithoutRequestLineWarns(t *testing.T) {
+	const next = "\n###\nGET https://b.test\n"
+	for name, tt := range map[string]struct {
+		src  string
+		line int
+	}{
+		"directives":        {src: "### A\n# @name A\n# @tag x\n", line: 2},
+		"script":            {src: "### A\n> x()\n", line: 2},
+		"script block":      {src: "### A\n\n> {%\nx()\n%}\n", line: 3},
+		"variable":          {src: "### A\n@request k = v\n", line: 2},
+		"timeout":           {src: "# @timeout 5s\n", line: 1},
+		"above @workflow":   {src: "### A\n# @tag x\n# @workflow w\n# @step s using=B\n", line: 2},
+		"below a workflow":  {src: "### A\n# @workflow w\n# @step s using=B\n# @name A\n", line: 4},
+		"commented request": {src: "### A\n# @name A\n# GET https://a.test\n", line: 2},
+
+		"no directives": {src: "### A\nhttps://a.test\ncurl https://a.test\n"},
+		"comment":       {src: "### A\n# note\nhttps://a.test\n"},
+		"file values":   {src: "### A\n# @global k v\n# @const c v\n@file f = v\n"},
+		"request line":  {src: "### A\n# @name A\nGET https://a.test\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			doc := Parse("block.http", []byte(tt.src+next))
+			if len(doc.Errors) != 0 {
+				t.Fatalf("errors = %v, want none", doc.Errors)
+			}
+			if tt.line == 0 {
+				if len(doc.Warnings) != 0 {
+					t.Fatalf("warnings = %v, want none", doc.Warnings)
+				}
+				return
+			}
+			if len(doc.Warnings) != 1 {
+				t.Fatalf("warnings = %v, want one", doc.Warnings)
+			}
+			if w := doc.Warnings[0]; w.Message != noRequestLine || w.Span.Start.Line != tt.line || !w.Secret {
+				t.Fatalf("warning = %+v, want %q on line %d without the line itself", w, noRequestLine, tt.line)
+			}
+		})
+	}
+}
+
+func TestSharedDirectivesInNotesWarnOnce(t *testing.T) {
+	for _, d := range []string{"@use ./a.rts", "@setting timeout 1s", "@settings timeout=1s"} {
+		for _, src := range []string{"### A\nnotes\n# " + d + "\n", "### A\n# " + d + "\nnotes\n"} {
+			doc := Parse("notes.http", []byte(src+"\n###\nGET https://b.test\n"))
+			if len(doc.Warnings) != 1 || !strings.Contains(doc.Warnings[0].Message, "in a block without a request") {
+				t.Errorf("%q: warnings = %v, want only the one for %s", src, doc.Warnings, d)
+			}
+		}
+	}
+}
+
+func TestParseRequestLineSpaces(t *testing.T) {
+	for line, col := range map[string]int{
+		"GET\t https://a.test":        6,
+		"GET\u00a0https://a.test":     6,
+		"GRPC   localhost:1 ":         8,
+		"POST  https://a.test HTTP/2": 7,
+	} {
+		doc := Parse("spaces.http", []byte("### A\n"+line+"\n"))
+		if len(doc.Requests) != 1 || len(doc.Errors) != 0 {
+			t.Errorf("%q: got %d requests, errors %v", line, len(doc.Requests), doc.Errors)
+			continue
+		}
+		req := doc.Requests[0]
+		if req.URLLine != 2 || req.URLCol != col || !strings.HasPrefix(line[col-1:], req.URL) {
+			t.Errorf("%q: url %q at %d:%d, want column %d", line, req.URL, req.URLLine, req.URLCol, col)
+		}
+	}
+}
+
+func TestIndentedRequestLine(t *testing.T) {
+	const want = "a request line cannot be indented. Remove the space in front of it, " +
+		"or start the line with # to make it a comment"
+	for _, line := range []string{"GET https://a.test", "GET /x", "GRPC localhost:1", "ws://a.test"} {
+		for _, indent := range []string{" ", "\t", "    ", "\u00a0", "\u3000"} {
+			doc := Parse("indent.http", []byte("### A\n"+indent+line+"\n\n### B\nGET https://b.test\n"))
+			if len(doc.Requests) != 2 || len(doc.Errors) != 1 || doc.Errors[0].Message != want ||
+				doc.Errors[0].Span.Start.Line != 2 {
+				t.Errorf("%q: got %d requests, errors %v, want %q", indent+line, len(doc.Requests), doc.Errors, want)
+			}
+		}
+	}
+	for _, src := range []string{
+		"### A\nPOST https://b.test\n\n  DELETE https://a.test\n",
+		"### A\n  # DELETE https://a.test\nGET https://b.test\n",
+	} {
+		if doc := Parse("indent.http", []byte(src)); len(doc.Requests) != 1 || len(doc.Errors) != 0 {
+			t.Errorf("%q: got %d requests, errors %v, want one request", src, len(doc.Requests), doc.Errors)
+		}
+	}
+}
+
+func TestParseMethodWithoutURL(t *testing.T) {
+	const comment = ", or start the line with # to make it a comment"
+	for line, want := range map[string]string{
+		"DELETE":       "the request line has no URL. Add one such as https://example.com" + comment,
+		"GET HTTP/1.1": "the request line has no URL. Add one such as https://example.com" + comment,
+		"GRPC":         "the request line has no target. Add one such as localhost:50051" + comment,
+	} {
+		doc := Parse("empty.http", []byte("### A\n# @name A\n"+line+"\n"))
+		if len(doc.Requests) != 0 || len(doc.Warnings) != 0 || len(doc.Errors) != 1 || doc.Errors[0].Message != want {
+			t.Errorf("%q: got %d requests, errors %v, warnings %v, want %q",
+				line, len(doc.Requests), doc.Errors, doc.Warnings, want)
+		}
+	}
+}
+
 func TestParseMethodLineKeepsNonVersionTail(t *testing.T) {
-	doc := Parse("tail.http", []byte("GET http://example.com/a http/foo\n"))
+	doc := Parse("tail.http", []byte("GET http://example.com/?a http/foo\n"))
 	if len(doc.Errors) != 0 {
 		t.Fatalf("unexpected parse errors: %#v", doc.Errors)
 	}
 	if len(doc.Requests) != 1 {
 		t.Fatalf("expected 1 request, got %d", len(doc.Requests))
 	}
-	if got, want := doc.Requests[0].URL, "http://example.com/a http/foo"; got != want {
+	if got, want := doc.Requests[0].URL, "http://example.com/?a http/foo"; got != want {
 		t.Fatalf("url = %q, want %q", got, want)
 	}
 }
@@ -313,7 +842,6 @@ func TestParseGRPCTargetKeepsItsText(t *testing.T) {
 	for line, want := range map[string]string{
 		`GRPC  {{= env.get("a  b") }}:443 `: `{{= env.get("a  b") }}:443`,
 		"grpc\tlocalhost:50051":             "localhost:50051",
-		"GRPC localhost:50051 HTTP/1.1":     "localhost:50051 HTTP/1.1",
 	} {
 		doc := Parse("a.http", []byte("# @grpc a.B/C\n"+line+"\n"))
 		if len(doc.Requests) != 1 || len(doc.Errors) != 0 {
@@ -2117,11 +2645,6 @@ func TestBodyIncludesOffAgreesAcrossProtocols(t *testing.T) {
 		{
 			name: "grpc ignores graphql",
 			src:  "# @grpc a.B/C\nGRPC localhost:1\n\n# @graphql\n< ./f\n# @graphql off\n@a=1\n",
-			file: "./f",
-		},
-		{
-			name: "http line below a grpc line",
-			src:  "GRPC localhost:1\nPOST https://a.test\n# @graphql\n# @query < ./f\n\n@a=1\n",
 			file: "./f",
 		},
 		{
@@ -4887,10 +5410,6 @@ func TestParseGRPCImportPathWithoutProtoWarns(t *testing.T) {
 			src:     []string{"# @grpc-import-path vendor", "# @grpc-proto svc.proto", "GRPC localhost:9000"},
 			imports: []string{"vendor"},
 		},
-		{
-			name: "block without a request",
-			src:  []string{"### one", "# @grpc-import-path vendor", "### two", "GRPC localhost:9000"},
-		},
 	}
 
 	for _, tt := range tests {
@@ -5720,6 +6239,7 @@ GET status
 func TestSettingsInBlockWithoutRequestWarn(t *testing.T) {
 	const (
 		block    = " in a block without a request was ignored. Move it above the first ### to share it"
+		above    = " in a block without a request was ignored. Move it above line "
 		workflow = " above @workflow was ignored. Move it below @workflow to share it"
 	)
 	tests := []struct {
@@ -5730,12 +6250,22 @@ func TestSettingsInBlockWithoutRequestWarn(t *testing.T) {
 	}{
 		{"setting only", "### one\n# @setting timeout 1s\n", "@setting" + block, []int{2}},
 		{"settings only", "### one\n# note\n# @settings timeout=1s insecure\n", "@settings" + block, []int{3}},
-		{"after @name", "### one\n# @name one\n# @setting timeout 1s\n", "@setting" + block, []int{3}},
+		{"after @global", "### one\n# @global a b\n# @setting timeout 1s\n", "@setting" + block, []int{3}},
 		{"setting and request", "### one\n# @setting timeout 1s\nGET http://x\n", "", nil},
 		{"preamble only", "# @setting timeout 1s\n", "", nil},
-		{"preamble after @name", "# @name pre\n# @setting timeout 1s\n### one\nGET http://x\n", "", nil},
-		{"timeout only", "### one\n# @timeout 5s\n", "", nil},
-		{"preamble timeout", "# @timeout 5s\n### one\nGET http://x\n", "", nil},
+		{
+			"preamble after a URL",
+			"http://a\n# @setting timeout 1s\n### one\nGET http://x\n",
+			"@setting" + above + "1 to share it",
+			[]int{2},
+		},
+		{
+			"preamble after a comment and a URL",
+			"# note\n\nhttp://a\n# @setting timeout 1s\n# @setting insecure true\n### one\nGET http://x\n",
+			"@setting" + above + "3 to share it",
+			[]int{4, 5},
+		},
+		{"preamble above a URL", "# @setting timeout 1s\nhttp://a\n### one\nGET http://x\n", "", nil},
 		{
 			"before @workflow",
 			"### flow\n# @setting timeout 1s\n# @workflow flow\n# @step S using=one\n",
@@ -5743,8 +6273,8 @@ func TestSettingsInBlockWithoutRequestWarn(t *testing.T) {
 			[]int{2},
 		},
 		{
-			"@settings after @name before @workflow",
-			"### flow\n# @name x\n# @settings timeout=1s\n# @workflow flow\n# @step S using=one\n",
+			"@settings after a URL before @workflow",
+			"### flow\nhttp://a\n# @settings timeout=1s\n# @workflow flow\n# @step S using=one\n",
 			"@settings" + workflow,
 			[]int{3},
 		},
@@ -5769,6 +6299,7 @@ func TestSettingsInBlockWithoutRequestWarn(t *testing.T) {
 func TestUseInBlockWithoutRequestWarns(t *testing.T) {
 	const (
 		block    = " in a block without a request was ignored. Move it above the first ### to share it"
+		above    = " in a block without a request was ignored. Move it above line "
 		workflow = " above @workflow was ignored. Move it below @workflow to share it"
 	)
 	tests := []struct {
@@ -5780,7 +6311,13 @@ func TestUseInBlockWithoutRequestWarns(t *testing.T) {
 		{"use only", "### one\n# @use ./a.rts\n", "@use" + block, []int{2}},
 		{"use and request", "### one\n# @use ./a.rts\nGET http://x\n", "", nil},
 		{"preamble only", "# @use ./a.rts\n", "", nil},
-		{"preamble after @name", "# @name pre\n# @use ./a.rts\n### one\nGET http://x\n", "", nil},
+		{
+			"preamble after a URL",
+			"\nhttp://a\n# @use ./a.rts\n### one\nGET http://x\n",
+			"@use" + above + "2 to share it",
+			[]int{3},
+		},
+		{"preamble above a URL", "# @use ./a.rts\nhttp://a\n### one\nGET http://x\n", "", nil},
 		{
 			"before @workflow",
 			"### one\nGET http://x\n\n### flow\n# @use ./a.rts\n# @workflow flow\n# @step S using=one\n",
@@ -6644,11 +7181,11 @@ func TestParseGRPCDirectiveLeavesTheBodyToTheRequestLine(t *testing.T) {
 	}
 }
 
-func TestParseGRPCDirectiveInABlockWithoutARequestIsSilent(t *testing.T) {
+func TestParseGRPCDirectiveInABlockWithoutARequestWarnsOnce(t *testing.T) {
 	src := "### one\n# @grpc pkg.Svc/Get\n# @grpc-descriptor svc.protoset\n### two\nGET https://example.com\n"
 	doc := Parse("block.http", []byte(src))
-	if len(doc.Errors) != 0 || len(doc.Warnings) != 0 {
-		t.Fatalf("errors = %v, warnings = %v, want none", doc.Errors, doc.Warnings)
+	if want := []string{"2:0 " + noRequestLine}; len(doc.Errors) != 0 || !slices.Equal(findings(doc.Warnings), want) {
+		t.Fatalf("errors = %v, warnings = %v, want only %q", doc.Errors, doc.Warnings, want)
 	}
 }
 
@@ -7317,5 +7854,30 @@ func TestParseBodyLinesSkipComments(t *testing.T) {
 	}
 	if pos := req.LocateBody(4, 1); pos.Line != 0 {
 		t.Fatalf("LocateBody past the body = %+v, want zero", pos)
+	}
+}
+
+func TestMessagesMaskSecretInAnyCase(t *testing.T) {
+	const secret, lower = "hunter2SecretValue99x", "hunter2secretvalue99x"
+	for _, line := range []string{
+		"# @body " + secret,
+		"# @sse " + secret + "=1",
+		"# @websocket " + secret + "=1",
+		"# @ws " + secret,
+		"# @capture " + secret + " a 1",
+		"# @" + secret + " a",
+		"###\n# @mock path=/x method=" + secret + "@",
+	} {
+		doc := Parse(
+			"a.http",
+			[]byte("# @file-secret t "+secret+"\n\n### a\n# @websocket\n"+line+"\nGET ws://a.test\n"),
+		)
+		got := strings.Join(WarningTexts(doc), "\n")
+		if err := Check(doc); err != nil {
+			got += diag.Render(err)
+		}
+		if got == "" || strings.Contains(strings.ToLower(got), lower) {
+			t.Errorf("%q: messages = %q, want some without the secret", line, got)
+		}
 	}
 }

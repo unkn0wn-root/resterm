@@ -36,7 +36,9 @@ func (s *sourceRecordingRuneStyler) StylesForLine([]rune, int) []lipgloss.Style 
 
 func newTestEditor(content string) requestEditor {
 	editor := newRequestEditor()
+	th := theme.DefaultTheme()
 	editorPtr := &editor
+	editorPtr.setStyler(newMetadataRuneStyler(th.EditorMetadata), th)
 	editorPtr.SetWidth(80)
 	editorPtr.SetHeight(10)
 	editorPtr.SetValue(content)

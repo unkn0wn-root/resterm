@@ -4,12 +4,41 @@ A `.http` or `.rest` file holds requests, with a method, URL, headers, and an op
 
 ## Separators and comments
 
-- Begin each request with a line that starts with `###`. Everything up to the next separator belongs to the same request.
+Separate requests with `###`. Each block can have only one request line before the body.
+
+### Request lines
+
+Start the method in column one, followed by a space and the URL. Resterm rejects `ET /users` (unknown method), `GEThttps://example.com` (missing space) and `DELETE` (missing URL).
+
+Use uppercase for relative paths like `GET users`. Lowercase works with a host (`get https://example.com`), a placeholder at the start (`get {{base}}/users`) or a leading slash (`get /users`).
+
+Write spaces in paths as `%20`. Queries can contain spaces, as in `GET /search?q=two words`. A trailing comment such as `GET /search?q=two # note` is a parse error. In a query, `//` and `--` start comments only as separate words, so `GET /search?q=git --version` works.
+
+Write notes as comments on their own lines, even in blocks without a request. Stray text like `Delete account` or an indented request line stops the whole file from running.
+
+Resterm warns about request directives and scripts in a block without a request line. They do not apply to bare URLs or `curl` commands.
+
+### Bare URLs and curl commands
+
+To send an `http://` or `https://` URL by itself or a pasted `curl` command, use the editor. Place the cursor on the URL, anywhere in the command or on the blank line just below it. Press `Ctrl+Enter`.
+
+`resterm run` skips bare HTTP URLs and `curl` commands. When you run the whole file, the warning includes the count. To run one from the CLI, add a method (`GET https://example.com`) or [import the command](cli/import.md).
+
+Use a separate `###` block for pasted commands and bare URLs. Mixing them with a request line is a parse error. Inside a request body, they count as data.
+
+A trailing backslash or an open quote continues a `curl` command onto the next line. An unclosed quote is a parse error, even if it is the apostrophe in `curl isn't needed`.
+
+After a backslash, indent any argument that looks like a request, such as `POST https://example.com` after `-X`. Resterm rejects comments and script blocks there.
+
+A missing quote could send the next request as part of the payload. Inside a multiline quote, Resterm rejects lines that start a request, another `curl` command, a known directive, a variable assignment, a block comment or a script block. Ambiguous text like `Delete the user` gets a warning. To send that data, save it in a file and use `-d @file`.
+
+### Comments and directives
+
 - Lines prefixed with `#`, `//`, or `--` are treated as comments. Metadata directives live inside these comment blocks.
 - A block comment starts with `/*` at the beginning of a line and ends at `*/`. Directives inside it are read like any other comment, and a leading `*` on each line is skipped, so a `/** ... */` block with `* @name login` lines works. A block comment that is never closed is a parse error.
 - A standalone comment whose content starts with `@name` is treated as a directive.
 - At file or request scope, an unknown directive is ignored with a warning. A known directive used in the wrong place is handled the same way.
-- Between `@workflow` and the next request, an unknown directive is a parse error. This catches mistakes such as `@stpe` that would otherwise remove a workflow step. Directives attached to requests are still request-scoped, even when a workflow runs those requests. A request directive such as `@name` or `@grpc-proto`, a `>` script line, or a line of plain text starts the next request, so a later `@step`, `@if`, or `@switch` before the request line is a parse error. Blank lines and plain comments keep the workflow open.
+- Inside a [workflow](workflows.md#where-a-workflow-ends), an unknown directive like `@stpe` is a parse error. Keep all steps above the next request's `@name`, script or `curl` command.
 - After `@mock` and before the response, only `@match` and `@expect` are allowed. Any other directive-shaped comment is a parse error.
 - To write a comment that starts like a directive, add another comment marker, for example `## @if ...`.
 - If a directive problem does not make the file invalid, Resterm reports a warning and keeps parsing. For example, it drops an unknown option on `@ssh`, `@k8s`, `@sse`, or `@websocket` but keeps the rest of the directive. A mistake in `@body` is always an error, because it changes what is sent. An extra word on `@ssh` is an error too, because it is usually the rest of a password that needs quotes.
@@ -32,7 +61,7 @@ A `.http` or `.rest` file holds requests, with a method, URL, headers, and an op
 - Files can be saved with parse errors. The status line shows the number of errors, for example `Saved requests.http (1 parse error)`. Requests cannot run until those errors are fixed.
 - In the TUI, live editor diagnostics underline offending text and show `ERR <n>` / `WARN <n>` counts beside the status message. Press `K` in editor normal mode for details on the current line, or `g .` / `:diagnostics` for the complete list. When editor diagnostics are disabled, the existing `WARN line <n>` segment reports warnings from the last matching parse. Parse warnings also appear in the Explain pane for each run.
 - When editor diagnostics are disabled, editing hides the `WARN line <n>` segment until the document is parsed again on save, explicit reload, or request execution.
-- `resterm run` lists warnings under `WARN` in text output, in the `Warnings:` section of a single-request result, and under `warnings` in JSON.
+- `resterm run` shows warnings under `WARN` in text reports, `Warnings:` in single-request output and `warnings` in JSON. If no request matches, warnings appear before the error.
 
 ## Multiline directives
 

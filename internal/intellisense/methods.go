@@ -1,33 +1,16 @@
 package intellisense
 
-import "strings"
+import "github.com/unkn0wn-root/resterm/internal/parser/requestline"
 
-var methods = []Item{
-	{Label: "GET", Summary: "Retrieve a resource"},
-	{Label: "POST", Summary: "Create or submit data"},
-	{Label: "PUT", Summary: "Replace a resource"},
-	{Label: "PATCH", Summary: "Partially update a resource"},
-	{Label: "DELETE", Summary: "Remove a resource"},
-	{Label: "HEAD", Summary: "Headers only, no body"},
-	{Label: "OPTIONS", Summary: "Query supported methods"},
-	{Label: "TRACE", Summary: "Echo the received request"},
-	{Label: "CONNECT", Summary: "Establish a tunnel"},
-	{Label: "WS", Summary: "Open a WebSocket connection"},
-	{Label: "WSS", Summary: "Open a secure WebSocket connection"},
-	{Label: "GRPC", Summary: "Call a gRPC method"},
-}
+var methods = methodItems()
 
-var methodKeywords = func() map[string]struct{} {
-	out := make(map[string]struct{}, len(methods))
-	for _, it := range methods {
-		out[it.Label] = struct{}{}
+func methodItems() []Item {
+	list := requestline.Methods()
+	items := make([]Item, len(list))
+	for i, m := range list {
+		items[i] = Item{Label: m.Name, Summary: m.Summary}
 	}
-	return out
-}()
-
-func IsMethodKeyword(token string) bool {
-	_, ok := methodKeywords[strings.ToUpper(token)]
-	return ok
+	return items
 }
 
 type methodSource struct{}

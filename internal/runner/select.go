@@ -36,6 +36,10 @@ func newSelectSpec(sel Select) selectSpec {
 	}
 }
 
+func (sel selectSpec) wholeFile() bool {
+	return sel.all || sel == selectSpec{}
+}
+
 func selectTarget(doc *restfile.Document, sel selectSpec) (selectedTarget, error) {
 	if sel.line > 0 {
 		return selectByLine(doc, sel)

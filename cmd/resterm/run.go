@@ -20,6 +20,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/runner"
 	"github.com/unkn0wn-root/resterm/internal/runx/fail"
+	"github.com/unkn0wn-root/resterm/internal/runx/report"
 	"github.com/unkn0wn-root/resterm/internal/runx/view"
 	"github.com/unkn0wn-root/resterm/internal/termcolor"
 	"github.com/unkn0wn-root/resterm/internal/theme"
@@ -102,6 +103,7 @@ type runCmd struct {
 
 	in        io.Reader
 	out       io.Writer
+	errOut    io.Writer
 	stdinTTY  bool
 	stdoutTTY bool
 	lookupEnv termcolor.Lookup
@@ -133,6 +135,7 @@ func newRunCmd() *runCmd {
 		newClient:    cli.NewExecClient,
 		in:           os.Stdin,
 		out:          os.Stdout,
+		errOut:       os.Stderr,
 		stdinTTY:     term.IsTerminal(int(os.Stdin.Fd())),
 		stdoutTTY:    term.IsTerminal(int(os.Stdout.Fd())),
 		lookupEnv:    os.LookupEnv,
@@ -217,6 +220,7 @@ func (c *runCmd) run() error {
 	defer stop()
 	rep, runErr := c.execRun(ctx, src, cfg, client)
 	if runErr != nil && rep == nil {
+		c.printWarnings(runner.WarningsFor(doc, c.selector()))
 		if runner.IsUsageError(runErr) {
 			return runExit(runErr, runExitCodeUsage)
 		}
@@ -247,6 +251,25 @@ func (c *runCmd) run() error {
 	return cli.ExitErr{Code: runner.ExitCode(rep, c.parsedExitCodeMode())}
 }
 
+func (c *runCmd) printWarnings(warnings []string) {
+	w := c.stderr()
+	for _, msg := range warnings {
+		_, _ = fmt.Fprintf(w, "Warning: %s\n", msg)
+	}
+}
+
+func (c *runCmd) printReportWarnings(rep *runner.Report) {
+	m := runner.ReportModel(rep)
+	c.printModelWarnings(&m)
+}
+
+func (c *runCmd) printModelWarnings(m *runfmt.Report) {
+	c.printWarnings(m.Warnings)
+	for _, res := range m.Results {
+		c.printWarnings(res.Warnings)
+	}
+}
+
 func (c *runCmd) hasRequestSelector() bool {
 	if c == nil {
 		return false
@@ -270,12 +293,8 @@ func (c *runCmd) resolveDefaultRequest(doc *restfile.Document, src cli.RunSource
 		return nil
 	}
 	reqs := cli.BuildRunRequestChoices(doc)
-	switch len(reqs) {
-	case 0:
-		return nil
-	case 1:
-		c.line = reqs[0].Line
-		return nil
+	if len(reqs) < 2 {
+		return nil // let the runner select a lone request
 	}
 
 	if src.Stdin || !c.stdinTTY || !c.stdoutTTY {
@@ -431,8 +450,10 @@ func (c *runCmd) writeReport(rep *runner.Report) error {
 			return rep.WriteJSON(w)
 		})
 	case runFmtJUnit:
+		m := runner.ReportModel(rep)
+		c.printModelWarnings(&m)
 		return c.writeOutput(func(w io.Writer) error {
-			return rep.WriteJUnit(w)
+			return runfmt.WriteJUnit(w, &m)
 		})
 	case runFmtPretty:
 		if !runview.CanRenderRequest(rep) {
@@ -478,6 +499,13 @@ func (c *runCmd) stdout() io.Writer {
 		return c.out
 	}
 	return os.Stdout
+}
+
+func (c *runCmd) stderr() io.Writer {
+	if c != nil && c.errOut != nil {
+		return c.errOut
+	}
+	return os.Stderr
 }
 
 func (c *runCmd) hasWorkflowSelector() bool {
@@ -565,6 +593,7 @@ func (c *runCmd) writeBody(rep *runner.Report) error {
 	if err != nil {
 		return err
 	}
+	c.printReportWarnings(rep)
 	if len(out.Data) == 0 {
 		return nil
 	}

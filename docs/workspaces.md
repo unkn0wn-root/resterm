@@ -18,6 +18,8 @@ You can send simple requests without a `.http` file:
 1. Type `GET https://api.example.com/users` (or just the URL) in the editor.
 2. Place the cursor on the line and press `Ctrl+Enter`.
 
+You can send requests from a new buffer or a `.http` or `.rest` file. Resterm ignores commands and URLs inside comments, scripts and mock responses, and in other files such as `README.md`.
+
 Inline requests support full URLs and a limited curl import:
 
 ```bash

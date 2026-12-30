@@ -13,6 +13,9 @@ import (
 
 // Secrets returns the secrets of every request of doc, run or not, and the stores.
 func (e *Engine) Secrets(doc *restfile.Document, env vars.Environment) []string {
+	if doc == nil || len(doc.Requests) == 0 {
+		return e.rq.Secrets(doc, nil, env)
+	}
 	var out []string
 	for _, req := range doc.Requests {
 		envs := []vars.Environment{env}

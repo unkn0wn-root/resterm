@@ -43,3 +43,35 @@ func TestEngineSecretsCoversFile(t *testing.T) {
 		t.Errorf("Secrets() = %q, want {{env.NAME}} values left out", got)
 	}
 }
+
+func TestEngineSecretsWithoutRequests(t *testing.T) {
+	t.Setenv("RST482_ENV_TOK", "env-s3c")
+	t.Setenv("RST482_UNUSED_TOK", "unused-env-s3c")
+	src := "# @file-secret fs file-s3c\n# @global-secret gs global-s3c\n\n" +
+		"### Broken\n# @request-secret us unused-s3c\n# @request ur env:RST482_UNUSED_TOK\n\n" +
+		"### W\n# @workflow w\n# @step a using=missing\n"
+	doc := parser.Parse("workflow.http", []byte(src))
+	if len(doc.Requests) != 0 {
+		t.Fatalf("Requests = %d, want 0", len(doc.Requests))
+	}
+	cat, err := vars.NewCatalog(vars.EnvironmentSet{"dev": {"tok": "env:RST482_ENV_TOK"}})
+	if err != nil {
+		t.Fatalf("catalog: %v", err)
+	}
+	env, err := cat.Resolve(cat.DefaultSelection())
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	e := New(engine.Config{FilePath: "workflow.http", Catalog: cat})
+	t.Cleanup(func() { _ = e.Close() })
+
+	got := e.Secrets(doc, env)
+	for _, want := range []string{"file-s3c", "global-s3c", "unused-s3c", "unused-env-s3c", "env-s3c"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("Secrets(workflow-only) = %q, want %q", got, want)
+		}
+	}
+	if gotNil := e.Secrets(nil, env); !slices.Contains(gotNil, "env-s3c") {
+		t.Errorf("Secrets(nil) = %q, want env-s3c", gotNil)
+	}
+}

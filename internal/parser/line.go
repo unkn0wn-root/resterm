@@ -1,10 +1,14 @@
 package parser
 
 import (
+	"errors"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/unkn0wn-root/resterm/internal/http/header"
+	"github.com/unkn0wn-root/resterm/internal/http/version"
+	"github.com/unkn0wn-root/resterm/internal/parser/requestline"
 	"github.com/unkn0wn-root/resterm/internal/str"
 )
 
@@ -168,6 +172,11 @@ func (ln line) cutScriptMarker() (body string, col int, ok bool) {
 	return str.TrimRight(after), len(ln.raw) - len(after) + 1, true
 }
 
+func (ln line) isHeader() bool {
+	name, _, _ := ln.cutHeader()
+	return header.Valid(name) && !requestline.StartsURL(ln.text)
+}
+
 // cutHeader splits a "Name: value" line. The name is empty without a colon, and
 // col is the 1-based column of the value.
 func (ln line) cutHeader() (name, value string, col int) {
@@ -177,6 +186,39 @@ func (ln line) cutHeader() (name, value string, col int) {
 	}
 	col = len(ln.raw) - len(str.TrimLeft(value)) + 1
 	return strings.TrimSpace(name), strings.TrimSpace(value), col
+}
+
+const orComment = ", or start the line with # to make it a comment"
+
+var errIndent = errors.New("a request line cannot be indented. Remove the space in front of it")
+
+func (ln line) requestLine() (requestline.Line, bool) {
+	rl, ok := requestline.Parse(ln.text)
+	if !ok {
+		return requestline.Line{}, false
+	}
+	if rl.Err == nil && ln.indent > 0 {
+		rl.Err = errIndent
+	}
+	return rl, true
+}
+
+// In the header section, an unknown method is more likely a header missing its colon.
+func (ln line) requestLineBelow() (requestline.Line, bool) {
+	rl, ok := ln.requestLine()
+	var unknown *requestline.UnknownMethodError
+	if !ok || errors.As(rl.Err, &unknown) {
+		return requestline.Line{}, false
+	}
+	return rl, true
+}
+
+func refusal(err error) string {
+	var unsupported *version.UnsupportedError
+	if errors.As(err, &unsupported) || errors.Is(err, requestline.ErrComment) {
+		return err.Error()
+	}
+	return err.Error() + orComment
 }
 
 // off is a byte offset in body.

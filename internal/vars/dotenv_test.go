@@ -1,8 +1,10 @@
 package vars
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
@@ -178,5 +180,68 @@ func TestLoadEnvironmentFileKeepsALaterByteOrderMark(t *testing.T) {
 	}
 	if got, ok := vals["C"]; ok {
 		t.Errorf("C = %q, want the mark kept in the name", got)
+	}
+}
+
+func TestDotEnvCommentsMatchLoader(t *testing.T) {
+	src := str.BOM + strings.Join([]string{
+		"# full line comment",
+		"  ; indented semicolon comment",
+		"\u00a0# nbsp indented comment",
+		"PLAIN=value # inline hash",
+		"SEMI=value ; inline semi",
+		"HASH_IN_VAL=a#b",
+		"SEMI_IN_VAL=a;b",
+		"EMPTY= # after equals with space",
+		"EMPTY2=#after equals directly",
+		`DQ="a\"#b" # after double quotes`,
+		`DQ_TIGHT="a"#tight comment`,
+		"DQ_NBSP=\"x\"\u00a0# nbsp after quote",
+		`SQ='a;b' ; after single quotes`,
+		"export EXPORTED=yes # exported comment",
+		"EXPORT\tTAB_EXPORT=1 ; upper export",
+	}, "\n") + "\n"
+
+	ranges := DotEnvComments(src)
+	if len(ranges) != 13 {
+		t.Fatalf("DotEnvComments found %d ranges, want 13", len(ranges))
+	}
+
+	var stripped strings.Builder
+	prev := 0
+	for _, r := range ranges {
+		if r[0] < prev || r[0] >= r[1] || r[1] > len(src) {
+			t.Fatalf("invalid comment range %v after %d", r, prev)
+		}
+		if c := src[r[0]]; c != '#' && c != ';' {
+			t.Fatalf("comment %q does not start with # or ;", src[r[0]:r[1]])
+		}
+		stripped.WriteString(src[prev:r[0]])
+		prev = r[1]
+	}
+	stripped.WriteString(src[prev:])
+
+	want, err := parseDotEnv(strings.NewReader(src), ".env")
+	if err != nil {
+		t.Fatalf("parseDotEnv(original): %v", err)
+	}
+	got, err := parseDotEnv(strings.NewReader(stripped.String()), ".env")
+	if err != nil {
+		t.Fatalf("parseDotEnv(stripped): %v", err)
+	}
+	if !maps.Equal(got, want) {
+		t.Fatalf("stripped dotenv parsed as %v, want %v", got, want)
+	}
+
+	// Malformed lines should not produce false comment highlights.
+	for _, bad := range []string{
+		"NO_EQUALS # comment",
+		"export =1 # missing key",
+		`UNCLOSED="abc # still in quote`,
+		`JUNK="abc" extra # after junk`,
+	} {
+		if got := DotEnvComments(bad); len(got) != 0 {
+			t.Errorf("DotEnvComments(%q) = %v, want none", bad, got)
+		}
 	}
 }

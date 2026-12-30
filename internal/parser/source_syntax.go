@@ -6,8 +6,7 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/http/header"
-	grpcbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/grpc"
-	httpbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/http"
+	"github.com/unkn0wn-root/resterm/internal/parser/requestline"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
@@ -22,6 +21,7 @@ const (
 	SourceLineRequestSeparator
 	SourceLineLiteral
 	SourceLineScript
+	SourceLineRequest
 )
 
 func (k SourceLineKind) String() string {
@@ -40,6 +40,8 @@ func (k SourceLineKind) String() string {
 		return "literal"
 	case SourceLineScript:
 		return "script"
+	case SourceLineRequest:
+		return "request"
 	default:
 		return "unknown"
 	}
@@ -105,15 +107,16 @@ func (s *SourceSyntax) Line(i int) SourceLine {
 }
 
 type sourceScan struct {
-	inBlock   bool
-	inScript  bool
-	separated bool
-	workflow  bool
-	request   requestScan
-	mock      mockScan
-	reader    directiveReader
-	effects   map[directiveKey]directiveEffect
-	lines     []SourceLine
+	inBlock     bool
+	inScript    bool
+	separated   bool
+	workflow    bool
+	refusedText bool
+	request     requestScan
+	mock        mockScan
+	reader      directiveReader
+	effects     map[directiveKey]directiveEffect
+	lines       []SourceLine
 }
 
 type directiveKey struct {
@@ -148,6 +151,7 @@ type requestScan struct {
 	contentType string
 	multipart   *multipartSpan
 	script      scriptMode
+	curl        *curlSpan
 	body        bodyState
 	bodyExpr    vars.PlaceholderScanner
 }
@@ -160,6 +164,11 @@ type mockScan struct {
 
 // Keep this order in sync with documentBuilder.processLine.
 func (s *sourceScan) classify(ln line) SourceLine {
+	if s.request.curl != nil {
+		if ok, _ := s.request.curl.take(ln); ok {
+			return SourceLine{Kind: SourceLineLiteral}
+		}
+	}
 	s.reader.close(ln, s.inBlock)
 
 	switch {
@@ -219,13 +228,37 @@ func (s *sourceScan) classify(ln line) SourceLine {
 		return s.bodyLine(ln)
 	}
 
-	switch readMethodLine(ln.raw) {
-	case methodLineOpens:
-		s.openRequest()
-		s.request.hasMethod = true
-		s.request.body.grpc = grpcbuilder.IsMethodLine(ln.raw)
+	if s.request.hasMethod && ln.isHeader() {
+		s.observeHeader(ln.raw)
 		return SourceLine{}
-	case methodLineRejected:
+	}
+
+	var (
+		rl requestline.Line
+		ok bool
+	)
+	if s.request.hasMethod {
+		rl, ok = ln.requestLineBelow()
+	} else {
+		rl, ok = ln.requestLine()
+	}
+	if ok {
+		if !s.request.hasMethod {
+			s.openRequest()
+			s.request.hasMethod = true
+			s.request.body.grpc = rl.Method == requestline.GRPC
+		}
+		return SourceLine{Kind: SourceLineRequest}
+	}
+
+	if ln.isCurl() {
+		s.openRequest()
+		s.request.curl = newCurlSpan(ln)
+		return SourceLine{}
+	}
+
+	if _, ok := requestline.ParseURL(ln.text); ok {
+		s.openRequest()
 		return SourceLine{}
 	}
 
@@ -236,8 +269,7 @@ func (s *sourceScan) classify(ln line) SourceLine {
 		}
 		return SourceLine{}
 	}
-
-	s.openRequest()
+	s.refusedText = true
 	return SourceLine{}
 }
 
@@ -324,24 +356,15 @@ func (s *sourceScan) multipartBodyLine(ln line) bool {
 	return ln.text != "" && m != nil && m.bodyLine(ln.text)
 }
 
-// An unscoped variable uses request scope inside a request and file scope elsewhere.
 func (s *sourceScan) variableLine(ln line) bool {
 	if s.request.headersDone && s.request.body.sendsVariableLines() {
 		return false
 	}
-	matches := variableLineRe.FindStringSubmatch(ln.text)
-	if matches == nil {
+	v, ok := ln.variable()
+	if !ok {
 		return false
 	}
-
-	scope, _, ok := directive.ParseSecretScope(matches[1])
-	if !ok {
-		scope = directive.ScopeFile
-		if s.request.open {
-			scope = directive.ScopeRequest
-		}
-	}
-	if scope == directive.ScopeRequest {
+	if scope, _ := v.resolve(s.request.open); scope == directive.ScopeRequest {
 		s.openRequest()
 	}
 	return true
@@ -422,6 +445,7 @@ func (s *sourceScan) applyDirective(call directive.Call) {
 		if s.effectOf(call, false).startsWorkflow {
 			s.request = requestScan{}
 			s.workflow = true
+			s.refusedText = false
 		}
 		return
 	}
@@ -429,7 +453,7 @@ func (s *sourceScan) applyDirective(call directive.Call) {
 	if !s.request.open {
 		effect := s.effectOf(call, s.workflow)
 		switch {
-		case effect.startsMock:
+		case effect.startsMock && !s.refusedText:
 			s.mock = mockScan{active: true, sequence: effect.mockSequence}
 		case effect.opensRequest:
 			s.openRequest()
@@ -497,6 +521,9 @@ func (s *sourceScan) openRequest() {
 	if !s.request.open {
 		s.request.script = defaultScriptMode
 	}
+	if s.workflow {
+		s.refusedText = false
+	}
 	s.request.open = true
 	s.workflow = false
 }
@@ -512,34 +539,6 @@ func (s *sourceScan) endHeaders() {
 // Keep cached directive results between sections.
 func (s *sourceScan) endSection() {
 	*s = sourceScan{effects: s.effects, lines: s.lines, separated: true}
-}
-
-type methodLineKind uint8
-
-const (
-	notMethodLine methodLineKind = iota
-	methodLineOpens
-	methodLineRejected
-)
-
-// Match handleMethodLine, including request lines that are rejected.
-func readMethodLine(raw string) methodLineKind {
-	if grpcbuilder.IsMethodLine(raw) {
-		return methodLineOpens
-	}
-
-	_, ok, err := httpbuilder.ParseMethodLine(raw)
-	if !ok && err == nil {
-		_, ok, err = httpbuilder.ParseWebSocketURLLine(raw)
-	}
-	switch {
-	case err != nil:
-		return methodLineRejected
-	case ok:
-		return methodLineOpens
-	default:
-		return notMethodLine
-	}
 }
 
 func sourceComment(ln line, c commentText, kind SourceLineKind, args directive.ArgKind) SourceLine {

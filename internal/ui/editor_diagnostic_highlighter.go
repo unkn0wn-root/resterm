@@ -12,6 +12,9 @@ import (
 
 type sourceStyler interface {
 	SetSource(source string)
+}
+
+type sourceClassifier interface {
 	sourceLine(line int) parser.SourceLine
 }
 
@@ -38,14 +41,17 @@ func (s *editorDiagnosticStyler) SetSource(source string) {
 }
 
 func (s *editorDiagnosticStyler) sourceLine(line int) parser.SourceLine {
-	if base, ok := s.base.(sourceStyler); ok {
+	if base, ok := s.base.(sourceClassifier); ok {
 		return base.sourceLine(line)
 	}
 	return parser.SourceLine{Kind: parser.SourceLineLiteral}
 }
 
 func (s *editorDiagnosticStyler) StylesForLine(line []rune, index int) []lipgloss.Style {
-	styles := s.base.StylesForLine(line, index)
+	var styles []lipgloss.Style
+	if s.base != nil {
+		styles = s.base.StylesForLine(line, index)
+	}
 	if s.overlay == nil {
 		return styles
 	}

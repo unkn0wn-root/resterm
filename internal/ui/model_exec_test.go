@@ -84,136 +84,154 @@ func startUIWebSocketServer(t *testing.T) (*httptest.Server, func()) {
 	}
 }
 
-func TestInlineRequestFromLineURL(t *testing.T) {
-	req, err := inlineRequestFromLine(" https://example.com/v1/users ", 3)
+func inlineAt(t *testing.T, content string, line int) *restfile.Request {
+	t.Helper()
+	doc := parser.Parse("sample.http", []byte(content))
+	if err := parser.Check(doc); err != nil {
+		t.Fatal(err)
+	}
+	req, err := requestAtCursor(doc, cursorAt(content, line))
 	if err != nil {
-		t.Fatalf("inlineRequestFromLine: %v", err)
+		t.Fatalf("requestAtCursor: %v", err)
 	}
-	if req == nil {
-		t.Fatalf("expected inline request to be created")
-	}
-	if req.Method != "GET" {
-		t.Fatalf("expected default method GET, got %q", req.Method)
-	}
-	if req.URL != "https://example.com/v1/users" {
-		t.Fatalf("expected URL to be trimmed, got %q", req.URL)
-	}
-	if req.LineRange.Start != 3 || req.LineRange.End != 3 {
-		t.Fatalf("expected line range to be set to cursor line")
-	}
+	return req
 }
 
-func TestInlineRequestFromLineWithMethod(t *testing.T) {
-	req, err := inlineRequestFromLine("POST https://api.example.com/data", 5)
-	if err != nil {
-		t.Fatalf("inlineRequestFromLine: %v", err)
-	}
-	if req == nil {
-		t.Fatalf("expected inline request to be created")
-	}
-	if req.Method != "POST" {
-		t.Fatalf("expected method POST, got %q", req.Method)
-	}
-	if req.URL != "https://api.example.com/data" {
-		t.Fatalf("unexpected url %q", req.URL)
-	}
+func cursorAt(content string, line int) requestEditor {
+	ed := newRequestEditor()
+	ed.SetValue(content)
+	ed.JumpTo(line - 1)
+	return ed
 }
 
-func TestInlineRequestKeepsSpacesInTheURL(t *testing.T) {
-	for _, line := range []string{"https://a.test/b  c", `GET https://a.test/{{= url.encode("b  c") }}`} {
-		req, err := inlineRequestFromLine(line+"  HTTP/1.1", 1)
-		if err != nil || req == nil {
-			t.Fatalf("inlineRequestFromLine(%q) = %v, %v", line, req, err)
+func TestRequestAtCursorURL(t *testing.T) {
+	for _, tt := range []struct {
+		line, url, version string
+	}{
+		{line: " https://example.com/v1/users ", url: "https://example.com/v1/users"},
+		{line: "https://a.test/?q=b  c  HTTP/1.1", url: "https://a.test/?q=b  c", version: "1.1"},
+		{line: "http://example.com HTTP/1.1", url: "http://example.com", version: "1.1"},
+	} {
+		req := inlineAt(t, "# note\n\n"+tt.line+"\n", 3)
+		if req == nil || req.Method != "GET" || req.URL != tt.url || req.Settings["http-version"] != tt.version ||
+			req.LineRange != (restfile.LineRange{Start: 3, End: 3}) {
+			t.Errorf("%q: got %+v, want GET %s on line 3", tt.line, req, tt.url)
 		}
-		if want := strings.TrimPrefix(line, "GET "); req.URL != want {
-			t.Errorf("url = %q, want %q", req.URL, want)
-		}
-	}
-}
-
-func TestInlineRequestFromLineRejectsInvalid(t *testing.T) {
-	req, err := inlineRequestFromLine("example.com", 2)
-	if err != nil {
-		t.Fatalf("inlineRequestFromLine: %v", err)
-	}
-	if req != nil {
-		t.Fatalf("expected non-http line to be ignored")
 	}
 }
 
 func TestRequestAtCursorBeforeRequestsReturnsNil(t *testing.T) {
 	content := "# preface\n\n### first\nGET https://example.com/one\n"
 	doc := parser.Parse("sample.http", []byte(content))
-	var model Model
 
-	req, inline, err := model.requestAtCursor(doc, content, 1)
+	req, err := requestAtCursor(doc, cursorAt(content, 1))
 	if err != nil {
 		t.Fatalf("requestAtCursor: %v", err)
-	}
-	if req != nil || inline {
-		t.Fatalf(
-			"expected no request at cursor before first request, got req=%v inline=%v",
-			req,
-			inline,
-		)
-	}
-}
-
-func TestRequestAtCursorFallsBackToLastRequest(t *testing.T) {
-	content := "### first\nGET https://example.com/one\n\n### second\nGET https://example.com/two\n\n"
-	doc := parser.Parse("sample.http", []byte(content))
-	var model Model
-
-	req, inline, err := model.requestAtCursor(doc, content, 6)
-	if err != nil {
-		t.Fatalf("requestAtCursor: %v", err)
-	}
-	if inline {
-		t.Fatalf("expected document request, not inline")
-	}
-	if req == nil || strings.TrimSpace(req.URL) != "https://example.com/two" {
-		t.Fatalf("expected last request when cursor after requests, got %+v", req)
-	}
-}
-
-func TestInlineRequestStripsHTTPVersionToken(t *testing.T) {
-	content := "http://example.com HTTP/1.1"
-	req, err := buildInlineRequest(content, 1)
-	if err != nil {
-		t.Fatalf("buildInlineRequest: %v", err)
-	}
-	if req == nil {
-		t.Fatalf("expected inline request to be parsed")
-	}
-	if req.Method != "GET" || req.URL != "http://example.com" {
-		t.Fatalf("unexpected request %s %s", req.Method, req.URL)
-	}
-	if req.Settings["http-version"] != "1.1" {
-		t.Fatalf("expected http-version=1.1, got %q", req.Settings["http-version"])
-	}
-}
-
-func TestRequestAtCursorReportsUnsupportedVersion(t *testing.T) {
-	content := "### first\nGET https://example.com/one\n\n### second\nGET {{base}}/two HTTP/1.0\n"
-	doc := parser.Parse("sample.http", []byte(content))
-	var model Model
-
-	req, inline, err := model.requestAtCursor(doc, content, 5)
-	if err == nil {
-		t.Fatalf("expected an error, got req=%+v inline=%v", req, inline)
-	}
-	if !strings.Contains(err.Error(), "HTTP/1.0") {
-		t.Fatalf("error = %v, want it to name the token", err)
 	}
 	if req != nil {
-		t.Fatalf("expected no fallback request, got %+v", req)
+		t.Fatalf("expected no request at cursor before first request, got req=%v", req)
+	}
+}
+
+func TestRequestAtCursorAfterLastRequest(t *testing.T) {
+	const first = "### first\nDELETE https://example.com/one\n"
+	for _, tt := range []struct {
+		name string
+		rest string
+		line int
+		want string
+	}{
+		{"empty line after the final newline", "", 3, "https://example.com/one"},
+		{"empty line after blank lines", "\n\n", 5, "https://example.com/one"},
+		{"empty line after a note", "# note\n", 4, "https://example.com/one"},
+		{"empty line after a CRLF", "\r\n", 4, "https://example.com/one"},
+		{"empty line after a body with a curl command", "\ncurl https://example.com/two\n", 5, "https://example.com/one"},
+		{"separator", "\n###", 4, ""},
+		{"empty line after a separator", "\n###\n", 5, ""},
+		{"title", "\n### second\n", 4, ""},
+		{"empty line above a request", "\n### second\n\nGET https://example.com/two\n", 5, "https://example.com/two"},
+		{"directive", "\n### second\n# @name second\n", 5, ""},
+		{"no request line", "\n### second\n# @name second\n# note\n", 6, ""},
+		{"empty line after a comment", "\n### second\n# GET https://example.com/two\n", 6, ""},
+		{"step", "\n### flow\n# @workflow flow\n# @step one using=first\n", 6, ""},
+		{"step without a separator", "# @workflow flow\n# @step one using=first\n", 4, ""},
+		{"mock", "\n### mock\n# @mock method=GET path=/x\nHTTP/1.1 200 OK\n", 5, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			content := first + tt.rest
+			doc := parser.Parse("sample.http", []byte(content))
+			if err := parser.Check(doc); err != nil {
+				t.Fatal(err)
+			}
+
+			req, err := requestAtCursor(doc, cursorAt(content, tt.line))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := ""
+			if req != nil {
+				got = req.URL
+			}
+			if got != tt.want {
+				t.Fatalf("got request %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSendActiveRequestReportsRefusedRequestLine(t *testing.T) {
+	const badVersion = `unsupported HTTP version "HTTP/9" (use HTTP/1.1 or HTTP/2)`
+	for name, tt := range map[string]struct {
+		content string
+		line    int
+		want    string
+	}{
+		"bad version": {
+			content: "### first\nGET https://example.com/one\n\n### second\nGET {{base}}/two HTTP/9\n",
+			line:    5,
+			want:    badVersion,
+		},
+		"bad version under a curl command": {
+			content: "### first\ncurl https://example.com/one\nGET https://example.com/two HTTP/9\n",
+			line:    3,
+			want:    badVersion,
+		},
+		"unknown method": {
+			content: "### first\nGET https://example.com/one\n\n### second\nET https://example.com/two\n",
+			line:    5,
+			want:    `unknown method "ET"`,
+		},
+		"second request line": {
+			content: "GET https://example.com/one\nDELETE https://example.com/two\n",
+			line:    1,
+			want:    "this block already has a request on line 1. Start a new block with ###, or make one",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := newHTTPClientWithFactory(func(httpx.Options) (*http.Client, error) {
+				t.Error("a request was sent")
+				return nil, errors.New("not expected")
+			})
+			model := New(Config{FilePath: "sample.http", InitialContent: tt.content, Client: client})
+			model.ready, model.width, model.height = true, 160, 40
+			collectMsgs(model.applyLayout())
+			model.moveCursorToLine(tt.line)
+			collectMsgs(model.sendActiveRequest())
+
+			if model.responseLatest == nil {
+				t.Fatal("no error in the response pane")
+			}
+			got := stripANSIEscape(model.responseLatest.pretty)
+			if !strings.Contains(got, "error[parse]: "+tt.want) || strings.Contains(got, "/two") {
+				t.Fatalf("response pane = %q, want %q without the line", got, tt.want)
+			}
+		})
 	}
 }
 
 func TestRequestAtCursorReportsCurlError(t *testing.T) {
 	const first = "### first\nDELETE https://example.com/one\n\n###\n"
 	const bad = "curl -m abc https://example.com/three\n"
-	const good = "curl -X PUT https://example.com/three\n"
 	for _, tt := range []struct {
 		name    string
 		content string
@@ -223,16 +241,13 @@ func TestRequestAtCursorReportsCurlError(t *testing.T) {
 		{"bad option value", first + bad, 5, `curl: time: invalid duration "abc"`},
 		{"no URL", first + "curl\n", 5, "curl: curl command missing URL"},
 		{"blank line under the command", first + bad + "\n", 6, `curl: time: invalid duration "abc"`},
-		{"note under the command", first + bad + "# note\n", 6, `curl: time: invalid duration "abc"`},
-		{"bad version under a command", first + good + "GET https://example.com/four HTTP/9\n", 6, `unsupported HTTP version "HTTP/9" (use HTTP/1.1 or HTTP/2)`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			doc := parser.Parse("sample.http", []byte(tt.content))
-			var model Model
 
-			req, inline, err := model.requestAtCursor(doc, tt.content, tt.line)
+			req, err := requestAtCursor(doc, cursorAt(tt.content, tt.line))
 			if err == nil || err.Error() != tt.want {
-				t.Fatalf("err = %v, want %s (req=%+v inline=%v)", err, tt.want, req, inline)
+				t.Fatalf("err = %v, want %s (req=%+v)", err, tt.want, req)
 			}
 			if req != nil {
 				t.Fatalf("expected no fallback request, got %+v", req)
@@ -257,44 +272,87 @@ func TestRequestAtCursorBelowCurlCommand(t *testing.T) {
 		{"URL under a failing command", first + bad + four, 6, "GET", "https://example.com/four"},
 		{"URL under a note and a failing command", first + bad + "# note\n" + four, 7, "GET", "https://example.com/four"},
 		{"URL under a command", first + good + four, 6, "GET", "https://example.com/four"},
-		{"note under a command", first + good + "# note\n", 6, "PUT", "https://example.com/three"},
+		{"command above a URL", first + good + four, 5, "PUT", "https://example.com/three"},
+		{"empty line under a command", first + good + "\n# note\n", 6, "PUT", "https://example.com/three"},
+		{"line of spaces under a command", first + good + "  \n# note\n", 6, "PUT", "https://example.com/three"},
+		{"last empty line under a command", first + good, 6, "PUT", "https://example.com/three"},
+		{"empty line under a URL", first + four + "\n# note\n", 6, "GET", "https://example.com/four"},
+		{"last empty line under a URL", first + four, 6, "GET", "https://example.com/four"},
 		{"URL line of a split command", first + split, 6, "PUT", "https://example.com/three"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			doc := parser.Parse("sample.http", []byte(tt.content))
-			var model Model
 
-			req, inline, err := model.requestAtCursor(doc, tt.content, tt.line)
+			req, err := requestAtCursor(doc, cursorAt(tt.content, tt.line))
 			if err != nil {
 				t.Fatalf("requestAtCursor: %v", err)
 			}
-			if !inline || req == nil || req.Method != tt.method || req.URL != tt.url {
-				t.Fatalf("got req=%+v inline=%v, want %s %s", req, inline, tt.method, tt.url)
+			if req == nil || req.Method != tt.method || req.URL != tt.url {
+				t.Fatalf("got req=%+v, want %s %s", req, tt.method, tt.url)
 			}
 		})
+	}
+}
+
+func TestRequestAtCursorNotBelowCurlCommand(t *testing.T) {
+	const curl = "curl -X DELETE https://a.test\n"
+	for _, text := range []string{
+		"# note", "// http://b.test", "-- note", "# @name x", "@request k = v", "> x()",
+	} {
+		content := curl + text + "\n\n### B\nGET https://b.test\n"
+		doc := parser.Parse("sample.http", []byte(content))
+		if err := parser.Check(doc); err != nil {
+			t.Fatal(err)
+		}
+		if req, err := requestAtCursor(doc, cursorAt(content, 2)); err != nil || req != nil {
+			t.Errorf("%q: got %+v, %v, want no request", text, req, err)
+		}
+	}
+
+	for name, tt := range map[string]struct {
+		content string
+		line    int
+	}{
+		"note after an empty line":            {curl + "\n# note\n", 3},
+		"second empty line":                   {curl + "\n\n# note\n", 3},
+		"empty line after a note":             {curl + "# note\n\n# note\n", 3},
+		"separator":                           {curl + "### B\n# note\n", 2},
+		"note in the next block":              {curl + "### B\n# note\n", 3},
+		"line above":                          {"# note\n" + curl, 1},
+		"second empty line at the end":        {curl + "\n", 3},
+		"second empty line after a backslash": {"curl a.test \\\n\n\n# note\n", 3},
+		"third empty line at the end":         {curl + "\n\n", 4},
+		"second empty line below a URL":       {"https://a.test\n\n\n# note\n", 3},
+		"note below a URL":                    {"https://a.test\n# note\n", 2},
+		"note between a URL and a command":    {"https://a.test\n# note\n" + curl, 2},
+		"note below a command and a URL":      {curl + "https://a.test\n# note\n", 3},
+	} {
+		doc := parser.Parse("sample.http", []byte(tt.content))
+		if err := parser.Check(doc); err != nil {
+			t.Fatal(err)
+		}
+		if req, err := requestAtCursor(doc, cursorAt(tt.content, tt.line)); err != nil || req != nil {
+			t.Errorf("%s: got %+v, %v, want no request", name, req, err)
+		}
 	}
 }
 
 func TestRequestAtCursorSkipsNonCurlLine(t *testing.T) {
 	content := "### first\nDELETE https://example.com/one\n\n###\ncurly https://example.com/three\n"
 	doc := parser.Parse("sample.http", []byte(content))
-	var model Model
 
-	req, inline, err := model.requestAtCursor(doc, content, 5)
+	req, err := requestAtCursor(doc, cursorAt(content, 5))
 	if err != nil {
 		t.Fatalf("requestAtCursor: %v", err)
 	}
-	if inline || req == nil || req.URL != "https://example.com/one" {
-		t.Fatalf("expected the last request, got req=%+v inline=%v", req, inline)
+	if req != nil {
+		t.Fatalf("expected no request, got req=%+v", req)
 	}
 }
 
 func TestInlineCurlRequestSingleLine(t *testing.T) {
 	content := "curl https://example.com"
-	req, err := buildInlineRequest(content, 1)
-	if err != nil {
-		t.Fatalf("buildInlineRequest: %v", err)
-	}
+	req := inlineAt(t, content, 1)
 	if req == nil {
 		t.Fatalf("expected curl request to be parsed")
 	}
@@ -309,12 +367,12 @@ func TestInlineCurlRequestSingleLine(t *testing.T) {
 func TestInlineCurlShellTail(t *testing.T) {
 	const url = "https://example.com/three"
 	for _, tail := range []string{" | jq .", " && echo done", "; echo done", " > out.json", " 2>/dev/null", " # note"} {
-		req, err := buildInlineRequest("curl -d a=1 "+url+tail, 1)
-		if err != nil || req == nil || req.URL != url || req.Body.Text != "a=1" {
-			t.Errorf("%s: request = %+v, err = %v, want only the curl command", tail, req, err)
+		if req := inlineAt(t, "curl -d a=1 "+url+tail, 1); req == nil || req.URL != url || req.Body.Text != "a=1" {
+			t.Errorf("%s: request = %+v, want only the curl command", tail, req)
 		}
 	}
-	req, err := buildInlineRequest("curl "+url+" https://example.com/four", 1)
+	two := "curl " + url + " https://example.com/four"
+	req, err := requestAtCursor(parser.Parse("sample.http", []byte(two)), cursorAt(two, 1))
 	if err == nil || req != nil {
 		t.Errorf("two URLs: request = %+v, err = %v, want an error", req, err)
 	}
@@ -324,10 +382,7 @@ func TestInlineCurlRequestMultiline(t *testing.T) {
 	content := `curl https://api.example.com/users \
 -H 'Content-Type: application/json' \
 --data '{"name":"Sam"}'`
-	req, err := buildInlineRequest(content, 2)
-	if err != nil {
-		t.Fatalf("buildInlineRequest: %v", err)
-	}
+	req := inlineAt(t, content, 2)
 	if req == nil {
 		t.Fatalf("expected curl request to be parsed")
 	}

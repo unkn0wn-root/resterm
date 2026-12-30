@@ -99,7 +99,7 @@ GET {{baseUrl}}/users/{{userId}}
 - HTTP 400 and above fail the step by default. Check one code with `expect.statuscode=201`, allow several with `expect.statuscode=200,401`, or match the full status with `expect.status="201 Created"`.
 - `# @if <expression> run=<request>`, `# @elif` and `# @else fail="message"` choose a request to run. `# @switch <expression>` with `# @case <value> run=<request>` and `# @default` does the same by value.
 - Put `# @when`, `# @skip-if` or `# @for-each` directly above a `# @step` to apply them to that step.
-- Between `@workflow` and the next request, an unknown directive is a parse error, not a warning. A `# @name` line or any plain text ends the workflow block.
+- Finish all workflow steps before the next `# @name`. An unknown directive inside a workflow stops the file from running. Prefix notes with `#` because plain text above a request line is a parse error.
 - In the JSON report, a workflow is one result with `kind` `workflow`, and each step is in `steps[]`.
 
 ## Loops, compare runs and profiling

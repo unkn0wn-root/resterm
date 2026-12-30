@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -358,7 +359,7 @@ func TestParseRunDocReturnsParseError(t *testing.T) {
 	}
 }
 
-func TestRunCmdSingleRequestSetsDefaultLine(t *testing.T) {
+func TestRunCmdLeavesSingleRequestToRunner(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "one.http")
 	src := strings.Join([]string{
@@ -387,11 +388,8 @@ func TestRunCmdSingleRequestSetsDefaultLine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	if cmd.line != 1 {
-		t.Fatalf("expected selected line 1, got %d", cmd.line)
-	}
-	if got.Select.Line != 1 {
-		t.Fatalf("expected runner select line 1, got %+v", got.Select)
+	if got.Select != (runner.Select{}) {
+		t.Fatalf("expected no runner selection, got %+v", got.Select)
 	}
 }
 
@@ -547,6 +545,290 @@ func TestRunCmdMapsRunnerUsageErrorsToExitCodeTwo(t *testing.T) {
 	if !strings.Contains(err.Error(), "cannot be combined") {
 		t.Fatalf("unexpected error: %v", err)
 	}
+}
+
+func TestRunCmdSendsNothingBesideText(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer srv.Close()
+	for _, line := range []string{
+		"get", "get HTTP/3", "ET users", "gte https://example.com", "https://example.com/a b HTTP/3", "note",
+	} {
+		for _, args := range [][]string{nil, {"--all"}, {"--request", "remove"}, {"--format", "json"}} {
+			file := filepath.Join(t.TempDir(), "a.http")
+			src := "### Read\n" + line + "\n### Remove\n# @name remove\nDELETE " + srv.URL + "/items\n"
+			if err := os.WriteFile(file, []byte(src), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := newRunCmd()
+			cmd.out, cmd.errOut = io.Discard, io.Discard
+			cmd.newClient = stubRunClient
+			if err := cmd.fs.Parse(append(args, file)); err != nil {
+				t.Fatal(err)
+			}
+			err := cmd.run()
+			if n := hits.Swap(0); cli.ExitCode(err) != cli.ExitUsage || n != 0 {
+				t.Errorf("%q with %q: sent %d requests, exit %d with %v, want none and %d",
+					line, args, n, cli.ExitCode(err), err, cli.ExitUsage)
+			}
+		}
+	}
+}
+
+func TestRunCmdPrintsWarningsBesideReport(t *testing.T) {
+	srv := httptest.NewServer(
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) }),
+	)
+	defer srv.Close()
+	const file, result = "@nosuch is not a known", "sends {{token}} in header X-Id as written"
+	src := "# @nosuch x\n# @script pre-request\n> request.setHeader('X-Id', '{{token}}');\nGET " + srv.URL + "\n"
+	for _, tt := range []struct {
+		args   []string
+		stderr bool
+	}{
+		{nil, false},
+		{[]string{"--format", "text"}, false},
+		{[]string{"--format", "json"}, false},
+		{[]string{"--format", "raw"}, false},
+		{[]string{"--format", "junit"}, true},
+		{[]string{"--body"}, true},
+		{[]string{"--body", "--format", "pretty"}, true},
+	} {
+		path := filepath.Join(t.TempDir(), "a.http")
+		if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out, errOut bytes.Buffer
+		cmd := newRunCmd()
+		cmd.out, cmd.errOut = &out, &errOut
+		cmd.newClient = stubRunClient
+		if err := cmd.fs.Parse(append(tt.args, path)); err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.run(); err != nil {
+			t.Fatalf("%q: %v", tt.args, err)
+		}
+		with, without := out.String(), errOut.String()
+		if tt.stderr {
+			with, without = without, with
+		}
+		if strings.Count(with, file) != 1 || strings.Count(with, result) != 1 ||
+			strings.Contains(without, file) || strings.Contains(without, result) {
+			t.Errorf("%q: stdout = %q, stderr = %q, want each warning once", tt.args, out.String(), errOut.String())
+		}
+	}
+}
+
+func TestRunCmdNeverPrintsDeclaredSecret(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	const secret = "dummy482value"
+	const unknown = "# @" + secret + " x\n"
+	decls := []string{
+		"# @request-secret t " + secret + "\n" + unknown,
+		"# @var request-secret t " + secret + "\n" + unknown,
+		"/* @var file-secret t " + secret + " */\n" + unknown,
+		"  @file-secret t " + secret + "\n" + unknown,
+		"@request-secret t = " + secret + "\n" + unknown,
+		"@file-secret t = " + secret + "\n" + unknown,
+		"# @global-secret t " + secret + "\n" + unknown,
+		// The redactor knows the full value, so quoting just the unfinished
+		// placeholder could leak part of the secret.
+		"@request-secret t = {{" + secret + "\n",
+		"@request-secret t = abc {{" + secret + "\n",
+		"# @file-secret t abc {{" + secret + "\n",
+	}
+	ends := []string{
+		"", "GET\n", "GET " + srv.URL + "/x\n", "GET " + srv.URL + "/x HTTP/3\n", "gte https://a.test/" + secret + "\n",
+		"curl https://a.test/" + secret + "\n", "https://a.test/" + secret + "\n",
+		"# @mock GET /" + secret + "\nbad " + secret + "\n", "# @workflow w\n# @step a using=b\n",
+		"### Next\nGET " + srv.URL + "/" + secret + "\n",
+	}
+	for _, decl := range decls {
+		for _, end := range ends {
+			if strings.Contains(decl, "{{") {
+				end = strings.ReplaceAll(end, secret, "x")
+			}
+			for _, args := range [][]string{
+				{"--request", "read"}, {"--request", "other"}, {"--request", "none"}, {"--all"}, {"--all", "--format", "json"},
+			} {
+				dir := t.TempDir()
+				t.Setenv("RESTERM_CONFIG_DIR", dir)
+				file := filepath.Join(dir, "a.http")
+				src := "### Read\n# @name read\n" + decl + end + "\n### Other\n# @name other\nGET " + srv.URL + "/other\n"
+				if err := os.WriteFile(file, []byte(src), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				var out bytes.Buffer
+				cmd := newRunCmd()
+				cmd.out, cmd.errOut = &out, &out
+				cmd.newClient = stubRunClient
+				if err := cmd.fs.Parse(append(args, file)); err != nil {
+					t.Fatal(err)
+				}
+				if err := cmd.run(); err != nil {
+					out.WriteString(diag.Render(err))
+				}
+				if strings.Contains(out.String(), secret) {
+					t.Errorf("%q with %q prints the secret:\n%s", src, args, out.String())
+				}
+			}
+		}
+	}
+}
+
+func TestRunCmdPrintsWarningsWithoutReport(t *testing.T) {
+	const broken = "# @global-secret tok hunter2secret\n\n### One\n# @name one\n# @hunter2secret x\n"
+	const two = "\n### Two\n# @name two\nGET https://example.com/two\n"
+	const noLine = "this block has no request line"
+	for _, tt := range []struct {
+		name string
+		src  string
+		args []string
+		err  string
+		warn bool
+	}{
+		{"only block is broken", broken, nil, "no requests found", true},
+		{"broken request by name", broken + two, []string{"--request", "one"}, `request "one" not found`, true},
+		{"broken request by line", broken + two, []string{"--line", "4"}, "line 4 did not match", true},
+		{"no warnings", two, []string{"--request", "one"}, `request "one" not found`, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "a.http")
+			if err := os.WriteFile(file, []byte(tt.src), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var out, errOut bytes.Buffer
+			cmd := newRunCmd()
+			cmd.out, cmd.errOut = &out, &errOut
+			cmd.newClient = stubRunClient
+			if err := cmd.fs.Parse(append(tt.args, "--format", "json", file)); err != nil {
+				t.Fatal(err)
+			}
+			err := cmd.run()
+			if cli.ExitCode(err) != cli.ExitUsage || !strings.Contains(err.Error(), tt.err) {
+				t.Fatalf("exit %d with %v, want %d with %q", cli.ExitCode(err), err, cli.ExitUsage, tt.err)
+			}
+			if out.Len() > 0 {
+				t.Fatalf("stdout = %q, want nothing", out.String())
+			}
+			got := errOut.String()
+			if !tt.warn {
+				if got != "" {
+					t.Fatalf("stderr = %q, want nothing", got)
+				}
+				return
+			}
+			if want := "Warning: " + file + ":4: " + noLine; !strings.Contains(got, want) {
+				t.Fatalf("stderr = %q, want %q", got, want)
+			}
+			if strings.Contains(got, "hunter2secret") || strings.Count(got, "\n") != 2 {
+				t.Fatalf("stderr = %q, want two warnings without the secret", got)
+			}
+		})
+	}
+}
+
+func TestRunCmdNamesWhatOnlyTheEditorSends(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	var (
+		curl = "### C\ncurl " + srv.URL + "/c\n"
+		both = curl + "### U\n" + srv.URL + "/u\n"
+		one  = "### One\n# @name one\n# @tag t\nGET " + srv.URL + "/one\n"
+		two  = "### Two\n# @name two\nGET " + srv.URL + "/two\n"
+		flow = "### W\n# @workflow w\n# @step s using=one\n"
+
+		wantOne = "1 curl command or URL was not sent, because only the editor sends it"
+		wantTwo = "2 curl commands or URLs were not sent, because only the editor sends them"
+	)
+	for _, tt := range []struct {
+		src  string
+		args []string
+		want string
+	}{
+		{src: both + one, want: wantTwo},
+		{src: one + curl, want: wantOne},
+		{src: both + one + two, args: []string{"--all"}, want: wantTwo},
+		{src: both, want: wantTwo},
+		{src: curl, args: []string{"--all"}, want: wantOne},
+		{src: curl + one, args: []string{"--line", "2"}, want: wantOne},
+		{src: "### C\n# @name c\ncurl " + srv.URL + "/c\n" + one, args: []string{"--request", "c"}, want: wantOne},
+
+		{src: one + two, args: []string{"--all"}},
+		{src: "### C\n# curl " + srv.URL + "/c\n" + one},
+		{src: "### C\nPOST " + srv.URL + "/c\n\ncurl " + srv.URL + "/c\n"},
+		{src: both + one + two, args: []string{"--request", "one"}},
+		{src: both + one + two, args: []string{"--tag", "t"}},
+		{src: one + two + both, args: []string{"--line", "4"}},
+		{src: both + one + flow, args: []string{"--workflow", "w"}},
+	} {
+		path := filepath.Join(t.TempDir(), "a.http")
+		if err := os.WriteFile(path, []byte(tt.src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		cmd := newRunCmd()
+		cmd.out, cmd.errOut = &out, &out
+		cmd.newClient = stubRunClient
+		if err := cmd.fs.Parse(append(tt.args, "--format", "text", path)); err != nil {
+			t.Fatal(err)
+		}
+		_ = cmd.run()
+		got := out.String()
+		if tt.want == "" && strings.Contains(got, "only the editor") ||
+			strings.Count(got, tt.want) != 1 && tt.want != "" {
+			t.Errorf("%q with %q prints %q, want %q once", tt.src, tt.args, got, tt.want)
+		}
+	}
+
+	t.Run("selected target failing later omits editor-only notice", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "a.http")
+		if err := os.WriteFile(path, []byte(curl+one), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out, errOut bytes.Buffer
+		cmd := newRunCmd()
+		cmd.out, cmd.errOut = &out, &errOut
+		cmd.newClient = stubRunClient
+		if err := cmd.fs.Parse([]string{"--request", "one", "--profile", "--compare", "dev,prod", path}); err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.run(); cli.ExitCode(err) != cli.ExitUsage {
+			t.Fatalf("exit %d with %v, want %d", cli.ExitCode(err), err, cli.ExitUsage)
+		}
+		if strings.Contains(errOut.String(), "only the editor") {
+			t.Fatalf("stderr = %q, should omit editor-only notice when --request matched", errOut.String())
+		}
+	})
+
+	t.Run("body usage error prints no report warnings", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "a.http")
+		src := "# @nosuch x\n" + one + two
+		if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out, errOut bytes.Buffer
+		cmd := newRunCmd()
+		cmd.out, cmd.errOut = &out, &errOut
+		cmd.newClient = stubRunClient
+		if err := cmd.fs.Parse([]string{"--all", "--body", path}); err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.run(); cli.ExitCode(err) != cli.ExitUsage {
+			t.Fatalf("exit %d with %v, want %d", cli.ExitCode(err), err, cli.ExitUsage)
+		}
+		if errOut.Len() != 0 {
+			t.Fatalf("stderr = %q, want nothing on --body usage error", errOut.String())
+		}
+	})
+
+	t.Run("nil errOut falls back to os.Stderr", func(t *testing.T) {
+		var cmd runCmd
+		if cmd.stderr() != os.Stderr {
+			t.Fatalf("stderr() = %v, want os.Stderr", cmd.stderr())
+		}
+	})
 }
 
 func TestRunCmdMapsFailedReportToExitCodeOne(t *testing.T) {

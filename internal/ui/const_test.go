@@ -46,9 +46,9 @@ GET http://example.test/two?c={{tag}}
 	}
 }
 
-func TestPrepareActiveRequestExecParsesOtherFiles(t *testing.T) {
+func TestPrepareActiveRequestExecParsesUnnamedBuffer(t *testing.T) {
 	const src = "### pay\nPOST http://example.test/pay\nAuthorization: Bearer abc\n\n{\"a\":1}\n"
-	for _, name := range []string{"notes.txt", "notes.md", "api.http", ""} {
+	for _, name := range []string{"api.http", ""} {
 		for _, line := range []int{1, 4} {
 			m := New(Config{FilePath: name, InitialContent: src})
 			m.editor.MoveTo(line, 0)
