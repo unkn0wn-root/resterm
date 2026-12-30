@@ -432,3 +432,29 @@ func TestExecuteWithMasksWarningsAndSkipReason(t *testing.T) {
 		}
 	}
 }
+
+func TestUnusedBlockEnvRefSecretsAndShortSecrets(t *testing.T) {
+	t.Setenv("RESTERM_UNUSED_SECRET", leakedSecret)
+	t.Setenv("RESTERM_UNUSED_SHORT", "ab")
+
+	src := "### Broken\n# @request-secret tok env:RESTERM_UNUSED_SECRET\n# @request short env:RESTERM_UNUSED_SHORT\n\n" +
+		"### Live\nGET http://example.test\n"
+	doc := parser.Parse("unused.http", []byte(src))
+	env := testEnv("")
+	resolved := ResolveEnvironment(env, doc, nil)
+
+	secs := (SecretSources{Doc: doc, Env: resolved}).Secrets()
+	for _, want := range []string{leakedSecret, "ab"} {
+		if !slices.Contains(secs, want) {
+			t.Errorf("Secrets() = %q, want %q", secs, want)
+		}
+	}
+
+	short := ShortSecrets(doc, env, 4)
+	if !slices.Contains(short, "short") {
+		t.Errorf("ShortSecrets(doc) = %q, want %q", short, "short")
+	}
+	if got := ShortSecrets(nil, env, 4); len(got) != 0 {
+		t.Errorf("ShortSecrets(nil) = %q, want empty", got)
+	}
+}

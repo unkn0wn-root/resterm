@@ -645,6 +645,7 @@ func TestRunCmdNeverPrintsDeclaredSecret(t *testing.T) {
 		"", "GET\n", "GET " + srv.URL + "/x\n", "GET " + srv.URL + "/x HTTP/3\n", "gte https://a.test/" + secret + "\n",
 		"curl https://a.test/" + secret + "\n", "https://a.test/" + secret + "\n",
 		"# @mock GET /" + secret + "\nbad " + secret + "\n", "# @workflow w\n# @step a using=b\n",
+		"### Next\nGET " + srv.URL + "/" + secret + "\n",
 	}
 	for _, decl := range decls {
 		for _, end := range ends {
