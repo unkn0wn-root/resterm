@@ -18,6 +18,18 @@ Write notes as comments. Both `Delete account` and an indented `GET /users` are 
 
 If a block contains directives or a script but no request line, check the first warning for a typo like `gte https://example.com`.
 
+### Bare URLs and curl commands
+
+To send a URL by itself or a pasted `curl` command, use the editor. Place the cursor on the URL or command. The lines just below a command also work. Press `Ctrl+Enter`.
+
+Use a separate `###` block for pasted commands and bare URLs. Mixing them with a request line is a parse error. Inside a request body, they count as data.
+
+A trailing backslash or an open quote continues a `curl` command onto the next line. An unclosed quote is a parse error, even if it is the apostrophe in `curl isn't needed`.
+
+After a backslash, indent any argument that looks like a request, such as `POST https://example.com` after `-X`. Resterm rejects comments and script blocks there.
+
+A missing quote could send the next request as part of the payload. Inside a multiline quote, Resterm rejects lines that start a request, another `curl` command, a known directive, a variable assignment, a block comment or a script block. Ambiguous text like `Delete the user` gets a warning. To send that data, save it in a file and use `-d @file`.
+
 ### Comments and directives
 
 - Lines prefixed with `#`, `//`, or `--` are treated as comments. Metadata directives live inside these comment blocks.

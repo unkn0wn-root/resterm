@@ -4,6 +4,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/unkn0wn-root/resterm/internal/curl/shell"
 	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/http/header"
 	grpcbuilder "github.com/unkn0wn-root/resterm/internal/parser/builder/grpc"
@@ -147,6 +148,7 @@ type requestScan struct {
 	contentType string
 	multipart   *multipartSpan
 	script      scriptMode
+	curl        *curlSpan
 	body        bodyState
 	bodyExpr    vars.PlaceholderScanner
 }
@@ -159,6 +161,11 @@ type mockScan struct {
 
 // Keep this order in sync with documentBuilder.processLine.
 func (s *sourceScan) classify(ln line) SourceLine {
+	if s.request.curl != nil {
+		if ok, _ := s.request.curl.take(ln); ok {
+			return SourceLine{Kind: SourceLineLiteral}
+		}
+	}
 	s.reader.close(ln, s.inBlock)
 
 	switch {
@@ -224,6 +231,12 @@ func (s *sourceScan) classify(ln line) SourceLine {
 			s.request.hasMethod = true
 			s.request.body.grpc = rl.Method == grpcbuilder.Method
 		}
+		return SourceLine{}
+	}
+
+	if shell.IsCurl(ln.text) {
+		s.openRequest()
+		s.request.curl = newCurlSpan(ln)
 		return SourceLine{}
 	}
 

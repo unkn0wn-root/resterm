@@ -2,6 +2,8 @@ package shell
 
 import (
 	"strings"
+
+	"github.com/unkn0wn-root/resterm/internal/str"
 )
 
 const (
@@ -44,6 +46,9 @@ func (c *Command) Add(line string) (more bool) {
 	c.text.WriteString(line)
 	rs := []rune(line)
 	for i := 0; i < len(rs); i++ {
+		if rs[i] == '#' && !c.Open() && (i == 0 || isWhitespace(rs[i-1])) {
+			return false
+		}
 		_, _ = c.state.advance(rs, &i, tokenOptions{})
 	}
 	return more || c.Open()
@@ -108,8 +113,8 @@ func ExtractCommand(lines []string, cursor int) (start int, end int, cmd string)
 
 // IsCurl looks past shell prompts and wrappers such as sudo.
 func IsCurl(line string) bool {
-	line = strings.TrimSpace(stripCurlPrefixes(TrimPrompt(line)))
-	return strings.HasPrefix(line, cmdCurl+" ") || line == cmdCurl
+	word, _ := str.CutField(stripCurlPrefixes(TrimPrompt(line)))
+	return word == cmdCurl
 }
 
 // TrimPrompt strips prompt markers followed by whitespace.

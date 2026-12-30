@@ -140,6 +140,11 @@ func TestCheckReadBack(t *testing.T) {
 			err:  "the file does not read back as written",
 		},
 		{
+			name: "extra curl command",
+			text: func(s string) string { return strings.Replace(s, "### Mock", "###\ncurl "+evil+"\n\n### Mock", 1) },
+			err:  "the file does not read back as written",
+		},
+		{
 			name: "extra request as the writer writes one",
 			text: func(s string) string {
 				return strings.Replace(s, "### Mock", "### GET "+evil+"/x\nGET "+evil+"/x\n\n\n### Mock", 1)

@@ -160,10 +160,19 @@ func (doc *Document) Clone() *Document {
 	dst.Requests = cloneRequests(doc.Requests)
 	dst.Mocks = cloneMocks(doc.Mocks)
 	dst.Workflows = cloneWorkflows(doc.Workflows)
+	dst.Inline = cloneInline(doc.Inline)
 	dst.Errors = cloneParseDiagnostics(doc.Errors)
 	dst.Warnings = cloneParseDiagnostics(doc.Warnings)
 	dst.Raw = bytes.Clone(doc.Raw)
 	return &dst
+}
+
+func cloneInline(src []Inline) []Inline {
+	dst := slices.Clone(src)
+	for i := range dst {
+		dst[i].Request = src[i].Request.Clone()
+	}
+	return dst
 }
 
 func cloneParseDiagnostics(src []ParseDiagnostic) []ParseDiagnostic {

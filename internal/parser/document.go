@@ -170,6 +170,9 @@ func fatalErr(err error) bool {
 
 func (b *documentBuilder) processLine(no int, raw, term string) {
 	ln := makeLine(no, raw, term)
+	if b.readCurlLine(ln) {
+		return
+	}
 	b.closeOpenDirective(ln)
 
 	if b.inBlock {
@@ -211,7 +214,7 @@ func (b *documentBuilder) processLine(no int, raw, term string) {
 	if b.handleBodyContinuation(ln) {
 		return
 	}
-	if b.handleMethodLine(ln) {
+	if b.handleMethodLine(ln) || b.handleInlineLine(ln) {
 		return
 	}
 	if b.handleHeaderLine(ln) {
@@ -350,6 +353,7 @@ func (b *documentBuilder) flushRequest(next directive.Name) {
 		}
 		b.doc.Requests = append(b.doc.Requests, req)
 	} else {
+		b.endInline()
 		b.warnNoRequestLine(next)
 	}
 
@@ -361,8 +365,14 @@ func (b *documentBuilder) warnNoRequestLine(next directive.Name) {
 	r := b.request
 	// An empty block may still be a work in progress.
 	if r.needsLine && r.textLine > 0 && !r.refused {
-		const msg = "this block has no request line, so it is not a request. Add one such as GET https://example.com"
-		b.pushWarning(secretDiagnostic(r.textLine, msg))
+		at := r.textLine
+		msg := "this block has no request line, so it is not a request. Add one such as GET https://example.com"
+		if len(r.inline) > 0 {
+			at = r.inline[0].LineRange.Start
+			msg = "this block has no request line, so its directives are not used. " +
+				"Add one such as GET https://example.com"
+		}
+		b.pushWarning(secretDiagnostic(at, msg))
 	}
 	if !b.separated {
 		return

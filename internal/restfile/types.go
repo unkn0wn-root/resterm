@@ -742,9 +742,18 @@ type Document struct {
 	Requests  []*Request
 	Mocks     []*Mock
 	Workflows []Workflow
+	Inline    []Inline
 	Errors    []ParseDiagnostic
 	Warnings  []ParseDiagnostic
 	Raw       []byte
+}
+
+// Inline holds either a curl command or a bare HTTP URL for the editor.
+type Inline struct {
+	Curl      string
+	Request   *Request
+	LineRange LineRange
+	Block     LineRange
 }
 
 // SecretValues are unresolved, as written in the file.

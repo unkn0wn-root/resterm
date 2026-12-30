@@ -73,23 +73,17 @@ func (b *documentBuilder) handleMethodLine(ln line) bool {
 		return false
 	}
 	if below {
-		if !b.request.refused {
-			first, _ := b.request.http.URLPos()
-			msg := fmt.Sprintf(
-				"this block already has a request line on line %d. "+
-					"Start a new block with ###, or make one of the lines a comment with #",
-				first,
-			)
-			b.pushError(secretDiagnostic(ln.no, msg))
-		}
+		b.failSecondRequest(ln.no)
 		b.appendLine(ln.raw)
 		return true
 	}
 
 	b.ensureRequest(ln.no)
-	if rl.err != nil {
-		b.request.refused = true
-		b.pushError(secretDiagnostic(ln.no, rl.refusal()))
+	switch {
+	case rl.err != nil:
+		b.refuse(ln.no, rl.refusal())
+	case len(b.request.inline) > 0:
+		b.failSecondRequest(ln.no)
 	}
 	b.request.http.SetMethodAndURL(rl.Method, rl.URL)
 	b.request.body.grpc = b.request.isGRPC()
@@ -100,6 +94,27 @@ func (b *documentBuilder) handleMethodLine(ln line) bool {
 	b.request.settings = version.SetIfMissing(b.request.settings, rl.Version)
 	b.appendLine(ln.raw)
 	return true
+}
+
+func (b *documentBuilder) refuse(no int, msg string) {
+	b.request.refused = true
+	b.pushError(secretDiagnostic(no, msg))
+}
+
+func (b *documentBuilder) failSecondRequest(no int) {
+	if b.request.refused {
+		return
+	}
+	first, _ := b.request.http.URLPos()
+	if first == 0 {
+		first = b.request.inline[0].LineRange.Start
+	}
+	msg := fmt.Sprintf(
+		"this block already has a request on line %d. "+
+			"Start a new block with ###, or make one of the lines a comment with #",
+		first,
+	)
+	b.pushError(secretDiagnostic(no, msg))
 }
 
 func (b *documentBuilder) handleHeaderLine(ln line) bool {

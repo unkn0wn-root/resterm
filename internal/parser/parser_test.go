@@ -372,6 +372,11 @@ func TestParseSecondRequestLine(t *testing.T) {
 		"header like a method":     {src: head + "GET https://a.test\nWS-Version:13\nGET-Retries:3\n", method: "GET"},
 		"no space, host and port":  {src: head + "GET https://a.test\nDELETElocalhost:8080/x\n", method: "GET", line: 4},
 		"no space below":           {src: head + "GET https://a.test\nGEThttps://b.test\n", method: "GET", line: 4},
+		"URL below":                {src: head + "GET https://a.test\nhttps://b.test\n", method: "GET", line: 4},
+		"curl below":               {src: head + "GET https://a.test\ncurl -d 'X-A: b' https://b.test\n", method: "GET", line: 4},
+		"below a URL":              {src: head + "https://a.test\nPOST https://b.test\n", method: "POST", line: 4},
+		"below curl":               {src: head + "curl https://a.test\nPOST https://b.test\n", method: "POST", line: 4},
+		"below a note about curl":  {src: head + "curl is used here\nPOST https://b.test\n", method: "POST", line: 4},
 		"request line in the body": {src: head + "GET https://a.test\n\nPOST https://b.test\n", method: "GET"},
 		"two blocks":               {src: head + "GET https://a.test\n###\nPOST https://b.test\n", method: "GET"},
 		"note with #":              {src: head + "# Get the user\nPOST https://b.test\n", method: "POST"},
@@ -393,7 +398,7 @@ func TestParseSecondRequestLine(t *testing.T) {
 				}
 				return
 			}
-			const want = "this block already has a request line on line 3. " +
+			const want = "this block already has a request on line 3. " +
 				"Start a new block with ###, or make one of the lines a comment with #"
 			if len(doc.Requests) != 1 || len(doc.Errors) != 1 {
 				t.Fatalf("got %d requests and errors %v, want 1 and 1", len(doc.Requests), doc.Errors)
@@ -459,8 +464,6 @@ func TestParseBlockWithoutRequestLineWarns(t *testing.T) {
 		"URL without a scheme":    {src: "### A\n# @grpc a.B/C\nGRP a.test\n", line: 3},
 		"zero-width space":        {src: "### A\n# @name A\n\u200bget https://a.test\n", line: 3},
 		"space in the URL":        {src: "### A\n# @name A\nET https://a.test/b c\n", line: 3},
-		"bare URL":                {src: "### A\n# @name A\nhttps://a.test\n", line: 3},
-		"curl":                    {src: "### A\n# @name A\ncurl https://a.test\n", line: 3},
 		"only headers and a body": {src: "### A\n# @name A\n\nAccept: x\n\n{}\n", line: 4},
 		"before the first ###":    {src: "# @name A\ngte https://a.test\n", line: 2},
 		"text first, @assert":     {src: "### A\ngte https://a.test\n# @assert true\n", line: 2},

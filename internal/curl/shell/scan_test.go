@@ -77,3 +77,58 @@ func TestSplitCommandsAnsiQuote(t *testing.T) {
 		t.Fatalf("expected 2 commands, got %d", len(cmds))
 	}
 }
+
+func TestIsCurl(t *testing.T) {
+	for line, want := range map[string]bool{
+		"curl":                       true,
+		"curl https://a.test":        true,
+		"curl\thttps://a.test":       true,
+		"  curl https://a.test":      true,
+		"$ curl https://a.test":      true,
+		"sudo -u a curl a.test":      true,
+		"env A=b curl a.test":        true,
+		"":                           false,
+		"curly https://a.test":       false,
+		"Curl is a tool":             false,
+		"use curl https://a.test":    false,
+		"sudo rm curl":               false,
+		"GET https://a.test?q=curl ": false,
+	} {
+		if got := IsCurl(line); got != want {
+			t.Errorf("IsCurl(%q) = %v, want %v", line, got, want)
+		}
+	}
+}
+
+func TestCommand(t *testing.T) {
+	for name, tt := range map[string]struct {
+		lines []string
+		text  string
+		open  bool
+	}{
+		"one line":        {lines: []string{"  curl a.test  "}, text: "curl a.test"},
+		"backslash":       {lines: []string{"curl -X \\", "  POST a.test"}, text: "curl -X  POST a.test"},
+		"two backslashes": {lines: []string{`curl a.test\\`}, text: `curl a.test\\`},
+		"quotes":          {lines: []string{"curl -d 'a", "", "  b' a.test"}, text: "curl -d 'a\n\n  b' a.test"},
+		"blank line":      {lines: []string{"curl a.test \\", ""}, text: "curl a.test"},
+		"comment":         {lines: []string{"curl a.test # don't \\"}, text: "curl a.test # don't"},
+		"no comment":      {lines: []string{"curl a.test/#b'c", "d'"}, text: "curl a.test/#b'c\nd'"},
+		"escaped #":       {lines: []string{"curl a.test \\#b'c", "d'"}, text: "curl a.test \\#b'c\nd'"},
+		"quoted #":        {lines: []string{"curl a.test -d ' # \\", "b'"}, text: "curl a.test -d ' # \nb'"},
+		"letter after":    {lines: []string{"curl -d 'a", "b'c a.test"}, text: "curl -d 'a\nb'c a.test"},
+		"open quote":      {lines: []string{"curl -d \"a", "b"}, text: "curl -d \"a\nb", open: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var c Command
+			for i, line := range tt.lines {
+				last := i == len(tt.lines)-1
+				if more := c.Add(line); more != (!last || tt.open) {
+					t.Fatalf("Add(%q) = %v", line, more)
+				}
+			}
+			if c.String() != tt.text || c.Open() != tt.open {
+				t.Fatalf("command = %q, open %v, want %q, %v", c.String(), c.Open(), tt.text, tt.open)
+			}
+		})
+	}
+}

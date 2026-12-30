@@ -190,6 +190,8 @@ type requestLine struct {
 	err    error
 }
 
+const orComment = ", or start the line with # to make it a comment"
+
 var (
 	errIndent  = errors.New("a request line cannot be indented. Remove the space in front of it")
 	errComment = errors.New("the URL has a comment after it. Write the comment on its own line, or the space as %20")
@@ -231,7 +233,7 @@ func (rl requestLine) refusal() string {
 	if errors.As(rl.err, &unsupported) || errors.Is(rl.err, errComment) {
 		return rl.err.Error()
 	}
-	return rl.err.Error() + ", or start the line with # to make it a comment"
+	return rl.err.Error() + orComment
 }
 
 func hasComment(url string) bool {
