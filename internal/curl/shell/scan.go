@@ -79,38 +79,6 @@ func SplitCommands(src string) []string {
 	return out
 }
 
-func ExtractCommand(lines []string, cursor int) (start int, end int, cmd string) {
-	start = -1
-	for i := cursor; i >= 0; i-- {
-		trimmed := strings.TrimSpace(lines[i])
-		if trimmed == "" {
-			if i == cursor {
-				continue
-			}
-			break
-		}
-		if IsCurl(trimmed) {
-			start = i
-			break
-		}
-	}
-	if start == -1 {
-		return -1, -1, ""
-	}
-
-	var c Command
-	for i := start; i < len(lines); i++ {
-		if i > start && !c.Open() && strings.TrimSpace(lines[i]) == "" {
-			break
-		}
-		end = i
-		if !c.Add(lines[i]) {
-			break
-		}
-	}
-	return start, end, c.String()
-}
-
 // IsCurl looks past shell prompts and wrappers such as sudo.
 func IsCurl(line string) bool {
 	word, _ := str.CutField(stripCurlPrefixes(TrimPrompt(line)))

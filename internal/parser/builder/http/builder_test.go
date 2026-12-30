@@ -231,20 +231,25 @@ func TestParseHTTPURLLine(t *testing.T) {
 	}
 }
 
-func TestParseRequestLineRejectsUnsupportedVersion(t *testing.T) {
-	for line, url := range map[string]string{
-		"GET {{base}}/two HTTP/1.0":   "{{base}}/two",
-		"http://example.com HTTP/3":   "http://example.com",
-		`"http://example.com" HTTP/3`: "http://example.com",
-		"GET HTTP/3":                  "",
+func TestParseLineRejectsUnsupportedVersion(t *testing.T) {
+	for _, tt := range []struct {
+		parse     func(string) (MethodLine, bool, error)
+		line, url string
+	}{
+		{ParseMethodLine, "GET {{base}}/two HTTP/1.0", "{{base}}/two"},
+		{ParseMethodLine, "get http://example.com HTTP/3", "http://example.com"},
+		{ParseMethodLine, "GET HTTP/3", ""},
+		{ParseHTTPURLLine, "http://example.com HTTP/3", "http://example.com"},
+		{ParseHTTPURLLine, `"http://example.com" HTTP/3`, "http://example.com"},
+		{ParseWebSocketURLLine, "ws://example.com HTTP/3", "ws://example.com"},
 	} {
-		ml, ok, err := ParseRequestLine(line)
+		ml, ok, err := tt.parse(tt.line)
 		var unsupported *version.UnsupportedError
 		if !errors.As(err, &unsupported) {
-			t.Fatalf("ParseRequestLine(%q) error = %v, want *version.UnsupportedError", line, err)
+			t.Fatalf("%q: error = %v, want *version.UnsupportedError", tt.line, err)
 		}
-		if ok || ml.Method != "GET" || ml.URL != url {
-			t.Fatalf("ParseRequestLine(%q) = %+v, ok %v, want GET %q, not ok", line, ml, ok, url)
+		if ok || ml.Method != "GET" || ml.URL != tt.url {
+			t.Fatalf("%q: got %+v, ok %v, want GET %q, not ok", tt.line, ml, ok, tt.url)
 		}
 	}
 }

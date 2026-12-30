@@ -317,7 +317,7 @@ func (m *Model) syncDocument() *restfile.Document {
 	if m.docMatchesEditor() && m.doc.Path == m.currentFile && string(m.doc.Raw) == m.editor.Value() {
 		return m.doc
 	}
-	m.installDocument(parser.Parse(m.currentFile, []byte(m.editor.Value())), true)
+	m.installDocument(parseEditableDocument(m.currentFile, []byte(m.editor.Value())))
 	m.syncNavigatorRows()
 	return m.doc
 }

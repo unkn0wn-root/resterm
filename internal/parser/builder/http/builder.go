@@ -133,17 +133,6 @@ func hasSpace(url string) bool {
 	return strings.ContainsFunc(path, unicode.IsSpace)
 }
 
-// ParseRequestLine parses a method request or a bare HTTP/WebSocket URL.
-func ParseRequestLine(line string) (MethodLine, bool, error) {
-	if ml, ok, err := ParseMethodLine(line); ok || err != nil {
-		return ml, ok, err
-	}
-	if ml, ok, err := ParseWebSocketURLLine(line); ok || err != nil {
-		return ml, ok, err
-	}
-	return ParseHTTPURLLine(line)
-}
-
 // ParseWebSocketURLLine parses a bare WebSocket request line.
 func ParseWebSocketURLLine(line string) (MethodLine, bool, error) {
 	ml, ok, err := parseURLLine(line, "ws://", "wss://")
