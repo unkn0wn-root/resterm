@@ -107,14 +107,15 @@ func TestCommand(t *testing.T) {
 		open  bool
 	}{
 		"one line":        {lines: []string{"  curl a.test  "}, text: "curl a.test"},
-		"backslash":       {lines: []string{"curl -X \\", "  POST a.test"}, text: "curl -X  POST a.test"},
+		"backslash":       {lines: []string{"curl -X \\", "  POST a.test"}, text: "curl -X \\\n  POST a.test"},
+		"break in quotes": {lines: []string{`curl -d "a\`, `" a.test`}, text: "curl -d \"a\\\n\" a.test"},
 		"two backslashes": {lines: []string{`curl a.test\\`}, text: `curl a.test\\`},
 		"quotes":          {lines: []string{"curl -d 'a", "", "  b' a.test"}, text: "curl -d 'a\n\n  b' a.test"},
 		"blank line":      {lines: []string{"curl a.test \\", ""}, text: "curl a.test"},
 		"comment":         {lines: []string{"curl a.test # don't \\"}, text: "curl a.test # don't"},
 		"no comment":      {lines: []string{"curl a.test/#b'c", "d'"}, text: "curl a.test/#b'c\nd'"},
 		"escaped #":       {lines: []string{"curl a.test \\#b'c", "d'"}, text: "curl a.test \\#b'c\nd'"},
-		"quoted #":        {lines: []string{"curl a.test -d ' # \\", "b'"}, text: "curl a.test -d ' # \nb'"},
+		"quoted #":        {lines: []string{"curl a.test -d ' # \\", "b'"}, text: "curl a.test -d ' # \\\nb'"},
 		"letter after":    {lines: []string{"curl -d 'a", "b'c a.test"}, text: "curl -d 'a\nb'c a.test"},
 		"open quote":      {lines: []string{"curl -d \"a", "b"}, text: "curl -d \"a\nb", open: true},
 	} {

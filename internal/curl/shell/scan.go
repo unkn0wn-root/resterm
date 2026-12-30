@@ -21,37 +21,46 @@ var promptPrefixes = []string{"$", "%", ">", "!"}
 
 // Command collects a pasted command across lines.
 type Command struct {
-	state tokenState
-	text  strings.Builder
+	state     tokenState
+	text      strings.Builder
+	continued bool
 }
 
 // Add reports whether an open quote or trailing backslash requires another line.
 func (c *Command) Add(line string) (more bool) {
-	quoted := c.Open()
-	if !quoted {
-		line = strings.Trim(line, " \t")
+	if !c.Open() && strings.TrimSpace(line) == "" {
+		c.continued = false
+		return false
+	}
+	if c.continued {
+		c.text.WriteByte('\\')
 	}
 	if c.text.Len() > 0 {
-		sep := byte(' ')
-		if quoted {
-			sep = '\n'
-		}
-		c.text.WriteByte(sep)
+		c.text.WriteByte('\n')
 	}
 
-	more = lineContinues(line)
-	if more {
-		line = line[:len(line)-1]
+	comment := c.scan(line)
+	c.continued = false
+	if !c.Open() {
+		line = strings.TrimRight(line, " \t")
+		if lineContinues(line) {
+			line = line[:len(line)-1]
+			c.continued = !comment
+		}
 	}
 	c.text.WriteString(line)
-	rs := []rune(line)
+	return c.continued || c.Open()
+}
+
+func (c *Command) scan(line string) (comment bool) {
+	rs := []rune("\n" + line)
 	for i := 0; i < len(rs); i++ {
-		if rs[i] == '#' && !c.Open() && (i == 0 || isWhitespace(rs[i-1])) {
-			return false
+		if rs[i] == '#' && !c.Open() && isWhitespace(rs[i-1]) {
+			return true
 		}
 		_, _ = c.state.advance(rs, &i, tokenOptions{})
 	}
-	return more || c.Open()
+	return false
 }
 
 // Open reports whether the next line starts inside a quoted argument.
@@ -59,8 +68,9 @@ func (c *Command) Open() bool {
 	return c.state.open()
 }
 
+// Split needs the newline to recognize a continuation backslash.
 func (c *Command) String() string {
-	return strings.TrimSpace(c.text.String())
+	return strings.TrimRight(str.TrimLeft(c.text.String()), " \t")
 }
 
 func SplitCommands(src string) []string {

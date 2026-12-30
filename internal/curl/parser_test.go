@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/unkn0wn-root/resterm/internal/curl/shell"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
@@ -743,6 +744,44 @@ func TestCurlArgsShellText(t *testing.T) {
 	for _, line := range []string{"curl u # it's", "curl u | jq '.a"} {
 		if _, _, err := curlArgs(line); err == nil || err.Error() != "unterminated quoted string" {
 			t.Errorf("%s: err = %v, want an open quote to fail", line, err)
+		}
+	}
+}
+
+func TestCurlArgsLineBreaks(t *testing.T) {
+	for _, tt := range []struct {
+		src  string
+		args []string
+	}{
+		{"curl u -d 'a\\\nb'", []string{"u", "-d", "a\\\nb"}},
+		{"curl u -d \"a\\\nb\"", []string{"u", "-d", "ab"}},
+		{"curl u -d $'a\\\nb'", []string{"u", "-d", "a\\\nb"}},
+		{"curl u -d \"a\\\n\" -I", []string{"u", "-d", "a", "-I"}},
+		{"curl u -d a\\\nb", []string{"u", "-d", "ab"}},
+		{"curl u -d a\\\n  b", []string{"u", "-d", "a", "b"}},
+		{"curl u \\\n  -d 'a'", []string{"u", "-d", "a"}},
+		{"curl u -d 'a' \\\n\\\n -I", []string{"u", "-d", "a", "-I"}},
+		{"curl u -d 'a\\\\\nb'", []string{"u", "-d", "a\\\\\nb"}},
+		{"curl u -d \"a\\\\\nb\"", []string{"u", "-d", "a\\\nb"}},
+		{"curl u -d 'a  \n  b'", []string{"u", "-d", "a  \n  b"}},
+		{"curl u -d \"a \\\n b\"", []string{"u", "-d", "a  b"}},
+		{"curl u -d 'a\\' \\\n -I", []string{"u", "-d", "a\\", "-I"}},
+		{"curl u -d '\\\n'", []string{"u", "-d", "\\\n"}},
+		{"curl u \\\n\n-I", []string{"u"}},
+		{"curl u \\\n\\\n", []string{"u"}},
+		{"curl u -d 'a'\\\n \\\n\\\n\n-I", []string{"u", "-d", "a"}},
+
+		// Allow trailing whitespace after a continuation backslash in pasted commands.
+		{"curl u \\ \t\n  -I", []string{"u", "-I"}},
+		{"curl u \\", []string{"u"}},
+	} {
+		cmds := shell.SplitCommands(tt.src)
+		if len(cmds) != 1 {
+			t.Errorf("%q: got %d commands, want 1", tt.src, len(cmds))
+			continue
+		}
+		if args, _, err := curlArgs(cmds[0]); err != nil || !slices.Equal(args, tt.args) {
+			t.Errorf("%q: got %q, %v, want %q", tt.src, args, err, tt.args)
 		}
 	}
 }

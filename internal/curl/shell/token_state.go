@@ -45,6 +45,9 @@ func (s *tokenState) advance(rs []rune, i *int, opts tokenOptions) (tokenStep, e
 	if s.escape {
 		s.escape = false
 		if s.inANSI {
+			if isLineBreak(r) {
+				return tokenStep{emit: true, prefix: '\\', r: r, handled: true}, nil
+			}
 			if opts.decodeANSI {
 				val, err := ansiEsc(rs, i)
 				if err != nil {
