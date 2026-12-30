@@ -220,7 +220,7 @@ func (c *runCmd) run() error {
 	defer stop()
 	rep, runErr := c.execRun(ctx, src, cfg, client)
 	if runErr != nil && rep == nil {
-		c.printWarnings(doc)
+		c.printWarnings(parser.WarningTexts(doc))
 		if runner.IsUsageError(runErr) {
 			return runExit(runErr, runExitCodeUsage)
 		}
@@ -251,9 +251,17 @@ func (c *runCmd) run() error {
 	return cli.ExitErr{Code: runner.ExitCode(rep, c.parsedExitCodeMode())}
 }
 
-func (c *runCmd) printWarnings(doc *restfile.Document) {
-	for _, w := range parser.WarningTexts(doc) {
+func (c *runCmd) printWarnings(warnings []string) {
+	for _, w := range warnings {
 		_, _ = fmt.Fprintf(c.errOut, "Warning: %s\n", w)
+	}
+}
+
+func (c *runCmd) printReportWarnings(rep *runner.Report) {
+	m := runner.ReportModel(rep)
+	c.printWarnings(m.Warnings)
+	for _, res := range m.Results {
+		c.printWarnings(res.Warnings)
 	}
 }
 
@@ -409,6 +417,7 @@ func (c *runCmd) writeReport(rep *runner.Report) error {
 		return errors.New("empty report")
 	}
 	if c.body {
+		c.printReportWarnings(rep)
 		return c.writeBody(rep)
 	}
 	color := c.prettyColor()
@@ -441,6 +450,7 @@ func (c *runCmd) writeReport(rep *runner.Report) error {
 			return rep.WriteJSON(w)
 		})
 	case runFmtJUnit:
+		c.printReportWarnings(rep)
 		return c.writeOutput(func(w io.Writer) error {
 			return rep.WriteJUnit(w)
 		})

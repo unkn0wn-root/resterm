@@ -578,6 +578,50 @@ func TestRunCmdSendsNothingBesideText(t *testing.T) {
 	}
 }
 
+func TestRunCmdPrintsWarningsBesideReport(t *testing.T) {
+	srv := httptest.NewServer(
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) }),
+	)
+	defer srv.Close()
+	const file, result = "@nosuch is not a known", "sends {{token}} in header X-Id as written"
+	src := "# @nosuch x\n# @script pre-request\n> request.setHeader('X-Id', '{{token}}');\nGET " + srv.URL + "\n"
+	for _, tt := range []struct {
+		args   []string
+		stderr bool
+	}{
+		{nil, false},
+		{[]string{"--format", "text"}, false},
+		{[]string{"--format", "json"}, false},
+		{[]string{"--format", "raw"}, false},
+		{[]string{"--format", "junit"}, true},
+		{[]string{"--body"}, true},
+		{[]string{"--body", "--format", "pretty"}, true},
+	} {
+		path := filepath.Join(t.TempDir(), "a.http")
+		if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out, errOut bytes.Buffer
+		cmd := newRunCmd()
+		cmd.out, cmd.errOut = &out, &errOut
+		cmd.newClient = stubRunClient
+		if err := cmd.fs.Parse(append(tt.args, path)); err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.run(); err != nil {
+			t.Fatalf("%q: %v", tt.args, err)
+		}
+		with, without := out.String(), errOut.String()
+		if tt.stderr {
+			with, without = without, with
+		}
+		if strings.Count(with, file) != 1 || strings.Count(with, result) != 1 ||
+			strings.Contains(without, file) || strings.Contains(without, result) {
+			t.Errorf("%q: stdout = %q, stderr = %q, want each warning once", tt.args, out.String(), errOut.String())
+		}
+	}
+}
+
 func TestRunCmdNeverPrintsDeclaredSecret(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	defer srv.Close()
