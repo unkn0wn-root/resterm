@@ -15,6 +15,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/eol"
 	"github.com/unkn0wn-root/resterm/internal/http/version"
+	"github.com/unkn0wn-root/resterm/internal/parser/requestline"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
@@ -369,9 +370,10 @@ func TestParseSecondRequestLine(t *testing.T) {
 		"GRPC below HTTP":          {src: head + "POST https://a.test\nGRPC localhost:1\n", method: "POST", line: 4},
 		"bad version":              {src: head + "GET https://a.test\nGET https://b.test HTTP/9\n", method: "GET", line: 4},
 		"indented":                 {src: head + "GET https://a.test\n  DELETE https://b.test\n", method: "GET", line: 4},
-		"header like a method":     {src: head + "GET https://a.test\nWS-Version:13\nGET-Retries:3\n", method: "GET"},
-		"no space, host and port":  {src: head + "GET https://a.test\nDELETElocalhost:8080/x\n", method: "GET", line: 4},
+		"header like a host":       {src: head + "GET https://a.test\nDELETElocalhost:8080/x\n", method: "GET"},
 		"no space below":           {src: head + "GET https://a.test\nGEThttps://b.test\n", method: "GET", line: 4},
+		"quoted URL below":         {src: head + "GET https://a.test\n'https://b.test'\n", method: "GET", line: 4},
+		"no space, WebSocket":      {src: head + "GET https://a.test\nWSSwss://b.test\n", method: "GET", line: 4},
 		"URL below":                {src: head + "GET https://a.test\nhttps://b.test\n", method: "GET", line: 4},
 		"curl below":               {src: head + "GET https://a.test\ncurl -d 'X-A: b' https://b.test\n", method: "GET", line: 4},
 		"below a URL":              {src: head + "https://a.test\nPOST https://b.test\n", method: "POST", line: 4},
@@ -410,6 +412,49 @@ func TestParseSecondRequestLine(t *testing.T) {
 				t.Fatalf("request ends on line %d, want %d", req.LineRange.End, tt.line)
 			}
 		})
+	}
+}
+
+func TestParseHeaderNames(t *testing.T) {
+	names := []string{"X-A", "curl", "sudo", "time", "http", "News"}
+	for _, m := range requestline.Methods() {
+		lower := strings.ToLower(m.Name)
+		for _, name := range []string{m.Name, lower, m.Name[:1] + lower[1:]} {
+			names = append(names, name, name+"code", name+"-Code", name+"_1", "X-"+name)
+		}
+	}
+	for _, name := range names {
+		for _, sep := range []string{":", ": ", " : ", " :"} {
+			for _, value := range []string{"", "1", "12345", "abc", "/x", "?a", "'x", "localhost:80/x", "https://a.test", "//a.test"} {
+				line := name + sep + value
+				if value == "//a.test" && sep == ":" &&
+					slices.Contains([]string{"http", "ws", "wss"}, strings.ToLower(name)) {
+					continue // These combinations form URLs like ws://a.test.
+				}
+				src := "GET https://a.test\n" + line + "\nX-B: b\n\nbody"
+				doc := Parse("headers.http", []byte(src))
+				if len(doc.Errors) != 0 || len(doc.Warnings) != 0 || len(doc.Requests) != 1 {
+					t.Errorf(
+						"%q: errors = %v, warnings = %v, requests = %d",
+						line,
+						doc.Errors,
+						doc.Warnings,
+						len(doc.Requests),
+					)
+					continue
+				}
+				req := doc.Requests[0]
+				if got := req.Headers.Values(name); req.URL != "https://a.test" || !slices.Equal(got, []string{value}) {
+					t.Errorf("%q: %s has %s = %q, want %q", line, req.URL, name, got, value)
+				}
+				kinds := classifySource(src)
+				if kinds[1].Kind != SourceLineCode || kinds[2].Kind != SourceLineCode ||
+					kinds[4].Kind != SourceLineLiteral {
+					t.Errorf("%q: the editor reads lines 2, 3 and 5 as %v, %v and %v",
+						line, kinds[1].Kind, kinds[2].Kind, kinds[4].Kind)
+				}
+			}
+		}
 	}
 }
 

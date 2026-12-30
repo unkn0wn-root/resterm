@@ -196,8 +196,6 @@ func TestParseIgnoresNotes(t *testing.T) {
 		"GET/POST are supported",
 		"GET:/users",
 		"POSTGRES:5432",
-		"WS-Version:13",
-		"GRPC-Status:0",
 		"POSTGRES://a.test/db",
 		"HEADER/x",
 		"GETusers",
@@ -279,6 +277,29 @@ func TestParseURL(t *testing.T) {
 		var unsupported *version.UnsupportedError
 		if !ok || !errors.As(ln.Err, &unsupported) || ln.URL != "http://example.com" {
 			t.Errorf("ParseURL(%q) = %+v, %v, want an unsupported version", line, ln, ok)
+		}
+	}
+}
+
+func TestStartsURL(t *testing.T) {
+	for text, want := range map[string]bool{
+		"https://a.test":     true,
+		"HTTP://a.test is":   true,
+		"ws://a.test":        true,
+		"GEThttps://a.test":  true,
+		"WSSwss://a.test":    true,
+		"":                   false,
+		"'https://a.test'":   true,
+		"https:a.test":       false,
+		"https: //a.test":    false,
+		"GEThttps: //a.test": false,
+		"POSTback://a.test":  false,
+		"News://a.test":      false,
+		"GET https://a.test": false,
+		"POSTcode:12345":     false,
+	} {
+		if got := StartsURL(text); got != want {
+			t.Errorf("StartsURL(%q) = %v, want %v", text, got, want)
 		}
 	}
 }

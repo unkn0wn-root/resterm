@@ -805,6 +805,16 @@ func TestArgKindComesFromCatalog(t *testing.T) {
 	}
 }
 
+// The final "# note" is literal response data only if @mock can start here.
+func TestSourceSyntaxHeaderAboveRequest(t *testing.T) {
+	for _, line := range []string{"note", "X-A: b"} {
+		src := line + "\n# @mock method=GET path=/x\nHTTP/1.1 200 OK\n\n# note"
+		if got := classifySource(src)[4].Kind; got != SourceLineComment {
+			t.Errorf("%q: the last line is %v, want a comment", line, got)
+		}
+	}
+}
+
 func TestSourceSyntaxSecondRequestLineStartsNoBody(t *testing.T) {
 	const src = "# @grpc a.B/C\nGRPC localhost:1\nPOST https://b.test\n{}"
 	if got := firstRequest(t, Parse("grpc.http", []byte(src))).GRPC.Message; got != "{}" {

@@ -215,6 +215,9 @@ func (b *documentBuilder) processLine(no int, raw, term string) {
 	if b.handleBodyContinuation(ln) {
 		return
 	}
+	if ln.isHeader() && b.handleHeaderLine(ln) {
+		return
+	}
 	if b.handleMethodLine(ln) || b.handleInlineLine(ln) {
 		return
 	}

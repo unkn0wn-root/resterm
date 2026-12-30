@@ -225,6 +225,11 @@ func (s *sourceScan) classify(ln line) SourceLine {
 		return s.bodyLine(ln)
 	}
 
+	if s.request.hasMethod && ln.isHeader() {
+		s.observeHeader(ln.raw)
+		return SourceLine{}
+	}
+
 	if rl, ok := ln.requestLine(s.request.hasMethod); ok {
 		if !s.request.hasMethod {
 			s.openRequest()

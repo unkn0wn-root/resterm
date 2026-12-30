@@ -6,6 +6,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/unkn0wn-root/resterm/internal/http/header"
 	"github.com/unkn0wn-root/resterm/internal/http/version"
 	"github.com/unkn0wn-root/resterm/internal/parser/requestline"
 	"github.com/unkn0wn-root/resterm/internal/str"
@@ -170,6 +171,11 @@ func (ln line) cutScriptMarker() (body string, col int, ok bool) {
 		after = after[size:]
 	}
 	return str.TrimRight(after), len(ln.raw) - len(after) + 1, true
+}
+
+func (ln line) isHeader() bool {
+	name, _, _ := ln.cutHeader()
+	return header.Valid(name) && !requestline.StartsURL(ln.text)
 }
 
 // cutHeader splits a "Name: value" line. The name is empty without a colon, and
