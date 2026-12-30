@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func splitWords(in string) ([]string, error) {
@@ -125,12 +126,16 @@ func TestSplitPositions(t *testing.T) {
 // The editor scans on every keystroke. Rescanning a run of separators makes that quadratic.
 func TestSplitLongRuns(t *testing.T) {
 	for _, run := range []string{"&", ";", "&;", "<a", "<", "a&", "<a>", "|", "#", "'a'", `\\`, "$'a'", "1>"} {
-		text := "curl u x" + strings.Repeat(run, 1<<16)
+		text := "curl u x" + strings.Repeat(run, 1<<18)
+		start := time.Now()
 		if _, err := Split(text); err != nil {
 			t.Errorf("%q: Split err = %v", run, err)
 		}
 		var c Command
 		c.Add(text)
+		if d := time.Since(start); d > 5*time.Second {
+			t.Fatalf("%q: Split and Add take %v", run, d)
+		}
 	}
 }
 
