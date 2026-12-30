@@ -26,11 +26,12 @@ type Command struct {
 	continued bool
 }
 
-// Add reports whether an open quote or trailing backslash requires another line.
-func (c *Command) Add(line string) (more bool) {
+// Add reports whether it consumed the line and whether an open quote or
+// trailing backslash requires another line. Blank lines count only inside quotes.
+func (c *Command) Add(line string) (taken, more bool) {
 	if !c.Open() && strings.TrimSpace(line) == "" {
 		c.continued = false
-		return false
+		return false, false
 	}
 	if c.continued {
 		c.text.WriteByte('\\')
@@ -39,7 +40,7 @@ func (c *Command) Add(line string) (more bool) {
 		c.text.WriteByte('\n')
 	}
 
-	body := strings.TrimRight(line, " \t")
+	body := strings.TrimRight(line, " \t\r")
 	_ = c.lex.read([]rune("\n" + body))
 	c.continued = !c.Open() && c.lex.token.escaping()
 	switch {
@@ -50,7 +51,7 @@ func (c *Command) Add(line string) (more bool) {
 		body = body[:len(body)-1]
 	}
 	c.text.WriteString(body)
-	return c.continued || c.Open()
+	return true, c.continued || c.Open()
 }
 
 // Open reports whether the next line starts inside a quoted argument.
@@ -63,20 +64,27 @@ func (c *Command) String() string {
 	return strings.TrimRight(str.TrimLeft(c.text.String()), " \t")
 }
 
-func SplitCommands(src string) []string {
-	lines := strings.Split(src, "\n")
-	var out []string
-	for i := 0; i < len(lines); i++ {
-		if !IsCurl(lines[i]) {
+// SplitCommands collects curl commands and lists skipped lines except blanks and # comments.
+func SplitCommands(src string) (cmds, skipped []string) {
+	var cmd *Command
+	for line := range strings.SplitSeq(src, "\n") {
+		if cmd == nil && IsCurl(line) {
+			cmd = new(Command)
+		}
+		if cmd == nil {
+			if text := strings.TrimSpace(line); text != "" && text[0] != '#' {
+				skipped = append(skipped, text)
+			}
 			continue
 		}
-		var c Command
-		for c.Add(lines[i]) && i+1 < len(lines) {
-			i++
+		if _, more := cmd.Add(line); !more {
+			cmds, cmd = append(cmds, cmd.String()), nil
 		}
-		out = append(out, c.String())
 	}
-	return out
+	if cmd != nil {
+		cmds = append(cmds, cmd.String())
+	}
+	return cmds, skipped
 }
 
 // IsCurl looks past shell prompts and wrappers such as sudo.

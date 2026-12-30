@@ -100,6 +100,45 @@ func TestImportWarnsAboutIgnoredShellText(t *testing.T) {
 	}
 }
 
+func TestImportWindowsLineEndings(t *testing.T) {
+	const lf = "curl https://example.com/a \\\n  -X PUT \\\n  -H 'X-Tag: a' \\ \n  --data '{\"a\": 1}'\ncurl https://example.com/b # it's\n"
+	doc, _, err := buildDoc(strings.ReplaceAll(lf, "\n", "\r\n"))
+	if err != nil || len(doc.Requests) != 2 {
+		t.Fatalf("got %+v, %v, want two requests", doc, err)
+	}
+	if req := doc.Requests[0]; req.Method != "PUT" || req.URL != "https://example.com/a" ||
+		req.Headers.Get("X-Tag") != "a" || req.Body.Text != `{"a": 1}` {
+		t.Errorf("got %s %s, headers %v, body %q", req.Method, req.URL, req.Headers, req.Body.Text)
+	}
+	if got := doc.Requests[1].URL; got != "https://example.com/b" {
+		t.Errorf("second URL = %q", got)
+	}
+
+	doc, _, err = buildDoc("curl https://example.com --data-raw 'a\r\nb' \\\r\n  -X PUT\r\n")
+	if err != nil || len(doc.Requests) != 1 {
+		t.Fatalf("got %+v, %v, want one request", doc, err)
+	}
+	if req := doc.Requests[0]; req.Method != "PUT" || req.Body.Text != "a\r\nb" {
+		t.Errorf("got %s with body %q, want PUT with the CR", req.Method, req.Body.Text)
+	}
+}
+
+func TestImportWarnsAboutSkippedLines(t *testing.T) {
+	const src = "#!/bin/sh\nset -e\n\ncurl https://example.com/a\n  -X PUT\n# note\ncd /tmp && curl https://example.com/b\ncurl https://example.com/c \\\n  -I\n"
+	doc, warn, err := buildDoc(src)
+	if err != nil || len(doc.Requests) != 2 {
+		t.Fatalf("got %+v, %v, want two requests", doc, err)
+	}
+	want := []string{
+		"skipped text outside a curl command: -X PUT",
+		"skipped text outside a curl command: cd /tmp && curl https://example.com/b",
+		"skipped text outside a curl command: set -e",
+	}
+	if !slices.Equal(warn, want) {
+		t.Errorf("warnings = %q, want %q", warn, want)
+	}
+}
+
 func TestImportKeepsOptionsBelowEscapedSpace(t *testing.T) {
 	const cmd = "curl https://example.com/echo --data hello\\ #tag \\\n  -X PUT -H 'X-Tag: present'"
 	doc, warnings, err := buildDoc(cmd)

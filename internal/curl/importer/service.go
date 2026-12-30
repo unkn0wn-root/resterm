@@ -54,12 +54,15 @@ func (s *Service) GenerateHTTPFile(ctx context.Context, cmd, dst string, opts Wr
 }
 
 func buildDoc(cmd string) (*restfile.Document, []string, error) {
-	cmds := shell.SplitCommands(cmd)
+	cmds, skipped := shell.SplitCommands(cmd)
 	if len(cmds) == 0 {
-		cmds = []string{cmd}
+		cmds, skipped = []string{cmd}, nil
 	}
 	reqs := []*restfile.Request{}
 	var warn []string
+	for _, line := range skipped {
+		warn = append(warn, "skipped text outside a curl command: "+line)
+	}
 	for i, cur := range cmds {
 		res, err := curl.ParseCommandsInfo(cur)
 		if err != nil {

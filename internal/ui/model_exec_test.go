@@ -313,18 +313,19 @@ func TestRequestAtCursorNotBelowCurlCommand(t *testing.T) {
 		content string
 		line    int
 	}{
-		"note after an empty line":         {curl + "\n# note\n", 3},
-		"second empty line":                {curl + "\n\n# note\n", 3},
-		"empty line after a note":          {curl + "# note\n\n# note\n", 3},
-		"separator":                        {curl + "### B\n# note\n", 2},
-		"note in the next block":           {curl + "### B\n# note\n", 3},
-		"line above":                       {"# note\n" + curl, 1},
-		"second empty line at the end":     {curl + "\n", 3},
-		"third empty line at the end":      {curl + "\n\n", 4},
-		"second empty line below a URL":    {"https://a.test\n\n\n# note\n", 3},
-		"note below a URL":                 {"https://a.test\n# note\n", 2},
-		"note between a URL and a command": {"https://a.test\n# note\n" + curl, 2},
-		"note below a command and a URL":   {curl + "https://a.test\n# note\n", 3},
+		"note after an empty line":            {curl + "\n# note\n", 3},
+		"second empty line":                   {curl + "\n\n# note\n", 3},
+		"empty line after a note":             {curl + "# note\n\n# note\n", 3},
+		"separator":                           {curl + "### B\n# note\n", 2},
+		"note in the next block":              {curl + "### B\n# note\n", 3},
+		"line above":                          {"# note\n" + curl, 1},
+		"second empty line at the end":        {curl + "\n", 3},
+		"second empty line after a backslash": {"curl a.test \\\n\n\n# note\n", 3},
+		"third empty line at the end":         {curl + "\n\n", 4},
+		"second empty line below a URL":       {"https://a.test\n\n\n# note\n", 3},
+		"note below a URL":                    {"https://a.test\n# note\n", 2},
+		"note between a URL and a command":    {"https://a.test\n# note\n" + curl, 2},
+		"note below a command and a URL":      {curl + "https://a.test\n# note\n", 3},
 	} {
 		doc := parser.Parse("sample.http", []byte(tt.content))
 		if err := parser.Check(doc); err != nil {

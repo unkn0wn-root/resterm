@@ -7,7 +7,7 @@ import (
 
 func TestSplitCommandsBlankLine(t *testing.T) {
 	src := "curl https://a.test\n\ncurl https://b.test"
-	cmds := SplitCommands(src)
+	cmds, _ := SplitCommands(src)
 	if len(cmds) != 2 {
 		t.Fatalf("expected 2 commands, got %d", len(cmds))
 	}
@@ -21,7 +21,7 @@ func TestSplitCommandsBlankLine(t *testing.T) {
 
 func TestSplitCommandsCurlStart(t *testing.T) {
 	src := "curl https://a.test\ncurl https://b.test"
-	cmds := SplitCommands(src)
+	cmds, _ := SplitCommands(src)
 	if len(cmds) != 2 {
 		t.Fatalf("expected 2 commands, got %d", len(cmds))
 	}
@@ -29,7 +29,7 @@ func TestSplitCommandsCurlStart(t *testing.T) {
 
 func TestSplitCommandsSudoUser(t *testing.T) {
 	src := "sudo -u root curl https://a.test\n\ncurl https://b.test"
-	cmds := SplitCommands(src)
+	cmds, _ := SplitCommands(src)
 	if len(cmds) != 2 {
 		t.Fatalf("expected 2 commands, got %d", len(cmds))
 	}
@@ -37,7 +37,7 @@ func TestSplitCommandsSudoUser(t *testing.T) {
 
 func TestSplitCommandsEnvUnset(t *testing.T) {
 	src := "env -u HTTP_PROXY curl https://a.test"
-	cmds := SplitCommands(src)
+	cmds, _ := SplitCommands(src)
 	if len(cmds) != 1 {
 		t.Fatalf("expected 1 command, got %d", len(cmds))
 	}
@@ -45,7 +45,7 @@ func TestSplitCommandsEnvUnset(t *testing.T) {
 
 func TestSplitCommandsTimePrefix(t *testing.T) {
 	src := "time -p curl https://a.test"
-	cmds := SplitCommands(src)
+	cmds, _ := SplitCommands(src)
 	if len(cmds) != 1 {
 		t.Fatalf("expected 1 command, got %d", len(cmds))
 	}
@@ -53,7 +53,7 @@ func TestSplitCommandsTimePrefix(t *testing.T) {
 
 func TestSplitCommandsCommandPrefix(t *testing.T) {
 	src := "command -p curl https://a.test"
-	cmds := SplitCommands(src)
+	cmds, _ := SplitCommands(src)
 	if len(cmds) != 1 {
 		t.Fatalf("expected 1 command, got %d", len(cmds))
 	}
@@ -61,7 +61,7 @@ func TestSplitCommandsCommandPrefix(t *testing.T) {
 
 func TestSplitCommandsMultilineBody(t *testing.T) {
 	src := "curl https://a.test -d '{\n\n}'\n\ncurl https://b.test"
-	cmds := SplitCommands(src)
+	cmds, _ := SplitCommands(src)
 	if len(cmds) != 2 {
 		t.Fatalf("expected 2 commands, got %d", len(cmds))
 	}
@@ -72,7 +72,7 @@ func TestSplitCommandsMultilineBody(t *testing.T) {
 
 func TestSplitCommandsAnsiQuote(t *testing.T) {
 	src := "curl https://a.test -d $'one\\n\\'two\\n'\n\ncurl https://b.test"
-	cmds := SplitCommands(src)
+	cmds, _ := SplitCommands(src)
 	if len(cmds) != 2 {
 		t.Fatalf("expected 2 commands, got %d", len(cmds))
 	}
@@ -111,6 +111,8 @@ func TestCommand(t *testing.T) {
 		"break in quotes": {lines: []string{`curl -d "a\`, `" a.test`}, text: "curl -d \"a\\\n\" a.test"},
 		"two backslashes": {lines: []string{`curl a.test\\`}, text: `curl a.test\\`},
 		"quotes":          {lines: []string{"curl -d 'a", "", "  b' a.test"}, text: "curl -d 'a\n\n  b' a.test"},
+		"CR":              {lines: []string{"curl a.test \\\r", "-I\r"}, text: "curl a.test \\\n-I"},
+		"CR in quotes":    {lines: []string{"curl -d 'a\r", "b'\r"}, text: "curl -d 'a\r\nb'"},
 		"blank line":      {lines: []string{"curl a.test \\", ""}, text: "curl a.test"},
 		"comment":         {lines: []string{"curl a.test # don't \\"}, text: "curl a.test # don't \\"},
 		"escaped space":   {lines: []string{"curl a.test -d a\\ #b \\", "-I"}, text: "curl a.test -d a\\ #b \\\n-I"},
@@ -124,8 +126,9 @@ func TestCommand(t *testing.T) {
 			var c Command
 			for i, line := range tt.lines {
 				last := i == len(tt.lines)-1
-				if more := c.Add(line); more != (!last || tt.open) {
-					t.Fatalf("Add(%q) = %v", line, more)
+				taken, more := c.Add(line)
+				if blank := line == "" && !c.Open(); taken == blank || more != (!last || tt.open) {
+					t.Fatalf("Add(%q) = %v, %v", line, taken, more)
 				}
 			}
 			if c.String() != tt.text || c.Open() != tt.open {

@@ -23,7 +23,7 @@ type curlSpan struct {
 
 func newCurlSpan(ln line) *curlSpan {
 	s := &curlSpan{start: ln.no}
-	s.more = s.cmd.Add(ln.raw)
+	_, s.more = s.cmd.Add(ln.raw)
 	return s
 }
 
@@ -50,8 +50,9 @@ func (s *curlSpan) take(ln line) (bool, error) {
 		s.more = false
 		return false, err
 	}
-	s.more = s.cmd.Add(ln.raw)
-	return true, err
+	taken, more := s.cmd.Add(ln.raw)
+	s.more = more
+	return taken, err
 }
 
 type quotedLineError struct {

@@ -32,6 +32,7 @@ func TestParseInline(t *testing.T) {
 		"two blocks": {"### A\ncurl a.test\n### B\n# note\nhttps://b.test\n", []item{
 			{curl: "curl a.test", start: 2, end: 2}, {url: "https://b.test", start: 5, end: 5},
 		}},
+		"backslash and a blank line": {"curl a.test \\\n\n\n# note\n", []item{{curl: "curl a.test", start: 1, end: 1}}},
 		"quote in a comment": {"curl a.test # don't\n\ncurl b.test\n", []item{
 			{curl: "curl a.test # don't", start: 1, end: 1}, {curl: "curl b.test", start: 3, end: 3},
 		}},

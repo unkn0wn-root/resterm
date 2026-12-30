@@ -787,7 +787,7 @@ func TestCurlArgsLineBreaks(t *testing.T) {
 		{"curl u \\ \t\n  -I", []string{"u", "-I"}},
 		{"curl u \\", []string{"u"}},
 	} {
-		cmds := shell.SplitCommands(tt.src)
+		cmds, _ := shell.SplitCommands(tt.src)
 		if len(cmds) != 1 {
 			t.Errorf("%q: got %d commands, want 1", tt.src, len(cmds))
 			continue
