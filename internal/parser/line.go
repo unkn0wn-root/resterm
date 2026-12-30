@@ -2,7 +2,6 @@ package parser
 
 import (
 	"errors"
-	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -11,7 +10,6 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/http/version"
 	"github.com/unkn0wn-root/resterm/internal/parser/requestline"
 	"github.com/unkn0wn-root/resterm/internal/str"
-	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
 // line stores the raw text, a trimmed form for matching, and its line ending.
@@ -192,41 +190,35 @@ func (ln line) cutHeader() (name, value string, col int) {
 
 const orComment = ", or start the line with # to make it a comment"
 
-var (
-	errIndent  = errors.New("a request line cannot be indented. Remove the space in front of it")
-	errComment = errors.New("the URL has a comment after it. Write the comment on its own line, or the space as %20")
-)
+var errIndent = errors.New("a request line cannot be indented. Remove the space in front of it")
 
-// In the header section, an unknown method is more likely a header missing its colon.
-func (ln line) requestLine(below bool) (requestline.Line, bool) {
+func (ln line) requestLine() (requestline.Line, bool) {
 	rl, ok := requestline.Parse(ln.text)
-	var unknown *requestline.UnknownMethodError
-	if !ok || below && errors.As(rl.Err, &unknown) {
+	if !ok {
 		return requestline.Line{}, false
 	}
-	switch {
-	case rl.Err != nil:
-	case ln.indent > 0:
+	if rl.Err == nil && ln.indent > 0 {
 		rl.Err = errIndent
-	case hasComment(rl.URL):
-		rl.Err = errComment
+	}
+	return rl, true
+}
+
+// In the header section, an unknown method is more likely a header missing its colon.
+func (ln line) requestLineBelow() (requestline.Line, bool) {
+	rl, ok := ln.requestLine()
+	var unknown *requestline.UnknownMethodError
+	if !ok || errors.As(rl.Err, &unknown) {
+		return requestline.Line{}, false
 	}
 	return rl, true
 }
 
 func refusal(err error) string {
 	var unsupported *version.UnsupportedError
-	if errors.As(err, &unsupported) || errors.Is(err, errComment) {
+	if errors.As(err, &unsupported) || errors.Is(err, requestline.ErrComment) {
 		return err.Error()
 	}
 	return err.Error() + orComment
-}
-
-// Keep // and -- inside words so queries like ?q=git --version work.
-func hasComment(url string) bool {
-	return slices.ContainsFunc(strings.Fields(vars.ReplacePlaceholders(url, "0")), func(word string) bool {
-		return strings.HasPrefix(word, "#") || word == "//" || word == "--"
-	})
 }
 
 // off is a byte offset in body.

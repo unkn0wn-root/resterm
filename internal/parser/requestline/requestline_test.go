@@ -22,6 +22,9 @@ func TestParse(t *testing.T) {
 		{line: "GET users?page=2", method: "GET", url: "users?page=2"},
 		{line: "GET ../health", method: "GET", url: "../health"},
 		{line: "GET ?page=2", method: "GET", url: "?page=2"},
+		{line: "GET #section", method: "GET", url: "#section"},
+		{line: "GET --", method: "GET", url: "--"},
+		{line: "GET //", method: "GET", url: "//"},
 		{line: "GET //uploads.example.com/x", method: "GET", url: "//uploads.example.com/x"},
 		{line: "GET localhost:8080", method: "GET", url: "localhost:8080"},
 		{line: "GET /users HTTP/1.1", method: "GET", url: "/users", ver: version.V11},
@@ -55,6 +58,7 @@ func TestParse(t *testing.T) {
 		{line: "ws://example.com/s", method: "GET", url: "ws://example.com/s"},
 		{line: "wss://example.com/s HTTP/2", method: "GET", url: "wss://example.com/s", ver: version.V2},
 		{line: `"wss://example.com/s"`, method: "GET", url: "wss://example.com/s"},
+		{line: `'wss://example.com/s'`, method: "GET", url: "wss://example.com/s"},
 		{line: `wss://example.com/s'`, method: "GET", url: `wss://example.com/s'`},
 
 		{line: "GRPC localhost:50051", method: "GRPC", url: "localhost:50051"},
@@ -73,7 +77,7 @@ func TestParse(t *testing.T) {
 		if !ok || ln.Err != nil || ln.Method != tt.method || ln.URL != tt.url || ln.Version != tt.ver {
 			t.Errorf("Parse(%q) = %+v, %v, want %s %q %v", tt.line, ln, ok, tt.method, tt.url, tt.ver)
 		}
-		if !strings.HasPrefix(strings.TrimPrefix(tt.line[ln.URLAt:], `"`), tt.url) {
+		if !strings.HasPrefix(tt.line[ln.URLAt:], tt.url) {
 			t.Errorf("Parse(%q): the URL is at %q", tt.line, tt.line[ln.URLAt:])
 		}
 	}
@@ -101,7 +105,9 @@ func TestParseRefuses(t *testing.T) {
 		{"get 10:30", "GET", "10:30", `"get"` + word + "GET to send a request"},
 
 		{"GET /users returns 404", "GET", "/users returns 404", space},
-		{"DELETE /users/1 # careful", "DELETE", "/users/1 # careful", space},
+		{"DELETE /users/1 # careful", "DELETE", "/users/1 # careful", ErrComment.Error()},
+		{"GET /a?q=1 // note", "GET", "/a?q=1 // note", ErrComment.Error()},
+		{"GET /a?q=1 -- note", "GET", "/a?q=1 -- note", ErrComment.Error()},
 		{"DELETE /users/1 removes one?", "DELETE", "/users/1 removes one?", space},
 		{"GET /a\tb", "GET", "/a\tb", space},
 		{"GET /a\u00a0b", "GET", "/a\u00a0b", space},
@@ -114,6 +120,7 @@ func TestParseRefuses(t *testing.T) {
 		{"WS", "GET", "", noURL},
 
 		{"GEThttps://a.test/x HTTP/1.1", "GET", "https://a.test/x", "GET" + glued},
+		{"GETHTTP://a.test/x", "GET", "HTTP://a.test/x", "GET" + glued},
 		{"GET/users", "GET", "/users", "GET" + glued},
 		{"GET{{ base }}/x", "GET", "{{ base }}/x", "GET" + glued},
 		{"DELETElocalhost:8080/x", "DELETE", "localhost:8080/x", "DELETE" + glued},
@@ -198,6 +205,8 @@ func TestParseIgnoresNotes(t *testing.T) {
 		"{{base}}/two",
 		"/users",
 		"OPT\u0131ONS /a",
+		"PO\u017fT https://a.test",
+		"W\u017f ws://a.test",
 		"GET/POST are supported",
 		"GET:/users",
 		"POSTGRES:5432",

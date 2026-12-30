@@ -77,7 +77,7 @@ func (s *curlSpan) checkData(ln line) error {
 }
 
 func (ln line) isCurl() bool {
-	return shell.CommandName(ln.text) == "curl"
+	return !ln.hasScriptMarker() && shell.CommandName(ln.text) == "curl"
 }
 
 // A missing quote can pull the next request into curl's payload.
@@ -94,7 +94,7 @@ func (ln line) isActive() (active, text bool) {
 		// "@channel we are done" also matches the variable syntax.
 		return true, v.scope == "" && !v.assigned
 	}
-	rl, ok := ln.requestLine(false)
+	rl, ok := ln.requestLine()
 	return ok, rl.Err != nil
 }
 
@@ -108,9 +108,9 @@ func checkContinuation(ln line) error {
 	case ln.indent > 0:
 		return nil
 	}
-	_, request := ln.requestLine(false)
+	_, request := ln.requestLine()
 	_, variable := ln.variable()
-	if request || variable {
+	if request || variable || ln.isCurl() {
 		return errCurlLine
 	}
 	return nil
@@ -134,16 +134,14 @@ func (b *documentBuilder) handleInlineLine(ln line) bool {
 	if !ok {
 		return false
 	}
-	if rl.Err == nil && hasComment(rl.URL) {
-		rl.Err = errComment
-	}
+	below := b.inRequest && b.request.http.HasMethod()
 	b.addInline(ln, restfile.Inline{Request: &restfile.Request{
 		Method:    rl.Method,
 		URL:       rl.URL,
 		LineRange: restfile.LineRange{Start: ln.no, End: ln.no},
 		Settings:  version.SetIfMissing(nil, rl.Version),
 	}})
-	if rl.Err != nil {
+	if rl.Err != nil && !below {
 		b.refuse(ln.no, refusal(rl.Err))
 	}
 	return true
@@ -180,7 +178,7 @@ func (b *documentBuilder) reportCurlLine(no int, err error) {
 	r := b.request
 	var quoted *quotedLineError
 	switch {
-	case r.refused:
+	case r.refused, r.http.HasMethod():
 	case !errors.As(err, &quoted) || !quoted.text:
 		b.refuse(no, err.Error())
 	case !r.curl.warned:
@@ -191,7 +189,7 @@ func (b *documentBuilder) reportCurlLine(no int, err error) {
 
 func (b *documentBuilder) endInline() {
 	r := b.request
-	if r.curl != nil && r.curl.cmd.Open() && !r.refused {
+	if r.curl != nil && r.curl.cmd.Open() && !r.refused && !r.http.HasMethod() {
 		b.refuse(r.curl.start, errCurlQuote.Error())
 	}
 	b.doc.Inline = append(b.doc.Inline, r.inline...)

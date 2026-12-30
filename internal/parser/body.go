@@ -10,6 +10,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/http/header"
 	"github.com/unkn0wn-root/resterm/internal/http/version"
 	"github.com/unkn0wn-root/resterm/internal/parser/bodyref"
+	"github.com/unkn0wn-root/resterm/internal/parser/requestline"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
@@ -68,7 +69,15 @@ func (b *documentBuilder) handleMultipartBodyLine(ln line) bool {
 
 func (b *documentBuilder) handleMethodLine(ln line) bool {
 	below := b.inRequest && b.request.http.HasMethod()
-	rl, ok := ln.requestLine(below)
+	var (
+		rl requestline.Line
+		ok bool
+	)
+	if below {
+		rl, ok = ln.requestLineBelow()
+	} else {
+		rl, ok = ln.requestLine()
+	}
 	if !ok {
 		return false
 	}

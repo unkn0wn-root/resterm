@@ -30,6 +30,10 @@ func (e *UnknownMethodError) Error() string {
 	return fmt.Sprintf("unknown method %+q. Use one such as GET or POST", e.Method)
 }
 
+var ErrComment = errors.New(
+	"the URL has a comment after it. Write the comment on its own line, or the space as %20",
+)
+
 var (
 	errSpace       = errors.New("the URL has a space in its path. Write it as %20")
 	errNoURL       = errors.New("the request line has no URL. Add one such as https://example.com")
@@ -58,15 +62,13 @@ func Parse(text string) (Line, bool) {
 	}
 
 	ln := Line{Method: m.sent(), URL: rest, URLAt: len(text) - len(rest)}
-	var named bool
 	if m.Name == GRPC {
-		ln.Err, named = checkTarget(rest), namesTarget(rest)
+		ln.Err = checkTarget(rest)
 	} else {
 		ln.URL, ln.Version, ln.Err = version.CutToken(rest)
 		if ln.Err == nil {
 			ln.Err = checkURL(ln.URL)
 		}
-		named = namesHost(ln.URL) || strings.HasPrefix(ln.URL, "/")
 	}
 	if word == m.Name {
 		return ln, true
@@ -76,6 +78,12 @@ func Parse(text string) (Line, bool) {
 	// the method is uppercase.
 	if ln.URL == "" {
 		return Line{}, false
+	}
+	var named bool
+	if m.Name == GRPC {
+		named = namesTarget(rest)
+	} else {
+		named = namesHost(ln.URL) || strings.HasPrefix(ln.URL, "/")
 	}
 	if !named {
 		ln.Err = fmt.Errorf("%q can be a method or a word in a note. Write %s to send a request", word, m.Name)
@@ -91,31 +99,42 @@ func ParseURL(text string) (Line, bool) {
 // StartsURL recognizes HTTP and WebSocket URLs, even with a leading quote
 // or a missing space after the method, as in GEThttps://a.test.
 func StartsURL(text string) bool {
-	hasURL := func(s string) bool { return hasPrefix(s, httpSchemes) || hasPrefix(s, wsSchemes) }
-	return hasURL(strings.TrimLeft(text, `'"`)) || slices.ContainsFunc(methods, func(m Method) bool {
+	return hasURLScheme(strings.TrimLeft(text, `'"`)) || slices.ContainsFunc(methods, func(m Method) bool {
 		url, ok := strings.CutPrefix(text, m.Name)
-		return ok && hasURL(url)
+		return ok && hasURLScheme(url)
 	})
 }
 
+func hasURLScheme(s string) bool {
+	return hasPrefix(s, httpSchemes) || hasPrefix(s, wsSchemes)
+}
+
 func parseURL(text string, schemes []string) (Line, bool) {
-	url, ver, err := version.CutToken(text)
+	raw, ver, err := version.CutToken(text)
 	// A version token alone can also end a line of prose.
-	url = unwrapMatchingQuotes(url)
+	url, quoted := unwrapMatchingQuotes(raw)
 	if !hasPrefix(url, schemes) {
 		return Line{}, false
 	}
 	if err == nil {
 		err = checkURL(url)
 	}
-	return Line{Method: "GET", URL: url, Version: ver, Err: err}, true
+	urlAt := 0
+	if quoted {
+		urlAt = 1
+	}
+	return Line{Method: "GET", URL: url, URLAt: urlAt, Version: ver, Err: err}, true
 }
 
 func checkURL(url string) error {
-	switch {
-	case url == "":
+	if url == "" {
 		return errNoURL
-	case hasSpace(url):
+	}
+	plain := vars.ReplacePlaceholders(url, "0")
+	switch {
+	case hasCommentPlain(plain):
+		return ErrComment
+	case hasSpacePlain(plain):
 		return errSpace
 	}
 	return nil
@@ -135,7 +154,11 @@ func checkTarget(addr string) error {
 var grpcSchemes = []string{"dns", "ipv4", "ipv6", "passthrough", "unix", "unix-abstract", "vsock", "xds"}
 
 func namesTarget(addr string) bool {
-	if namesHost(addr) || len(vars.Placeholders(addr)) > 0 {
+	if strings.HasPrefix(addr, "{{") {
+		return true
+	}
+	plain := vars.ReplacePlaceholders(addr, "0")
+	if plain != addr || namesHostPlain(plain) {
 		return true
 	}
 	scheme, _, ok := strings.Cut(addr, ":")
@@ -151,9 +174,15 @@ func parseBrokenMethod(text, word, rest string) (Line, bool) {
 	text, _, _ = version.CutToken(text)
 	for _, m := range methods {
 		url, ok := strings.CutPrefix(text, m.Name)
+		if !ok {
+			continue
+		}
 		first, _ := utf8.DecodeRuneInString(url)
-		// Avoid splitting POSTGRES:5432 or WS-Version:13 at a method prefix.
-		if !ok || first == '-' || unicode.IsUpper(first) || !looksLikeURL(url) {
+		// Keep POSTGRES:5432 and WS-Version:13 intact, but flag GETHTTP://a.test.
+		if !hasURLScheme(url) && (first == '-' || unicode.IsUpper(first)) {
+			continue
+		}
+		if !looksLikeURL(url) {
 			continue
 		}
 		err := fmt.Errorf("%s needs a space after it", m.Name)
@@ -179,7 +208,9 @@ func looksLikeMethod(word string) bool {
 }
 
 func looksLikeURL(s string) bool {
-	return (namesHost(s) || hasPrefix(s, relativePrefixes)) && !hasSpace(s)
+	plain := vars.ReplacePlaceholders(s, "0")
+	return (strings.HasPrefix(s, "{{") || namesHostPlain(plain) || hasPrefix(s, relativePrefixes)) &&
+		!hasSpacePlain(plain)
 }
 
 func namesHost(raw string) bool {
@@ -187,7 +218,10 @@ func namesHost(raw string) bool {
 		return true
 	}
 	// Use a digit so localhost:{{port}} still looks like a host and port.
-	raw = vars.ReplacePlaceholders(raw, "0")
+	return namesHostPlain(vars.ReplacePlaceholders(raw, "0"))
+}
+
+func namesHostPlain(raw string) bool {
 	if text, ok := strings.CutPrefix(raw, "["); ok {
 		// A colon distinguishes IPv6 literals from Markdown links and references.
 		addr, _, ok := strings.Cut(text, "]")
@@ -207,20 +241,31 @@ func namesHost(raw string) bool {
 }
 
 // Queries can contain spaces, for example in OData filters.
-func hasSpace(url string) bool {
-	path, _, _ := strings.Cut(vars.ReplacePlaceholders(url, "0"), "?")
+func hasSpacePlain(url string) bool {
+	path, _, _ := strings.Cut(url, "?")
 	return strings.ContainsFunc(path, unicode.IsSpace)
 }
 
-func unwrapMatchingQuotes(s string) string {
+// Keep // and -- inside words so queries like ?q=git --version work.
+func hasCommentPlain(url string) bool {
+	fields := strings.Fields(url)
+	if len(fields) < 2 {
+		return false
+	}
+	return slices.ContainsFunc(fields[1:], func(word string) bool {
+		return strings.HasPrefix(word, "#") || word == "//" || word == "--"
+	})
+}
+
+func unwrapMatchingQuotes(s string) (string, bool) {
 	if len(s) < 2 {
-		return s
+		return s, false
 	}
 	first, last := s[0], s[len(s)-1]
 	if first == last && (first == '"' || first == '\'') {
-		return s[1 : len(s)-1]
+		return s[1 : len(s)-1], true
 	}
-	return s
+	return s, false
 }
 
 func hasPrefix(s string, prefixes []string) bool {

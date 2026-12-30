@@ -1,9 +1,6 @@
 package requestline
 
-import (
-	"slices"
-	"strings"
-)
+import "slices"
 
 const GRPC = "GRPC"
 
@@ -33,9 +30,9 @@ func Methods() []Method {
 	return slices.Clone(methods)
 }
 
-// Lookup ignores case.
+// Lookup ignores ASCII case. Unicode folding would also match "Wſ" to "WS".
 func Lookup(word string) (Method, bool) {
-	i := slices.IndexFunc(methods, func(m Method) bool { return strings.EqualFold(m.Name, word) })
+	i := slices.IndexFunc(methods, func(m Method) bool { return equalFoldASCII(m.Name, word) })
 	if i < 0 {
 		return Method{}, false
 	}
@@ -53,4 +50,20 @@ func (m Method) sent() string {
 		return "GET"
 	}
 	return m.Name
+}
+
+func equalFoldASCII(upper, word string) bool {
+	if len(upper) != len(word) {
+		return false
+	}
+	for i := range len(upper) {
+		c := word[i]
+		if c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		if c != upper[i] {
+			return false
+		}
+	}
+	return true
 }
