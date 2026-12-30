@@ -105,6 +105,9 @@ func ansiText(rest string) (text string, n int) {
 			return "\x7f", 2
 		case strings.HasPrefix(arg, `\\`):
 			return "\x1c", 3
+		case arg[0] == '\\' && len(arg) > 1:
+			// If the next byte is a quote, the backslash still escapes it.
+			return "\x1c" + arg[1:2], 3
 		default:
 			return string([]byte{arg[0] & 0x1f}), 2
 		}

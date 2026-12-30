@@ -153,6 +153,27 @@ func TestSplitErrors(t *testing.T) {
 	}
 }
 
+func TestCommandAndSplitAgree(t *testing.T) {
+	parts := []string{"a", " ", "'", `"`, "$'", `\`, `\\`, "\\c", "#", ";", "\n"}
+	var check func(text string, n int)
+	check = func(text string, n int) {
+		var c Command
+		for line := range strings.SplitSeq(text, "\n") {
+			c.Add(line)
+		}
+		_, err := Split(c.String())
+		if err != errCode && c.Open() != (err != nil) {
+			t.Errorf("%q: open %v, but Split returns %v", text, c.Open(), err)
+		}
+		if n > 0 {
+			for _, p := range parts {
+				check(text+p, n-1)
+			}
+		}
+	}
+	check("u ", 5)
+}
+
 // Bash 5.3 supplies the expected values except for the UTF-16 surrogate pair.
 func TestSplitAnsiEscapes(t *testing.T) {
 	for in, want := range map[string]string{
@@ -168,6 +189,7 @@ func TestSplitAnsiEscapes(t *testing.T) {
 		`\ud83d\ude00`:       "😀",
 		`\cA\ca\c?\c\\a`:     "\x01\x01\x7f\x1ca",
 		`\c`:                 `\c`,
+		`a\c\'b\c\n`:         "a\x1c'b\x1cn",
 		`\q\ \$\!\é`:         `\q\ \$\!\é`,
 		"a\\\nb":             "a\\\nb",
 	} {
