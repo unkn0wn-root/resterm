@@ -68,10 +68,16 @@ func ReplacePlaceholders(input, repl string) string {
 	}
 	var sb strings.Builder
 	last := 0
-	for _, ph := range Placeholders(input) {
-		sb.WriteString(input[last:ph[0]])
+	for start, end := range openings(input) {
+		if end == 0 {
+			continue
+		}
+		sb.WriteString(input[last:start])
 		sb.WriteString(repl)
-		last = ph[1]
+		last = end
+	}
+	if last == 0 {
+		return input
 	}
 	sb.WriteString(input[last:])
 	return sb.String()
@@ -388,8 +394,9 @@ type Unclosed struct {
 	Span diag.Span
 }
 
-func (u Unclosed) Message() string {
-	return "placeholder " + u.Text + " is not closed with }}"
+// The unfinished placeholder may contain part of a secret.
+func (Unclosed) Message() string {
+	return "a placeholder is not closed with }}"
 }
 
 // UnclosedPlaceholders reports unfinished placeholders relative to start.

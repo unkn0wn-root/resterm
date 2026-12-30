@@ -51,20 +51,20 @@ func Parse(path string, data []byte) *restfile.Document {
 	return doc
 }
 
-// WarningTexts renders each parse warning with its source location. Warnings are
-// not fatal, so callers report them beside their results instead of failing.
+// WarningTexts formats parse warnings with source locations and masks declared secrets.
 func WarningTexts(doc *restfile.Document) []string {
 	if doc == nil || len(doc.Warnings) == 0 {
 		return nil
 	}
+	sec := redact.New(doc.SecretValues()...)
 	out := make([]string, 0, len(doc.Warnings))
 	for _, warn := range doc.Warnings {
-		line := warn.Span.Start.Line
+		line, msg := warn.Span.Start.Line, sec.Text(warn.Message)
 		if doc.Path == "" {
-			out = append(out, fmt.Sprintf("line %d: %s", line, warn.Message))
+			out = append(out, fmt.Sprintf("line %d: %s", line, msg))
 			continue
 		}
-		out = append(out, fmt.Sprintf("%s:%d: %s", doc.Path, line, warn.Message))
+		out = append(out, fmt.Sprintf("%s:%d: %s", doc.Path, line, msg))
 	}
 	return out
 }

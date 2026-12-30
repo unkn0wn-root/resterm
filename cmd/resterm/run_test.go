@@ -578,6 +578,61 @@ func TestRunCmdSendsNothingBesideText(t *testing.T) {
 	}
 }
 
+func TestRunCmdNeverPrintsDeclaredSecret(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	const secret = "dummy482value"
+	const unknown = "# @" + secret + " x\n"
+	decls := []string{
+		"# @request-secret t " + secret + "\n" + unknown,
+		"# @var request-secret t " + secret + "\n" + unknown,
+		"@request-secret t = " + secret + "\n" + unknown,
+		"@file-secret t = " + secret + "\n" + unknown,
+		"# @global-secret t " + secret + "\n" + unknown,
+		// The redactor knows the full value, so quoting just the unfinished
+		// placeholder could leak part of the secret.
+		"@request-secret t = {{" + secret + "\n",
+		"@request-secret t = abc {{" + secret + "\n",
+		"# @file-secret t abc {{" + secret + "\n",
+	}
+	ends := []string{
+		"", "GET\n", "GET " + srv.URL + "/x\n", "GET " + srv.URL + "/x HTTP/3\n", "gte https://a.test/" + secret + "\n",
+		"curl https://a.test/" + secret + "\n", "https://a.test/" + secret + "\n",
+		"# @mock GET /" + secret + "\nbad " + secret + "\n", "# @workflow w\n# @step a using=b\n",
+	}
+	for _, decl := range decls {
+		for _, end := range ends {
+			if strings.Contains(decl, "{{") {
+				end = strings.ReplaceAll(end, secret, "x")
+			}
+			for _, args := range [][]string{
+				{"--request", "read"}, {"--request", "other"}, {"--request", "none"}, {"--all"}, {"--all", "--format", "json"},
+			} {
+				dir := t.TempDir()
+				t.Setenv("RESTERM_CONFIG_DIR", dir)
+				file := filepath.Join(dir, "a.http")
+				src := "### Read\n# @name read\n" + decl + end + "\n### Other\n# @name other\nGET " + srv.URL + "/other\n"
+				if err := os.WriteFile(file, []byte(src), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				var out bytes.Buffer
+				cmd := newRunCmd()
+				cmd.out, cmd.errOut = &out, &out
+				cmd.newClient = stubRunClient
+				if err := cmd.fs.Parse(append(args, file)); err != nil {
+					t.Fatal(err)
+				}
+				if err := cmd.run(); err != nil {
+					out.WriteString(diag.Render(err))
+				}
+				if strings.Contains(out.String(), secret) {
+					t.Errorf("%q with %q prints the secret:\n%s", src, args, out.String())
+				}
+			}
+		}
+	}
+}
+
 func TestRunCmdPrintsWarningsWithoutReport(t *testing.T) {
 	const broken = "# @global-secret tok hunter2secret\n\n### One\n# @name one\n# @hunter2secret x\n"
 	const two = "\n### Two\n# @name two\nGET https://example.com/two\n"

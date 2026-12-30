@@ -18,7 +18,6 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
-	"github.com/unkn0wn-root/resterm/internal/redact"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/runner"
 	"github.com/unkn0wn-root/resterm/internal/runx/fail"
@@ -253,9 +252,8 @@ func (c *runCmd) run() error {
 }
 
 func (c *runCmd) printWarnings(doc *restfile.Document) {
-	sec := redact.New(doc.SecretValues()...)
 	for _, w := range parser.WarningTexts(doc) {
-		_, _ = fmt.Fprintf(c.errOut, "Warning: %s\n", sec.Text(w))
+		_, _ = fmt.Fprintf(c.errOut, "Warning: %s\n", w)
 	}
 }
 

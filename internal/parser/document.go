@@ -368,6 +368,7 @@ func (b *documentBuilder) flushRequest(next directive.Name) {
 		b.doc.Requests = append(b.doc.Requests, req)
 	} else {
 		b.endInline()
+		b.doc.Unused = append(b.doc.Unused, b.request.variables...)
 		b.warnNoRequestLine(next)
 	}
 

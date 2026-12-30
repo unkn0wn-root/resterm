@@ -108,14 +108,14 @@ func TestFindingsOnOneLineKeepTheirOrder(t *testing.T) {
 			want: []string{
 				`2:8 unknown @sse option "max-event"`,
 				`2:20 unknown @sse option "{{x"`,
-				"2:20 placeholder {{x is not closed with }}",
+				"2:20 a placeholder is not closed with }}",
 			},
 		},
 		{
 			name: "a request end finding after a placeholder",
 			src:  "GRPC localhost:9000\n# @grpc-import-path vendor {{x\n",
 			want: []string{
-				"2:28 placeholder {{x is not closed with }}",
+				"2:28 a placeholder is not closed with }}",
 				"2:3 @grpc-import-path without @grpc-proto was ignored",
 			},
 		},

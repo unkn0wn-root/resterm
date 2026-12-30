@@ -895,7 +895,7 @@ func TestVarsInterpolate(t *testing.T) {
 	errs := map[string]string{
 		`vars.interpolate("{{host}}")`:  "vars.interpolate: undefined variable: host",
 		`vars.interpolate("{{= 1}}")`:   "vars.interpolate: expression {{= 1}} is not allowed",
-		`vars.interpolate("{{base}/x")`: "vars.interpolate: placeholder {{base} is not closed with }}",
+		`vars.interpolate("{{base}/x")`: "vars.interpolate: a placeholder is not closed with }}",
 		`vars.interpolate(1)`:           "vars.interpolate(text)",
 	}
 	for src, want := range errs {

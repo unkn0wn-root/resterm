@@ -161,6 +161,7 @@ func (doc *Document) Clone() *Document {
 	dst.Mocks = cloneMocks(doc.Mocks)
 	dst.Workflows = cloneWorkflows(doc.Workflows)
 	dst.Inline = cloneInline(doc.Inline)
+	dst.Unused = slices.Clone(doc.Unused)
 	dst.Errors = cloneParseDiagnostics(doc.Errors)
 	dst.Warnings = cloneParseDiagnostics(doc.Warnings)
 	dst.Raw = bytes.Clone(doc.Raw)

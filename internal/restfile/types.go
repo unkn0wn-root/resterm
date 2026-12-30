@@ -743,6 +743,7 @@ type Document struct {
 	Mocks     []*Mock
 	Workflows []Workflow
 	Inline    []Inline
+	Unused    []Variable // retained for secret masking only
 	Errors    []ParseDiagnostic
 	Warnings  []ParseDiagnostic
 	Raw       []byte
@@ -767,6 +768,7 @@ func (d *Document) SecretValues() []string {
 	}
 	add(d.Variables)
 	add(d.Globals)
+	add(d.Unused)
 	for _, req := range d.Requests {
 		add(req.Variables)
 	}

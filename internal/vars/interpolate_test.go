@@ -81,8 +81,8 @@ func TestInterpolateErrors(t *testing.T) {
 		{name: "bad helper arguments", text: "{{$randomInt(soon)}}", want: "not a whole number"},
 		{name: "expression", text: "{{= 1 + 1}}", want: "expression {{= 1 + 1}} is not allowed"},
 		{name: "blank", text: "a {{ }} b", want: "placeholder {{ }} has no name"},
-		{name: "unclosed", text: "{{base}/x", want: "placeholder {{base} is not closed with }}"},
-		{name: "unclosed at the end", text: "/u/{{id", want: "placeholder {{id is not closed with }}"},
+		{name: "unclosed", text: "{{base}/x", want: "a placeholder is not closed with }}"},
+		{name: "unclosed at the end", text: "/u/{{id", want: "a placeholder is not closed with }}"},
 		{name: "structural error wins", text: "{{missing}} {{= x}}", want: "expression {{= x}} is not allowed"},
 	}
 	for _, tt := range tests {
