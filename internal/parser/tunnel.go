@@ -18,6 +18,9 @@ func (b *documentBuilder) handleSSHDirective(d parsedDirective) directiveOutcome
 	b.report(d, err)
 	if fatalErr(err) {
 		b.addInvalidSSHProfile(d.lines.Start, res.Profile, withoutWarnings(err))
+		if res.Profile.Scope == directive.ScopeRequest {
+			b.needRequest(d.lines.Start)
+		}
 		return directiveRejected
 	}
 
@@ -58,6 +61,9 @@ func (b *documentBuilder) handleK8sDirective(d parsedDirective) directiveOutcome
 	b.report(d, err)
 	if fatalErr(err) {
 		b.addInvalidK8sProfile(d.lines.Start, res.Profile, withoutWarnings(err))
+		if res.Profile.Scope == directive.ScopeRequest {
+			b.needRequest(d.lines.Start)
+		}
 		return directiveRejected
 	}
 

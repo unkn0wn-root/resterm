@@ -448,8 +448,20 @@ func TestParseRefusedRequestLineReplacesWarning(t *testing.T) {
 	}
 }
 
+func TestParseRejectedProfileNeedsNoRequest(t *testing.T) {
+	for _, line := range []string{"# @ssh file a", "# @ssh global a user=b", "# @k8s file a port=1", "# @k8s global a"} {
+		doc := Parse("block.http", []byte("### A\nnotes\n"+line+"\n"))
+		if len(doc.Errors) != 1 || len(doc.Warnings) != 0 {
+			t.Errorf("%q: errors = %v, warnings = %v, want only an error", line, doc.Errors, doc.Warnings)
+		}
+	}
+}
+
 func TestParseRejectedDirectiveKeepsWarning(t *testing.T) {
-	for _, line := range []string{"# @retry-backoff 1s", "# @auth broken", "# @name", "# @body x=y", "@k = env:"} {
+	for _, line := range []string{
+		"# @retry-backoff 1s", "# @auth broken", "# @name", "# @body x=y", "@k = env:",
+		"# @ssh", "# @ssh request", "# @ssh host=a host=b", "# @k8s", "# @k8s request port=1",
+	} {
 		doc := Parse("block.http", []byte("### A\nnotes\n"+line+"\n"))
 		if len(doc.Errors) != 1 || len(doc.Warnings) != 1 || doc.Warnings[0].Span.Start.Line != 2 {
 			t.Errorf("%q: errors = %v, warnings = %v, want an error and a warning on line 2",
