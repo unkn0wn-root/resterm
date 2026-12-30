@@ -97,12 +97,12 @@ func (b *documentBuilder) handleMethodLine(ln line) bool {
 }
 
 func (b *documentBuilder) refuse(no int, msg string) {
-	b.refused = true
+	b.request.refused = true
 	b.pushError(secretDiagnostic(no, msg))
 }
 
 func (b *documentBuilder) failSecondRequest(no int) {
-	if b.refused {
+	if b.request.refused {
 		return
 	}
 	first, _ := b.request.http.URLPos()

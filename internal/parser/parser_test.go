@@ -659,6 +659,63 @@ const (
 		"Add one such as GET https://example.com"
 )
 
+func TestParseErrorHidesNothingBelow(t *testing.T) {
+	const next = "# @workflow w\n# @step s using=x\n"
+	for name, tt := range map[string]struct {
+		src     string
+		errors  []int // line numbers
+		warning int
+	}{
+		"second request":       {src: "GET https://b.test\nPOST https://c.test\n", errors: []int{1, 5}},
+		"gRPC directive":       {src: "# @grpc-proto a.proto\nGET https://b.test\n", errors: []int{1, 4}},
+		"open curl quote":      {src: "curl https://b.test -d 'x\n", errors: []int{1, 4}},
+		"no request line":      {src: "# @name later\n", errors: []int{1}, warning: 4},
+		"text":                 {src: "note\n", errors: []int{1, 4}},
+		"request below a text": {src: "note\nGET https://b.test\nPOST https://c.test\n", errors: []int{1, 4, 6}},
+	} {
+		doc := Parse("block.http", []byte("ET https://a.test\n"+next+tt.src))
+		var errs []int
+		for _, e := range doc.Errors {
+			errs = append(errs, e.Span.Start.Line)
+		}
+		if !slices.Equal(errs, tt.errors) {
+			t.Errorf("%s: errors = %q, want lines %v", name, findings(doc.Errors), tt.errors)
+		}
+		if tt.warning > 0 && (len(doc.Warnings) != 1 || doc.Warnings[0].Span.Start.Line != tt.warning) {
+			t.Errorf("%s: warnings = %q, want line %d", name, findings(doc.Warnings), tt.warning)
+		}
+	}
+}
+
+func TestParseTextErrorHidesNothingBelow(t *testing.T) {
+	const flow = "# @workflow w\n# @step s using=x\n"
+	for src, want := range map[string]string{
+		"note\n" + flow + "more\n":                       "E1 E4",
+		"note\n" + flow + "# @name later\n":              "E1 W4",
+		"note\nGET https://a.test\n\n" + flow + "more\n": "E1 E6",
+		flow + "note\n# @name later\n":                   "E3 W4",
+		flow + "note\n# @name later\nmore\n":             "E3 E5",
+		"# @name a\nnote\n" + flow + "# @name b\n":       "E2 W5",
+		"note\nmore\n":                                   "E1",
+		"note\n# @name later\n":                          "E1",
+		"note\n\nmore\n" + flow:                          "E1",
+		flow + "note\nmore\n":                            "E3",
+		"note\n" + flow + "# @mock method=GET path=/x\n": "E1 E4",
+	} {
+		doc := Parse("block.http", []byte(src))
+		var got []string
+		for _, e := range doc.Errors {
+			got = append(got, fmt.Sprintf("E%d", e.Span.Start.Line))
+		}
+		for _, w := range doc.Warnings {
+			got = append(got, fmt.Sprintf("W%d", w.Span.Start.Line))
+		}
+		if s := strings.Join(got, " "); s != want {
+			t.Errorf("%q: findings on %s, want %s", src, s, want)
+		}
+	}
+}
+
 func TestParseBlockWithoutRequestLineWarns(t *testing.T) {
 	const next = "\n###\nGET https://b.test\n"
 	for name, tt := range map[string]struct {

@@ -18,6 +18,7 @@ type requestBuilder struct {
 	startLine         int
 	opener            directive.Name
 	endsWorkflow      bool
+	refused           bool // already reported a request line error
 	needsLine         bool // warn if this block ends without a request line
 	inline            []restfile.Inline
 	curl              *curlSpan

@@ -32,7 +32,7 @@ type documentBuilder struct {
 	file                 fileScope
 	inBlock              bool
 	blockStartLine       int
-	refused              bool // already reported a possible request line error
+	refusedText          bool // already reported stray text in this block
 	inScriptBlock        bool
 	scriptBlockStartLine int
 }
@@ -230,8 +230,9 @@ func (b *documentBuilder) processLine(no int, raw, term string) {
 
 // Stray text could be a mistyped request. Report it once per block.
 func (b *documentBuilder) refuseText(ln line) {
-	if !b.refused {
-		b.refuse(ln.no, "this line is not a request. Start it with a method such as GET"+orComment)
+	if !b.refusedText && (!b.inRequest || !b.request.refused) {
+		b.refusedText = true
+		b.pushError(secretDiagnostic(ln.no, "this line is not a request. Start it with a method such as GET"+orComment))
 	}
 	b.appendLine(ln.raw)
 }
@@ -248,7 +249,7 @@ func (b *documentBuilder) handleSeparator(ln line) bool {
 	b.file.flushSettings(b.doc)
 	b.pendingTitle = strings.TrimSpace(strings.TrimPrefix(ln.text, "###"))
 	b.separated = true
-	b.refused = false
+	b.refusedText = false
 	return true
 }
 
@@ -285,6 +286,7 @@ func (b *documentBuilder) openRequest(r *requestBuilder) {
 	if b.workflow != nil {
 		b.flushWorkflow(r.startLine - 1)
 		r.endsWorkflow = true
+		b.refusedText = false
 	}
 	b.inRequest = true
 	b.request = r
@@ -329,7 +331,7 @@ func (b *documentBuilder) flushRequest(next directive.Name) {
 			for _, d := range b.request.protocols {
 				b.fail(d, d.Spelling.Tag()+" cannot be combined with a GRPC request line")
 			}
-		} else if !b.refused {
+		} else if !b.request.refused {
 			for _, d := range b.request.grpcDirectives {
 				b.fail(d, d.Spelling.Tag()+" requires a GRPC request line")
 			}
@@ -378,7 +380,7 @@ func (b *documentBuilder) flushRequest(next directive.Name) {
 
 func (b *documentBuilder) warnNoRequestLine(next directive.Name) {
 	r := b.request
-	if r.needsLine && !b.refused {
+	if r.needsLine && !r.refused && !b.refusedText {
 		b.pushWarning(secretDiagnostic(r.startLine, "this block has no request line, so its directives are not used. "+
 			"Add one such as GET https://example.com"))
 	}
@@ -446,6 +448,7 @@ func (b *documentBuilder) startWorkflow(d parsedDirective) error {
 		b.flushRequest(directive.Workflow)
 	}
 	b.flushWorkflow(line - 1)
+	b.refusedText = false
 	sb := newWorkflowBuilder(line, nameToken)
 	opts, err := directive.ParseOptions(directive.Workflow, remainder)
 	b.report(d, errors.Join(err, sb.applyOptions(opts)))

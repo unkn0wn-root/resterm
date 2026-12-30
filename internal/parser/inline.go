@@ -180,7 +180,7 @@ func (b *documentBuilder) reportCurlLine(no int, err error) {
 	r := b.request
 	var quoted *quotedLineError
 	switch {
-	case b.refused:
+	case r.refused:
 	case !errors.As(err, &quoted) || !quoted.text:
 		b.refuse(no, err.Error())
 	case !r.curl.warned:
@@ -191,7 +191,7 @@ func (b *documentBuilder) reportCurlLine(no int, err error) {
 
 func (b *documentBuilder) endInline() {
 	r := b.request
-	if r.curl != nil && r.curl.cmd.Open() && !b.refused {
+	if r.curl != nil && r.curl.cmd.Open() && !r.refused {
 		b.refuse(r.curl.start, errCurlQuote.Error())
 	}
 	b.doc.Inline = append(b.doc.Inline, r.inline...)
