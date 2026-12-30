@@ -1,12 +1,13 @@
 package shell
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 )
 
 func splitWords(in string) ([]string, error) {
-	toks, err := Split([]rune(in))
+	toks, err := Split(in)
 	var words []string
 	for _, tok := range toks {
 		words = append(words, tok.Text)
@@ -30,6 +31,8 @@ func TestSplitEmptyQuoted(t *testing.T) {
 		{"curl   -A   x   u  ", []string{"curl", "-A", "x", "u"}},
 		{"curl -A x \\\n u", []string{"curl", "-A", "x", "u"}},
 		{"curl -A x\\\nu", []string{"curl", "-A", "xu"}},
+		{"curl -A x\\\r\nu", []string{"curl", "-A", "xu"}},
+		{"curl \"a\\\r\nb\"", []string{"curl", "ab"}},
 	} {
 		got, err := splitWords(tt.in)
 		if err != nil || !slices.Equal(got, tt.want) {
@@ -69,5 +72,60 @@ func TestSplitAnsiHex(t *testing.T) {
 	}
 	if tok[1] != "preApost" {
 		t.Fatalf("unexpected ansi hex token: %q", tok[1])
+	}
+}
+
+func TestSplitPositions(t *testing.T) {
+	word := func(text, src string) string { return fmt.Sprintf("word %q %q", text, src) }
+	for _, tt := range []struct {
+		text string
+		want []string
+	}{
+		{"curl 'é b' u", []string{word("curl", "curl"), word("é b", "'é b'"), word("u", "u")}},
+		{`é\ b  2>f`, []string{word("é b", `é\ b`), "redirect 2>", word("f", "f")}},
+		{"u ''\\\n x", []string{word("u", "u"), word("", "''\\\n"), word("x", "x")}},
+		{"u?a=1&b=2 | jq", []string{word("u?a=1&b=2", "u?a=1&b=2"), "stop |", word("jq", "jq")}},
+		{"u/<id> # it's", []string{word("u/<id>", "u/<id>"), "stop # it's"}},
+		{"# curl u", []string{"stop #", word("curl", "curl"), word("u", "u")}},
+		{"a;\nb", []string{word("a", "a"), "stop ;", word("b", "b")}},
+		{`$'\u00e9\x41\n\'' u`, []string{word("éA\n'", `$'\u00e9\x41\n\''`), word("u", "u")}},
+	} {
+		toks, err := Split(tt.text)
+		if err != nil {
+			t.Errorf("Split(%q): %v", tt.text, err)
+			continue
+		}
+		var got []string
+		for _, tok := range toks {
+			src := tt.text[tok.Start:tok.End]
+			switch tok.Kind {
+			case Word:
+				got = append(got, word(tok.Text, src))
+			case Redirect:
+				got = append(got, "redirect "+src)
+			case Stop:
+				got = append(got, "stop "+src)
+			}
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("Split(%q)\n got %s\nwant %s", tt.text, got, tt.want)
+		}
+	}
+}
+
+func TestSplitErrors(t *testing.T) {
+	for text, want := range map[string]error{
+		`u \`:         errEscape,
+		"u 'a":        errQuote,
+		"u | jq '.a":  errQuote,
+		`u $'\x4'`:    errHex,
+		`u $'\u00zz'`: errHex,
+		`u $'\x+1'`:   errHex,
+		`u $'\x4`:     errHex,
+		"u # it's":    nil,
+	} {
+		if _, err := Split(text); err != want {
+			t.Errorf("Split(%q) error = %v, want %v", text, err, want)
+		}
 	}
 }

@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/unkn0wn-root/resterm/internal/curl/shell"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
@@ -787,7 +786,7 @@ func TestCurlArgsLineBreaks(t *testing.T) {
 		{"curl u \\ \t\n  -I", []string{"u", "-I"}},
 		{"curl u \\", []string{"u"}},
 	} {
-		cmds, _ := shell.SplitCommands(tt.src)
+		cmds, _ := SplitCommands(tt.src)
 		if len(cmds) != 1 {
 			t.Errorf("%q: got %d commands, want 1", tt.src, len(cmds))
 			continue

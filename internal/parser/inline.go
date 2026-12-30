@@ -7,11 +7,11 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/unkn0wn-root/resterm/internal/curl/shell"
 	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/http/version"
 	"github.com/unkn0wn-root/resterm/internal/parser/requestline"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
+	"github.com/unkn0wn-root/resterm/internal/shell"
 )
 
 type curlSpan struct {
@@ -76,10 +76,14 @@ func (s *curlSpan) checkData(ln line) error {
 	return &quotedLineError{start: s.start, text: text}
 }
 
+func (ln line) isCurl() bool {
+	return shell.CommandName(ln.text) == "curl"
+}
+
 // A missing quote can pull the next request into curl's payload.
 // Flag lines with request file syntax, but only warn if they could be prose.
 func (ln line) isActive() (active, text bool) {
-	if ln.isBlockCommentStart() || ln.isScriptBlockStart() || shell.IsCurl(ln.text) {
+	if ln.isBlockCommentStart() || ln.isScriptBlockStart() || ln.isCurl() {
 		return true, false
 	}
 	if c, ok := ln.comment(); ok {
@@ -117,7 +121,7 @@ func (ln line) isLongOption() bool {
 }
 
 func (b *documentBuilder) handleInlineLine(ln line) bool {
-	if shell.IsCurl(ln.text) {
+	if ln.isCurl() {
 		curl := newCurlSpan(ln)
 		b.addInline(ln, restfile.Inline{Curl: curl.cmd.String()})
 		b.request.curl = curl

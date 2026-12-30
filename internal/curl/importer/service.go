@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/unkn0wn-root/resterm/internal/curl"
-	"github.com/unkn0wn-root/resterm/internal/curl/shell"
 	"github.com/unkn0wn-root/resterm/internal/eol"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/restwriter"
@@ -54,7 +53,7 @@ func (s *Service) GenerateHTTPFile(ctx context.Context, cmd, dst string, opts Wr
 }
 
 func buildDoc(cmd string) (*restfile.Document, []string, error) {
-	cmds, skipped := shell.SplitCommands(cmd)
+	cmds, skipped := curl.SplitCommands(cmd)
 	if len(cmds) == 0 {
 		cmds, skipped = []string{cmd}, nil
 	}

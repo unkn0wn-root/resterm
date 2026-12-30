@@ -4,7 +4,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/unkn0wn-root/resterm/internal/curl/shell"
 	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/http/header"
 	"github.com/unkn0wn-root/resterm/internal/parser/requestline"
@@ -242,7 +241,7 @@ func (s *sourceScan) classify(ln line) SourceLine {
 		return SourceLine{Kind: SourceLineRequest}
 	}
 
-	if shell.IsCurl(ln.text) {
+	if ln.isCurl() {
 		s.openRequest()
 		s.request.curl = newCurlSpan(ln)
 		return SourceLine{}
