@@ -10,6 +10,7 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/http/header"
 	"github.com/unkn0wn-root/resterm/internal/parser"
+	"github.com/unkn0wn-root/resterm/internal/parser/requestline"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
@@ -37,22 +38,30 @@ func CheckRequest(req *restfile.Request) error {
 		return err
 	}
 	doc := parser.Parse("", []byte(text))
-	unsendable := fmt.Errorf("a request file cannot send this %s request", req.Method)
 	if len(doc.Requests) != 1 {
-		return unsendable
+		return unsendable(req)
 	}
 	got := doc.Requests[0]
 	// Even an invalid request line can leave an entry in doc.Requests.
 	refused := func(e restfile.ParseDiagnostic) bool { return e.Span.Start.Line == got.URLLine }
 	switch {
 	case slices.ContainsFunc(doc.Errors, refused):
-		return unsendable
+		return unsendable(req)
 	case got.Body.Text != req.Body.Text:
 		return ErrBodyChanged
 	case len(doc.Errors) > 0:
 		return errChanged
 	}
 	return CheckRequestContent(got, req)
+}
+
+func unsendable(req *restfile.Request) error {
+	method := requestMethod(req)
+	rl, _ := requestline.Parse(requestLine(req))
+	if rl.Err == nil {
+		return fmt.Errorf("a request file cannot send this %s request", method)
+	}
+	return fmt.Errorf("a request file cannot send this %s request: %w", method, rl.Err)
 }
 
 func sameBody(got, want restfile.BodySource) bool {

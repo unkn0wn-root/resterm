@@ -93,3 +93,14 @@ func TestSameRequestComparesAssertsByExpression(t *testing.T) {
 		t.Fatal("changed description accepted")
 	}
 }
+
+func TestVerifyBlockRejectsUnexpectedInlineItem(t *testing.T) {
+	doc := &restfile.Document{
+		Path:     "recorded.http",
+		Requests: []*restfile.Request{{Method: "GET", URL: "https://example.test/a"}},
+	}
+	text := "### a\nGET https://example.test/a\n\n###\ncurl https://example.test/b\n"
+	if err := verifyBlock(doc, text); err == nil {
+		t.Fatal("verifyBlock accepted an unexpected inline item")
+	}
+}

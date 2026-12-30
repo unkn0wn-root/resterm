@@ -30,7 +30,8 @@ func verifyBlock(doc *restfile.Document, text string) error {
 	switch {
 	case parser.Check(parsed) != nil,
 		len(parsed.Requests) != len(doc.Requests),
-		len(parsed.Mocks) != len(doc.Mocks):
+		len(parsed.Mocks) != len(doc.Mocks),
+		len(parsed.Inline) != len(doc.Inline):
 		return errBlock
 	}
 

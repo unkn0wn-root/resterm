@@ -173,6 +173,7 @@ func TestAppendCheckGuardsDeclarationsAndSettings(t *testing.T) {
 	for name, extra := range map[string]string{
 		"constant": "# @const leaked 1\n",
 		"workflow": "# @workflow leaked\n# @step a using=a\n",
+		"inline":   "curl https://example.org/x\n",
 	} {
 		if _, err := check.Verify(head + "###\n" + extra + tail); err == nil {
 			t.Errorf("append accepted unexpected %s", name)
@@ -233,10 +234,17 @@ func TestCheckRequest(t *testing.T) {
 			req:  &restfile.Request{Method: "GET", URL: "https://api.test/x", Headers: http.Header{"X-A": {"1\n2"}}},
 			want: "writer: header has a line break",
 		},
-		"bad header name":       {req: header("X-A;"), want: "a header name is not valid"},
-		"header as variable":    {req: header("@a"), want: "a header name is not valid"},
-		"spaces in query":       {req: target("https://api.test/a?q=c   d")},
-		"space in path":         {req: target("https://api.test/a b"), want: "a request file cannot send this GET request"},
+		"bad header name":    {req: header("X-A;"), want: "a header name is not valid"},
+		"header as variable": {req: header("@a"), want: "a header name is not valid"},
+		"spaces in query":    {req: target("https://api.test/a?q=c   d")},
+		"space in path": {
+			req:  target("https://api.test/a b"),
+			want: "a request file cannot send this GET request: the URL has a space in its path. Write it as %20",
+		},
+		"empty method defaults to GET in error": {
+			req:  &restfile.Request{URL: "https://api.test/a b"},
+			want: "a request file cannot send this GET request: the URL has a space in its path. Write it as %20",
+		},
 		"version in url":        {req: target("https://api.test/a  HTTP/1.1"), want: errChanged.Error()},
 		"tab in url":            {req: target("https://api.test/a\tb"), want: badURL},
 		"line break in url":     {req: target("https://api.test/a\nX-A: b"), want: badURL},
@@ -246,7 +254,7 @@ func TestCheckRequest(t *testing.T) {
 		"trailing space in url": {req: target("https://api.test/a "), want: errChanged.Error()},
 		"method": {
 			req:  &restfile.Request{Method: "PURGE", URL: "https://api.test/x"},
-			want: "a request file cannot send this PURGE request",
+			want: `a request file cannot send this PURGE request: unknown method "PURGE". Use one such as GET or POST`,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
