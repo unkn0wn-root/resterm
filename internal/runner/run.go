@@ -77,7 +77,7 @@ type Report struct {
 	Failed               int
 	Skipped              int
 	StopReason           string
-	// Warnings holds parse warnings. They never affect the exit code.
+	// Warnings about parsing and skipped inline requests don't affect the exit code.
 	Warnings     []string
 	secrets      redact.Set
 	shortSecrets []string

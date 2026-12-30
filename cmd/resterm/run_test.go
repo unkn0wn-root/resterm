@@ -359,7 +359,7 @@ func TestParseRunDocReturnsParseError(t *testing.T) {
 	}
 }
 
-func TestRunCmdSingleRequestSetsDefaultLine(t *testing.T) {
+func TestRunCmdLeavesSingleRequestToRunner(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "one.http")
 	src := strings.Join([]string{
@@ -388,11 +388,8 @@ func TestRunCmdSingleRequestSetsDefaultLine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	if cmd.line != 1 {
-		t.Fatalf("expected selected line 1, got %d", cmd.line)
-	}
-	if got.Select.Line != 1 {
-		t.Fatalf("expected runner select line 1, got %+v", got.Select)
+	if got.Select != (runner.Select{}) {
+		t.Fatalf("expected no runner selection, got %+v", got.Select)
 	}
 }
 
@@ -730,6 +727,108 @@ func TestRunCmdPrintsWarningsWithoutReport(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRunCmdNamesWhatOnlyTheEditorSends(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	var (
+		curl = "### C\ncurl " + srv.URL + "/c\n"
+		both = curl + "### U\n" + srv.URL + "/u\n"
+		one  = "### One\n# @name one\n# @tag t\nGET " + srv.URL + "/one\n"
+		two  = "### Two\n# @name two\nGET " + srv.URL + "/two\n"
+		flow = "### W\n# @workflow w\n# @step s using=one\n"
+
+		wantOne = "1 curl command or URL was not sent, because only the editor sends it"
+		wantTwo = "2 curl commands or URLs were not sent, because only the editor sends them"
+	)
+	for _, tt := range []struct {
+		src  string
+		args []string
+		want string
+	}{
+		{src: both + one, want: wantTwo},
+		{src: one + curl, want: wantOne},
+		{src: both + one + two, args: []string{"--all"}, want: wantTwo},
+		{src: both, want: wantTwo},
+		{src: curl, args: []string{"--all"}, want: wantOne},
+		{src: curl + one, args: []string{"--line", "2"}, want: wantOne},
+		{src: "### C\n# @name c\ncurl " + srv.URL + "/c\n" + one, args: []string{"--request", "c"}, want: wantOne},
+
+		{src: one + two, args: []string{"--all"}},
+		{src: "### C\n# curl " + srv.URL + "/c\n" + one},
+		{src: "### C\nPOST " + srv.URL + "/c\n\ncurl " + srv.URL + "/c\n"},
+		{src: both + one + two, args: []string{"--request", "one"}},
+		{src: both + one + two, args: []string{"--tag", "t"}},
+		{src: one + two + both, args: []string{"--line", "4"}},
+		{src: both + one + flow, args: []string{"--workflow", "w"}},
+	} {
+		path := filepath.Join(t.TempDir(), "a.http")
+		if err := os.WriteFile(path, []byte(tt.src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		cmd := newRunCmd()
+		cmd.out, cmd.errOut = &out, &out
+		cmd.newClient = stubRunClient
+		if err := cmd.fs.Parse(append(tt.args, "--format", "text", path)); err != nil {
+			t.Fatal(err)
+		}
+		_ = cmd.run()
+		got := out.String()
+		if tt.want == "" && strings.Contains(got, "only the editor") ||
+			strings.Count(got, tt.want) != 1 && tt.want != "" {
+			t.Errorf("%q with %q prints %q, want %q once", tt.src, tt.args, got, tt.want)
+		}
+	}
+
+	t.Run("selected target failing later omits editor-only notice", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "a.http")
+		if err := os.WriteFile(path, []byte(curl+one), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out, errOut bytes.Buffer
+		cmd := newRunCmd()
+		cmd.out, cmd.errOut = &out, &errOut
+		cmd.newClient = stubRunClient
+		if err := cmd.fs.Parse([]string{"--request", "one", "--profile", "--compare", "dev,prod", path}); err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.run(); cli.ExitCode(err) != cli.ExitUsage {
+			t.Fatalf("exit %d with %v, want %d", cli.ExitCode(err), err, cli.ExitUsage)
+		}
+		if strings.Contains(errOut.String(), "only the editor") {
+			t.Fatalf("stderr = %q, should omit editor-only notice when --request matched", errOut.String())
+		}
+	})
+
+	t.Run("body usage error prints no report warnings", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "a.http")
+		src := "# @nosuch x\n" + one + two
+		if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out, errOut bytes.Buffer
+		cmd := newRunCmd()
+		cmd.out, cmd.errOut = &out, &errOut
+		cmd.newClient = stubRunClient
+		if err := cmd.fs.Parse([]string{"--all", "--body", path}); err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.run(); cli.ExitCode(err) != cli.ExitUsage {
+			t.Fatalf("exit %d with %v, want %d", cli.ExitCode(err), err, cli.ExitUsage)
+		}
+		if errOut.Len() != 0 {
+			t.Fatalf("stderr = %q, want nothing on --body usage error", errOut.String())
+		}
+	})
+
+	t.Run("nil errOut falls back to os.Stderr", func(t *testing.T) {
+		var cmd runCmd
+		if cmd.stderr() != os.Stderr {
+			t.Fatalf("stderr() = %v, want os.Stderr", cmd.stderr())
+		}
+	})
 }
 
 func TestRunCmdMapsFailedReportToExitCodeOne(t *testing.T) {

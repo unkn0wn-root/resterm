@@ -16,11 +16,11 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/cli"
 	"github.com/unkn0wn-root/resterm/internal/diag"
-	"github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/runner"
 	"github.com/unkn0wn-root/resterm/internal/runx/fail"
+	"github.com/unkn0wn-root/resterm/internal/runx/report"
 	"github.com/unkn0wn-root/resterm/internal/runx/view"
 	"github.com/unkn0wn-root/resterm/internal/termcolor"
 	"github.com/unkn0wn-root/resterm/internal/theme"
@@ -220,7 +220,7 @@ func (c *runCmd) run() error {
 	defer stop()
 	rep, runErr := c.execRun(ctx, src, cfg, client)
 	if runErr != nil && rep == nil {
-		c.printWarnings(parser.WarningTexts(doc))
+		c.printWarnings(runner.WarningsFor(doc, c.selector()))
 		if runner.IsUsageError(runErr) {
 			return runExit(runErr, runExitCodeUsage)
 		}
@@ -252,13 +252,18 @@ func (c *runCmd) run() error {
 }
 
 func (c *runCmd) printWarnings(warnings []string) {
-	for _, w := range warnings {
-		_, _ = fmt.Fprintf(c.errOut, "Warning: %s\n", w)
+	w := c.stderr()
+	for _, msg := range warnings {
+		_, _ = fmt.Fprintf(w, "Warning: %s\n", msg)
 	}
 }
 
 func (c *runCmd) printReportWarnings(rep *runner.Report) {
 	m := runner.ReportModel(rep)
+	c.printModelWarnings(&m)
+}
+
+func (c *runCmd) printModelWarnings(m *runfmt.Report) {
 	c.printWarnings(m.Warnings)
 	for _, res := range m.Results {
 		c.printWarnings(res.Warnings)
@@ -288,12 +293,8 @@ func (c *runCmd) resolveDefaultRequest(doc *restfile.Document, src cli.RunSource
 		return nil
 	}
 	reqs := cli.BuildRunRequestChoices(doc)
-	switch len(reqs) {
-	case 0:
-		return nil
-	case 1:
-		c.line = reqs[0].Line
-		return nil
+	if len(reqs) < 2 {
+		return nil // let the runner select a lone request
 	}
 
 	if src.Stdin || !c.stdinTTY || !c.stdoutTTY {
@@ -417,7 +418,6 @@ func (c *runCmd) writeReport(rep *runner.Report) error {
 		return errors.New("empty report")
 	}
 	if c.body {
-		c.printReportWarnings(rep)
 		return c.writeBody(rep)
 	}
 	color := c.prettyColor()
@@ -450,9 +450,10 @@ func (c *runCmd) writeReport(rep *runner.Report) error {
 			return rep.WriteJSON(w)
 		})
 	case runFmtJUnit:
-		c.printReportWarnings(rep)
+		m := runner.ReportModel(rep)
+		c.printModelWarnings(&m)
 		return c.writeOutput(func(w io.Writer) error {
-			return rep.WriteJUnit(w)
+			return runfmt.WriteJUnit(w, &m)
 		})
 	case runFmtPretty:
 		if !runview.CanRenderRequest(rep) {
@@ -498,6 +499,13 @@ func (c *runCmd) stdout() io.Writer {
 		return c.out
 	}
 	return os.Stdout
+}
+
+func (c *runCmd) stderr() io.Writer {
+	if c != nil && c.errOut != nil {
+		return c.errOut
+	}
+	return os.Stderr
 }
 
 func (c *runCmd) hasWorkflowSelector() bool {
@@ -585,6 +593,7 @@ func (c *runCmd) writeBody(rep *runner.Report) error {
 	if err != nil {
 		return err
 	}
+	c.printReportWarnings(rep)
 	if len(out.Data) == 0 {
 		return nil
 	}

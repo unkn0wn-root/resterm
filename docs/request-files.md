@@ -22,6 +22,8 @@ Resterm warns about request directives and scripts in a block without a request 
 
 To send an `http://` or `https://` URL by itself or a pasted `curl` command, use the editor. Place the cursor on the URL, anywhere in the command or on the blank line just below it. Press `Ctrl+Enter`.
 
+`resterm run` skips bare HTTP URLs and `curl` commands. When you run the whole file, the warning includes the count. To run one from the CLI, add a method (`GET https://example.com`) or [import the command](cli/import.md).
+
 Use a separate `###` block for pasted commands and bare URLs. Mixing them with a request line is a parse error. Inside a request body, they count as data.
 
 A trailing backslash or an open quote continues a `curl` command onto the next line. An unclosed quote is a parse error, even if it is the apostrophe in `curl isn't needed`.

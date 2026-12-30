@@ -58,7 +58,6 @@ func Build(opts Options) (*Plan, error) {
 	if err := parser.Check(doc); err != nil {
 		return nil, UsageError{err: err}
 	}
-	warns := parser.WarningTexts(doc)
 
 	work := strings.TrimSpace(opts.WorkspaceRoot)
 	if work == "" {
@@ -85,9 +84,16 @@ func Build(opts Options) (*Plan, error) {
 		return nil, fmt.Errorf("resolve runner state: %w", err)
 	}
 
-	sel, err := selectTarget(doc, newSelectSpec(opts.Select))
+	spec := newSelectSpec(opts.Select)
+	sel, err := selectTarget(doc, spec)
 	if err != nil {
 		return nil, err
+	}
+	var warns []string
+	if spec.wholeFile() {
+		warns = Warnings(doc)
+	} else {
+		warns = parser.WarningTexts(doc)
 	}
 	if err := runcheck.ValidateWorkflowMode(
 		sel.hasWorkflow(),
@@ -106,6 +112,38 @@ func Build(opts Options) (*Plan, error) {
 		state:  st,
 		warns:  warns,
 	}, nil
+}
+
+// Warnings returns parse warnings and a count of skipped curl commands and bare URLs.
+func Warnings(doc *restfile.Document) []string {
+	if doc == nil {
+		return nil
+	}
+	warns := parser.WarningTexts(doc)
+	switch n := len(doc.Inline); n {
+	case 0:
+		return warns
+	case 1:
+		return append(warns, "1 curl command or URL was not sent, because only the editor sends it")
+	default:
+		return append(warns,
+			fmt.Sprintf("%d curl commands or URLs were not sent, because only the editor sends them", n))
+	}
+}
+
+// WarningsFor handles failures before a report exists. If selection failed,
+// a skipped curl command or bare URL may explain the missing request.
+func WarningsFor(doc *restfile.Document, sel Select) []string {
+	if doc == nil {
+		return nil
+	}
+	spec := newSelectSpec(sel)
+	if !spec.wholeFile() {
+		if _, err := selectTarget(doc, spec); err == nil {
+			return parser.WarningTexts(doc)
+		}
+	}
+	return Warnings(doc)
 }
 
 // Masking a secret this short also hides the same word in unrelated text, so a run warns about it.
