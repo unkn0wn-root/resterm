@@ -10,7 +10,7 @@ Separate requests with `###`. Each block can have only one request line before t
 
 Start the method in column one, followed by a space and the URL. Resterm rejects `ET /users` (unknown method), `GEThttps://example.com` (missing space) and `DELETE` (missing URL).
 
-Use uppercase for relative paths like `GET users`. Lowercase also works with a host or a leading placeholder, as in `get https://example.com` and `get {{base}}/users`.
+Use uppercase for relative paths like `GET users`. Lowercase works with a host (`get https://example.com`), a placeholder at the start (`get {{base}}/users`) or a leading slash (`get /users`).
 
 Write spaces in paths as `%20`. Queries can contain spaces, as in `GET /search?q=two words`. A trailing comment such as `GET /search?q=two # note` is a parse error. This also applies to `//` and `--`.
 

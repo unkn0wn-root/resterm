@@ -35,6 +35,9 @@ func TestParse(t *testing.T) {
 		{line: "GET \t /a", method: "GET", url: "/a"},
 
 		{line: "get https://example.com", method: "GET", url: "https://example.com"},
+		{line: "get /users", method: "GET", url: "/users"},
+		{line: "Delete /users/1?a=b c HTTP/1.1", method: "DELETE", url: "/users/1?a=b c", ver: version.V11},
+		{line: "ws /a", method: "GET", url: "/a"},
 		{line: "Post localhost:8080/x", method: "POST", url: "localhost:8080/x"},
 		{line: "delete {{base}}/x", method: "DELETE", url: "{{base}}/x"},
 		{line: "put [::1]:8080/x", method: "PUT", url: "[::1]:8080/x"},
@@ -89,12 +92,13 @@ func TestParseRefuses(t *testing.T) {
 		line, method, url, err string
 	}{
 		{"Delete account", "DELETE", "account", `"Delete"` + word + "DELETE to send a request"},
-		{"delete /account", "DELETE", "/account", `"delete"` + word + "DELETE to send a request"},
+		{"get ?a=b", "GET", "?a=b", `"get"` + word + "GET to send a request"},
+		{"get ./users", "GET", "./users", `"get"` + word + "GET to send a request"},
+		{"Get /users returns 404", "GET", "/users returns 404", space},
 		{"Get the user", "GET", "the user", `"Get"` + word + "GET to send a request"},
 		{"get example.com", "GET", "example.com", `"get"` + word + "GET to send a request"},
 		{"Get note:important", "GET", "note:important", `"Get"` + word + "GET to send a request"},
 		{"get 10:30", "GET", "10:30", `"get"` + word + "GET to send a request"},
-		{"ws /a", "GET", "/a", `"ws"` + word + "WS to send a request"},
 
 		{"GET /users returns 404", "GET", "/users returns 404", space},
 		{"DELETE /users/1 # careful", "DELETE", "/users/1 # careful", space},

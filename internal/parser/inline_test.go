@@ -154,6 +154,7 @@ func TestParseRequestInCurlQuote(t *testing.T) {
 		"request":           {src: "curl a.test -d 'x\nDELETE https://b.test\n'\n", line: 3},
 		"relative URL":      {src: "curl a.test -d \"x\nnote\nDELETE /b\nDELETE /c\n\"\n", line: 4},
 		"lower case":        {src: "curl a.test -d $'x\ndelete https://b.test\n'\n", line: 3},
+		"lower-case path":   {src: "curl a.test -d 'x\ndelete /b\n'\n", line: 3},
 		"WebSocket":         {src: "curl a.test -d 'x\nwss://b.test\n'\n", line: 3},
 		"gRPC":              {src: "curl a.test -d 'x\nGRPC b.test:1\n'\n", line: 3},
 		"directive":         {src: "curl a.test -d 'x\n# @name B\n'\n", line: 3},
@@ -196,14 +197,14 @@ func TestParseUnclearLineInCurlQuote(t *testing.T) {
 	const want = "this line is in a quote of the curl command on line 1. Close the quote above it, " +
 		"make line 1 a comment with #, or move the data to a file with -d @file"
 	for data, line := range map[string]int{
-		"get /users":                      2,
-		"Delete the user":                 2,
-		"GET /b returned 404":             2,
-		"  DELETE https://b.test":         2,
-		"GET https://b.test # note":       2,
-		"ET https://b.test":               2,
-		"@channel we are done":            2,
-		"note\nget /users\nDelete /users": 3,
+		"get users":                    2,
+		"Delete the user":              2,
+		"GET /b returned 404":          2,
+		"  DELETE https://b.test":      2,
+		"GET https://b.test # note":    2,
+		"ET https://b.test":            2,
+		"@channel we are done":         2,
+		"note\nget users\nDelete /a b": 3,
 
 		"note":                0,
 		"# note":              0,

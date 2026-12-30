@@ -65,7 +65,7 @@ func Parse(text string) (Line, bool) {
 		if ln.Err == nil {
 			ln.Err = checkURL(ln.URL)
 		}
-		named = namesHost(ln.URL)
+		named = namesHost(ln.URL) || strings.HasPrefix(ln.URL, "/")
 	}
 	if word == m.Name {
 		return ln, true
