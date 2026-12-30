@@ -20,7 +20,7 @@ Resterm warns about request directives and scripts in a block without a request 
 
 ### Bare URLs and curl commands
 
-To send a URL by itself or a pasted `curl` command, use the editor. Place the cursor on the URL, anywhere in the command or on the blank line just below it. Press `Ctrl+Enter`.
+To send an `http://` or `https://` URL by itself or a pasted `curl` command, use the editor. Place the cursor on the URL, anywhere in the command or on the blank line just below it. Press `Ctrl+Enter`.
 
 Use a separate `###` block for pasted commands and bare URLs. Mixing them with a request line is a parse error. Inside a request body, they count as data.
 
