@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/unkn0wn-root/resterm/internal/restfile"
+	"github.com/unkn0wn-root/resterm/internal/shell"
 )
 
 func TestParseCommandSimpleGET(t *testing.T) {
@@ -745,7 +746,7 @@ func TestCurlArgsShellText(t *testing.T) {
 	}
 
 	for _, line := range []string{"curl u -d 'a # b", "curl u | jq '.a"} {
-		if _, _, err := curlArgs(line); err == nil || err.Error() != "unterminated quoted string" {
+		if _, _, err := curlArgs(line); !errors.Is(err, shell.ErrQuote) {
 			t.Errorf("%s: err = %v, want an open quote to fail", line, err)
 		}
 	}

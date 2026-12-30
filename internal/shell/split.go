@@ -13,29 +13,46 @@ const (
 	Stop          // command separator or comment
 )
 
+func (k Kind) String() string {
+	switch k {
+	case Word:
+		return "word"
+	case Redirect:
+		return "redirect"
+	case Stop:
+		return "stop"
+	default:
+		return "unknown"
+	}
+}
+
 // Token spans input[Start:End] in bytes. Only Word has decoded Text.
+// Quoted includes escapes except line continuations.
 type Token struct {
 	Kind       Kind
 	Text       string
 	Start, End int
+	Quoted     bool
 }
 
-var (
-	errEscape = errors.New("unterminated escape sequence")
-	errQuote  = errors.New("unterminated quoted string")
-)
+var ErrEscape = errors.New("unterminated escape sequence")
+
+var ErrQuote = errors.New("unterminated quoted string")
+
+// ErrInvalidEscape covers NUL bytes and invalid Unicode escapes in $'...'.
+var ErrInvalidEscape = errors.New("invalid escape sequence in $'...'")
 
 // Split tokenizes the entire input, including commands after a pipe or separator.
 func Split(text string) ([]Token, error) {
-	l := lexer{decode: true}
+	l := lexer{decode: true, emit: true}
 	if err := l.read(text); err != nil {
 		return nil, err
 	}
 	switch {
-	case l.quote.escaped:
-		return nil, errEscape
 	case l.quote.open():
-		return nil, errQuote
+		return nil, ErrQuote
+	case l.quote.escaped:
+		return nil, ErrEscape
 	}
 	l.flush(len(text), len(text))
 	return l.out, nil
@@ -45,23 +62,48 @@ type lexer struct {
 	src    strings.Builder
 	quote  quoting
 	decode bool
+	emit   bool // false when Command only needs to track quoting
 	word   strings.Builder
+	inWord bool
 	start  int
 	quoted bool
 	out    []Token
 }
 
 func (l *lexer) empty() bool {
-	return l.word.Len() == 0 && !l.quoted
+	return !l.inWord && !l.quoted
 }
 
 func (l *lexer) flush(i, next int) {
-	if !l.empty() {
-		l.out = append(l.out, Token{Kind: Word, Text: l.word.String(), Start: l.start, End: i})
+	if l.emit && !l.empty() {
+		l.out = append(l.out, Token{
+			Kind:   Word,
+			Text:   l.word.String(),
+			Start:  l.start,
+			End:    i,
+			Quoted: l.quoted,
+		})
 	}
-	l.word.Reset()
+	if l.emit {
+		l.word.Reset()
+	}
+	l.inWord = false
 	l.quoted = false
 	l.start = next
+}
+
+func (l *lexer) writeWord(s string) {
+	l.inWord = true
+	if l.emit {
+		l.word.WriteString(s)
+	}
+}
+
+func (l *lexer) writeWordByte(c byte) {
+	l.inWord = true
+	if l.emit {
+		l.word.WriteByte(c)
+	}
 }
 
 func (l *lexer) read(part string) error {
@@ -73,7 +115,9 @@ func (l *lexer) read(part string) error {
 			return err
 		}
 		if n > 0 {
-			l.word.WriteString(text)
+			if text != "" {
+				l.writeWord(text)
+			}
 			switch {
 			case text != "" || l.quote.open():
 				// Preserve empty arguments such as -A ''.
@@ -91,24 +135,24 @@ func (l *lexer) read(part string) error {
 			i++
 			l.flush(i-1, i)
 		case name > 0:
-			l.word.WriteString(rest[:name])
+			l.writeWord(rest[:name])
 			i += name
-		case startsRedirect(rest):
+		case redirectLen(rest) > 0:
 			i = l.redirect(i, rest)
 		case c == '|':
-			i = l.stop(i, i+1)
+			i = l.stop(i, i+pipeLen(rest))
 		case c == '#' && l.empty():
-			i = l.stop(i, i+l.comment(rest))
+			i = l.stop(i, i+commentLen(rest))
 		case c == '&', c == ';':
 			run := separators(rest)
 			if l.endsCommand(rest[run:]) {
 				i = l.stop(i, i+run)
 				continue
 			}
-			l.word.WriteString(rest[:run])
+			l.writeWord(rest[:run])
 			i += run
 		default:
-			l.word.WriteByte(c)
+			l.writeWordByte(c)
 			i++
 		}
 	}
@@ -116,31 +160,52 @@ func (l *lexer) read(part string) error {
 }
 
 func (l *lexer) redirect(i int, rest string) int {
-	end := i + len(rest) - len(strings.TrimLeft(rest, "<>&|"))
-	if !l.quoted && isDigits(l.word.String()) {
-		i = l.start
-		l.word.Reset()
+	end := i + redirectLen(rest)
+	if l.emit {
+		if !l.quoted && isDigits(l.word.String()) {
+			i = l.start
+			l.word.Reset()
+			l.inWord = false
+		}
+		l.flush(i, end)
+		l.out = append(l.out, Token{Kind: Redirect, Start: i, End: end})
+		return end
 	}
 	l.flush(i, end)
-	l.out = append(l.out, Token{Kind: Redirect, Start: i, End: end})
 	return end
 }
 
 func (l *lexer) stop(i, end int) int {
 	l.flush(i, end)
-	l.out = append(l.out, Token{Kind: Stop, Start: i, End: end})
+	if l.emit {
+		l.out = append(l.out, Token{Kind: Stop, Start: i, End: end})
+	}
 	return end
 }
 
-// A leading # can be a root shell prompt.
-func (l *lexer) comment(rest string) int {
-	if len(l.out) == 0 {
-		return 1
-	}
+func commentLen(rest string) int {
 	if n := strings.IndexAny(rest, "\r\n"); n >= 0 {
 		return n
 	}
 	return len(rest)
+}
+
+func pipeLen(rest string) int {
+	if len(rest) >= 2 && (rest[1] == '|' || rest[1] == '&') {
+		return 2
+	}
+	return 1
+}
+
+var redirectOps = []string{"<<<", "<<-", "&>>", "<<", "<&", "<>", "&>", ">>", ">&", ">|", "<", ">"}
+
+func redirectLen(rest string) int {
+	for _, op := range redirectOps {
+		if strings.HasPrefix(rest, op) {
+			return len(op)
+		}
+	}
+	return 0
 }
 
 // Leave the last & for the redirect operator in &> or &>>.
@@ -154,8 +219,9 @@ func separators(rest string) int {
 
 // Pasted URLs often lack quotes. Keep separators inside words like /a?b=1&c=2.
 func (l *lexer) endsCommand(next string) bool {
-	return l.empty() || l.quoted || next == "" || isSpace(next[0]) || next == `\` ||
-		next[0] == '\\' && isLineBreak(next[1])
+	return l.empty() || l.quoted || next == "" || isSpace(next[0]) ||
+		next[0] == '|' || next[0] == '#' || redirectLen(next) > 0 ||
+		next == `\` || next[0] == '\\' && isLineBreak(next[1])
 }
 
 // Treat <id> in a pasted URL as a placeholder before checking for redirects.
@@ -163,17 +229,13 @@ func placeholder(rest string) int {
 	if rest[0] != '<' {
 		return 0
 	}
-	end := strings.IndexAny(rest[1:], "<> \t\r\n")
+	end := strings.IndexAny(rest[1:], "<> \t\r\n'\"\\|&;")
 	if end < 1 || rest[1+end] != '>' {
 		return 0
 	}
 	return end + 2
 }
 
-func startsRedirect(rest string) bool {
-	return rest[0] == '<' || rest[0] == '>' || strings.HasPrefix(rest, "&>")
-}
-
 func isDigits(s string) bool {
-	return s != "" && strings.Trim(s, "0123456789") == ""
+	return s != "" && strings.TrimLeft(s, "0123456789") == ""
 }

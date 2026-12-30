@@ -41,3 +41,27 @@ func (c *Command) String() string {
 	}
 	return str.TrimLeft(text)
 }
+
+// Commands collects matching commands and returns unmatched lines in skipped.
+// It ignores blank lines and # comments between commands. A nil match selects nothing.
+func Commands(src string, match func(name string) bool) (cmds, skipped []string) {
+	var cmd *Command
+	for line := range strings.SplitSeq(src, "\n") {
+		if cmd == nil && match != nil && match(CommandName(line)) {
+			cmd = new(Command)
+		}
+		if cmd == nil {
+			if text := strings.TrimSpace(line); text != "" && text[0] != '#' {
+				skipped = append(skipped, text)
+			}
+			continue
+		}
+		if _, more := cmd.Add(line); !more {
+			cmds, cmd = append(cmds, cmd.String()), nil
+		}
+	}
+	if cmd != nil {
+		cmds = append(cmds, cmd.String())
+	}
+	return cmds, skipped
+}

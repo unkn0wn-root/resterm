@@ -1,15 +1,12 @@
 package shell
 
 import (
-	"errors"
 	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
 )
-
-var errCode = errors.New("an escape in $'...' is not a character that an argument can have")
 
 type quoting struct {
 	quote   byte
@@ -61,7 +58,7 @@ func (q *quoting) unescape(src string, i int, decode bool) (text string, n int, 
 		return "", 2, nil
 	case isLineBreak(c):
 		return "", 1, nil
-	case q.quote == '"' && !strings.Contains("\"\\$`", src[i:i+1]):
+	case q.quote == '"' && strings.IndexByte("\"\\$`", c) < 0:
 		return src[i-1 : i+1], 1, nil
 	}
 	return src[i : i+1], 1, nil
@@ -70,7 +67,7 @@ func (q *quoting) unescape(src string, i int, decode bool) (text string, n int, 
 func ansiEscape(rest string) (text string, n int, err error) {
 	text, n = ansiText(rest)
 	if text == "" || text == "\x00" {
-		return "", 0, errCode
+		return "", 0, ErrInvalidEscape
 	}
 	return text, n, nil
 }
@@ -112,11 +109,11 @@ func ansiText(rest string) (text string, n int) {
 			return string([]byte{arg[0] & 0x1f}), 2
 		}
 	default:
-		if code, n := number(rest, 8, 3); n > 0 {
-			return string([]byte{byte(code)}), n
-		}
 		if text, ok := ansiLetters[c]; ok {
 			return text, 1
+		}
+		if code, n := number(rest, 8, 3); n > 0 {
+			return string([]byte{byte(code)}), n
 		}
 	}
 	return `\` + rest[:1], 1
@@ -146,6 +143,9 @@ func number(s string, base, width int) (v uint64, n int) {
 	}
 	s = s[:min(width, len(s))]
 	n = len(s) - len(strings.TrimLeft(s, digits))
+	if n == 0 {
+		return 0, 0
+	}
 	v, _ = strconv.ParseUint(s[:n], base, 32)
 	return v, n
 }
