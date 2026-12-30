@@ -107,15 +107,16 @@ func (s *SourceSyntax) Line(i int) SourceLine {
 }
 
 type sourceScan struct {
-	inBlock   bool
-	inScript  bool
-	separated bool
-	workflow  bool
-	request   requestScan
-	mock      mockScan
-	reader    directiveReader
-	effects   map[directiveKey]directiveEffect
-	lines     []SourceLine
+	inBlock     bool
+	inScript    bool
+	separated   bool
+	workflow    bool
+	refusedText bool
+	request     requestScan
+	mock        mockScan
+	reader      directiveReader
+	effects     map[directiveKey]directiveEffect
+	lines       []SourceLine
 }
 
 type directiveKey struct {
@@ -232,7 +233,16 @@ func (s *sourceScan) classify(ln line) SourceLine {
 		return SourceLine{}
 	}
 
-	if rl, ok := ln.requestLine(s.request.hasMethod); ok {
+	var (
+		rl requestline.Line
+		ok bool
+	)
+	if s.request.hasMethod {
+		rl, ok = ln.requestLineBelow()
+	} else {
+		rl, ok = ln.requestLine()
+	}
+	if ok {
 		if !s.request.hasMethod {
 			s.openRequest()
 			s.request.hasMethod = true
@@ -257,7 +267,9 @@ func (s *sourceScan) classify(ln line) SourceLine {
 		if s.request.headersDone {
 			return s.bodyLine(ln)
 		}
+		return SourceLine{}
 	}
+	s.refusedText = true
 	return SourceLine{}
 }
 
@@ -433,6 +445,7 @@ func (s *sourceScan) applyDirective(call directive.Call) {
 		if s.effectOf(call, false).startsWorkflow {
 			s.request = requestScan{}
 			s.workflow = true
+			s.refusedText = false
 		}
 		return
 	}
@@ -440,7 +453,7 @@ func (s *sourceScan) applyDirective(call directive.Call) {
 	if !s.request.open {
 		effect := s.effectOf(call, s.workflow)
 		switch {
-		case effect.startsMock:
+		case effect.startsMock && !s.refusedText:
 			s.mock = mockScan{active: true, sequence: effect.mockSequence}
 		case effect.opensRequest:
 			s.openRequest()
@@ -507,6 +520,9 @@ func probeEffect(call directive.Call, inWorkflow, separated bool) directiveEffec
 func (s *sourceScan) openRequest() {
 	if !s.request.open {
 		s.request.script = defaultScriptMode
+	}
+	if s.workflow {
+		s.refusedText = false
 	}
 	s.request.open = true
 	s.workflow = false

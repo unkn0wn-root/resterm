@@ -814,10 +814,10 @@ func TestSourceSyntaxStartsRequest(t *testing.T) {
 		"https://a.test": SourceLineComment,
 		"curl a.test":    SourceLineComment,
 		"@request a = 1": SourceLineComment,
+		"note":           SourceLineComment,
+		"X-A: b":         SourceLineComment,
 		"@file a = 1":    SourceLineLiteral,
 		"@a = 1":         SourceLineLiteral,
-		"note":           SourceLineLiteral,
-		"X-A: b":         SourceLineLiteral,
 	} {
 		src := line + "\n# @mock method=GET path=/x\nHTTP/1.1 200 OK\n\n# note"
 		if got := classifySource(src)[4].Kind; got != want {

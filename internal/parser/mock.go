@@ -78,7 +78,7 @@ type mockBuilder struct {
 func (b *documentBuilder) handleMockDirective(d parsedDirective) directiveOutcome {
 	switch d.Name {
 	case directive.Mock:
-		if b.inRequest {
+		if b.inRequest || b.refusedText {
 			b.failMock(d, "@mock must start a new block after a ### separator")
 			return directiveRejected
 		}

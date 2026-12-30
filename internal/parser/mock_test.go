@@ -1030,3 +1030,23 @@ func TestMockErrorsMaskDeclaredSecret(t *testing.T) {
 		}
 	}
 }
+
+// The mock server only checks errors marked as mock errors.
+func TestMockBelowTextIsRefused(t *testing.T) {
+	const mock = "# @mock method=GET path=/x\nHTTP/1.1 200 OK\n\nok\n"
+	for src, want := range map[string]int{
+		"### a\nnote\n" + mock:             0,
+		"note\n" + mock:                    0,
+		"### a\nnote\n\n" + mock:           0,
+		"### a\n# note\n" + mock:           1,
+		"note\n### a\n" + mock:             1,
+		"### a\n@x = 1\n" + mock:           1,
+		"### a\n" + mock + "### b\nnote\n": 1,
+	} {
+		doc := Parse("mock.http", []byte(src))
+		refused := slices.ContainsFunc(doc.Errors, func(e restfile.ParseDiagnostic) bool { return e.Mock })
+		if len(doc.Mocks) != want || refused != (want == 0) {
+			t.Errorf("%q: %d mocks, errors = %q, want %d mocks", src, len(doc.Mocks), findings(doc.Errors), want)
+		}
+	}
+}
