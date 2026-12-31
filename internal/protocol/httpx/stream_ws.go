@@ -313,7 +313,7 @@ func (c *Client) CompleteWebSocket(
 	if handle.graphql != nil {
 		operation = handle.graphql.start(session)
 	}
-	closed := c.runWSSteps(session, sender, req, baseDir, opts)
+	closed, next := c.runWSSteps(session, sender, req, baseDir, opts)
 	// A GraphQL operation without steps runs until it ends. Otherwise resterm
 	// closes after the last step, unless a step closed already.
 	untilDone := operation != nil && len(req.WebSocket.Steps) == 0
@@ -353,8 +353,12 @@ func (c *Client) CompleteWebSocket(
 		sum.CloseReason = ending.Reason
 	}
 	applyWebSocketSummaryDefaults(&sum, state, stateErr)
+	events := session.EventsSnapshot()
+	if step := unsentWSStep(req.WebSocket.Steps, next, events); step != "" {
+		sum.missStep(step)
+	}
 
-	transcript := WebSocketTranscript{Events: webSocketEvents(session.EventsSnapshot()), Summary: sum}
+	transcript := WebSocketTranscript{Events: webSocketEvents(events), Summary: sum}
 	body, err := json.MarshalIndent(transcript, "", "  ")
 	if err != nil {
 		return nil, diag.WrapAs(diag.ClassProtocol, err, "encode websocket transcript")

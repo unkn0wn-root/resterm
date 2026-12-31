@@ -5769,6 +5769,16 @@ func TestParseWebSocketStepReportsMalformedInput(t *testing.T) {
 			step: "# @ws close 1005",
 			want: `invalid @ws close code "1005"`,
 		},
+		{
+			name: "step after close",
+			step: "# @ws close\n# @ws send late\n# @websocket off\n# @websocket",
+			want: "@ws close must be the last step",
+		},
+		{
+			name: "second close",
+			step: "# @ws close\n# @ws close\n# @websocket off\n# @websocket",
+			want: "@ws close must be the last step",
+		},
 	}
 
 	for _, tt := range tests {

@@ -84,7 +84,7 @@ Supported `@ws` steps:
 | `@ws send-file <path>` | Send a file from disk (relative to the request file unless absolute). |
 | `@ws ping [payload]` / `@ws pong [payload]` | Send control frames (payload up to 125 bytes). |
 | `@ws wait <duration>` | Pause for the given duration, for example `500ms`. |
-| `@ws close [code] [reason]` | Close the connection with an optional status code (defaults to `1000`). Quotes around the reason are optional. |
+| `@ws close [code] [reason]` | Close the connection (default code `1000`). The reason can be quoted. `@ws close` must be the last step. |
 
 When the server answers without upgrading the connection, the request fails with a protocol error and Resterm shows the server's answer to help you find the problem. Captures and asserts do not run on that answer. An upgrade with an invalid handshake, such as a subprotocol Resterm did not offer, also fails the request. To test that a server refuses the upgrade, send the handshake as a plain request and assert on its status. If the server upgrades instead, the response has status `101` and the assert fails.
 
@@ -109,6 +109,8 @@ During a successful session, events appear in the UI and history together with t
 
 `error`, `canceled`, and a `timeout` with an `errorClass` cause the request to fail. Resterm keeps the transcript in every case.
 
+If the server closes the socket or the idle timeout expires with a `send`, `ping` or `pong` still pending, the run fails with `closedBy: error`. The error names the first unsent step. The run can still succeed if only `wait` or `close` steps remain.
+
 > **Heads-up:** When you keep a WebSocket URL in `@const`, `@global`, or `@var`, write the request line as `GET {{ws.url}}` (or whichever variable you use). The parser needs the explicit method to recognize the line as a WebSocket request before template expansion. Literal `ws://` / `wss://` URLs without a method still work when written directly.
 
 ## Limits
@@ -122,7 +124,8 @@ During a successful session, events appear in the UI and history together with t
   ```
 - Most events arrive as a single `data:` line, so the line limit is the one they reach first. Raise `max-line-bytes` along with `max-event-bytes` when a single line carries the whole payload. Base64 adds about a third to a payload, so a 3 MiB file needs roughly 4 MiB of headroom.
 - Resterm limits how much stream data it keeps in memory. An SSE session keeps up to 1024 events and 16 MiB, or twice `max-event-bytes` when that is larger. The size of an SSE event includes its data, comment, id, name, and other saved fields. A gRPC stream keeps up to 8 MiB of messages. A WebSocket session keeps up to 8 MiB, or twice `max-message-bytes` when that is larger, and at most 1024 events when you drive it from the console. The Stream pane keeps up to 5000 events or 16 MiB. If Resterm removes older events, the summary counts them in `dropped`. The Stream tab shows `Transcript incomplete` when its view is missing events.
-- Reaching `max-events`, `max-bytes`, `idle`, or `duration` is a normal way for a stream to end, except that `idle` fails a GraphQL WebSocket that has not received `connection_ack`. The saved data includes everything read before the limit was reached. Other problems fail the request. These include an expired run deadline, a read error such as gzip data that cannot be decoded, an event stream in a content encoding Resterm cannot decode, an SSE line or event that exceeds its limit, a GraphQL message that breaks its protocol, a WebSocket text message or close reason that is not valid UTF-8, and a WebSocket session that ends with `closedBy: error`. Resterm still saves and reports the transcript it collected. With detailed exit codes, a canceled run returns `130`. A stream error returns the code for the failure named in `summary.errorClass`: `20` for `timeout`, `21` for `network`, `22` for `tls`, `25` for `filesystem` such as an `@ws send-file` payload Resterm could not read, and `26` for `protocol`. A stream that failed for a reason Resterm cannot name reports `protocol`. A stream the server did not open has no transcript and returns `26`. A stream that fails the request also fails its workflow step, for-each item, compare row, or profile run.
+- Streams normally end successfully at `max-events`, `max-bytes`, `idle` or `duration`. An idle timeout fails the request if a WebSocket still has messages to send or if it occurs before Resterm receives `connection_ack` on a GraphQL WebSocket. Resterm saves everything read before the limit.
+- Other failures include an expired run deadline, a read error such as gzip data that cannot be decoded, an event stream in a content encoding Resterm cannot decode, an SSE line or event that exceeds its limit, a GraphQL message that breaks its protocol, a WebSocket text message or close reason that is not valid UTF-8, and a WebSocket session that ends with `closedBy: error`. Resterm still saves and reports the transcript it collected. With detailed exit codes, a canceled run returns `130`. A stream error returns the code for the failure named in `summary.errorClass`: `20` for `timeout`, `21` for `network`, `22` for `tls`, `25` for `filesystem` such as an `@ws send-file` payload Resterm could not read, and `26` for `protocol`. A stream that failed for a reason Resterm cannot name reports `protocol`. A stream the server did not open has no transcript and returns `26`. A stream that fails the request also fails its workflow step, for-each item, compare row, or profile run.
 
 ## Stream tab, history, and console
 

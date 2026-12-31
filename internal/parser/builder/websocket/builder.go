@@ -165,6 +165,10 @@ func (b *Builder) handleStep(rest string) error {
 	}
 	b.on = true
 
+	if n := len(b.steps); n > 0 && b.steps[n-1].Type == restfile.WebSocketStepClose {
+		return errors.New("@ws close must be the last step")
+	}
+
 	act, rem := str.CutField(t)
 	if act == "" {
 		return errors.New("@ws requires an action")

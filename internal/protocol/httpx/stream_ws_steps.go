@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,16 +25,15 @@ func wsRecvWindow(opts restfile.WebSocketOptions) time.Duration {
 	return win
 }
 
-// runWSSteps reports whether a step closed the connection. A step that fails
-// ends the session with its error instead of returning it, so the caller can
-// still build the transcript.
+// runWSSteps reports whether the socket closed and the index of the first
+// unfinished step. Errors stay on the session for the transcript.
 func (c *Client) runWSSteps(
 	session *stream.Session,
 	sender *WebSocketSender,
 	req *restfile.Request,
 	baseDir string,
 	opts Options,
-) bool {
+) (closed bool, next int) {
 	wsReq := req.WebSocket
 	ctx := session.Context()
 	recvWindow := wsRecvWindow(wsReq.Options)
@@ -43,10 +43,10 @@ func (c *Client) runWSSteps(
 		sender.touch()
 
 		if ctx.Err() != nil {
-			return false
+			return false, idx
 		}
 
-		label := fmt.Sprintf("%d:%s", idx+1, string(step.Type))
+		label := wsStepLabel(idx, step)
 
 		var err error
 		switch step.Type {
@@ -71,7 +71,7 @@ func (c *Client) runWSSteps(
 		case restfile.WebSocketStepClose:
 			code := cmp.Or(stream.WSCloseCode(step.Code), stream.WSCloseNormal)
 			if err = sender.Close(ctx, code, step.Reason, label); err == nil {
-				return true
+				return true, idx + 1
 			}
 		}
 
@@ -80,19 +80,35 @@ func (c *Client) runWSSteps(
 				// The session is still open, so the step itself failed.
 				sender.fail(diag.Wrap(err, "websocket step "+label))
 			}
-			return false
+			return false, idx
 		}
 
-		if wsStepSettles(step.Type) {
+		if wsStepSends(step.Type) {
 			waitForWindow(ctx, recvWindow)
 		}
 	}
 
-	return false
+	return false, len(wsReq.Steps)
 }
 
-// A step that sent a frame pauses for the answer. Wait and close have their own timing.
-func wsStepSettles(step restfile.WebSocketStepType) bool {
+func wsStepLabel(idx int, step restfile.WebSocketStep) string {
+	return fmt.Sprintf("%d:%s", idx+1, step.Type)
+}
+
+// The session may close after a successful write but before the sender
+// returns. Check the transcript to see which messages went out.
+func unsentWSStep(steps []restfile.WebSocketStep, next int, events []*stream.Event) string {
+	for i, step := range steps[next:] {
+		label := wsStepLabel(next+i, step)
+		sent := func(e *stream.Event) bool { return e.WS.Step == label }
+		if wsStepSends(step.Type) && !slices.ContainsFunc(events, sent) {
+			return label
+		}
+	}
+	return ""
+}
+
+func wsStepSends(step restfile.WebSocketStepType) bool {
 	switch step {
 	case restfile.WebSocketStepWait, restfile.WebSocketStepClose:
 		return false
