@@ -1779,7 +1779,20 @@ func (m *Model) loadHistorySelection(send bool) tea.Cmd {
 		basePath = m.currentFile
 	}
 
+	if missing := rqeng.MissingFromHistory(requestText); send && len(missing) > 0 {
+		m.setStatusMessage(statusMsg{
+			text: fmt.Sprintf(
+				"Not sent. History does not keep the value of %s. Press Enter to load the entry and replace %s",
+				strings.Join(missing, ", "),
+				redact.Mask,
+			),
+			level: statusWarn,
+		})
+		return nil
+	}
+
 	doc := parser.Parse(sourcePath, []byte(requestText))
+	doc.Detached = true
 	if err := docErr(doc); err != nil {
 		return batchCommands(m.restorePane(paneRegionResponse), m.failErr(err))
 	}

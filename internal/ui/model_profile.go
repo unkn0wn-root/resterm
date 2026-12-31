@@ -65,7 +65,7 @@ func (m *Model) startProfileRun(
 	st := &profileState{
 		id:     pl.Run.ID,
 		short:  short,
-		req:    req.Clone(),
+		req:    rq.WithInheritedAuth(doc, req),
 		env:    env,
 		target: paneRunTarget(m.responseTargetPane()),
 		acc:    acc,

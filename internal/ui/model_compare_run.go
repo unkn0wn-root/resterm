@@ -109,7 +109,7 @@ func (m *Model) startCompareRun(
 	}
 	pl, err := core.PrepareCompare(core.CompareInput{
 		Doc:      doc,
-		Request:  req,
+		Request:  m.requestSvc(options).WithInheritedAuth(doc, req),
 		Targets:  targets,
 		Group:    spec.Group,
 		Baseline: spec.Baseline,

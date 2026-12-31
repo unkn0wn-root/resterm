@@ -519,8 +519,9 @@ func pathKey(v string) string {
 	return v
 }
 
+// A detached document must not replace the definitions of the file at its path.
 func docPath(doc *restfile.Document) string {
-	if doc == nil {
+	if doc == nil || doc.Detached {
 		return ""
 	}
 	return pathKey(doc.Path)

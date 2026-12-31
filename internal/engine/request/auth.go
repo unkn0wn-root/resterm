@@ -71,6 +71,13 @@ func (e *Engine) ResolveInheritedAuth(doc *restfile.Document, req *restfile.Requ
 	}
 }
 
+// WithInheritedAuth returns a copy of req with inherited auth resolved.
+func (e *Engine) WithInheritedAuth(doc *restfile.Document, req *restfile.Request) *restfile.Request {
+	req = CloneRequest(req)
+	e.ResolveInheritedAuth(doc, req)
+	return req
+}
+
 // resolveAuth resolves named auth and rejects invalid auth after patches and
 // scripts have had a chance to replace it.
 func (e *Engine) resolveAuth(doc *restfile.Document, req *restfile.Request) error {

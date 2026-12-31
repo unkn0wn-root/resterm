@@ -234,6 +234,7 @@ func (e *Engine) recordCompare(doc *restfile.Document, req *restfile.Request, ou
 	if hs == nil || req == nil || out == nil || len(out.Rows) == 0 {
 		return
 	}
+	req = e.rq.WithInheritedAuth(doc, req)
 	now := time.Now()
 	ent := history.Entry{
 		ID:          history.NewID(),

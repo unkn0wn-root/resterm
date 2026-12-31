@@ -28,7 +28,7 @@ func (e *Engine) executeProfile(
 	acc := core.NewProfileAccumulator(pl)
 	err = core.RunProfile(ctx, e.rq, acc, pl)
 	snap := acc.Snapshot()
-	ent := snap.HistoryEntry(req, env, e.filePath(doc))
+	ent := snap.HistoryEntry(e.rq.WithInheritedAuth(doc, req), env, e.filePath(doc))
 	if hs := e.history(); hs != nil {
 		_ = hs.Append(ent)
 	}

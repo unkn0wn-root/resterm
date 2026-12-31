@@ -2,15 +2,18 @@ package request
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/unkn0wn-root/resterm/internal/binaryview"
+	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/engine"
 	"github.com/unkn0wn-root/resterm/internal/history"
 	"github.com/unkn0wn-root/resterm/internal/http/header"
 	"github.com/unkn0wn-root/resterm/internal/protocol/grpcx"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
+	"github.com/unkn0wn-root/resterm/internal/redact"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
@@ -185,13 +188,50 @@ func (e *Engine) Secrets(doc *restfile.Document, req *restfile.Request, env vars
 	return e.secretValues(doc, req, ResolveEnvironment(env, doc, req))
 }
 
-// HistoryText masks sensitive header values in a request's text, unless the request logs them with
-// @log-sensitive-headers.
+// HistoryText restores auth and tunnel directives omitted from the request text.
+// It masks sensitive headers unless the request sets @log-sensitive-headers.
 func HistoryText(req *restfile.Request, text string) string {
-	if req.Metadata.AllowSensitiveHeaders {
-		return text
+	if !req.Metadata.AllowSensitiveHeaders {
+		text = header.RedactLines(text)
 	}
-	return header.RedactLines(text)
+	var w requestTextWriter
+	w.writeAuth(req.Metadata)
+	if ssh := req.SSH; ssh != nil {
+		w.writeTunnel(directive.SSH, ssh.Use, ssh.Inline == nil)
+	}
+	if k8s := req.K8s; k8s != nil {
+		w.writeTunnel(directive.K8s, k8s.Use, k8s.Inline == nil)
+	}
+	w.WriteString(text)
+	return w.String()
+}
+
+// MissingFromHistory lists the masked parts of a request that prevent replay.
+func MissingFromHistory(text string) []string {
+	var out []string
+	part := "the request line"
+	for line := range strings.Lines(text) {
+		line = strings.TrimSpace(line)
+		args, isDirective := strings.CutPrefix(line, directive.CommentPrefix+"@")
+		if strings.Contains(line, redact.Mask) {
+			name := part
+			if isDirective {
+				name, _, _ = strings.Cut("@"+args, " ")
+			} else if head, _, ok := strings.Cut(line, ":"); ok && part == "header" {
+				name = head
+			}
+			if !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+		switch {
+		case line == "":
+			part = "the body"
+		case !isDirective && part == "the request line":
+			part = "header"
+		}
+	}
+	return out
 }
 
 func fmtBinary(meta binaryview.Meta, n int) string {

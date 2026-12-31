@@ -5,6 +5,8 @@
 
   If a group or profile has been removed, Resterm keeps the current selection, shows a warning, and blocks the immediate resend. This prevents a replay from silently using different credentials.
 - With the history list focused, press `Enter` to load a request into the editor without sending it. Use `r`/`Ctrl+R` (or your normal send shortcut such as `Ctrl+Enter` / `Cmd+Enter`) to replay the loaded entry.
+- History keeps `@auth`, `@ssh` and `@k8s` directives. Replay resolves placeholders such as `{{token}}` again. Resterm masks literal credentials and inline tunnel settings but keeps `use=` profile names.
+- Resterm blocks replay if the request contains `•••` and tells you which values are missing. Press `Enter` to load the request, fill in the missing values and send it from the editor.
 - The Diff tab compares the focused pane with the pinned one, which helps you spot regressions.
 - Compare runs are stored as grouped rows (`COMPARE` method), including the varied group, target profile, and full selection for each row. The preview (`p`) shows the entire bundle, `Enter` loads the failing (or baseline) environment back into the editor, and the Compare tab fills in again so you can review the differences offline.
 

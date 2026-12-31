@@ -731,6 +731,7 @@ const (
 
 type Document struct {
 	Path      string
+	Detached  bool // Path resolves relative files, but Raw comes from elsewhere
 	Variables []Variable
 	Globals   []Variable
 	Constants []Constant
