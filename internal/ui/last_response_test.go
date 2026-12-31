@@ -50,19 +50,20 @@ func TestLastIsTheSameInTheEditorAndOnTheCommandLine(t *testing.T) {
 		path  string
 		want  string
 	}{
-		"success":            {path: "HOST/201", want: "201"},
-		"error status":       {path: "HOST/404", want: "404"},
-		"failed assertion":   {lines: "# @assert false", path: "HOST/201", want: "201"},
-		"failed capture":     {lines: "# @capture global x {{response.json.no.such}}", path: "HOST/201", want: "201"},
-		"failed test":        {lines: "# @script test\n> throw new Error('no');", path: "HOST/201", want: "201"},
-		"poll timeout":       {lines: "# @poll every=1ms timeout=20ms until=false", path: "HOST/202", want: "202"},
-		"refused stream":     {lines: "# @sse", path: "HOST/403", want: "403"},
-		"refused websocket":  {lines: "# @websocket\n# @ws send x", path: "HOST/403", want: "403"},
-		"refused connection": {path: "http://127.0.0.1:1/x", want: "0"},
-		"traced":             {lines: "# @trace total<=1s", path: "http://127.0.0.1:1/x", want: "0"},
-		"cut answer":         {path: "HOST/cut", want: "0"},
-		"undefined variable": {path: "HOST/{{nosuch}}", want: "0"},
-		"skipped":            {lines: "# @when false", path: "HOST/201", want: "200"},
+		"success":               {path: "HOST/201", want: "201"},
+		"error status":          {path: "HOST/404", want: "404"},
+		"failed assertion":      {lines: "# @assert false", path: "HOST/201", want: "201"},
+		"failed strict capture": {lines: "# @setting capture.strict true\n# @capture global x {{response.json.no.such}}", path: "HOST/201", want: "201"},
+		"failed rts capture":    {lines: "# @capture global x nosuch()", path: "HOST/201", want: "201"},
+		"failed test":           {lines: "# @script test\n> throw new Error('no');", path: "HOST/201", want: "201"},
+		"poll timeout":          {lines: "# @poll every=1ms timeout=20ms until=false", path: "HOST/202", want: "202"},
+		"refused stream":        {lines: "# @sse", path: "HOST/403", want: "403"},
+		"refused websocket":     {lines: "# @websocket\n# @ws send x", path: "HOST/403", want: "403"},
+		"refused connection":    {path: "http://127.0.0.1:1/x", want: "0"},
+		"traced":                {lines: "# @trace total<=1s", path: "http://127.0.0.1:1/x", want: "0"},
+		"cut answer":            {path: "HOST/cut", want: "0"},
+		"undefined variable":    {path: "HOST/{{nosuch}}", want: "0"},
+		"skipped":               {lines: "# @when false", path: "HOST/201", want: "200"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			probe := make(chan string, 4)
@@ -148,6 +149,28 @@ func TestLastResponseAcrossWorkflowCompareProfileAndPreview(t *testing.T) {
 		})
 		if m.lastResponse != nil {
 			t.Fatalf("canceled workflow step kept lastResponse = %+v, want nil", m.lastResponse)
+		}
+		m.lastResponse = answeredErr
+		m.handleWorkflowStepDone(st, core.WfStepDone{
+			Result: engine.RequestResult{Err: errors.New("broken @when")},
+		})
+		if m.lastResponse != nil {
+			t.Fatalf("pre-send failed workflow step kept lastResponse = %+v, want nil", m.lastResponse)
+		}
+		m.lastResponse = answeredErr
+		m.handleWorkflowStepDone(st, core.WfStepDone{
+			Result: engine.RequestResult{Skipped: true},
+		})
+		if m.lastResponse != answeredErr {
+			t.Fatalf("pre-send skipped workflow step cleared lastResponse = %+v, want 201", m.lastResponse)
+		}
+		_ = m.handleWorkflowRunDone(st, core.RunDone{Canceled: true})
+		if m.lastResponse != answeredErr {
+			t.Fatalf("between-step cancel cleared lastResponse = %+v, want 201", m.lastResponse)
+		}
+		_ = m.handleWorkflowRunDone(st, core.RunDone{Canceled: true, LastCleared: true})
+		if m.lastResponse != nil {
+			t.Fatalf("pre-send cancel kept lastResponse = %+v, want nil", m.lastResponse)
 		}
 	})
 

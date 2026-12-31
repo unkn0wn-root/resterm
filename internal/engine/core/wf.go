@@ -36,21 +36,22 @@ type WorkflowStepRuntime struct {
 }
 
 type wfRun struct {
-	dep        Dep
-	sink       Sink
-	ectx       context.Context
-	pl         *WorkflowPlan
-	doc        request.RunDoc
-	idx        int
-	seq        int
-	vars       vars.NameMap[vars.Value]
-	wfRunVars  runVarSet
-	reqRunVars map[*restfile.Request]runVarSet
-	done       bool
-	seen       bool
-	skip       bool
-	fail       bool
-	canceled   bool
+	dep         Dep
+	sink        Sink
+	ectx        context.Context
+	pl          *WorkflowPlan
+	doc         request.RunDoc
+	idx         int
+	seq         int
+	vars        vars.NameMap[vars.Value]
+	wfRunVars   runVarSet
+	reqRunVars  map[*restfile.Request]runVarSet
+	done        bool
+	seen        bool
+	skip        bool
+	fail        bool
+	canceled    bool
+	lastCleared bool
 }
 
 const (
@@ -293,9 +294,7 @@ func (r *wfRun) runReqStep(
 		itemStr, err := r.dep.ValueString(ctx, at, item)
 		if err != nil {
 			if ctx.Err() != nil {
-				r.canceled = true
-				r.idx++
-				return true, nil
+				return r.cancelPreSend()
 			}
 			out, emitErr := r.emitManualStep(
 				step,
@@ -335,9 +334,7 @@ func (r *wfRun) runReqStep(
 			)
 			if err != nil {
 				if ctx.Err() != nil {
-					r.canceled = true
-					r.idx++
-					return true, nil
+					return r.cancelPreSend()
 				}
 				out, emitErr := r.emitManualStep(
 					step,
@@ -670,6 +667,9 @@ func (r *wfRun) emitManualStep(
 		return StepFailed, err
 	}
 	v := judgeStep(step.Expect, res)
+	if v.Outcome != StepSkipped {
+		r.dep.ClearLast()
+	}
 	if err := r.emitStepDone(r.idx, step, req, branch, iter, total, res, v); err != nil {
 		return StepFailed, err
 	}
@@ -693,6 +693,14 @@ func (r *wfRun) manualFinish(
 	return r.finishStep(step, out, true), nil
 }
 
+func (r *wfRun) cancelPreSend() (bool, error) {
+	r.dep.ClearLast()
+	r.lastCleared = true
+	r.canceled = true
+	r.idx++
+	return true, nil
+}
+
 func (r *wfRun) failStep(
 	ctx context.Context,
 	step restfile.WorkflowStep,
@@ -701,9 +709,7 @@ func (r *wfRun) failStep(
 	err error,
 ) (bool, error) {
 	if ctx.Err() != nil {
-		r.canceled = true
-		r.idx++
-		return true, nil
+		return r.cancelPreSend()
 	}
 	return r.manualFinish(step, req, branch, engine.RequestResult{Err: err})
 }

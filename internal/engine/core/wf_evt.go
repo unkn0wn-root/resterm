@@ -13,11 +13,12 @@ func (r *wfRun) emitRunStart() error {
 
 func (r *wfRun) emitRunDone(err error) error {
 	return Emit(r.ectx, r.sink, RunDone{
-		Meta:     r.meta(time.Now()),
-		Success:  r.done && !r.skip && !r.fail && !r.canceled,
-		Skipped:  r.seen && r.skip,
-		Canceled: r.canceled,
-		Err:      err,
+		Meta:        r.meta(time.Now()),
+		Success:     r.done && !r.skip && !r.fail && !r.canceled,
+		Skipped:     r.seen && r.skip,
+		Canceled:    r.canceled,
+		LastCleared: r.lastCleared,
+		Err:         err,
 	})
 }
 

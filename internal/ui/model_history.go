@@ -53,7 +53,7 @@ func (m *Model) handleResponseMessage(msg responseMsg) tea.Cmd {
 		return batchCommands(cmd, m.recordRunHistory(msg))
 	}
 
-	if msg.grpc != nil {
+	if msg.grpc != nil && (msg.err == nil || diag.ClassOf(msg.err) != diag.ClassScript) {
 		m.lastError = msg.err
 		cmd := m.consumeGRPCResponse(msg)
 		return batchCommands(cmd, m.recordRunHistory(msg))
@@ -78,6 +78,9 @@ func (m *Model) handleResponseMessage(msg responseMsg) tea.Cmd {
 
 		cmd := m.consumeRequestError(msg)
 		m.setStatusMessage(requestErrorStatus(canceled))
+		if msg.historyDone {
+			m.syncRecordedHistory()
+		}
 		return cmd
 	}
 

@@ -61,6 +61,7 @@ type Dep interface {
 		locals rts.Locals,
 	) ([]rts.Value, error)
 	EvalValue(ctx context.Context, in request.EvalInput) (rts.Value, error)
+	ClearLast()
 	RunDoc(doc *restfile.Document) request.RunDoc
 	ValueString(ctx context.Context, pos rts.Pos, v rts.Value) (string, error)
 }

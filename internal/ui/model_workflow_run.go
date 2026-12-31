@@ -358,6 +358,7 @@ func (m *Model) handleWorkflowStepDone(st *workflowState, evt core.WfStepDone) {
 	if st == nil {
 		return
 	}
+	m.recordLastResponse(m.responseMsgFromRunState(evt.Result, false))
 	step, _ := st.runtimeAt(evt.Step.Index)
 	res := workflowResultFromRun(step, evt, st.stepDuration(evt.Meta.At))
 	res.Explain = st.pendingExplain
@@ -385,6 +386,10 @@ func (m *Model) handleWorkflowRunDone(st *workflowState, evt core.RunDone) tea.C
 	st.loop = nil
 	if evt.Canceled {
 		st.canceled = true
+	}
+	if evt.LastCleared {
+		m.lastResponse = nil
+		m.lastGRPC = nil
 	}
 	m.sendCancel = nil
 	m.stopSending()

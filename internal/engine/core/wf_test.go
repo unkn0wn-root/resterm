@@ -393,6 +393,8 @@ func (d *fakeDep) EvalValue(ctx context.Context, in request.EvalInput) (rts.Valu
 	}
 }
 
+func (d *fakeDep) ClearLast() {}
+
 func (d *fakeDep) RunDoc(doc *restfile.Document) request.RunDoc {
 	return request.RunDoc{Doc: doc, File: rts.NewFile("test", nil)}
 }

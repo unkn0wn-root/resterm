@@ -235,6 +235,14 @@ func (e *Engine) ExecuteWith(
 	return redactResult(out), nil
 }
 
+// ClearLast resets last when a workflow step fails before sending a request.
+func (e *Engine) ClearLast() {
+	if e == nil {
+		return
+	}
+	e.last = LastResponse{}
+}
+
 func (e *Engine) store(res xrunResult) {
 	e.last.Update(res.Skipped, res.Preview, res.Response, res.GRPC)
 }
@@ -1269,6 +1277,9 @@ func (f flow) ExecuteGRPC() xexec.RequestResult {
 		x.exp.setPrepared(x.req)
 		res := x.base()
 		res.Err = err
+		res.GRPC = resp
+		res.Stream = info
+		res.Transcript = copyBytes(raw)
 		res.RequestText = x.reqText()
 		res.Explain = x.exp.finish(xplain.StatusError, "Capture evaluation failed", err)
 		return res
@@ -1533,9 +1544,6 @@ func (x *execCtx) finishHTTP(res xexec.HTTPResult) xexec.RequestResult {
 				nil,
 				res.Err.Error(),
 			)
-			out.Response = nil
-			out.Stream = nil
-			out.Transcript = nil
 		}
 		x.exp.setPrepared(x.req)
 		if res.Response != nil {
