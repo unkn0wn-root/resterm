@@ -1,11 +1,14 @@
 package httpx
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
@@ -64,12 +67,13 @@ func (c *Client) prepareGraphQLSubscribe(
 }
 
 type graphQLWS struct {
-	sender     *WebSocketSender
-	subscribe  string
-	subscribed chan struct{}
-	// acked and over are read and set on the read loop only. over is set once
-	// the operation has ended.
-	acked bool
+	sender         *WebSocketSender
+	subscribe      string
+	subscribeBytes []byte
+	subscribed     chan struct{}
+	subOnce        sync.Once
+	// Session shutdown reads acked concurrently. Only the read loop accesses over.
+	acked atomic.Bool
 	over  bool
 
 	// mu guards the replies the read loop owes the server until run sends them.
@@ -77,6 +81,22 @@ type graphQLWS struct {
 	owedPongs     int
 	owedSubscribe bool
 	wake          chan struct{}
+}
+
+func (g *graphQLWS) hasSubscribed() bool {
+	select {
+	case <-g.subscribed:
+		return true
+	default:
+		return false
+	}
+}
+
+func (g *graphQLWS) sent(evt *stream.Event) {
+	if evt.WS.Step == graphQLWSStep && evt.WS.Type == stream.WSJSON &&
+		bytes.Equal(evt.Payload, g.subscribeBytes) {
+		g.subOnce.Do(func() { close(g.subscribed) })
+	}
 }
 
 // receive acts on a message once the read loop has recorded it, with the type
@@ -99,8 +119,7 @@ func (g *graphQLWS) receive(ctx context.Context, t string, err error) {
 		g.mu.Unlock()
 		g.notify()
 		return
-	case t == "connection_ack" && !g.acked:
-		g.acked = true
+	case t == "connection_ack" && g.acked.CompareAndSwap(false, true):
 		g.mu.Lock()
 		g.owedSubscribe = true
 		g.mu.Unlock()
@@ -113,15 +132,15 @@ func (g *graphQLWS) receive(ctx context.Context, t string, err error) {
 	_ = g.sender.Close(ctx, code, reason, graphQLWSStep)
 }
 
-// pending fails a session that evt ends before connection_ack, because the
-// operation never started.
+// A connection_ack alone doesn't start the operation. We must also send subscribe.
 func (g *graphQLWS) pending(evt *stream.Event) error {
-	switch {
-	case g.acked:
+	if g.hasSubscribed() {
 		return nil
-	case evt.WS.ClosedBy == stream.WSClosedByTimeout:
-		return diag.New(diag.ClassTimeout, "server sent no connection_ack before the idle timeout")
-	default:
+	}
+	if !g.acked.Load() {
+		if evt.WS.ClosedBy == stream.WSClosedByTimeout {
+			return diag.New(diag.ClassTimeout, "server sent no connection_ack before the idle timeout")
+		}
 		return diag.Newf(
 			diag.ClassProtocol,
 			"server closed the socket with %d %q before connection_ack",
@@ -129,6 +148,15 @@ func (g *graphQLWS) pending(evt *stream.Event) error {
 			evt.WS.Reason,
 		)
 	}
+	if evt.WS.ClosedBy == stream.WSClosedByTimeout {
+		return diag.New(diag.ClassTimeout, "graphql subscribe was not sent before the idle timeout")
+	}
+	return diag.Newf(
+		diag.ClassProtocol,
+		"server closed the socket with %d %q before subscribe",
+		evt.WS.Code,
+		evt.WS.Reason,
+	)
 }
 
 // notify wakes the goroutine that start runs without blocking the read loop.
@@ -139,22 +167,24 @@ func (g *graphQLWS) notify() {
 	}
 }
 
-// start sends connection_init and returns once subscribe is sent or the
-// session ended. The channel it returns closes when its goroutine stops.
-func (g *graphQLWS) start(session *stream.Session) <-chan struct{} {
+// start reports whether the sender wrote subscribe before shutdown.
+// The channel closes when the sender exits.
+func (g *graphQLWS) start(session *stream.Session) (<-chan struct{}, bool) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		ctx := session.Context()
-		if err := g.run(ctx); err != nil && ctx.Err() == nil {
+		err := g.run(ctx)
+		if err != nil && ctx.Err() == nil && !errors.Is(err, net.ErrClosed) && !errors.Is(err, errWebSocketClosed) {
 			g.sender.fail(err)
 		}
 	}()
 	select {
 	case <-g.subscribed:
+		return done, true
 	case <-done:
+		return done, g.hasSubscribed()
 	}
-	return done
 }
 
 // run sends connection_init, then subscribe and the pongs the read loop owes
@@ -177,7 +207,6 @@ func (g *graphQLWS) run(ctx context.Context) error {
 			if err := g.sender.SendJSON(ctx, g.subscribe, graphQLWSStep); err != nil {
 				return err
 			}
-			close(g.subscribed)
 		}
 		for range pongs {
 			if err := g.sender.SendJSON(ctx, graphQLWSPong, graphQLWSStep); err != nil {
@@ -237,7 +266,7 @@ func (g *graphQLWS) check(typ stream.WSType, data []byte) (string, error) {
 				return "", diag.New(diag.ClassProtocol, "server sent error without a list of GraphQL errors")
 			}
 		}
-		if !g.acked {
+		if !g.acked.Load() {
 			return "", diag.Newf(diag.ClassProtocol, "server sent %s before connection_ack", t)
 		}
 		if id != graphQLWSID {

@@ -244,12 +244,13 @@ func (c *Client) StartWebSocket(
 	var gql *graphQLWS
 	if subscribe != "" {
 		gql = &graphQLWS{
-			sender:     sender,
-			subscribe:  subscribe,
-			subscribed: make(chan struct{}),
-			wake:       make(chan struct{}, 1),
+			sender:         sender,
+			subscribe:      subscribe,
+			subscribeBytes: []byte(subscribe),
+			subscribed:     make(chan struct{}),
+			wake:           make(chan struct{}, 1),
 		}
-		runtime.check, runtime.observe, runtime.pending = gql.check, gql.receive, gql.pending
+		runtime.check, runtime.observe, runtime.pending, runtime.sent = gql.check, gql.receive, gql.pending, gql.sent
 		runtime.over = func() bool { return gql.over }
 	}
 
@@ -319,15 +320,21 @@ func (c *Client) CompleteWebSocket(
 	if baseDir == "" {
 		baseDir = opts.BaseDir
 	}
-	var operation <-chan struct{}
+	var (
+		operation <-chan struct{}
+		started   = true
+	)
 	if handle.graphql != nil {
-		operation = handle.graphql.start(session)
+		operation, started = handle.graphql.start(session)
 	}
-	closed, next := c.runWSSteps(session, sender, req, baseDir, opts)
+	closed, next := false, 0
+	if started {
+		closed, next = c.runWSSteps(session, sender, req, baseDir, opts)
+	}
 	// A GraphQL operation without steps runs until it ends. Otherwise resterm
 	// closes after the last step, unless a step closed already.
 	untilDone := operation != nil && len(req.WebSocket.Steps) == 0
-	if !closed && !untilDone && session.Context().Err() == nil {
+	if started && !closed && !untilDone && session.Context().Err() == nil {
 		_ = sender.Close(session.Context(), stream.WSCloseNormal, "resterm closed", "auto-close")
 	}
 

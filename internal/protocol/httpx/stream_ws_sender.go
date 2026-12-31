@@ -38,7 +38,7 @@ func (s *WebSocketSender) enqueue(msg wsOutbound) error {
 
 	select {
 	case <-s.runtime.session.Context().Done():
-		return diag.New(diag.ClassProtocol, "websocket session closed")
+		return errWebSocketClosed
 	default:
 	}
 
@@ -61,7 +61,7 @@ func (s *WebSocketSender) enqueue(msg wsOutbound) error {
 					case err := <-msg.result:
 						return err
 					default:
-						return diag.New(diag.ClassProtocol, "websocket session closed")
+						return errWebSocketClosed
 					}
 				}
 			}
@@ -77,7 +77,7 @@ func (s *WebSocketSender) enqueue(msg wsOutbound) error {
 		}
 		return msg.ctx.Err()
 	case <-s.runtime.session.Context().Done():
-		return diag.New(diag.ClassProtocol, "websocket session closed")
+		return errWebSocketClosed
 	}
 }
 

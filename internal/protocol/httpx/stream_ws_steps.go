@@ -3,7 +3,9 @@ package httpx
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"slices"
 	"strings"
 	"time"
@@ -76,6 +78,11 @@ func (c *Client) runWSSteps(
 		}
 
 		if err != nil {
+			if errors.Is(err, net.ErrClosed) || errors.Is(err, errWebSocketClosed) {
+				// Let readLoop record the close reason. unsentWSStep checks
+				// whether this write reached the transcript.
+				return true, idx
+			}
 			if ctx.Err() == nil {
 				// The session is still open, so the step itself failed.
 				sender.fail(diag.Wrap(err, "websocket step "+label))

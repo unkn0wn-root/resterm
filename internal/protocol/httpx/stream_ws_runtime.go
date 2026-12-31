@@ -35,19 +35,22 @@ type wsRuntime struct {
 	// pending returns why a session fails when evt, a close from the peer or
 	// an idle timeout, ends it before its subprotocol has opened.
 	pending func(evt *stream.Event) error
+	// sent runs under mu after the outbound frame enters the transcript.
+	sent func(evt *stream.Event)
 	// over reports whether the subprotocol has finished.
 	over func() bool
 	// q keeps the transcript in the order things happened without holding mu
 	// during network I/O. A write holds its place in q while it is in flight,
 	// so whatever comes after it waits for its send event.
-	mu       sync.Mutex
-	out      int
-	q        []*wsQueued
-	qBytes   int64
-	end      bool
-	endErr   error
-	writeErr error
-	done     bool
+	mu         sync.Mutex
+	out        int
+	q          []*wsQueued
+	qBytes     int64
+	end        bool
+	endErr     error
+	pendingEvt *stream.Event
+	writeErr   error
+	done       bool
 	// ending is how the session ends. The first ending asked for sets it, and
 	// the read loop applies it once Read returns.
 	ending stream.WSMetadata
@@ -75,6 +78,19 @@ type wsQueued struct {
 	writing bool
 }
 
+var errWebSocketClosed = diag.New(diag.ClassProtocol, "websocket session closed")
+
+// The caller must hold mu.
+func (rt *wsRuntime) publishQueued(e *wsQueued) {
+	if e.evt == nil {
+		return
+	}
+	rt.session.Publish(e.evt)
+	if rt.sent != nil && e.evt.Direction == stream.DirSend {
+		rt.sent(e.evt)
+	}
+}
+
 // A frame received while a write is in flight waits for the write's send
 // event. Past DefaultWebSocketTranscriptBytes everything but the writes goes
 // out first and later frames go out as they arrive, so a long write cannot
@@ -97,8 +113,8 @@ func (rt *wsRuntime) publishReceive(evt *stream.Event, err error) {
 	for _, e := range rt.q {
 		if e.writing {
 			writes = append(writes, e)
-		} else if e.evt != nil {
-			rt.session.Publish(e.evt)
+		} else {
+			rt.publishQueued(e)
 		}
 	}
 	rt.q = writes
@@ -174,10 +190,10 @@ func (rt *wsRuntime) finish(err error) {
 	if rt.idle != nil {
 		events = append(events, rt.idle)
 	}
-	// The operation never started if the peer closed first or idle passed
-	// before the subprotocol opened.
+	// Defer the pending check until endWith records any in-flight writes.
+	// The final write may have started the subscription.
 	if rt.pending != nil && rt.failure == nil && (peer && !asked || rt.idle != nil) {
-		rt.failure = rt.pending(events[len(events)-1])
+		rt.pendingEvt = events[len(events)-1]
 	}
 	if rt.out > 0 {
 		for _, ev := range events {
@@ -199,6 +215,9 @@ func (rt *wsRuntime) finish(err error) {
 // endWith returns the error the session ends with. A recorded failure wins and
 // is published last, so the transcript ends with it. Callers hold mu.
 func (rt *wsRuntime) endWith(err error) error {
+	if rt.failure == nil && rt.pending != nil && rt.pendingEvt != nil {
+		rt.failure = rt.pending(rt.pendingEvt)
+	}
 	if rt.failure == nil {
 		return err
 	}
@@ -245,7 +264,7 @@ func (rt *wsRuntime) sendClose(ctx context.Context, code stream.WSCloseCode, rea
 	rt.mu.Lock()
 	if rt.done {
 		rt.mu.Unlock()
-		return diag.New(diag.ClassProtocol, "websocket session closed")
+		return errWebSocketClosed
 	}
 	first := rt.ending.ClosedBy == "" && rt.stopErr == nil
 	if first {
@@ -317,9 +336,7 @@ func (rt *wsRuntime) finishOutbound(w *wsQueued, evt *stream.Event, err error) {
 	}
 	i := 0
 	for ; i < len(rt.q) && !rt.q[i].writing; i++ {
-		if e := rt.q[i]; e.evt != nil {
-			rt.session.Publish(e.evt)
-		}
+		rt.publishQueued(rt.q[i])
 	}
 	rt.q = rt.q[i:]
 	if rt.out == 0 {
@@ -339,7 +356,7 @@ func (rt *wsRuntime) finishOutbound(w *wsQueued, evt *stream.Event, err error) {
 func (rt *wsRuntime) writeAndPublish(op string, write func() error, evt *stream.Event) error {
 	w := rt.beginOutbound()
 	if w == nil {
-		return diag.Wrap(diag.New(diag.ClassProtocol, "websocket session closed"), op)
+		return diag.Wrap(errWebSocketClosed, op)
 	}
 	if err := write(); err != nil {
 		err = diag.Wrap(err, op)

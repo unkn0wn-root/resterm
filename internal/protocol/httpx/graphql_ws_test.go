@@ -1622,3 +1622,159 @@ func TestGraphQLWebSocketCancelAndDeadlineDuringItsClose(t *testing.T) {
 		})
 	}
 }
+
+func TestGraphQLWebSocketCloseRightAfterAckAgreesWithSubscribe(t *testing.T) {
+	for round := range 30 {
+		url, _ := gqlServer(t, []string{"graphql-transport-ws"}, func(ctx context.Context, conn *websocket.Conn) {
+			gqlRead(ctx, conn)
+			gqlWrite(ctx, conn, gqlAck)
+			_ = conn.Close(websocket.StatusNormalClosure, "bye")
+		})
+		tr := gqlRun(t, gqlRequest(url, restfile.WebSocketRequest{}))
+		frames := gqlFrames(tr)
+		subscribed := slices.Contains(frames, "send subscribe")
+		sum := tr.Summary
+		if subscribed {
+			if sum.Err() != nil || sum.ClosedBy != stream.WSClosedByServer ||
+				sum.CloseCode != 1000 || sum.CloseReason != "bye" {
+				t.Fatalf("round %d (subscribed): summary = %+v, frames = %q", round, sum, frames)
+			}
+			continue
+		}
+		const want = `server closed the socket with 1000 "bye" before subscribe`
+		if sum.ClosedBy != stream.WSClosedByError || sum.ErrorClass != diag.ClassProtocol ||
+			sum.CloseCode != 1000 || sum.CloseReason != want {
+			t.Fatalf(
+				"round %d (not subscribed): summary = %s %s %d %q, frames = %q, want error protocol 1000 %q",
+				round,
+				sum.ClosedBy,
+				sum.ErrorClass,
+				sum.CloseCode,
+				sum.CloseReason,
+				frames,
+				want,
+			)
+		}
+	}
+}
+
+func TestGraphQLWebSocketCoalescedAckAndCloseFailsBeforeSubscribe(t *testing.T) {
+	procs := runtime.GOMAXPROCS(1)
+	t.Cleanup(func() { runtime.GOMAXPROCS(procs) })
+
+	url := startRawPeer(t, "graphql-transport-ws", func(p *rawPeer) {
+		p.read()
+		p.write(0x1, []byte(gqlAck))
+		p.close(1000, "bye")
+	})
+	tr := gqlRun(t, gqlRequest(url, restfile.WebSocketRequest{}))
+	frames := gqlFrames(tr)
+	sum := tr.Summary
+	if slices.Contains(frames, "send subscribe") {
+		if sum.Err() != nil || sum.ClosedBy != stream.WSClosedByServer || sum.CloseCode != 1000 {
+			t.Fatalf("subscribed but failed: summary = %+v, frames = %q", sum, frames)
+		}
+		return
+	}
+	const want = `server closed the socket with 1000 "bye" before subscribe`
+	if sum.ClosedBy != stream.WSClosedByError || sum.ErrorClass != diag.ClassProtocol ||
+		sum.CloseCode != 1000 || sum.CloseReason != want {
+		t.Fatalf("summary = %+v, frames = %q, want error protocol 1000 %q", sum, frames, want)
+	}
+}
+
+func TestGraphQLWebSocketCloseRightAfterAcceptNeverPasses(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		steps []restfile.WebSocketStep
+	}{
+		{name: "no steps"},
+		{name: "with wait step", steps: []restfile.WebSocketStep{{Type: restfile.WebSocketStepWait, Duration: time.Millisecond}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for round := range 25 {
+				url, _ := gqlServer(t, []string{"graphql-transport-ws"}, func(_ context.Context, conn *websocket.Conn) {
+					_ = conn.Close(websocket.StatusNormalClosure, "bye")
+				})
+				tr := gqlRun(t, gqlRequest(url, restfile.WebSocketRequest{Steps: tc.steps}))
+				sum := tr.Summary
+				const want = `server closed the socket with 1000 "bye" before connection_ack`
+				if sum.ClosedBy != stream.WSClosedByError || sum.ErrorClass != diag.ClassProtocol ||
+					sum.CloseCode != 1000 || sum.CloseReason != want {
+					t.Fatalf(
+						"round %d: summary = %s %s %d %q, want error protocol 1000 %q",
+						round,
+						sum.ClosedBy,
+						sum.ErrorClass,
+						sum.CloseCode,
+						sum.CloseReason,
+						want,
+					)
+				}
+			}
+		})
+	}
+}
+
+func TestGraphQLWebSocketIdleBeforeSubscribeFails(t *testing.T) {
+	g := &graphQLWS{
+		subscribe:      `{"id":"1","type":"subscribe","payload":{"query":"subscription { n }"}}`,
+		subscribeBytes: []byte(`{"id":"1","type":"subscribe","payload":{"query":"subscription { n }"}}`),
+		subscribed:     make(chan struct{}),
+	}
+	g.acked.Store(true)
+	err := g.pending(&stream.Event{
+		WS: stream.WSMetadata{ClosedBy: stream.WSClosedByTimeout, Reason: "idle timeout after 50ms"},
+	})
+	if err == nil || diag.ClassOf(err) != diag.ClassTimeout ||
+		err.Error() != "graphql subscribe was not sent before the idle timeout" {
+		t.Fatalf("pending(idle) = %v (class %s), want timeout before subscribe", err, diag.ClassOf(err))
+	}
+}
+
+func TestGraphQLWebSocketPingAndImmediateCloseAfterSubscribePasses(t *testing.T) {
+	for round := range 25 {
+		url, _ := gqlServer(t, []string{"graphql-transport-ws"}, func(ctx context.Context, conn *websocket.Conn) {
+			gqlOpen(ctx, conn)
+			gqlWrite(ctx, conn, gqlPing)
+			_ = conn.Close(websocket.StatusNormalClosure, "bye")
+		})
+		sum := gqlRun(t, gqlRequest(url, restfile.WebSocketRequest{})).Summary
+		if sum.Err() != nil || sum.ClosedBy != stream.WSClosedByServer ||
+			sum.CloseCode != 1000 || sum.CloseReason != "bye" {
+			t.Fatalf("round %d: summary = %+v, want server close 1000 bye", round, sum)
+		}
+	}
+}
+
+func TestPlainWebSocketImmediateCloseReportsMissingStep(t *testing.T) {
+	step := restfile.WebSocketStep{Type: restfile.WebSocketStepSendText, Value: "hello"}
+	wantStep := wsStepLabel(0, step)
+	for round := range 20 {
+		url, _ := gqlServer(t, nil, func(_ context.Context, conn *websocket.Conn) {
+			_ = conn.Close(websocket.StatusNormalClosure, "bye")
+		})
+		req := &restfile.Request{
+			Method:    http.MethodGet,
+			URL:       url,
+			WebSocket: &restfile.WebSocketRequest{Steps: []restfile.WebSocketStep{step}},
+		}
+		tr := gqlRun(t, req)
+		sum := tr.Summary
+		sent := slices.ContainsFunc(tr.Events, func(e WebSocketEvent) bool { return e.Step == wantStep })
+		if sent {
+			if sum.Err() != nil || sum.ClosedBy != stream.WSClosedByServer || sum.CloseCode != 1000 {
+				t.Fatalf("round %d (sent): summary = %+v, want server close 1000", round, sum)
+			}
+			continue
+		}
+		want := fmt.Sprintf(
+			"websocket step %s was not sent because the server closed the connection with code 1000",
+			wantStep,
+		)
+		if sum.ClosedBy != stream.WSClosedByError || sum.ErrorClass != diag.ClassProtocol ||
+			sum.CloseCode != 1000 || sum.CloseReason != want {
+			t.Fatalf("round %d (unsent): summary = %+v, want %q", round, sum, want)
+		}
+	}
+}
