@@ -862,19 +862,40 @@ func TestExportBundlesTheFilesOfCurlCommands(t *testing.T) {
 }
 
 func TestExportNamesCurlCommandsItCannotUse(t *testing.T) {
+	for name, cmd := range map[string]string{
+		"urlencode file":   "curl http://a.test/x --data-urlencode n@p.txt",
+		"data stdin":       "curl http://a.test/x -d @-",
+		"upload stdin":     "curl http://a.test/x -T -",
+		"form stdin":       "curl http://a.test/x -F f=@-",
+		"form multi-file":  "curl http://a.test/x -F f=@a,b",
+		"form typed multi": "curl http://a.test/x -F 'f=@a;type=text/plain,b'",
+	} {
+		t.Run(name, func(t *testing.T) {
+			ws := t.TempDir()
+			writeFile(t, ws, "c.http", "### c\n"+cmd+"\n")
+			res, err := ExportBundle(
+				t.Context(),
+				ExportOptions{Workspace: ws, OutDir: filepath.Join(t.TempDir(), "out"), Recursive: true},
+			)
+			want := []string{"c.http:2: curl command cannot be read, so files it uses are not bundled"}
+			if err != nil || !slices.Equal(res.Warnings, want) {
+				t.Errorf("warnings = %q, %v, want %q", res.Warnings, err, want)
+			}
+		})
+	}
+
 	ws := t.TempDir()
-	writeFile(t, ws, "c.http", "### c\ncurl http://a.test/x --data-urlencode n@p.txt\n")
-	res, err := ExportBundle(
+	writeFile(t, ws, "a,b", "ok")
+	writeFile(t, ws, "c.http", "### c\ncurl http://a.test/x -F 'f=@\"a,b\"'\n")
+	if res, err := ExportBundle(
 		t.Context(),
 		ExportOptions{Workspace: ws, OutDir: filepath.Join(t.TempDir(), "out"), Recursive: true},
-	)
-	want := []string{"c.http:2: curl command cannot be read, so files it uses are not bundled"}
-	if err != nil || !slices.Equal(res.Warnings, want) {
-		t.Errorf("warnings = %q, %v, want %q", res.Warnings, err, want)
+	); err != nil || len(res.Warnings) != 0 {
+		t.Errorf("quoted comma filename: warnings = %q, err = %v", res.Warnings, err)
 	}
 
 	writeFile(t, ws, "c.http", "### c\ncurl http://a.test/x -d @missing.json\n")
-	_, err = ExportBundle(
+	_, err := ExportBundle(
 		t.Context(),
 		ExportOptions{Workspace: ws, OutDir: filepath.Join(t.TempDir(), "out"), Recursive: true},
 	)

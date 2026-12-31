@@ -1328,3 +1328,36 @@ func TestParseCommandUserEdgeCasesAndDoubleQuoteEscapes(t *testing.T) {
 		}
 	})
 }
+
+func TestParseCommandRejectsStdinAndMultiFileForm(t *testing.T) {
+	for name, cmd := range map[string]string{
+		"data stdin":       "curl -d @- https://example.com",
+		"binary stdin":     "curl --data-binary @- https://example.com",
+		"json stdin":       "curl --json @- https://example.com",
+		"upload stdin":     "curl -T - https://example.com",
+		"form file stdin":  "curl -F f=@- https://example.com",
+		"form text stdin":  "curl -F 'f=<-' https://example.com",
+		"form multi-file":  "curl -F f=@a,b https://example.com",
+		"form quoted+next": `curl -F 'f=@"a",b' https://example.com`,
+		"form typed multi": "curl -F 'f=@a;type=text/plain,b' https://example.com",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := ParseCommand(cmd); err == nil {
+				t.Fatalf("ParseCommand(%q) = nil, want error", cmd)
+			}
+		})
+	}
+
+	for name, cmd := range map[string]string{
+		"relative dash file": "curl -d @./- https://example.com",
+		"quoted comma file":  `curl -F 'f=@"a,b"' https://example.com`,
+		"plain comma text":   "curl -F f=a,b https://example.com",
+		"typed single file":  "curl -F 'f=@a;type=text/plain' https://example.com",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := ParseCommand(cmd); err != nil {
+				t.Fatalf("ParseCommand(%q) error = %v", cmd, err)
+			}
+		})
+	}
+}

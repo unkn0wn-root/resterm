@@ -148,6 +148,9 @@ func (b *bodyBuilder) addFile(kind bodyKind, path string) error {
 	if clean == "" {
 		return fmt.Errorf("empty body file reference")
 	}
+	if clean == "-" {
+		return fmt.Errorf("reading request body from stdin is not supported")
+	}
 	if err := b.ensureKind(kind); err != nil {
 		return err
 	}
@@ -296,12 +299,15 @@ func parseMultipartPart(raw string, literal bool, warn *WarningCollector) (multi
 	rest := raw[idx+1:]
 	switch {
 	case len(rest) > 0 && rest[0] == '@':
-		file, tail, err := readFormWord(rest[1:])
+		file, tail, err := readFormWord(rest[1:], true)
 		if err != nil {
 			return part, err
 		}
 		if file == "" {
 			return part, fmt.Errorf("multipart file field missing path")
+		}
+		if file == "-" {
+			return part, fmt.Errorf("reading multipart file from stdin is not supported")
 		}
 		if err := checkMultipartHeaderText("file path", file); err != nil {
 			return part, err
@@ -310,12 +316,15 @@ func parseMultipartPart(raw string, literal bool, warn *WarningCollector) (multi
 		part.file = file
 		rest = tail
 	case len(rest) > 0 && rest[0] == '<':
-		file, tail, err := readFormWord(rest[1:])
+		file, tail, err := readFormWord(rest[1:], false)
 		if err != nil {
 			return part, err
 		}
 		if file == "" {
 			return part, fmt.Errorf("multipart file field missing path")
+		}
+		if file == "-" {
+			return part, fmt.Errorf("reading multipart content from stdin is not supported")
 		}
 		if err := checkMultipartHeaderText("file path", file); err != nil {
 			return part, err
@@ -324,7 +333,7 @@ func parseMultipartPart(raw string, literal bool, warn *WarningCollector) (multi
 		part.file = file
 		rest = tail
 	default:
-		val, tail, err := readFormWord(rest)
+		val, tail, err := readFormWord(rest, false)
 		if err != nil {
 			return part, err
 		}
@@ -348,6 +357,7 @@ func parseMultipartPart(raw string, literal bool, warn *WarningCollector) (multi
 }
 
 func parseMultipartParams(part *multipartPart, rest string, warn *WarningCollector) error {
+	stopAtComma := part.mode == partFileUpload
 	lastKey := ""
 	for len(rest) > 0 {
 		if rest[0] == ';' {
@@ -357,17 +367,28 @@ func parseMultipartParams(part *multipartPart, rest string, warn *WarningCollect
 		if rest == "" {
 			break
 		}
+		if stopAtComma && rest[0] == ',' {
+			return fmt.Errorf("multipart field with multiple files is not supported")
+		}
 		eq := strings.IndexByte(rest, '=')
-		semi := strings.IndexByte(rest, ';')
-		if eq < 0 || (semi >= 0 && semi < eq) {
-			if semi < 0 {
+		sep := strings.IndexByte(rest, ';')
+		if stopAtComma {
+			if comma := strings.IndexByte(rest, ','); comma >= 0 && (sep < 0 || comma < sep) {
+				sep = comma
+			}
+		}
+		if eq < 0 || (sep >= 0 && sep < eq) {
+			if sep < 0 {
 				break
 			}
-			rest = rest[semi:]
+			if stopAtComma && rest[sep] == ',' {
+				return fmt.Errorf("multipart field with multiple files is not supported")
+			}
+			rest = rest[sep:]
 			continue
 		}
 		key := strings.ToLower(strings.TrimSpace(rest[:eq]))
-		val, next, err := readFormWord(rest[eq+1:])
+		val, next, err := readFormWord(rest[eq+1:], stopAtComma)
 		if err != nil {
 			return err
 		}
@@ -418,10 +439,10 @@ func checkMultipartHeaderText(field, val string) error {
 	return nil
 }
 
-// readFormWord parses one curl -F value or option value. A leading '"' enters
-// quoted mode where \" and \\ unescape and ';' is literal. Blanks around the
-// word are dropped, line breaks are kept.
-func readFormWord(s string) (string, string, error) {
+// readFormWord trims spaces and tabs around a curl -F value. Double quotes
+// allow \" and \\ escapes and literal semicolons and commas. With stopAtComma,
+// an unquoted comma signals an unsupported multi-file upload.
+func readFormWord(s string, stopAtComma bool) (string, string, error) {
 	s = strings.TrimLeft(s, " \t")
 	if len(s) > 0 && s[0] == '"' {
 		var b strings.Builder
@@ -435,6 +456,9 @@ func readFormWord(s string) (string, string, error) {
 			}
 			if c == '"' {
 				rest := strings.TrimLeft(s[i+1:], " \t")
+				if stopAtComma && rest != "" && rest[0] == ',' {
+					return "", "", fmt.Errorf("multipart field with multiple files is not supported")
+				}
 				if rest != "" && rest[0] != ';' {
 					return "", "", fmt.Errorf("unexpected trailing text %q after quoted multipart value", rest)
 				}
@@ -446,6 +470,11 @@ func readFormWord(s string) (string, string, error) {
 		return "", "", fmt.Errorf("unterminated quoted string in multipart field")
 	}
 	end := strings.IndexByte(s, ';')
+	if stopAtComma {
+		if comma := strings.IndexByte(s, ','); comma >= 0 && (end < 0 || comma < end) {
+			return "", "", fmt.Errorf("multipart field with multiple files is not supported")
+		}
+	}
 	if end < 0 {
 		end = len(s)
 	}
