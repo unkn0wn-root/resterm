@@ -438,3 +438,29 @@ func TestWorkflowStepVarErrorKeepsFileAndLine(t *testing.T) {
 		})
 	}
 }
+
+// Before a request is chosen, reading it is an error and never empty text.
+func TestWorkflowConditionCannotReadARequest(t *testing.T) {
+	const reqs = "\n### A\n# @name A\nGET HOST/a\n\n### B\n# @name B\nDELETE HOST/b\n"
+	for name, flow := range map[string]string{
+		"@if":      "# @workflow w\n# @if request.method == 'GET' run=A\n# @else run=B\n",
+		"@elif":    "# @workflow w\n# @if false run=A\n# @elif request.url == '' run=B\n",
+		"@switch":  "# @workflow w\n# @switch request.header('X')\n# @case 'x' run=A\n# @default run=B\n",
+		"@case":    "# @workflow w\n# @switch 'x'\n# @case request.method run=A\n# @default run=B\n",
+		"@run var": "# @workflow w\n# @run var m = {{= request.method }}\n# @step using=B\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, passed, report := runFlow(t, "### w\n"+flow+reqs)
+			if passed || len(got) != 0 || !strings.Contains(report, "no request is chosen yet") {
+				t.Fatalf("sent %q, passed %v, want an error:\n%s", got, passed, report)
+			}
+		})
+	}
+	got, passed, report := runFlow(
+		t,
+		"### w\n# @workflow w\n# @when request.method == 'DELETE'\n# @step using=B\n"+reqs,
+	)
+	if !passed || !slices.Equal(got, []string{"DELETE /b"}) {
+		t.Fatalf("a step condition sent %q, want DELETE /b:\n%s", got, report)
+	}
+}

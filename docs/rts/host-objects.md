@@ -69,7 +69,7 @@ Values written by scripts, captures, or workflow steps are plain data. Text begi
 
 ## request
 
-`request` describes the current request through `method`, `url`, `headers`, `header(name)`, and `query`.
+`request` describes the current request through `method`, `url`, `headers`, `header(name)`, and `query`. Reading it before a workflow has chosen a request is an error, for example in an `@if` or `@switch` condition or in a workflow's `@run var`. A `@when` or `@skip-if` on a `@step` can read the request of that step.
 
 The `headers` and `query` dictionaries use `dict<string, string | list<string>>`: one value is a string, multiple values are a list, and zero values are an empty list. Header keys are lowercased; query keys stay exactly as written. `header(name)` returns the first value. A header with an invalid HTTP field name is rejected before evaluation.
 
