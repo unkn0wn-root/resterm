@@ -709,7 +709,11 @@ func (r *wfRun) resolveBranchRequest(run string) (string, *restfile.Request) {
 	if branch == "" {
 		return "", nil
 	}
-	return branch, r.pl.Reqs[strings.ToLower(branch)]
+	return branch, r.pl.Reqs[requestKey(branch)]
+}
+
+func requestKey(name string) string {
+	return strings.ToLower(strings.TrimSpace(name))
 }
 
 func (r *wfRun) selectIfBranch(
@@ -806,31 +810,42 @@ func prepareWorkflow(
 		return nil, nil, fmt.Errorf("workflow %s: no requests defined", wf.Name)
 	}
 	reqs := make(map[string]*restfile.Request)
-	for _, req := range doc.Requests {
-		if name := strings.ToLower(strings.TrimSpace(req.Metadata.Name)); name != "" {
-			reqs[name] = req
+	find := func(step int, name string) (*restfile.Request, error) {
+		at, err := doc.FindRequest(name)
+		if err != nil {
+			return nil, fmt.Errorf("workflow %s: step %d: %w", wf.Name, step, err)
 		}
+		req := doc.Requests[at]
+		reqs[requestKey(name)] = req
+		return req, nil
+	}
+	// The parser keeps a branch whose run= or fail= was written with spaces. With
+	// neither set, running it would skip the step instead of failing it.
+	checkBranch := func(step int, run, fail string) error {
+		if strings.TrimSpace(run) != "" {
+			_, err := find(step, run)
+			return err
+		}
+		if strings.TrimSpace(fail) == "" {
+			return fmt.Errorf("workflow %s: step %d branch missing run or fail", wf.Name, step)
+		}
+		return nil
 	}
 	out := make([]WorkflowStepRuntime, 0, len(wf.Steps))
 	for i, step := range wf.Steps {
 		step = stepOrDefault(step)
 		switch step.Kind {
 		case restfile.WorkflowStepKindRequest, restfile.WorkflowStepKindForEach:
-			key := strings.ToLower(strings.TrimSpace(step.Using))
-			if key == "" {
+			if strings.TrimSpace(step.Using) == "" {
 				return nil, nil, fmt.Errorf(
 					"workflow %s: step %d missing 'using' request",
 					wf.Name,
 					i+1,
 				)
 			}
-			req := reqs[key]
-			if req == nil {
-				return nil, nil, fmt.Errorf(
-					"workflow %s: request %s not found",
-					wf.Name,
-					step.Using,
-				)
+			req, err := find(i+1, step.Using)
+			if err != nil {
+				return nil, nil, err
 			}
 			if step.Kind == restfile.WorkflowStepKindForEach && step.ForEach == nil {
 				return nil, nil, fmt.Errorf(
@@ -848,16 +863,16 @@ func prepareWorkflow(
 					i+1,
 				)
 			}
-			if err := validateBranch(wf.Name, i+1, reqs, step.If.Then.Run, step.If.Then.Fail); err != nil {
+			if err := checkBranch(i+1, step.If.Then.Run, step.If.Then.Fail); err != nil {
 				return nil, nil, err
 			}
 			for _, br := range step.If.Elifs {
-				if err := validateBranch(wf.Name, i+1, reqs, br.Run, br.Fail); err != nil {
+				if err := checkBranch(i+1, br.Run, br.Fail); err != nil {
 					return nil, nil, err
 				}
 			}
 			if step.If.Else != nil {
-				if err := validateBranch(wf.Name, i+1, reqs, step.If.Else.Run, step.If.Else.Fail); err != nil {
+				if err := checkBranch(i+1, step.If.Else.Run, step.If.Else.Fail); err != nil {
 					return nil, nil, err
 				}
 			}
@@ -871,18 +886,12 @@ func prepareWorkflow(
 				)
 			}
 			for _, br := range step.Switch.Cases {
-				if err := validateBranch(wf.Name, i+1, reqs, br.Run, br.Fail); err != nil {
+				if err := checkBranch(i+1, br.Run, br.Fail); err != nil {
 					return nil, nil, err
 				}
 			}
 			if step.Switch.Default != nil {
-				if err := validateBranch(
-					wf.Name,
-					i+1,
-					reqs,
-					step.Switch.Default.Run,
-					step.Switch.Default.Fail,
-				); err != nil {
+				if err := checkBranch(i+1, step.Switch.Default.Run, step.Switch.Default.Fail); err != nil {
 					return nil, nil, err
 				}
 			}
@@ -897,19 +906,6 @@ func prepareWorkflow(
 		}
 	}
 	return out, reqs, nil
-}
-
-// The parser keeps a branch whose run= or fail= was written with spaces. With
-// neither set, running it would skip the step instead of failing it.
-func validateBranch(name string, i int, reqs map[string]*restfile.Request, run, fail string) error {
-	key := strings.ToLower(strings.TrimSpace(run))
-	switch {
-	case key == "" && strings.TrimSpace(fail) == "":
-		return fmt.Errorf("workflow %s: step %d branch missing run or fail", name, i)
-	case key == "", reqs[key] != nil:
-		return nil
-	}
-	return fmt.Errorf("workflow %s: step %d request %s not found", name, i, run)
 }
 
 func workflowForEach(

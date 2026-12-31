@@ -738,7 +738,7 @@ func TestNavigatorKeyAfterFailedRun(t *testing.T) {
 			r := newNavigatorRun(t, strings.Replace(navigatorRunSrc, "using=B", "using=Nope", 1))
 			r.highlight("other", 0)
 			r.press(key)
-			if want := "workflow other: request Nope not found"; r.statusMessage.text != want {
+			if want := "workflow other: step 1: request \"Nope\" not found"; r.statusMessage.text != want {
 				t.Fatalf("status %q, want %q", r.statusMessage.text, want)
 			}
 			if !r.showStatusModal {

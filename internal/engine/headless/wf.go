@@ -16,6 +16,15 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
+// CheckWorkflow validates all steps before the first request runs.
+func (e *Engine) CheckWorkflow(doc *restfile.Document, wf *restfile.Workflow) error {
+	if wf == nil {
+		return fmt.Errorf("workflow is nil")
+	}
+	_, err := core.PrepareWorkflow(doc, *wf, core.RunMeta{})
+	return err
+}
+
 func (e *Engine) executeWorkflow(
 	ctx context.Context,
 	doc *restfile.Document,

@@ -229,6 +229,12 @@ func RunPlan(ctx context.Context, pl *Plan) (_ *Report, err error) {
 		}
 	}
 
+	if tg.workflow != nil {
+		if err := exec.CheckWorkflow(doc, tg.workflow); err != nil {
+			return nil, UsageError{err: err}
+		}
+	}
+
 	if err := loadRunnerState(exec, pl.state, opt); err != nil {
 		return nil, fmt.Errorf("load runner state: %w", err)
 	}

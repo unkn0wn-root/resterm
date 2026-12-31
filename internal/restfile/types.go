@@ -1,6 +1,7 @@
 package restfile
 
 import (
+	"fmt"
 	"maps"
 	"net/http"
 	"strings"
@@ -754,6 +755,29 @@ type Inline struct {
 	Curl      string
 	Request   *Request
 	LineRange LineRange
+}
+
+// FindRequest returns the index of the unique case-insensitive match for name.
+func (d *Document) FindRequest(name string) (int, error) {
+	name = strings.TrimSpace(name)
+	if d == nil || name == "" {
+		return -1, fmt.Errorf("request %q not found", name)
+	}
+	at, n := -1, 0
+	for i, req := range d.Requests {
+		if req != nil && strings.EqualFold(strings.TrimSpace(req.Metadata.Name), name) {
+			at = i
+			n++
+		}
+	}
+	switch n {
+	case 0:
+		return -1, fmt.Errorf("request %q not found", name)
+	case 1:
+		return at, nil
+	default:
+		return -1, fmt.Errorf("request %q matched %d entries", name, n)
+	}
 }
 
 // SecretValues are unresolved, as written in the file.

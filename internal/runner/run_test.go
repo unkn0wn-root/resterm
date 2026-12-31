@@ -5796,3 +5796,58 @@ func TestRunReportsTunnelFailuresAsRoute(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkflowRequestNameMustBeUnique(t *testing.T) {
+	const reqs = `
+### 1
+# @name Del
+GET HOST/first
+
+### 2
+# @name del
+DELETE HOST/second
+
+### 3
+# @name Ok
+GET HOST/ok
+`
+	for name, tt := range map[string]struct {
+		steps string
+		err   string
+		sent  int
+	}{
+		"step":            {steps: "# @step using=Ok\n# @step using=Del", err: `workflow w: step 2: request "Del" matched 2 entries`},
+		"if branch":       {steps: "# @step using=Ok\n# @if false run=DEL", err: `step 2: request "DEL" matched 2 entries`},
+		"else branch":     {steps: "# @if true run=Ok\n# @else run=Del", err: `step 1: request "Del" matched 2 entries`},
+		"case branch":     {steps: "# @switch 1\n# @case 2 run=Del", err: `step 1: request "Del" matched 2 entries`},
+		"missing":         {steps: "# @step using=\"login timeout\"", err: `request "login timeout" not found`},
+		"other name used": {steps: "# @step using=ok", sent: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var sent atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { sent.Add(1) }))
+			defer srv.Close()
+			src := "### w\n# @workflow w on-failure=continue\n" + tt.steps + "\n" + strings.ReplaceAll(
+				reqs,
+				"HOST",
+				srv.URL,
+			)
+			pl, err := Build(Options{
+				FilePath:    filepath.Join(t.TempDir(), "w.http"),
+				FileContent: []byte(src),
+				Select:      Select{Workflow: "w"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = RunPlan(t.Context(), pl)
+			if int(sent.Load()) != tt.sent {
+				t.Errorf("sent %d requests, want %d", sent.Load(), tt.sent)
+			}
+			if tt.err == "" && err != nil ||
+				tt.err != "" && (!IsUsageError(err) || !strings.Contains(err.Error(), tt.err)) {
+				t.Errorf("error = %v, want a usage error with %q", err, tt.err)
+			}
+		})
+	}
+}

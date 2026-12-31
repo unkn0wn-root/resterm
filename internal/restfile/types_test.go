@@ -50,3 +50,17 @@ func TestInteractiveWebSocket(t *testing.T) {
 		})
 	}
 }
+
+func TestFindRequestGuardsNilAndBlank(t *testing.T) {
+	t.Parallel()
+	if _, err := (*Document)(nil).FindRequest("a"); err == nil {
+		t.Fatal("nil Document.FindRequest returned nil error")
+	}
+	doc := &Document{Requests: []*Request{{Method: "GET", URL: "https://example.com"}}}
+	if _, err := doc.FindRequest(""); err == nil {
+		t.Fatal("FindRequest(\"\") matched unnamed request, want error")
+	}
+	if _, err := doc.FindRequest("   "); err == nil {
+		t.Fatal("FindRequest(\"   \") matched unnamed request, want error")
+	}
+}
