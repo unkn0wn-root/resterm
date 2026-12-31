@@ -304,3 +304,107 @@ POST HOST/a
 		}
 	})
 }
+
+func TestWorkflowPreLoopRunVarsAndPendingErrors(t *testing.T) {
+	t.Run("skip-if sees independent run var even when step var waits for loop item", func(t *testing.T) {
+		got, passed, report := runFlow(t, `### flow
+# @workflow w
+# @skip-if vars.get("skip") == "yes"
+# @step using=Del vars.request.id="{{= user.id }}"
+# @step using=Get
+
+### Del
+# @name Del
+# @for-each [{id: 1}] as user
+# @run var built = {{vars.request.id}}
+# @run var skip = yes
+DELETE HOST/del/{{built}}
+
+### Get
+# @name Get
+GET HOST/get
+`)
+		if want := []string{"GET /get"}; !passed || !slices.Equal(got, want) {
+			t.Fatalf("sent %q, passed %v, want %q:\n%s", got, passed, want, report)
+		}
+	})
+
+	t.Run("for-each list sees independent run var when step var waits for loop item", func(t *testing.T) {
+		got, passed, report := runFlow(t, `### flow
+# @workflow w
+# @step using=A vars.request.id="{{= user.id }}"
+
+### A
+# @name A
+# @for-each json.parse(vars.get("items")) as user
+# @run var built = {{vars.request.id}}
+# @run var items = [{"id": 1}, {"id": 2}]
+POST HOST/a
+
+{{built}}|{{vars.request.id}}
+`)
+		if want := []string{"POST /a 1|1", "POST /a 1|2"}; !passed || !slices.Equal(got, want) {
+			t.Fatalf("sent %q, passed %v, want %q:\n%s", got, passed, want, report)
+		}
+	})
+
+	t.Run("skip-if reading deferred run var fails instead of sending", func(t *testing.T) {
+		got, passed, report := runFlow(t, `# @file built stale-file-val
+
+### flow
+# @workflow w
+# @skip-if vars.get("built") == "1"
+# @step using=Del vars.request.id="{{= user.id }}"
+
+### Del
+# @name Del
+# @for-each [{id: 1}] as user
+# @run var built = {{vars.request.id}}
+DELETE HOST/del/{{built}}
+`)
+		if passed || len(got) != 0 {
+			t.Fatalf("sent %q, passed %v, want error before sending DELETE:\n%s", got, passed, report)
+		}
+	})
+
+	t.Run("for-each reading deferred run var fails", func(t *testing.T) {
+		got, passed, report := runFlow(t, `### flow
+# @workflow w
+# @step using=Del vars.request.id="{{= user.id }}"
+
+### Del
+# @name Del
+# @for-each json.parse(vars.get("built")) as user
+# @run var built = {{vars.request.id}}
+DELETE HOST/del/{{built}}
+`)
+		if passed || len(got) != 0 {
+			t.Fatalf("sent %q, passed %v, want error before sending DELETE:\n%s", got, passed, report)
+		}
+	})
+
+	t.Run("independent uuid run var evaluated pre-loop stays pinned across iterations", func(t *testing.T) {
+		got, passed, report := runFlow(t, `### flow
+# @workflow w
+# @when vars.get("batch") != ""
+# @step using=A vars.request.id="{{= user.id }}"
+
+### A
+# @name A
+# @for-each [{id: 1}, {id: 2}] as user
+# @run var batch = {{$uuid}}
+# @run var built = {{batch}}:{{vars.request.id}}
+POST HOST/a
+
+{{batch}}|{{built}}
+`)
+		if !passed || len(got) != 2 {
+			t.Fatalf("sent %q, passed %v:\n%s", got, passed, report)
+		}
+		p0 := strings.Split(strings.TrimPrefix(got[0], "POST /a "), "|")
+		p1 := strings.Split(strings.TrimPrefix(got[1], "POST /a "), "|")
+		if len(p0) != 2 || len(p1) != 2 || p0[0] != p1[0] || p0[1] != p0[0]+":1" || p1[1] != p0[0]+":1" {
+			t.Fatalf("sent %q, want one pinned batch uuid across iterations", got)
+		}
+	})
+}

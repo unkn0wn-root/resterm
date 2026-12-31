@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
+	rqeng "github.com/unkn0wn-root/resterm/internal/engine/request"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/rts"
@@ -24,7 +25,7 @@ func TestEvalConditionErrorCarriesSource(t *testing.T) {
 
 	rq := model.requestSvc(httpx.Options{})
 	_, _, err := rq.EvalCondition(
-		context.Background(), rq.RunDoc(doc), req, testEnv(""), "", spec, nil, rts.Locals{},
+		context.Background(), rq.RunDoc(doc), req, testEnv(""), "", spec, rqeng.RunScope{}, rts.Locals{},
 	)
 	if err == nil {
 		t.Fatalf("expected @when condition error")

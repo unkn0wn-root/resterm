@@ -212,7 +212,6 @@ func (r *wfRun) runReqStep(
 		return r.failStep(ctx, step, req, branch, diag.WrapAs(diag.ClassScript, err, directive.ForEach.Tag()))
 	}
 
-	// Don't cache a failure before the first loop item is available.
 	sv, err := r.stepScope(ctx, step, req, loopItem{}, spec != nil)
 	if err != nil {
 		return r.failStep(ctx, step, req, branch, err)
@@ -232,7 +231,7 @@ func (r *wfRun) runReqStep(
 			r.pl.Run.Env,
 			baseDir(r.pl.Doc),
 			step.When,
-			sv.vars,
+			sv.scope,
 			loc,
 		)
 		if err != nil {
@@ -273,7 +272,7 @@ func (r *wfRun) runReqStep(
 		r.pl.Run.Env,
 		baseDir(r.pl.Doc),
 		*spec,
-		sv.vars,
+		sv.scope,
 		rts.Locals{},
 	)
 	if err != nil {
@@ -331,7 +330,7 @@ func (r *wfRun) runReqStep(
 				r.pl.Run.Env,
 				baseDir(r.pl.Doc),
 				step.When,
-				loop.vars,
+				loop.scope,
 				loc,
 			)
 			if err != nil {
@@ -494,7 +493,7 @@ func (r *wfRun) runBranch(
 	eval := func() {
 		sc.Overlay, _ = r.dep.EvalOverlay(ctx, r.doc, req, r.pl.Run.Env, sc, step.Line, rts.Locals{})
 	}
-	if set, ok := r.reqRunVars[req]; ok {
+	if set, ok := r.reqRunVars[req]; ok && set.complete(len(req.RunVars)) {
 		if set.err != nil {
 			return r.failStep(ctx, step, req, branch, set.err)
 		}
@@ -502,7 +501,7 @@ func (r *wfRun) runBranch(
 		if hasPending() {
 			eval()
 		}
-	} else if err := r.evalReqRunVars(ctx, req, &sc, hasPending, eval); err != nil {
+	} else if err := r.evalReqRunVars(ctx, req, &sc, false, hasPending, eval); err != nil {
 		return r.failStep(ctx, step, req, branch, err)
 	}
 	out, err := r.executeStepRequest(ctx, step, req, branch, 0, 0, sc, rts.Locals{})
@@ -604,24 +603,27 @@ func (r *wfRun) stepScope(
 	}
 
 	if req != nil {
-		if set, ok := r.reqRunVars[req]; ok {
+		if set, ok := r.reqRunVars[req]; ok && set.complete(len(req.RunVars)) {
 			if set.err != nil {
 				return stepValues{}, set.err
 			}
 			sc.RunVars = set.vals
 			eval()
 		} else {
+			if ok {
+				sc.RunVars = set.vals
+				sc.Pending = set.pending.Clone()
+			}
 			eval()
-			if !preLoop || errs.Len() == 0 {
-				if err := r.evalReqRunVars(
-					ctx,
-					req,
-					&sc,
-					func() bool { return errs.Len() > 0 },
-					eval,
-				); err != nil {
-					return stepValues{}, err
-				}
+			if err := r.evalReqRunVars(
+				ctx,
+				req,
+				&sc,
+				preLoop,
+				func() bool { return errs.Len() > 0 },
+				eval,
+			); err != nil {
+				return stepValues{}, err
 			}
 		}
 	} else {
@@ -634,8 +636,14 @@ func (r *wfRun) stepScope(
 		// A workflow default can reference a response that hasn't arrived yet.
 		// Only fail the step for its own assignments.
 		if err, ok := errs.Get(name); ok {
-			if byStep && sc.Err == nil {
-				sc.Err = err
+			if byStep {
+				if sc.Err == nil {
+					sc.Err = err
+				}
+				if preLoop {
+					sc.Pending.Set(name, err)
+					sc.Overlay.Set(name, vars.Value{Missing: true})
+				}
 			}
 			continue
 		}

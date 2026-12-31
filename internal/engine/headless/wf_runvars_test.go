@@ -193,3 +193,84 @@ GET %[1]s/fetch/{{suffix}}
 		t.Fatalf("sent %v, want %v", sent, want)
 	}
 }
+
+func TestWorkflowPreLoopPendingDoesNotPoisonOverlayOrShadowing(t *testing.T) {
+	t.Run("dependent step overlay is not poisoned by cached pending", func(t *testing.T) {
+		var log pathLog
+		srv := log.server(t)
+		doc := parseRunVarDoc(t, fmt.Sprintf(`# @workflow w
+# @step using=A vars.request.id="{{= user.id }}" vars.request.tag="{{= vars.get('vars.request.id') + ':' + user.id }}"
+
+### A
+# @name A
+# @for-each [{id: "1"}] as user
+# @run var built = {{vars.request.tag}}
+POST %s/{{built}}
+`, srv.URL))
+
+		out, err := New(engine.Config{}).ExecuteWorkflow(doc, &doc.Workflows[0], testSelection(""))
+		if err != nil {
+			t.Fatalf("ExecuteWorkflow: %v", err)
+		}
+		if !out.Success {
+			t.Fatalf("workflow failed: %s", out.Summary)
+		}
+		if got := log.take(); strings.Join(got, " ") != "/1:1" {
+			t.Fatalf("sent %v, want [/1:1]", got)
+		}
+	})
+
+	t.Run("deferred run vars keep shadowing file vars during cached resumption", func(t *testing.T) {
+		var log pathLog
+		srv := log.server(t)
+		doc := parseRunVarDoc(t, fmt.Sprintf(`# @file c stale-file-c
+
+# @workflow w
+# @step using=A vars.request.id="{{= user.id }}" vars.request.mid="{{= user.id }}:{{b}}" vars.request.after="{{= user.id }}:{{c}}"
+
+### A
+# @name A
+# @for-each [{id: "1"}] as user
+# @run var b = {{vars.request.id}}
+# @run var c = {{vars.request.mid}}-done
+POST %s/{{vars.request.after}}/{{c}}
+`, srv.URL))
+
+		out, err := New(engine.Config{}).ExecuteWorkflow(doc, &doc.Workflows[0], testSelection(""))
+		if err != nil {
+			t.Fatalf("ExecuteWorkflow: %v", err)
+		}
+		if !out.Success {
+			t.Fatalf("workflow failed: %s", out.Summary)
+		}
+		if got := log.take(); strings.Join(got, " ") != "/1:1:1-done/1:1-done" {
+			t.Fatalf("sent %v, want [/1:1:1-done/1:1-done]", got)
+		}
+	})
+
+	t.Run("vars.has fails closed on deferred run var before loop", func(t *testing.T) {
+		var log pathLog
+		srv := log.server(t)
+		doc := parseRunVarDoc(t, fmt.Sprintf(`# @workflow w
+# @skip-if vars.has("built")
+# @step using=A vars.request.id="{{= user.id }}"
+
+### A
+# @name A
+# @for-each [{id: "1"}] as user
+# @run var built = {{vars.request.id}}
+DELETE %s/item
+`, srv.URL))
+
+		out, err := New(engine.Config{}).ExecuteWorkflow(doc, &doc.Workflows[0], testSelection(""))
+		if err != nil {
+			t.Fatalf("ExecuteWorkflow: %v", err)
+		}
+		if out.Success {
+			t.Fatalf("expected failure on vars.has of deferred @run var, got success")
+		}
+		if got := log.take(); len(got) != 0 {
+			t.Fatalf("sent %v, want nothing sent", got)
+		}
+	})
+}

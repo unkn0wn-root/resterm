@@ -271,17 +271,18 @@ func (e *Engine) rtsExtensions() rts.Extensions {
 
 // ExprInput contains the request data available to a {{= expr }} expression.
 type ExprInput struct {
-	Doc      *restfile.Document
-	file     *rts.File
-	Req      *restfile.Request
-	Env      vars.ResolvedEnv
-	Base     string
-	Vars     map[string]string
-	Response *rtshost.Response
-	Stream   *rtshost.Stream
-	Locals   rts.Locals
-	globals  vars.Globals
-	pending  vars.NameMap[struct{}]
+	Doc         *restfile.Document
+	file        *rts.File
+	Req         *restfile.Request
+	Env         vars.ResolvedEnv
+	Base        string
+	Vars        map[string]string
+	Response    *rtshost.Response
+	Stream      *rtshost.Stream
+	Locals      rts.Locals
+	globals     vars.Globals
+	pending     vars.NameMap[struct{}]
+	pendingErrs vars.NameMap[error]
 }
 
 // EvalInput is one expression evaluation. Expr is the source to evaluate, Site
@@ -295,6 +296,7 @@ type EvalInput struct {
 	Site    string
 	Pos     rts.Pos
 	Vars    map[string]string
+	Resolve vars.Lookup
 	Locals  rts.Locals
 	globals vars.Globals
 	expand  prerequest.ExpandFunc
@@ -341,7 +343,7 @@ func (e *Engine) ExprEvalWithOptions(
 			req:     in.Req,
 			base:    in.Base,
 			vars:    vv,
-			resolve: pendingLookup(in.pending, look),
+			resolve: chainLookup(RunScope{Pending: in.pendingErrs}.PendingLookup(), pendingLookup(in.pending, look)),
 			site:    "{{= " + expr + " }}",
 			// res binds response. resp remains the previous response used by last.
 			res:    in.Response,
@@ -368,6 +370,22 @@ func pendingLookup(pending vars.NameMap[struct{}], look vars.Lookup) vars.Lookup
 			return "", false, nil
 		}
 		return look(name)
+	}
+}
+
+func chainLookup(first, next vars.Lookup) vars.Lookup {
+	switch {
+	case first == nil:
+		return next
+	case next == nil:
+		return first
+	default:
+		return func(name string) (string, bool, error) {
+			if v, ok, err := first(name); ok || err != nil {
+				return v, ok, err
+			}
+			return next(name)
+		}
 	}
 }
 
@@ -416,6 +434,7 @@ func (e *Engine) rtsEvalValue(ctx context.Context, in EvalInput) (rts.Value, err
 		env:     in.Env,
 		base:    in.Base,
 		vars:    vv,
+		resolve: in.Resolve,
 		globals: in.globals,
 		expand:  in.expand,
 		site:    in.Site,
@@ -448,6 +467,17 @@ type ForEachSpec struct {
 	Line int
 }
 
+func (e *Engine) runEvalScope(
+	doc *restfile.Document,
+	req *restfile.Request,
+	env vars.ResolvedEnv,
+	sc RunScope,
+) evalScope {
+	es := e.storedScope(doc, env, e.collectVariables(doc, req, env, execVars{RunScope: sc}))
+	es.resolve = sc.PendingLookup()
+	return es
+}
+
 func (e *Engine) EvalCondition(
 	ctx context.Context,
 	d RunDoc,
@@ -455,11 +485,11 @@ func (e *Engine) EvalCondition(
 	src vars.Environment,
 	base string,
 	spec *restfile.ConditionSpec,
-	vv map[string]string,
+	sc RunScope,
 	locals rts.Locals,
 ) (bool, string, error) {
 	env := ResolveEnvironment(src, d.Doc, req)
-	return e.evalCondition(ctx, d.Doc, d.File, req, env, base, spec, e.storedScope(d.Doc, env, vv), locals)
+	return e.evalCondition(ctx, d.Doc, d.File, req, env, base, spec, e.runEvalScope(d.Doc, req, env, sc), locals)
 }
 
 func (e *Engine) evalCondition(
@@ -491,6 +521,7 @@ func (e *Engine) evalCondition(
 		Site:    tag + " " + flat,
 		Pos:     rtsPosForLineCol(file, req, spec.Line, spec.Col),
 		Vars:    sc.vars,
+		Resolve: sc.resolve,
 		Locals:  locals,
 		globals: sc.globals,
 	})
@@ -512,7 +543,7 @@ func (e *Engine) EvalForEachItems(
 	src vars.Environment,
 	base string,
 	spec ForEachSpec,
-	vv map[string]string,
+	sc RunScope,
 	locals rts.Locals,
 ) ([]rts.Value, error) {
 	expr := strings.TrimSpace(spec.Expr)
@@ -520,7 +551,7 @@ func (e *Engine) EvalForEachItems(
 		return nil, fmt.Errorf("@for-each expression missing")
 	}
 	env := ResolveEnvironment(src, d.Doc, req)
-	sc := e.storedScope(d.Doc, env, vv)
+	es := e.runEvalScope(d.Doc, req, env, sc)
 	val, err := e.rtsEvalValue(ctx, EvalInput{
 		RunDoc:  d,
 		Req:     req,
@@ -529,9 +560,10 @@ func (e *Engine) EvalForEachItems(
 		Expr:    expr,
 		Site:    directive.ForEach.Tag() + " " + str.FoldLines(expr),
 		Pos:     d.At(req, spec.Line),
-		Vars:    sc.vars,
+		Vars:    es.vars,
+		Resolve: es.resolve,
 		Locals:  locals,
-		globals: sc.globals,
+		globals: es.globals,
 	})
 	if err != nil {
 		return nil, err

@@ -347,7 +347,7 @@ func (d *fakeDep) EvalCondition(
 	env vars.Environment,
 	base string,
 	spec *restfile.ConditionSpec,
-	vv map[string]string,
+	sc request.RunScope,
 	locals rts.Locals,
 ) (bool, string, error) {
 	if spec == nil || strings.TrimSpace(spec.Expression) == "" {
@@ -370,7 +370,7 @@ func (d *fakeDep) EvalForEachItems(
 	env vars.Environment,
 	base string,
 	spec request.ForEachSpec,
-	vv map[string]string,
+	sc request.RunScope,
 	locals rts.Locals,
 ) ([]rts.Value, error) {
 	if items := d.each[strings.TrimSpace(spec.Expr)]; len(items) > 0 {

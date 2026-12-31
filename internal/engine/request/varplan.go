@@ -112,7 +112,7 @@ func (e *Engine) layerPlan(src varSources, env vars.ResolvedEnv, consts []variab
 	plan.add(sourceConst, consts)
 	plan.addLiteral(sourceScript, src.run.scripts)
 	plan.add(sourceWorkflow, entries(sourceWorkflow, src, refs))
-	plan.addLiteral(sourceRun, src.run.RunVars)
+	plan.add(sourceRun, runVarEntries(src.run.RunVars, src.run.Pending))
 	plan.add(sourceRequestCapture, nil)
 	plan.add(sourceRequest, entries(sourceRequest, src, refs))
 	plan.add(sourceRuntimeGlobal, literalEntries(globalValues(src.globals)))
@@ -138,6 +138,25 @@ func (p *variablePlan) addLiteral(source variableSource, vals vars.NameMap[strin
 		out.Set(name, vars.Value{Text: v})
 	}
 	p.layers = append(p.layers, variableLayer{source: source, vals: out})
+}
+
+func runVarEntries(vals vars.NameMap[string], pending vars.NameMap[error]) []variableEntry {
+	if vals.Len() == 0 && pending.Len() == 0 {
+		return nil
+	}
+	out := make([]variableEntry, 0, vals.Len()+pending.Len())
+	for name, v := range vals.All() {
+		if pending.Has(name) {
+			continue
+		}
+		out = append(out, variableEntry{name: name, val: vars.Value{Text: v}})
+	}
+	for name, err := range pending.All() {
+		if err != nil {
+			out = append(out, variableEntry{name: name, val: vars.Value{Missing: true}})
+		}
+	}
+	return out
 }
 
 func (p *variablePlan) overlay(source variableSource, vals vars.NameMap[string]) {

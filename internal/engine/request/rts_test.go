@@ -638,7 +638,7 @@ GET https://example.com
 		testEnv(""),
 		"",
 		ForEachSpec{Expr: "missing.value", Line: 2},
-		nil,
+		RunScope{},
 		rts.Locals{},
 	)
 	if err == nil {

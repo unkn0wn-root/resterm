@@ -47,7 +47,7 @@ type Dep interface {
 		env vars.Environment,
 		base string,
 		spec *restfile.ConditionSpec,
-		vv map[string]string,
+		sc request.RunScope,
 		locals rts.Locals,
 	) (bool, string, error)
 	EvalForEachItems(
@@ -57,7 +57,7 @@ type Dep interface {
 		env vars.Environment,
 		base string,
 		spec request.ForEachSpec,
-		vv map[string]string,
+		sc request.RunScope,
 		locals rts.Locals,
 	) ([]rts.Value, error)
 	EvalValue(ctx context.Context, in request.EvalInput) (rts.Value, error)

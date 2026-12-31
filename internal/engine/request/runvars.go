@@ -15,8 +15,22 @@ import (
 type RunScope struct {
 	Overlay vars.NameMap[vars.Value]
 	RunVars vars.NameMap[string]
+	// Pending blocks fallback to an outer scope until the loop binds its item.
+	Pending vars.NameMap[error]
 	// Err applies only if the request passes its conditions.
 	Err error
+}
+
+func (sc RunScope) PendingLookup() vars.Lookup {
+	if sc.Pending.Len() == 0 {
+		return nil
+	}
+	return func(name string) (string, bool, error) {
+		if err, ok := sc.Pending.Get(name); ok {
+			return "", false, err
+		}
+		return "", false, nil
+	}
 }
 
 // EvalOverlay uses one resolver so shared references expand once.
