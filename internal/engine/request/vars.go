@@ -198,14 +198,13 @@ func (e *Engine) buildResolver(
 		run:     run,
 	})
 	in := ExprInput{
-		Doc:         doc,
-		file:        file,
-		Req:         req,
-		Env:         env,
-		Base:        base,
-		Locals:      locals,
-		globals:     effectiveGlobalValues(doc, globs, env.Refs()),
-		pendingErrs: run.Pending,
+		Doc:     doc,
+		file:    file,
+		Req:     req,
+		Env:     env,
+		Base:    base,
+		Locals:  locals,
+		globals: effectiveGlobalValues(doc, globs, env.Refs()),
 	}
 	return e.planResolver(ctx, plan, in, ExprEvalOptions{})
 }

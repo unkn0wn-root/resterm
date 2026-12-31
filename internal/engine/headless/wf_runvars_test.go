@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -273,4 +274,111 @@ DELETE %s/item
 			t.Fatalf("sent %v, want nothing sent", got)
 		}
 	})
+}
+
+// A request's @run value hides the same name in every outer scope, from the first
+// step that uses it. @const wins over both.
+func TestRequestRunVarHidesOuterScopes(t *testing.T) {
+	const (
+		file     = "# @file region outer\n"
+		both     = "\n# @run var region = outer"
+		region   = "region = east"
+		template = "{{region}}"
+		get      = `"{{= vars.get('region') }}"`
+	)
+	step := func(value string) string { return "# @step using=A vars.request.x=" + value }
+	for name, tt := range map[string]struct {
+		top   string // before the workflow
+		wf    string // after its name
+		step  string
+		decls []string
+		req   string // before the request line
+		url   string
+		want  string
+		fail  string
+	}{
+		"workflow":              {wf: both, step: step(template), decls: []string{region}, want: "/east/east"},
+		"file":                  {top: file, step: step(template), decls: []string{region}, want: "/east/east"},
+		"global":                {top: "# @global region outer\n", step: step(template), decls: []string{region}, want: "/east/east"},
+		"request variable":      {step: step(template), req: "# @var request region outer\n", decls: []string{region}, want: "/east/east"},
+		"constant":              {top: "# @const region c\n", step: step(template), decls: []string{region}, want: "/c/c"},
+		"expression":            {top: file, step: step(get), decls: []string{region}, want: "/east/east"},
+		"expression, workflow":  {wf: both, step: step(get), decls: []string{region}, want: "/east/east"},
+		"fallback":              {top: file, step: step(`"{{= vars.get('region') ?? 'none' }}"`), decls: []string{region}, want: "/east/east"},
+		"has":                   {step: step(`"{{= vars.has('region') }}"`), decls: []string{region}, want: "/true/east"},
+		"value of the workflow": {wf: " vars.workflow.x={{region}}" + both, step: "# @step using=A", decls: []string{region}, url: "/{{vars.workflow.x}}/{{region}}", want: "/east/east"},
+		"other name":            {wf: both, step: step(template), decls: []string{"zone = z"}, want: "/outer/outer"},
+
+		"builds on the outer value":    {wf: both, step: step(template), decls: []string{"region = {{region}}-2"}, want: "/outer-2/outer-2"},
+		"read above its declaration":   {wf: both, step: step(template), decls: []string{"a = {{region}}", region}, url: "/{{vars.request.x}}/{{a}}", want: "/east/outer"},
+		"read below, through the step": {wf: both, step: step(template), decls: []string{region, "a = {{vars.request.x}}"}, url: "/{{vars.request.x}}/{{a}}", want: "/east/east"},
+		"read above, through the step": {
+			wf: both, step: step(template), decls: []string{"a = {{vars.request.x}}", region},
+			fail: "@run var a: expand vars.request.x: @run var region has no value yet",
+		},
+		"read above, in an expression": {
+			wf: both, step: step(template), decls: []string{"a = {{= vars.get('vars.request.x') ?? 'none' }}", region},
+			fail: "@run var region has no value yet",
+		},
+
+		"loop on the step": {
+			wf: both, step: "# @for-each [vars.get('region')] as i\n" + step("{{region}}-{{vars.request.i}}"),
+			decls: []string{region}, want: "/east-east/east",
+		},
+		"loop on the request": {
+			wf: both, step: step(template), decls: []string{region}, req: "# @for-each [vars.get('vars.request.x')] as i\n",
+			url: "/{{vars.request.x}}/{{= i }}", want: "/east/east",
+		},
+		"condition": {top: file, step: "# @when vars.get('vars.request.x') == 'east'\n" + step(template), decls: []string{region}, want: "/east/east"},
+		"skipped":   {top: file, step: "# @skip-if vars.get('vars.request.x') == 'east'\n" + step(template), decls: []string{region}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			url := tt.url
+			if url == "" {
+				url = "/{{vars.request.x}}/{{region}}"
+			}
+			src := tt.top + "### w\n# @workflow w" + tt.wf + "\n" + tt.step + "\n" + tt.step + "\n\n### A\n# @name A\n"
+			for _, d := range tt.decls {
+				src += "# @run var " + d + "\n"
+			}
+			got, passed, report := runFlow(t, src+tt.req+"DELETE HOST"+url+"\n")
+			if tt.fail != "" {
+				if passed || len(got) != 0 || !strings.Contains(report, tt.fail) {
+					t.Fatalf("sent %q, want nothing and %q in:\n%s", got, tt.fail, report)
+				}
+				return
+			}
+			var want []string
+			if tt.want != "" {
+				want = []string{"DELETE " + tt.want, "DELETE " + tt.want}
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("sent %q, want %q:\n%s", got, want, report)
+			}
+		})
+	}
+}
+
+// The @run value of one request stays out of the others.
+func TestRequestRunVarStaysInItsRequest(t *testing.T) {
+	got, _, report := runFlow(t, `### w
+# @workflow w
+# @run var region = outer
+# @step using=A vars.request.x={{region}}
+# @step using=B vars.request.x={{region}}
+# @step using=A vars.request.x={{region}}
+
+### A
+# @name A
+# @run var region = east
+GET HOST/a/{{vars.request.x}}/{{region}}
+
+### B
+# @name B
+GET HOST/b/{{vars.request.x}}/{{region}}
+`)
+	want := []string{"GET /a/east/east", "GET /b/outer/outer", "GET /a/east/east"}
+	if !slices.Equal(got, want) {
+		t.Errorf("sent %q, want %q:\n%s", got, want, report)
+	}
 }

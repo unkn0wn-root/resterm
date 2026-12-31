@@ -271,18 +271,17 @@ func (e *Engine) rtsExtensions() rts.Extensions {
 
 // ExprInput contains the request data available to a {{= expr }} expression.
 type ExprInput struct {
-	Doc         *restfile.Document
-	file        *rts.File
-	Req         *restfile.Request
-	Env         vars.ResolvedEnv
-	Base        string
-	Vars        map[string]string
-	Response    *rtshost.Response
-	Stream      *rtshost.Stream
-	Locals      rts.Locals
-	globals     vars.Globals
-	pending     vars.NameMap[struct{}]
-	pendingErrs vars.NameMap[error]
+	Doc      *restfile.Document
+	file     *rts.File
+	Req      *restfile.Request
+	Env      vars.ResolvedEnv
+	Base     string
+	Vars     map[string]string
+	Response *rtshost.Response
+	Stream   *rtshost.Stream
+	Locals   rts.Locals
+	globals  vars.Globals
+	pending  vars.NameMap[struct{}]
 }
 
 // EvalInput is one expression evaluation. Expr is the source to evaluate, Site
@@ -343,7 +342,7 @@ func (e *Engine) ExprEvalWithOptions(
 			req:     in.Req,
 			base:    in.Base,
 			vars:    vv,
-			resolve: chainLookup(RunScope{Pending: in.pendingErrs}.PendingLookup(), pendingLookup(in.pending, look)),
+			resolve: pendingLookup(in.pending, look),
 			site:    "{{= " + expr + " }}",
 			// res binds response. resp remains the previous response used by last.
 			res:    in.Response,
@@ -370,22 +369,6 @@ func pendingLookup(pending vars.NameMap[struct{}], look vars.Lookup) vars.Lookup
 			return "", false, nil
 		}
 		return look(name)
-	}
-}
-
-func chainLookup(first, next vars.Lookup) vars.Lookup {
-	switch {
-	case first == nil:
-		return next
-	case next == nil:
-		return first
-	default:
-		return func(name string) (string, bool, error) {
-			if v, ok, err := first(name); ok || err != nil {
-				return v, ok, err
-			}
-			return next(name)
-		}
 	}
 }
 
@@ -474,7 +457,7 @@ func (e *Engine) runEvalScope(
 	sc RunScope,
 ) evalScope {
 	es := e.storedScope(doc, env, e.collectVariables(doc, req, env, execVars{RunScope: sc}))
-	es.resolve = sc.PendingLookup()
+	es.resolve = sc.missing
 	return es
 }
 

@@ -15,22 +15,30 @@ import (
 type RunScope struct {
 	Overlay vars.NameMap[vars.Value]
 	RunVars vars.NameMap[string]
-	// Pending blocks fallback to an outer scope until the loop binds its item.
+	// Pending holds the @run names that have no value yet, and why. They hide the
+	// same names in outer scopes.
 	Pending vars.NameMap[error]
 	// Err applies only if the request passes its conditions.
 	Err error
 }
 
-func (sc RunScope) PendingLookup() vars.Lookup {
-	if sc.Pending.Len() == 0 {
-		return nil
+// Hold makes the overlay values in errs missing, so a reader fails with their
+// error instead of working them out again. The original of sc keeps its text.
+func (sc RunScope) Hold(errs vars.NameMap[error]) RunScope {
+	sc.Overlay = sc.Overlay.Clone()
+	for name, err := range errs.All() {
+		sc.Overlay.Set(name, vars.Value{Missing: true, Err: err})
 	}
-	return func(name string) (string, bool, error) {
-		if err, ok := sc.Pending.Get(name); ok {
-			return "", false, err
-		}
-		return "", false, nil
+	return sc
+}
+
+// missing fails for a name that has no value yet.
+func (sc RunScope) missing(name string) (string, bool, error) {
+	if v, ok := sc.Overlay.Get(name); ok {
+		return "", false, v.Err
 	}
+	err, _ := sc.Pending.Get(name)
+	return "", false, err
 }
 
 // EvalOverlay uses one resolver so shared references expand once.

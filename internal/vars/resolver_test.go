@@ -831,3 +831,30 @@ func TestResolverReadsTheOldValueOfAName(t *testing.T) {
 		})
 	}
 }
+
+// A missing value hides the one below it, and its reader gets the reason if there is one.
+func TestResolverReportsWhyAValueIsMissing(t *testing.T) {
+	why := errors.New("no value yet")
+	res := NewResolver(
+		NewValueMapTemplateProvider("inner", CollectNames(map[string]Value{
+			"a": {Missing: true, Err: why},
+			"b": {Text: "{{a}}!"},
+			"c": {Missing: true},
+		})),
+		NewValueMapTemplateProvider(
+			"outer",
+			CollectNames(map[string]Value{"a": {Text: "outer"}, "c": {Text: "outer"}}),
+		),
+	)
+	for _, text := range []string{"{{a}}", "{{b}}"} {
+		if got, err := res.ExpandTemplates(text); !errors.Is(err, why) {
+			t.Errorf("%s = %q, %v, want the reason", text, got, err)
+		}
+	}
+	if _, ok, err := res.ResolveExpr("a"); ok || !errors.Is(err, why) {
+		t.Errorf("ResolveExpr(a) = %v, %v, want the reason", ok, err)
+	}
+	if _, ok, err := res.ResolveExpr("c"); ok || err != nil {
+		t.Errorf("ResolveExpr(c) = %v, %v, want it undefined", ok, err)
+	}
+}

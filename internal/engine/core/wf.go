@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -479,26 +480,7 @@ func (r *wfRun) runBranch(
 	branch string,
 	sc request.RunScope,
 ) (bool, error) {
-	hasPending := func() bool {
-		for _, v := range sc.Overlay.All() {
-			if !v.Final {
-				return true
-			}
-		}
-		return false
-	}
-	eval := func() {
-		sc.Overlay, _ = r.dep.EvalOverlay(ctx, r.doc, req, r.pl.Run.Env, sc, step.Line, rts.Locals{})
-	}
-	if set, ok := r.reqRunVars[req]; ok && set.complete(len(req.RunVars)) {
-		if set.err != nil {
-			return r.failStep(ctx, step, req, branch, set.err)
-		}
-		sc.RunVars = set.vals
-		if hasPending() {
-			eval()
-		}
-	} else if err := r.evalReqRunVars(ctx, req, &sc, false, hasPending, eval); err != nil {
+	if _, err := r.resolve(ctx, step, req, &sc, rts.Locals{}, false); err != nil {
 		return r.failStep(ctx, step, req, branch, err)
 	}
 	out, err := r.executeStepRequest(ctx, step, req, branch, 0, 0, sc, rts.Locals{})
@@ -594,39 +576,12 @@ func (r *wfRun) stepScope(
 		sc.Overlay.Set(name, val)
 	}
 
-	var errs vars.NameMap[error]
-	eval := func() {
-		sc.Overlay, errs = r.dep.EvalOverlay(ctx, r.doc, req, r.pl.Run.Env, sc, step.Line, item.locals)
+	errs, err := r.resolve(ctx, step, req, &sc, item.locals, preLoop)
+	if err != nil {
+		return stepValues{}, err
 	}
 
-	if req != nil {
-		if set, ok := r.reqRunVars[req]; ok && set.complete(len(req.RunVars)) {
-			if set.err != nil {
-				return stepValues{}, set.err
-			}
-			sc.RunVars = set.vals
-			eval()
-		} else {
-			if ok {
-				sc.RunVars = set.vals
-				sc.Pending = set.pending.Clone()
-			}
-			eval()
-			if err := r.evalReqRunVars(
-				ctx,
-				req,
-				&sc,
-				preLoop,
-				func() bool { return errs.Len() > 0 },
-				eval,
-			); err != nil {
-				return stepValues{}, err
-			}
-		}
-	} else {
-		eval()
-	}
-
+	var waiting vars.NameMap[error]
 	var wfVars vars.NameMap[vars.Value]
 	for name, val := range sc.Overlay.Sorted() {
 		_, byStep := step.Vars[name]
@@ -634,19 +589,17 @@ func (r *wfRun) stepScope(
 		// Only fail the step for its own assignments.
 		if err, ok := errs.Get(name); ok {
 			if byStep {
-				if sc.Err == nil {
-					sc.Err = err
-				}
-				if preLoop {
-					sc.Pending.Set(name, err)
-					sc.Overlay.Set(name, vars.Value{Missing: true})
-				}
+				sc.Err = cmp.Or(sc.Err, err)
+				waiting.Set(name, err)
 			}
 			continue
 		}
 		if restfile.IsWorkflowScopedVar(name) && (byStep || item.text.Has(name)) {
 			wfVars.Set(name, val)
 		}
+	}
+	if preLoop {
+		sc = sc.Hold(waiting)
 	}
 	return stepValues{
 		scope:  sc,

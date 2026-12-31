@@ -20,6 +20,8 @@ type Value struct {
 	Text string
 	// Missing claims the name without allowing fallback to another provider.
 	Missing bool
+	// Err is why the value is missing, if a reader should fail with it.
+	Err error
 	// Final prevents another round of template expansion.
 	Final bool
 	// Old lets a variable refer directly to its previous value.
@@ -187,7 +189,7 @@ func (r *Resolver) resolve(
 	}
 	if hit.val.Missing {
 		r.traceHit(name, hit, "", true)
-		return "", false, nil
+		return "", false, hit.val.Err
 	}
 
 	variable := hit.key()

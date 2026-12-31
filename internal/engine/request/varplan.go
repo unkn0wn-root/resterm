@@ -153,7 +153,7 @@ func runVarEntries(vals vars.NameMap[string], pending vars.NameMap[error]) []var
 	}
 	for name, err := range pending.All() {
 		if err != nil {
-			out = append(out, variableEntry{name: name, val: vars.Value{Missing: true}})
+			out = append(out, variableEntry{name: name, val: vars.Value{Missing: true, Err: err}})
 		}
 	}
 	return out
@@ -220,6 +220,9 @@ func (p variablePlan) scriptValues() (map[string]string, vars.NameMap[struct{}])
 			if seen.Has(name) {
 				continue
 			}
+			if val.Missing && val.Err != nil {
+				pending.Set(name, struct{}{})
+			}
 			if !val.Missing && !val.Final && t.template && vars.HasPlaceholder(val.Text) {
 				if res == nil {
 					res = vars.NewResolver(p.providers()...)
@@ -282,6 +285,7 @@ type declaration struct {
 	authored bool
 	secret   bool
 	old      *vars.Value
+	err      error // why a missing value is missing
 }
 
 // declarations is the one reading of a source, so the variable plan and the
@@ -293,7 +297,7 @@ func declarations(source variableSource, src varSources) []declaration {
 	case sourceWorkflow:
 		out := make([]declaration, 0, src.run.Overlay.Len())
 		for name, v := range src.run.Overlay.All() {
-			out = append(out, declaration{name: name, text: v.Text, authored: !v.Final, old: v.Old})
+			out = append(out, declaration{name: name, text: v.Text, authored: !v.Final, old: v.Old, err: v.Err})
 		}
 		return out
 	case sourceConst:
@@ -350,7 +354,10 @@ func entries(source variableSource, src varSources, refs *vars.EnvRefs) []variab
 			text = pinned
 		}
 		val := vars.Value{Text: text, Final: !d.authored, Old: d.old}
-		if source.traits().allowsEnvRef {
+		switch {
+		case d.err != nil:
+			val = vars.Value{Missing: true, Err: d.err}
+		case source.traits().allowsEnvRef:
 			val = declaredValue(refs, d.authored, text)
 		}
 		out = append(out, variableEntry{name: d.name, val: val})

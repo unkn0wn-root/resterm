@@ -2,27 +2,33 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 
+	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/engine/request"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
+	"github.com/unkn0wn-root/resterm/internal/rts"
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
-// Keep failed results too, so later steps report the same error without retrying.
+// runVarSet holds the @run values that one request sees. Names in waiting have no
+// value yet. A failure is kept, so later steps report it without trying again.
 type runVarSet struct {
 	vals    vars.NameMap[string]
-	done    []bool
-	pending vars.NameMap[error]
+	waiting vars.NameMap[error]
 	err     error
 }
 
-func (s runVarSet) complete(n int) bool {
-	if s.err != nil {
-		return true
+// newRunVarSet starts with every declared name waiting, so nothing reads it from
+// an outer scope before the request has its own value.
+func newRunVarSet(outer vars.NameMap[string], decls []restfile.RunVar) runVarSet {
+	set := runVarSet{vals: outer}
+	for _, d := range decls {
+		set.waiting.Set(d.Name, fmt.Errorf("%s %s has no value yet", directive.RunVarTag, d.Name))
 	}
-	return len(s.done) == n && !slices.Contains(s.done, false)
+	return set
 }
 
 func (r *wfRun) evalWorkflowRunVars(ctx context.Context) {
@@ -40,88 +46,64 @@ func (r *wfRun) evalWorkflowRunVars(ctx context.Context) {
 	)
 }
 
-// The first step to use a request fixes its values for the rest of the run.
-// Retry unresolved step variables between declarations. A step variable
-// can depend on one @run declaration and feed the next.
+// resolve works out the step values in sc together with the @run values of req,
+// because each can read the other. It returns the step values that failed. The
+// first step to use a request fixes its @run values for the rest of the run.
 //
-// Before @for-each binds an item, defer failures so conditions and the
-// loop expression can use the variables that already resolved.
-func (r *wfRun) evalReqRunVars(
+// Before @for-each binds an item, an @run value that fails waits for the first
+// item, so conditions and the loop expression can use the others.
+func (r *wfRun) resolve(
 	ctx context.Context,
+	step restfile.WorkflowStep,
 	req *restfile.Request,
 	sc *request.RunScope,
+	locals rts.Locals,
 	preLoop bool,
-	needsOverlay func() bool,
-	evalOverlay func(),
-) error {
-	wf := r.wfRunVars
-	if wf.err != nil || req == nil {
-		sc.RunVars = wf.vals
-		return wf.err
+) (vars.NameMap[error], error) {
+	var errs vars.NameMap[error]
+	eval := func() {
+		sc.Overlay, errs = r.dep.EvalOverlay(ctx, r.doc, req, r.pl.Run.Env, *sc, step.Line, locals)
 	}
-	set, cached := r.reqRunVars[req]
-	if set.err != nil {
-		sc.RunVars = set.vals
-		return set.err
-	}
-	if cached && set.complete(len(req.RunVars)) {
-		sc.RunVars = set.vals
-		return nil
-	}
-	if len(req.RunVars) == 0 {
-		r.reqRunVars[req] = runVarSet{vals: wf.vals}
-		sc.RunVars = wf.vals
-		return nil
-	}
-	hasOverlay := needsOverlay != nil && needsOverlay()
-	if !cached && !hasOverlay && !preLoop {
-		vals, err := r.dep.EvalRunVars(ctx, r.doc, req, r.pl.Run.Env, *sc, req.RunVars)
-		var done []bool
-		if err == nil {
-			done = slices.Repeat([]bool{true}, len(req.RunVars))
-		}
-		r.reqRunVars[req] = runVarSet{vals: vals, done: done, err: err}
-		sc.RunVars = vals
-		return err
+	if req == nil {
+		eval()
+		return errs, nil
 	}
 
-	vals := wf.vals.Clone()
-	done := make([]bool, len(req.RunVars))
-	var pending vars.NameMap[error]
-	if cached {
-		vals = set.vals.Clone()
-		copy(done, set.done)
-		pending = set.pending.Clone()
+	set, ok := r.reqRunVars[req]
+	if !ok {
+		set = newRunVarSet(r.wfRunVars.vals, req.RunVars)
 	}
-	canDefer := preLoop
-	for i, decl := range req.RunVars {
-		if done[i] {
+	if set.err != nil {
+		return errs, set.err
+	}
+	sc.RunVars, sc.Pending = set.vals, set.waiting
+	eval()
+
+	// A declaration sees the names below it, and its own, in the outer scope.
+	var above vars.NameMap[error]
+	for _, decl := range req.RunVars {
+		if !set.waiting.Has(decl.Name) {
 			continue
 		}
-		pending.Delete(decl.Name)
-		sc.RunVars = vals
-		sc.Pending = pending
-		next, err := r.dep.EvalRunVars(ctx, r.doc, req, r.pl.Run.Env, *sc, req.RunVars[i:i+1])
-		if err != nil {
-			if canDefer && ctx.Err() == nil {
-				pending.Set(decl.Name, err)
-				continue
-			}
-			r.reqRunVars[req] = runVarSet{vals: vals, done: done, err: err}
-			sc.RunVars = vals
-			sc.Pending = vars.NameMap[error]{}
-			return err
+		seen := sc.Hold(errs)
+		seen.Pending = above
+		vals, err := r.dep.EvalRunVars(ctx, r.doc, req, r.pl.Run.Env, seen, []restfile.RunVar{decl})
+		if err != nil && (!preLoop || ctx.Err() != nil) {
+			r.reqRunVars[req] = runVarSet{err: err}
+			return errs, err
 		}
-		vals = next
-		done[i] = true
+		if err != nil {
+			set.waiting.Set(decl.Name, err)
+			above.Set(decl.Name, err)
+			continue
+		}
+		set.vals = vals
+		set.waiting.Delete(decl.Name)
 		sc.RunVars = vals
-		sc.Pending = pending
-		if needsOverlay != nil && needsOverlay() {
-			evalOverlay()
+		if errs.Len() > 0 {
+			eval()
 		}
 	}
-	r.reqRunVars[req] = runVarSet{vals: vals, done: done, pending: pending.Clone()}
-	sc.RunVars = vals
-	sc.Pending = pending
-	return nil
+	r.reqRunVars[req] = set
+	return errs, nil
 }
