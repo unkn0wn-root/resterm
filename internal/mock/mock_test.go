@@ -179,19 +179,23 @@ HTTP/1.1 200 OK`,
 
 func TestCompileMasksCrossDocumentSubstringSecret(t *testing.T) {
 	shortDoc := parser.Parse("a.http", []byte("# @file-secret short tok-prefix\n"))
-	fullDoc := parser.Parse("b.http", []byte(`# @file-secret full tok-prefix-TAIL-999
-# @mock method=GET path=/x
-# @match header.X-Tok="tok-prefix-TAIL-999"
-# @match header.X-Tok="other"
-HTTP/1.1 200 OK
-`))
-	// Masking the prefix first would expose -TAIL-999.
-	_, err := Compile([]*restfile.Document{shortDoc, fullDoc})
-	if err == nil {
-		t.Fatal("Compile() = nil, want duplicate-header parse error")
-	}
-	if strings.Contains(err.Error(), "tok-prefix") || strings.Contains(err.Error(), "TAIL-999") {
-		t.Fatalf("Compile() leaked part of secret: %v", err)
+	for name, body := range map[string]string{
+		"match json": "# @file-secret full tok-prefix-TAIL-999\n# @mock method=POST path=/x\n# @match json=tok-prefix-TAIL-999\nHTTP/1.1 200 OK\n",
+		"template":   "# @file-secret full tok-prefix-TAIL-999\n# @mock method=GET path=/x\nHTTP/1.1 200 OK\n\n{{tok-prefix-TAIL-999}}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			fullDoc := parser.Parse("b.http", []byte(body))
+			// Masking the prefix first would expose -TAIL-999.
+			_, err := Compile([]*restfile.Document{shortDoc, fullDoc})
+			if err == nil {
+				t.Fatal("Compile() = nil, want error")
+			}
+			if !strings.Contains(err.Error(), redact.Mask) ||
+				strings.Contains(err.Error(), "tok-prefix") ||
+				strings.Contains(err.Error(), "TAIL-999") {
+				t.Fatalf("Compile() error = %v, want full secret masked", err)
+			}
+		})
 	}
 }
 
