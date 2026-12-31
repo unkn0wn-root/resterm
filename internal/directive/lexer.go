@@ -189,6 +189,33 @@ func (l *lexer) reset() {
 	l.field.reset()
 }
 
+// UnescapeOption handles backslashes as the directive lexer does.
+// Pass the enclosing quote rune, or zero for an unquoted value.
+func UnescapeOption(s string, quote rune) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	escaped := false
+	for _, r := range s {
+		if escaped {
+			escaped = false
+			if quote != 0 && r != quote && r != '\\' {
+				b.WriteByte('\\')
+			}
+			b.WriteRune(r)
+			continue
+		}
+		if r == '\\' {
+			escaped = true
+			continue
+		}
+		b.WriteRune(r)
+	}
+	if escaped {
+		b.WriteByte('\\')
+	}
+	return b.String()
+}
+
 func (f *fieldScan) feed(r rune, escapes bool) fieldStep {
 	switch {
 	case len(f.closers) > 0:

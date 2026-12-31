@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
+	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/eol"
 	"github.com/unkn0wn-root/resterm/internal/redact"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
@@ -52,19 +53,37 @@ func Parse(path string, data []byte) *restfile.Document {
 	return doc
 }
 
-// Secrets includes lowercase variants because the parser lowercases
-// directive and option names before reporting them.
+// Secrets includes the lowercased names and unescaped option values
+// that can appear in parser errors.
 func Secrets(docs ...*restfile.Document) redact.Set {
-	var vals []string
+	var out []redact.Secret
 	for _, doc := range docs {
 		for _, v := range doc.SecretValues() {
-			vals = append(vals, v)
-			if lower := strings.ToLower(v); lower != v {
-				vals = append(vals, lower)
+			if v == "" {
+				continue
 			}
+			var forms []string
+			addForm := func(s string) {
+				if s == "" || s == v {
+					return
+				}
+				forms = append(forms, s)
+				if lower := strings.ToLower(s); lower != s && lower != v {
+					forms = append(forms, lower)
+				}
+			}
+			if lower := strings.ToLower(v); lower != v {
+				forms = append(forms, lower)
+			}
+			if strings.ContainsRune(v, '\\') {
+				addForm(directive.UnescapeOption(v, 0))
+				addForm(directive.UnescapeOption(v, '"'))
+				addForm(directive.UnescapeOption(v, '\''))
+			}
+			out = append(out, redact.Secret{Value: v, Forms: forms})
 		}
 	}
-	return redact.New(vals...)
+	return redact.NewSecrets(out...)
 }
 
 // WarningTexts formats parse warnings with source locations and masks declared secrets.

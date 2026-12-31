@@ -11,6 +11,7 @@ import (
 	"golang.org/x/net/http/httpguts"
 
 	"github.com/unkn0wn-root/resterm/internal/parser"
+	"github.com/unkn0wn-root/resterm/internal/redact"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
@@ -24,22 +25,48 @@ type compiler struct {
 }
 
 func Compile(docs []*restfile.Document) (*Handler, error) {
-	return compile(docs, rejectFixture)
+	return compile(docs, rejectFixture, nil)
 }
 
-func compile(docs []*restfile.Document, read fixtureReader) (*Handler, error) {
+func compile(
+	docs []*restfile.Document,
+	read fixtureReader,
+	extraSecrets func() []*restfile.Document,
+) (*Handler, error) {
 	docs = sortDocs(docs)
 	h, err := newHandler(docs, read)
 	if err != nil {
 		// Mask across all files at once. A wrapped error can still expose the
 		// original secret through Unwrap.
-		text := parser.Secrets(docs...).Text(err.Error())
-		if text != err.Error() {
-			return nil, errors.New(text)
+		allDocs := docs
+		if extraSecrets != nil {
+			if extra := extraSecrets(); len(extra) > 0 {
+				allDocs = append(slices.Clone(docs), extra...)
+			}
 		}
-		return nil, err
+		return nil, maskCompileError(err, parser.Secrets(allDocs...))
 	}
 	return h, nil
+}
+
+func maskCompileError(err error, sec redact.Set) error {
+	raw := err.Error()
+	text := raw
+	var tpl *templateNameError
+	if errors.As(err, &tpl) {
+		if masked := sec.Text(tpl.name); masked != tpl.name {
+			repl := validateTemplateName(masked, nil)
+			if repl == nil {
+				repl = fmt.Errorf("unsupported response template %q", masked)
+			}
+			text = strings.Replace(text, tpl.err.Error(), repl.Error(), 1)
+		}
+	}
+	text = sec.Text(text)
+	if text != raw {
+		return errors.New(text)
+	}
+	return err
 }
 
 func newHandler(docs []*restfile.Document, read fixtureReader) (*Handler, error) {

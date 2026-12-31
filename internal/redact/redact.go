@@ -58,35 +58,67 @@ type needle struct {
 	escapedOnly bool
 }
 
+// Secret groups a value with its decoded or normalized forms.
+type Secret struct {
+	Value string
+	Forms []string
+}
+
 func New(secrets ...string) Set {
 	out := make([]needle, 0, 2*len(secrets))
 	for _, s := range secrets {
 		if s == "" {
 			continue
 		}
-		chars := utf8.RuneCountInString(s)
-		out = append(out, needle{v: s, chars: chars})
-		// A URL keeps the escapes a secret already has and escapes the rest, and Text decodes both.
-		if form, l := unescape(s, percent); l != nil {
-			// A short decoded form can be ordinary text, so it counts only where the text had an escape.
-			out = append(out, needle{v: form, chars: chars, escapedOnly: utf8.RuneCountInString(form) < wordLen})
+		addSecretNeedles(&out, s, utf8.RuneCountInString(s))
+	}
+	return buildSet(out)
+}
+
+// NewSecrets uses the original value's length to decide whether all its
+// forms must match whole words, even when decoding shortens them.
+func NewSecrets(secrets ...Secret) Set {
+	out := make([]needle, 0, 2*len(secrets))
+	for _, sec := range secrets {
+		if sec.Value == "" {
+			continue
 		}
-		// Latin-1 forms, such as JavaScript's escape(), write U+0080 to U+00FF as one byte.
-		if strings.ContainsFunc(s, func(r rune) bool { return utf8.RuneSelf <= r && r <= unicode.MaxLatin1 }) {
-			b := make([]byte, 0, len(s))
-			for i := 0; i < len(s); {
-				r, n := utf8.DecodeRuneInString(s[i:])
-				if utf8.RuneSelf <= r && r <= unicode.MaxLatin1 {
-					b = append(b, byte(r))
-				} else {
-					b = append(b, s[i:i+n]...)
-				}
-				i += n
+		chars := utf8.RuneCountInString(sec.Value)
+		addSecretNeedles(&out, sec.Value, chars)
+		for _, form := range sec.Forms {
+			if form == "" || form == sec.Value {
+				continue
 			}
-			out = append(out, needle{v: string(b), chars: chars})
+			addSecretNeedles(&out, form, chars)
 		}
 	}
+	return buildSet(out)
+}
 
+func addSecretNeedles(out *[]needle, s string, chars int) {
+	*out = append(*out, needle{v: s, chars: chars})
+	// A URL keeps the escapes a secret already has and escapes the rest, and Text decodes both.
+	if form, l := unescape(s, percent); l != nil {
+		// A short decoded form can be ordinary text, so it counts only where the text had an escape.
+		*out = append(*out, needle{v: form, chars: chars, escapedOnly: utf8.RuneCountInString(form) < wordLen})
+	}
+	// Latin-1 forms, such as JavaScript's escape(), write U+0080 to U+00FF as one byte.
+	if strings.ContainsFunc(s, func(r rune) bool { return utf8.RuneSelf <= r && r <= unicode.MaxLatin1 }) {
+		b := make([]byte, 0, len(s))
+		for i := 0; i < len(s); {
+			r, n := utf8.DecodeRuneInString(s[i:])
+			if utf8.RuneSelf <= r && r <= unicode.MaxLatin1 {
+				b = append(b, byte(r))
+			} else {
+				b = append(b, s[i:i+n]...)
+			}
+			i += n
+		}
+		*out = append(*out, needle{v: string(b), chars: chars})
+	}
+}
+
+func buildSet(out []needle) Set {
 	// Shortest first. A search stops at the first secret that does not fit.
 	// A form two secrets share follows the longer secret.
 	slices.SortFunc(out, func(a, b needle) int {

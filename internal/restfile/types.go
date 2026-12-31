@@ -181,6 +181,8 @@ const (
 type MockSequenceKey struct {
 	Source MockSequenceKeySource
 	Name   string
+	// Keep the original spelling so redaction can match it in errors.
+	raw string
 }
 
 func (k MockSequenceKey) IsZero() bool {

@@ -98,6 +98,7 @@ func underRoot(root, path string) bool {
 type resolved struct {
 	files     []string
 	root      string
+	dirRoot   bool
 	workspace bool // whole-directory scope, the only one an unlisted overlay may join
 }
 
@@ -124,7 +125,7 @@ func (s Sources) resolve() (resolved, error) {
 				return resolved{}, fmt.Errorf("mock source must be a .http or .rest file: %s", f)
 			}
 		}
-		return resolved{files: s.Files, root: root}, nil
+		return resolved{files: s.Files, root: root, dirRoot: info.IsDir()}, nil
 	case !info.IsDir():
 		if !files.IsRequest(path) {
 			return resolved{}, fmt.Errorf("mock source must be a .http or .rest file: %s", path)
@@ -142,7 +143,7 @@ func (s Sources) resolve() (resolved, error) {
 			paths = append(paths, e.Path)
 		}
 	}
-	return resolved{files: paths, root: root, workspace: true}, nil
+	return resolved{files: paths, root: root, dirRoot: true, workspace: true}, nil
 }
 
 // documents parses the resolved set, substituting overlay for its own file. An
@@ -185,7 +186,51 @@ func Load(src Sources, overlay *restfile.Document) (*Handler, error) {
 		return nil, fmt.Errorf("open mock fixture root %s: %w", dir, err)
 	}
 	defer func() { _ = root.Close() }()
-	return compile(docs, rootedReader(root, dir))
+	return compile(docs, rootedReader(root, dir), func() []*restfile.Document {
+		return res.extraSecretDocs(docs, overlay)
+	})
+}
+
+// A compile error may quote a secret from a file excluded by --source.
+// Only scan those files on failure.
+func (r resolved) extraSecretDocs(loaded []*restfile.Document, overlay *restfile.Document) []*restfile.Document {
+	seen := func(path string) bool {
+		for _, doc := range loaded {
+			if doc != nil && doc.Path != "" && fsx.SamePath(doc.Path, path) {
+				return true
+			}
+		}
+		return false
+	}
+	var extra []*restfile.Document
+	if r.dirRoot {
+		entries, err := files.ListRequests(r.root, files.ListOptions{Recursive: true})
+		if err == nil {
+			for _, e := range entries {
+				if e.Kind != files.KindRequest || seen(e.Path) {
+					continue
+				}
+				doc, err := loadDoc(e.Path, overlay)
+				if err != nil || doc == nil {
+					continue
+				}
+				extra = append(extra, doc)
+			}
+		}
+	}
+	if overlay != nil && (overlay.Path == "" || !seen(overlay.Path)) {
+		already := false
+		for _, doc := range extra {
+			if doc == overlay {
+				already = true
+				break
+			}
+		}
+		if !already {
+			extra = append(extra, overlay)
+		}
+	}
+	return extra
 }
 
 func LoadDocuments(src Sources, overlay *restfile.Document) ([]*restfile.Document, error) {
@@ -218,6 +263,10 @@ func rootedReader(root *os.Root, dir string) fixtureReader {
 		}
 		body, err := root.ReadFile(name)
 		if err != nil {
+			var pe *os.PathError
+			if errors.As(err, &pe) && pe.Err != nil {
+				err = pe.Err
+			}
 			return nil, "", fmt.Errorf("read mock response body %q: %w", ref, err)
 		}
 		return body, filepath.Join(dir, name), nil
