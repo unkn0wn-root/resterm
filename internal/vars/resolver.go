@@ -22,6 +22,9 @@ type Value struct {
 	Missing bool
 	// Final prevents another round of template expansion.
 	Final bool
+	// Old lets a variable refer directly to its previous value.
+	// Indirect self-references still count as cycles.
+	Old *Value
 }
 
 // ValueProvider returns structured provider results.
@@ -77,6 +80,7 @@ type memoStore struct {
 type variableKey struct {
 	provider int
 	name     string
+	old      bool
 }
 
 type memoKey struct {
@@ -108,6 +112,11 @@ const maxExpandDepth = 16
 type expandState struct {
 	names map[variableKey]bool
 	stack []string
+	last  variableKey
+}
+
+func (st *expandState) expanding(key variableKey) bool {
+	return st != nil && len(st.stack) > 0 && st.last == key
 }
 
 func NewResolver(providers ...Provider) *Resolver {
@@ -181,9 +190,14 @@ func (r *Resolver) resolve(
 		return "", false, nil
 	}
 
+	variable := hit.key()
+	if hit.val.Old != nil && st.expanding(variable) {
+		old := *hit.val.Old
+		hit.val = old
+		variable.old = true
+	}
 	resolved := hit.val.Text
 	if !hit.val.Final && expandableProvider(hit.prov) && HasPlaceholder(resolved) {
-		variable := hit.key()
 		if err := checkExpandState(name, variable, st); err != nil {
 			return "", false, err
 		}
@@ -229,9 +243,12 @@ func (r *Resolver) expandValue(
 		st = &expandState{names: make(map[variableKey]bool)}
 	}
 
+	outer := st.last
 	st.names[key] = true
 	st.stack = append(st.stack, name)
+	st.last = key
 	out, err := CompileTemplate(raw).render(r, pos, nil, mode, st)
+	st.last = outer
 	st.stack = st.stack[:len(st.stack)-1]
 	delete(st.names, key)
 

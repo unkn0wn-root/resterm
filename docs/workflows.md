@@ -37,7 +37,9 @@ Key directives and tokens:
   Each `using=` or `run=` name must match exactly one request, ignoring case. Resterm checks all names before sending the first request.
 - `vars.request.*` keys add step-scoped values that are available as `{{vars.request.<name>}}` during that request. They do not rewrite existing `@var` declarations automatically, so reference the namespaced token (or copy it in a pre-request script) when you want the override.
 - `vars.workflow.*` keys persist between steps and are available anywhere in the workflow as `{{vars.workflow.<name>}}`, so later requests can reuse or change shared values such as `vars.workflow.userId`.
-- `vars.*` assignments accept templates and expressions such as `vars.request.id="{{= last.json('id') }}"`. Resterm expands `@workflow` defaults for each step and evaluates `@step` assignments once per request. An unresolved `@step` assignment fails the step before it sends the request. Loop items are literal text, even if they contain `{{...}}`.
+- `vars.*` assignments accept templates and expressions such as `vars.request.id="{{= last.json('id') }}"`. Resterm expands `@workflow` defaults for each step and evaluates `@step` assignments once per request.
+
+  An assignment on `@step` can use other values from the same step, the current loop item and `@run var` values from the workflow or request. Loop items are literal text, even if they contain `{{...}}`. If Resterm can't resolve a step assignment, the step fails before sending a request.
 - Put `@when` or `@skip-if`, and `@for-each`, above a `@step` to apply them to that step. A step takes one of each, in either order. A false `@when` or a true `@skip-if` skips the step; `@for-each` runs it once per item.
 
   If the step has its own `@for-each`, its condition is checked for each item and can read the loop variable. If the loop is on the request instead, the step's condition is checked once before the loop starts. The loop variable does not exist yet, so reading it fails. Put the condition on the request to check each item in that loop.

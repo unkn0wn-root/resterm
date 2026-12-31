@@ -264,20 +264,20 @@ func (d *fakeDep) CollectVariables(
 	return out
 }
 
-func (d *fakeDep) EvalWorkflowVars(
+func (d *fakeDep) EvalOverlay(
 	ctx context.Context,
 	doc request.RunDoc,
 	req *restfile.Request,
 	env vars.Environment,
 	sc request.RunScope,
-	written map[string]string,
 	line int,
-) (vars.NameMap[vars.Value], error) {
+	locals rts.Locals,
+) (vars.NameMap[vars.Value], vars.NameMap[error]) {
 	out := sc.Overlay.Clone()
-	for name, text := range written {
-		out.Set(name, vars.Value{Text: text, Final: true})
+	for name, val := range sc.Overlay.All() {
+		out.Set(name, vars.Value{Text: val.Text, Final: true})
 	}
-	return out, nil
+	return out, vars.NameMap[error]{}
 }
 
 // Number evaluations so tests can spot a value that was evaluated again.

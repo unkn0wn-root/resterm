@@ -790,3 +790,44 @@ func TestResolverExpandHelpersLetsVariablesWin(t *testing.T) {
 		t.Fatalf("ExpandHelpers() = %q, want %q", got, want)
 	}
 }
+
+func TestResolverReadsTheOldValueOfAName(t *testing.T) {
+	old := func(v Value) *Value { return &v }
+	for name, tt := range map[string]struct {
+		vals map[string]Value
+		want string
+		err  string
+	}{
+		"text":           {vals: map[string]Value{"a": {Text: "{{a}}+", Old: old(Value{Text: "1"})}}, want: "1+"},
+		"data":           {vals: map[string]Value{"a": {Text: "{{a}}+", Old: old(Value{Text: "{{b}}", Final: true})}, "b": {Text: "x"}}, want: "{{b}}+"},
+		"template":       {vals: map[string]Value{"a": {Text: "{{a}}+", Old: old(Value{Text: "{{b}}"})}, "b": {Text: "x"}}, want: "x+"},
+		"read by others": {vals: map[string]Value{"a": {Text: "{{b}}{{b}}"}, "b": {Text: "{{b}}+", Old: old(Value{Text: "1"})}}, want: "1+1+"},
+		"expression":     {vals: map[string]Value{"a": {Text: "{{= a }}+", Old: old(Value{Text: "1"})}}, want: "1+"},
+		"no old value":   {vals: map[string]Value{"a": {Text: "{{a}}+"}}, err: "variable cycle: a -> a"},
+		"through another": {
+			vals: map[string]Value{"a": {Text: "{{b}}", Old: old(Value{Text: "1"})}, "b": {Text: "{{a}}"}},
+			err:  "variable cycle: a -> b -> a",
+		},
+		"old one is a circle": {vals: map[string]Value{"a": {Text: "{{a}}+", Old: old(Value{Text: "{{a}}"})}}, err: "variable cycle"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := NewResolver(NewValueMapTemplateProvider("test", CollectNames(tt.vals)))
+			res.SetExprEval(func(expr string, _ ExprPos, look Lookup) (string, error) {
+				val, _, err := look(expr)
+				return val, err
+			})
+			for range 2 { // Exercise the cache on the second lookup.
+				got, err := res.ExpandTemplates("{{a}}")
+				if tt.err != "" {
+					if err == nil || !strings.Contains(err.Error(), tt.err) {
+						t.Fatalf("error = %v, want %q", err, tt.err)
+					}
+					continue
+				}
+				if err != nil || got != tt.want {
+					t.Fatalf("got %q, %v, want %q", got, err, tt.want)
+				}
+			}
+		})
+	}
+}

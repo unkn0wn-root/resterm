@@ -16,6 +16,12 @@ import (
 
 func runWorkflow(t *testing.T, src string) (got []string, passed bool) {
 	t.Helper()
+	got, passed, _ = runFlow(t, src)
+	return got, passed
+}
+
+func runFlow(t *testing.T, src string) (got []string, passed bool, report string) {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		got = append(got, strings.TrimSpace(r.Method+" "+r.URL.Path+" "+string(body)))
@@ -36,7 +42,7 @@ func runWorkflow(t *testing.T, src string) (got []string, passed bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return got, res.Success
+	return got, res.Success, res.Report
 }
 
 func TestWorkflowExpandsVars(t *testing.T) {
@@ -110,6 +116,14 @@ POST HOST/s
 			flow: "# @step using=Get\n# @step using=A vars.request.v=\"{{= last.json('text') }}\"",
 			want: []string{"GET /get", "POST /a/{{secret}} {{secret}}"},
 		},
+		"built on response text": {
+			flow: "# @step using=Get\n# @step using=Get vars.workflow.v=\"{{= last.json('text') }}\"\n# @step using=W vars.workflow.v={{vars.workflow.v}}+",
+			want: []string{"GET /get", "GET /get", "POST /w {{secret}}+ {{secret}}+"},
+		},
+		"built on the loop item": {
+			flow: "# @step using=Get\n# @for-each last.json('list') as i\n# @step using=A vars.request.v={{vars.request.i}}+",
+			want: []string{"GET /get", "POST /a/{{secret}}+ {{secret}}+", "POST /a/b+ b+"},
+		},
 		"from the loop item": {
 			flow: "# @for-each ['a','b'] as i\n# @step using=A vars.request.v={{vars.request.i}}{{vars.workflow.v}}",
 			want: []string{"POST /a/aann aann", "POST /a/bann bann"},
@@ -118,10 +132,15 @@ POST HOST/s
 		"undefined and unused":  {flow: "# @step using=Get vars.request.v={{nosuch}}", failed: true},
 		"undefined for an item": {flow: "# @for-each ['a'] as i\n# @step using=Get vars.request.v={{nosuch}}", failed: true},
 
-		"undefined":     {flow: "# @step using=A vars.request.v={{nosuch}}", failed: true},
-		"broken":        {flow: "# @step using=A vars.request.v=\"{{= nosuch() }}\"", failed: true},
-		"skipped":       {flow: "# @step using=Off vars.request.v={{nosuch}}\n# @step using=Get", want: []string{"GET /get"}},
-		"skipped by it": {flow: "# @when false\n# @step using=A vars.request.v={{nosuch}}\n# @step using=Get", want: []string{"GET /get"}},
+		"undefined":                            {flow: "# @step using=A vars.request.v={{nosuch}}", failed: true},
+		"broken":                               {flow: "# @step using=A vars.request.v=\"{{= nosuch() }}\"", failed: true},
+		"skipped":                              {flow: "# @step using=Off vars.request.v={{nosuch}}\n# @step using=Get", want: []string{"GET /get"}},
+		"skipped by it":                        {flow: "# @when false\n# @step using=A vars.request.v={{nosuch}}\n# @step using=Get", want: []string{"GET /get"}},
+		"skipped does not change workflow var": {flow: "# @when false\n# @step using=A vars.workflow.v=changed\n# @step using=W", want: []string{"POST /w ann ann"}},
+		"request-skipped does not change workflow var":   {flow: "# @step using=Off vars.workflow.v=changed\n# @step using=W", want: []string{"POST /w ann ann"}},
+		"request-skipped bad workflow var does not leak": {flow: "# @step using=Off vars.workflow.v={{nosuch}}\n# @step using=W", want: []string{"POST /w ann ann"}},
+		"empty for-each does not poison workflow var":    {flow: "# @for-each [] as i\n# @step using=A vars.workflow.v={{vars.workflow.v}}{{vars.request.i}}\n# @step using=W", want: []string{"POST /w ann ann"}},
+		"failed continue does not poison workflow var":   {flow: "# @step using=A on-failure=continue vars.workflow.v={{nosuch}}\n# @step using=W", want: []string{"POST /w ann ann"}, failed: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, passed := runWorkflow(t, head+"# @workflow w vars.workflow.v={{user}}\n"+tt.flow+"\n"+reqs)
@@ -172,4 +191,116 @@ POST HOST/a
 			t.Errorf("sent %q, want one id three times", s)
 		}
 	}
+}
+
+func TestWorkflowVarsAreWorkedOutOnce(t *testing.T) {
+	const reqs = `
+
+### A
+# @name A
+# @run var own = own-1
+# @run var built = {{vars.request.b}}
+POST HOST/a
+
+{{vars.request.a}}|{{vars.request.b}}|{{= vars.get("vars.request.a") }}|{{vars.workflow.w}}|{{built}}
+`
+	const uuid = `"{{= uuid() }}"`
+	for name, tt := range map[string]struct {
+		flow string
+		same string // positions that must contain the same UUID
+		want []string
+		fail string
+	}{
+		"template reads an expression":   {flow: "# @step using=A vars.request.a=" + uuid + " vars.request.b={{vars.request.a}}", same: "0124"},
+		"expression reads an expression": {flow: "# @step using=A vars.request.b=" + uuid + ` vars.request.a="{{= vars.get('vars.request.b') }}"`, same: "0124"},
+		"through a third value":          {flow: "# @step using=A vars.request.a={{vars.request.c}} vars.request.b={{vars.request.c}} vars.request.c=" + uuid, same: "0124"},
+		"workflow value reads the step":  {flow: "# @step using=A vars.request.a=x vars.request.b=y vars.workflow.v=" + uuid + "\n# @step using=A vars.request.a={{vars.workflow.w}} vars.request.b={{vars.workflow.v}}", same: "0123"},
+
+		"run value of the request":              {flow: "# @step using=A vars.request.a={{own}} vars.request.b=b", want: []string{"own-1|b|own-1|start|b"}},
+		"run value in both steps":               {flow: "# @step using=A vars.request.a={{own}} vars.request.b=b\n# @step using=A vars.request.a={{own}}2 vars.request.b=c", want: []string{"own-1|b|own-1|start|b", "own-12|c|own-12|start|b"}},
+		"optional run value":                    {flow: "# @step using=A vars.request.b=b vars.request.a=\"{{= vars.get('nope') ?? 'none' }}\"", want: []string{"none|b|none|start|b"}},
+		"field of an item":                      {flow: "# @for-each [{id: 1}, {id: 2}] as user\n# @step using=A vars.request.a=\"{{= user.id }}\" vars.request.b=b", want: []string{"1|b|1|start|b", "2|b|2|start|b"}},
+		"itself, from @workflow":                {flow: "# @step using=A vars.workflow.v={{vars.workflow.v}}+ vars.request.a={{vars.workflow.v}} vars.request.b=b", want: []string{"start+|b|start+|start+|b"}},
+		"itself, in an expression":              {flow: `# @step using=A vars.workflow.v="{{= vars.get('vars.workflow.v') + '+' }}" vars.request.a="{{= vars.get('vars.workflow.v') }}" vars.request.b=b`, want: []string{"start+|b|start+|start+|b"}},
+		"itself, for each item":                 {flow: "# @for-each ['1','2'] as i\n# @step using=A vars.workflow.v={{vars.workflow.v}}{{vars.request.i}} vars.request.a=a vars.request.b=b", want: []string{"a|b|a|start1|b", "a|b|a|start12|b"}},
+		"per-item skip does not advance var":    {flow: "# @for-each ['1','2'] as i\n# @when i == '2'\n# @step using=A vars.workflow.v={{vars.workflow.v}}{{vars.request.i}} vars.request.a=a vars.request.b=b", want: []string{"a|b|a|start2|b"}},
+		"run var reads loop-dependent step var": {flow: "# @for-each [{id: 1}, {id: 2}] as user\n# @step using=A vars.request.a=a vars.request.b=\"{{= user.id }}\"", want: []string{"a|1|a|start|1", "a|2|a|start|1"}},
+
+		"circle":          {flow: "# @step using=A vars.request.a={{vars.request.b}} vars.request.b={{vars.request.a}}", fail: "variable cycle: vars.request.b -> vars.request.a -> vars.request.b"},
+		"itself, not set": {flow: "# @step using=A vars.request.a={{vars.request.a}} vars.request.b=b", fail: "variable cycle: vars.request.a -> vars.request.a"},
+		"no field":        {flow: "# @for-each [{id: 1}] as user\n# @step using=A vars.request.a=\"{{= user.id }}{{nosuch}}\" vars.request.b=b", fail: "undefined variable: nosuch"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, passed, report := runFlow(
+				t,
+				"### flow\n# @workflow w vars.workflow.v=start vars.workflow.w={{vars.workflow.v}}\n"+tt.flow+reqs,
+			)
+			if tt.fail != "" {
+				if len(got) != 0 || passed || !strings.Contains(report, tt.fail) {
+					t.Fatalf("sent %q, want nothing and %q in:\n%s", got, tt.fail, report)
+				}
+				return
+			}
+			if !passed || len(got) == 0 {
+				t.Fatalf("sent %q, passed %v:\n%s", got, passed, report)
+			}
+			for i, line := range got {
+				got[i] = strings.TrimPrefix(line, "POST /a ")
+			}
+			if tt.want != nil && !slices.Equal(got, tt.want) {
+				t.Errorf("sent %q, want %q", got, tt.want)
+			}
+			if tt.same != "" {
+				parts := strings.Split(got[len(got)-1], "|")
+				for _, i := range tt.same {
+					if p := parts[i-'0']; len(p) != 36 || p != parts[tt.same[0]-'0'] {
+						t.Errorf("sent %q, want one id in the parts %s", parts, tt.same)
+						break
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestWorkflowOverlayPinsRunVarAndIgnoresConstShadow(t *testing.T) {
+	t.Run("step var using run var and uuid pins before later run var", func(t *testing.T) {
+		got, passed, report := runFlow(t, `### flow
+# @workflow w
+# @step using=A vars.request.b="{{own}}-{{= uuid() }}" vars.request.a={{vars.request.b}}
+
+### A
+# @name A
+# @run var own = own-1
+# @run var built = {{vars.request.b}}
+POST HOST/a
+
+{{vars.request.a}}|{{vars.request.b}}|{{built}}
+`)
+		if !passed || len(got) != 1 {
+			t.Fatalf("sent %q, passed %v:\n%s", got, passed, report)
+		}
+		parts := strings.Split(strings.TrimPrefix(got[0], "POST /a "), "|")
+		if len(parts) != 3 || !strings.HasPrefix(parts[0], "own-1-") || parts[0] != parts[1] || parts[0] != parts[2] {
+			t.Fatalf("parts = %q, want three identical own-1-<uuid> values", parts)
+		}
+	})
+
+	t.Run("const does not shadow broken step var", func(t *testing.T) {
+		got, passed, report := runFlow(t, `# @const vars.request.v from-const
+
+### flow
+# @workflow w
+# @step using=A vars.request.v={{nosuch}}
+
+### A
+# @name A
+# @script pre-request
+> request.setBody(vars.get("vars.request.v") || "");
+POST HOST/a
+`)
+		if passed || len(got) != 0 || !strings.Contains(report, "undefined variable: nosuch") {
+			t.Fatalf("sent %q, passed %v, want failure on undefined variable in:\n%s", got, passed, report)
+		}
+	})
 }

@@ -206,12 +206,13 @@ func (p variablePlan) scriptValues() (map[string]string, vars.NameMap[struct{}])
 					res = vars.NewResolver(p.providers()...)
 				}
 				expanded, err := res.ExpandTemplatesDeferred(val.Text)
-				if err == nil {
+				if err == nil && val.Old == nil {
 					val.Text = expanded
 				}
 				// Helpers and expressions run with the request, so an expression
 				// that reads this name must get the value that was sent.
-				if p.sec == keepSecrets && (err != nil || vars.HasPlaceholder(expanded)) {
+				// Self-references need the variable name to find its previous value.
+				if p.sec == keepSecrets && (err != nil || val.Old != nil || vars.HasPlaceholder(expanded)) {
 					pending.Set(name, struct{}{})
 				}
 			}
@@ -261,6 +262,7 @@ type declaration struct {
 	// wrote. Such a value is data: it never reads as a reference nor names one.
 	authored bool
 	secret   bool
+	old      *vars.Value
 }
 
 // declarations is the one reading of a source, so the variable plan and the
@@ -272,7 +274,7 @@ func declarations(source variableSource, src varSources) []declaration {
 	case sourceWorkflow:
 		out := make([]declaration, 0, src.run.Overlay.Len())
 		for name, v := range src.run.Overlay.All() {
-			out = append(out, declaration{name: name, text: v.Text, authored: !v.Final})
+			out = append(out, declaration{name: name, text: v.Text, authored: !v.Final, old: v.Old})
 		}
 		return out
 	case sourceConst:
@@ -328,7 +330,7 @@ func entries(source variableSource, src varSources, refs *vars.EnvRefs) []variab
 		if pinned, ok := src.run.helpers[declKey{source: source, name: d.name, text: d.text}]; ok && d.authored {
 			text = pinned
 		}
-		val := vars.Value{Text: text, Final: !d.authored}
+		val := vars.Value{Text: text, Final: !d.authored, Old: d.old}
 		if source.traits().allowsEnvRef {
 			val = declaredValue(refs, d.authored, text)
 		}

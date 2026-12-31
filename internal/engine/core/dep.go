@@ -17,15 +17,15 @@ type Dep interface {
 		env vars.Environment,
 		sc request.RunScope,
 	) map[string]string
-	EvalWorkflowVars(
+	EvalOverlay(
 		ctx context.Context,
 		doc request.RunDoc,
 		req *restfile.Request,
 		env vars.Environment,
 		sc request.RunScope,
-		written map[string]string,
 		line int,
-	) (vars.NameMap[vars.Value], error)
+		locals rts.Locals,
+	) (vars.NameMap[vars.Value], vars.NameMap[error])
 	EvalRunVars(
 		ctx context.Context,
 		doc request.RunDoc,
