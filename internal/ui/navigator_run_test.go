@@ -1012,13 +1012,28 @@ func TestSendKeyOnlyRunsTheRow(t *testing.T) {
 	}
 }
 
-func TestSendKeyOnFileRowSendsRequestAtCursor(t *testing.T) {
+// The editor cursor is still on DELETE while the navigator highlights a file.
+func TestSendKeyOnFileRowSendsNothing(t *testing.T) {
+	for _, key := range []string{"ctrl+j", "ctrl+enter", "alt+enter"} {
+		r := newNavigatorRun(t, navigatorRunSrc)
+		r.typeAbove("### C")
+		r.highlight("a.http", 0)
+		r.press(key)
+		if got, status := r.outcome(), r.statusMessage.text; got != "" || status != navigatorNothingToRunStatus {
+			t.Errorf("%s: got %q with status %q, want nothing to be sent", key, got, status)
+		}
+		if row := r.navigator.Selected().Title; row != "a.http" {
+			t.Errorf("%s: the highlight moved to %q", key, row)
+		}
+	}
+}
+
+func TestSendKeyInTheEditorSendsRequestAtCursor(t *testing.T) {
 	r := newNavigatorRun(t, navigatorRunSrc)
 	r.typeAbove("### C")
-	r.highlight("a.http", 0)
-	r.press("ctrl+j")
+	r.press("esc", "ctrl+j")
 	if got := r.outcome(); got != "send DELETE /b" {
-		t.Fatalf("got %q, want the request at the cursor", got)
+		t.Errorf("got %q, want the request at the cursor", got)
 	}
 }
 

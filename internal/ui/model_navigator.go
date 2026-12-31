@@ -77,6 +77,7 @@ func (m *Model) syncNavigatorRows() {
 const (
 	navigatorRequestEditStatus  = "Open file to edit this request"
 	navigatorWorkflowEditStatus = "Open file to edit this workflow"
+	navigatorNothingToRunStatus = "Select a request or a workflow to run"
 	navigatorRowsChangedStatus  = "The file has changed. The list is up to date now, so check it and try again"
 )
 

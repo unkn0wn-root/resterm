@@ -1414,6 +1414,12 @@ func (m *Model) handleKeyWithChord(msg tea.KeyMsg, allowChord bool) tea.Cmd {
 				m.suppressFocusedComponentKey()
 				return combine(cmd)
 			}
+			if !space && keyStr != "enter" {
+				// Don't fall through to the request under the editor cursor.
+				m.suppressFocusedComponentKey()
+				m.setStatusMessage(statusMsg{text: navigatorNothingToRunStatus, level: statusWarn, noModal: true})
+				return combine(nil)
+			}
 		}
 	}
 
