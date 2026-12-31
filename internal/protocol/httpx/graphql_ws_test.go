@@ -310,33 +310,6 @@ func TestGraphQLWebSocketEndings(t *testing.T) {
 			reason: "bye",
 		},
 		{
-			name: "the server refuses after the ack",
-			serve: func(ctx context.Context, conn *websocket.Conn) {
-				gqlOpen(ctx, conn)
-				_ = conn.Close(4403, "Forbidden")
-			},
-			frames: []string{
-				"send connection_init",
-				"receive connection_ack",
-				"send subscribe",
-				"receive close 4403 Forbidden",
-			},
-			by:     stream.WSClosedByServer,
-			code:   4403,
-			reason: "Forbidden",
-		},
-		{
-			name: "the server fails after the ack",
-			serve: func(ctx context.Context, conn *websocket.Conn) {
-				gqlOpen(ctx, conn)
-				_ = conn.Close(4500, "boom")
-			},
-			frames: []string{"send connection_init", "receive connection_ack", "send subscribe", "receive close 4500 boom"},
-			by:     stream.WSClosedByServer,
-			code:   4500,
-			reason: "boom",
-		},
-		{
 			name: "an ack with a null payload",
 			serve: func(ctx context.Context, conn *websocket.Conn) {
 				gqlRead(ctx, conn)
@@ -802,6 +775,60 @@ func TestGraphQLWebSocketCompleteBeforeTheServerClose(t *testing.T) {
 				)
 			}
 		})
+	}
+}
+
+func TestGraphQLWebSocketFailsOnAnErrorCode(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		code   websocket.StatusCode
+		failed bool
+	}{
+		{"normal", websocket.StatusNormalClosure, false},
+		{"going away", websocket.StatusGoingAway, false},
+		{"no code", websocket.StatusNoStatusRcvd, false},
+		{"internal error", websocket.StatusInternalError, true},
+		{"forbidden", 4403, true},
+		{"server error", 4500, true},
+	} {
+		for when, serve := range map[string]func(context.Context, *websocket.Conn){
+			"after subscribe": gqlOpen,
+			"after next": func(ctx context.Context, conn *websocket.Conn) {
+				gqlOpen(ctx, conn)
+				gqlWrite(ctx, conn, gqlNext)
+			},
+			"with the ack": func(ctx context.Context, conn *websocket.Conn) {
+				gqlRead(ctx, conn)
+				gqlWrite(ctx, conn, gqlAck)
+			},
+		} {
+			// A normal close can race the subscribe write.
+			if when == "with the ack" && !tt.failed {
+				continue
+			}
+			t.Run(tt.name+" "+when, func(t *testing.T) {
+				for range 10 {
+					url, _ := gqlServer(
+						t,
+						[]string{"graphql-transport-ws"},
+						func(ctx context.Context, conn *websocket.Conn) {
+							serve(ctx, conn)
+							_ = conn.Close(tt.code, "")
+						},
+					)
+					sum := gqlRun(t, gqlRequest(url, restfile.WebSocketRequest{})).Summary
+					by, class, reason := stream.WSClosedByServer, diag.Class(""), ""
+					if tt.failed {
+						by, class = stream.WSClosedByError, diag.ClassProtocol
+						reason = fmt.Sprintf(`server closed the socket with %d "" before the operation ended`, tt.code)
+					}
+					if sum.ClosedBy != by || sum.ErrorClass != class || sum.CloseCode != int(tt.code) ||
+						sum.CloseReason != reason {
+						t.Fatalf("summary = %+v, want %s %s %q", sum, by, class, reason)
+					}
+				}
+			})
+		}
 	}
 }
 

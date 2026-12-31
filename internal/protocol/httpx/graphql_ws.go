@@ -132,30 +132,33 @@ func (g *graphQLWS) receive(ctx context.Context, t string, err error) {
 	_ = g.sender.Close(ctx, code, reason, graphQLWSStep)
 }
 
-// A connection_ack alone doesn't start the operation. We must also send subscribe.
+// A normal close or idle timeout before subscribe leaves the operation
+// unstarted. An error close fails any operation still in progress.
 func (g *graphQLWS) pending(evt *stream.Event) error {
-	if g.hasSubscribed() {
-		return nil
-	}
-	if !g.acked.Load() {
-		if evt.WS.ClosedBy == stream.WSClosedByTimeout {
+	idle := evt.WS.ClosedBy == stream.WSClosedByTimeout
+	var before string
+	switch {
+	case !g.acked.Load():
+		if idle {
 			return diag.New(diag.ClassTimeout, "server sent no connection_ack before the idle timeout")
 		}
-		return diag.Newf(
-			diag.ClassProtocol,
-			"server closed the socket with %d %q before connection_ack",
-			evt.WS.Code,
-			evt.WS.Reason,
-		)
-	}
-	if evt.WS.ClosedBy == stream.WSClosedByTimeout {
-		return diag.New(diag.ClassTimeout, "graphql subscribe was not sent before the idle timeout")
+		before = "connection_ack"
+	case evt.WS.Code.IsError():
+		before = "the operation ended"
+	case !g.hasSubscribed():
+		if idle {
+			return diag.New(diag.ClassTimeout, "graphql subscribe was not sent before the idle timeout")
+		}
+		before = "subscribe"
+	default:
+		return nil
 	}
 	return diag.Newf(
 		diag.ClassProtocol,
-		"server closed the socket with %d %q before subscribe",
+		"server closed the socket with %d %q before %s",
 		evt.WS.Code,
 		evt.WS.Reason,
+		before,
 	)
 }
 

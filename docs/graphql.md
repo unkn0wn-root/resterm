@@ -97,6 +97,6 @@ Resterm supports only `graphql-transport-ws`. Leave `subprotocols` unset or set 
 
 As with HTTP, GraphQL errors in `next` or `error` messages do not fail the request. Use `@assert` to check `stream.summary()` or individual events.
 
-After Resterm sends `subscribe`, a server close code such as `4403` does not itself fail the request.
+If the server closes the socket with an error code such as `4403` before the operation ends, the request fails. After `subscribe`, a close frame with code `1000`, code `1001` or no code ends the session normally.
 
 A message that breaks the protocol fails the request with `closedBy` set to `error` and `errorClass` set to `protocol`, even when the server closes the socket right after it. Resterm then closes the socket with code `4400`. Examples are invalid JSON, a message without the `id` or `payload` its type needs, an `error` message whose payload is not a list of GraphQL errors, and `next` before `connection_ack`.
