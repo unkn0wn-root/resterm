@@ -34,6 +34,7 @@ type compareResult struct {
 	Request        *restfile.Request
 	Sent           *restfile.Request
 	RequestText    string
+	SentExact      bool
 	Canceled       bool
 	Skipped        bool
 	SkipReason     string

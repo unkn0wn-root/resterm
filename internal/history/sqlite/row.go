@@ -13,11 +13,11 @@ import (
 const (
 	// Reads and writes share this list. row.args and scanRow follow its order.
 	cols = `id, id_num, exec_ns, env, env_sel_json, req_name, file_path, method, url, status,
-		status_code, dur_ns, snippet, req_text, descr, tags_json, prof_json, trace_json, cmp_json`
+		status_code, dur_ns, snippet, req_text, sent_exact, descr, tags_json, prof_json, trace_json, cmp_json`
 
 	// file_norm only exists for ByFile lookups. It comes from file_path and is never read back.
 	histCols = `(` + cols + `, file_norm)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 	// Regular writes replace by ID so reruns can refresh the same row,
 	// while legacy migration keeps the first copy and skips duplicates.
@@ -30,7 +30,7 @@ func scanRow(rs *sql.Rows) (history.Entry, error) {
 	err := rs.Scan(
 		&r.id, &r.idNum, &r.execNs, &r.env, &r.envSelJSON, &r.reqName, &r.filePath,
 		&r.method, &r.url, &r.status, &r.statusCode, &r.durNs, &r.snippet,
-		&r.reqText, &r.descr, &r.tagsJSON, &r.profJSON, &r.traceJSON, &r.cmpJSON,
+		&r.reqText, &r.sentExact, &r.descr, &r.tagsJSON, &r.profJSON, &r.traceJSON, &r.cmpJSON,
 	)
 	if err != nil {
 		return history.Entry{}, diag.WrapAs(diag.ClassHistory, err, "scan history row")
@@ -49,6 +49,7 @@ func scanRow(rs *sql.Rows) (history.Entry, error) {
 		Duration:    time.Duration(r.durNs),
 		BodySnippet: r.snippet,
 		RequestText: r.reqText,
+		SentExact:   r.sentExact != 0,
 		Description: r.descr,
 	}
 
@@ -96,6 +97,7 @@ func mkRow(e history.Entry) (row, error) {
 		durNs:      int64(e.Duration),
 		snippet:    e.BodySnippet,
 		reqText:    e.RequestText,
+		sentExact:  boolToInt64(e.SentExact),
 		descr:      e.Description,
 		fileNorm:   history.NormPath(e.FilePath),
 	}
@@ -150,6 +152,7 @@ type row struct {
 	durNs      int64
 	snippet    string
 	reqText    string
+	sentExact  int64
 	descr      string
 	tagsJSON   []byte
 	profJSON   []byte
@@ -162,8 +165,15 @@ func (r *row) args() []any {
 	return []any{
 		r.id, r.idNum, r.execNs, r.env, r.envSelJSON, r.reqName, r.filePath,
 		r.method, r.url, r.status, r.statusCode, r.durNs, r.snippet,
-		r.reqText, r.descr, r.tagsJSON, r.profJSON, r.traceJSON, r.cmpJSON, r.fileNorm,
+		r.reqText, r.sentExact, r.descr, r.tagsJSON, r.profJSON, r.traceJSON, r.cmpJSON, r.fileNorm,
 	}
+}
+
+func boolToInt64(v bool) int64 {
+	if v {
+		return 1
+	}
+	return 0
 }
 
 func parseIDNum(id string) int64 {

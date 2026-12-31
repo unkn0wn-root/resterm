@@ -12,7 +12,7 @@ func TestUnsavedTextIsNotThrownAwayUnasked(t *testing.T) {
 	const typed = "# typed"
 	loadEntry := func(send bool) func(*navigatorRun) {
 		return func(r *navigatorRun) {
-			entries := []history.Entry{{ID: "1", RequestText: "GET http://127.0.0.1:1/old\n"}}
+			entries := []history.Entry{{ID: "1", RequestText: "GET http://127.0.0.1:1/old\n", SentExact: true}}
 			r.historyList.SetItems(makeHistoryItems(entries, r.historyScope))
 			r.historyList.Select(0)
 			_ = r.loadHistorySelection(send)

@@ -25,6 +25,7 @@ type Entry struct {
 	Duration             time.Duration        `json:"duration"`
 	BodySnippet          string               `json:"bodySnippet"`
 	RequestText          string               `json:"requestText"`
+	SentExact            bool                 `json:"sentExact,omitempty"`
 	Description          string               `json:"description,omitempty"`
 	Tags                 []string             `json:"tags,omitempty"`
 	ProfileResults       *ProfileResults      `json:"profileResults,omitempty"`
@@ -67,6 +68,7 @@ type CompareResult struct {
 	Duration             time.Duration        `json:"duration"`
 	BodySnippet          string               `json:"bodySnippet"`
 	RequestText          string               `json:"requestText"`
+	SentExact            bool                 `json:"sentExact,omitempty"`
 	Error                string               `json:"error,omitempty"`
 }
 

@@ -13,6 +13,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/engine/core"
 	"github.com/unkn0wn-root/resterm/internal/engine/request"
 	"github.com/unkn0wn-root/resterm/internal/history"
+	httptarget "github.com/unkn0wn-root/resterm/internal/http/target"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
@@ -115,6 +116,8 @@ func compareRow(meta core.RowMeta, out engine.RequestResult) engine.CompareRow {
 		RuntimeSecrets: slices.Clone(out.RuntimeSecrets),
 		Captures:       slices.Clone(out.Captures),
 		Executed:       out.Executed,
+		RequestText:    out.RequestText,
+		SentExact:      out.SentExact,
 		Skipped:        out.Skipped,
 		SkipReason:     strings.TrimSpace(out.SkipReason),
 		Canceled:       canceled,
@@ -236,8 +239,14 @@ func (e *Engine) recordCompare(doc *restfile.Document, req *restfile.Request, ou
 	if hs == nil || req == nil || out == nil || len(out.Rows) == 0 {
 		return
 	}
+	if l, ok := hs.(history.Learner); ok {
+		for _, row := range out.Rows {
+			l.Learn(row.RuntimeSecrets...)
+		}
+	}
 	req = e.rq.WithInheritedAuth(doc, req)
-	text := request.RenderRequestText(req)
+	fallback := request.RenderRequestText(req)
+	firstText := cmp.Or(out.Rows[0].RequestText, fallback)
 	now := time.Now()
 	ent := history.Entry{
 		ID:          history.NewID(),
@@ -246,13 +255,14 @@ func (e *Engine) recordCompare(doc *restfile.Document, req *restfile.Request, ou
 		EnvironmentSelection: history.EnvironmentSelection(
 			out.Selection.Groups(),
 		),
-		RequestName: engine.ReqID(req),
+		RequestName: httptarget.RedactPassword(engine.ReqID(req)),
 		FilePath:    e.filePath(doc),
 		Method:      restfile.HistoryMethodCompare,
-		URL:         req.URL,
+		URL:         httptarget.RedactPassword(req.URL),
 		Status:      out.Summary,
 		Duration:    compareDuration(out.Rows),
-		RequestText: request.HistoryText(cmp.Or(out.Rows[0].Executed, req), text),
+		RequestText: request.HistoryText(cmp.Or(out.Rows[0].Executed, req), firstText),
+		SentExact:   out.Rows[0].SentExact,
 		Description: strings.TrimSpace(req.Metadata.Description),
 		Tags:        engine.Tags(req.Metadata.Tags),
 		Compare: &history.CompareEntry{
@@ -262,6 +272,7 @@ func (e *Engine) recordCompare(doc *restfile.Document, req *restfile.Request, ou
 		},
 	}
 	for _, row := range out.Rows {
+		rowText := cmp.Or(row.RequestText, fallback)
 		item := history.CompareResult{
 			Environment: row.Environment,
 			Profile:     row.Profile,
@@ -270,7 +281,8 @@ func (e *Engine) recordCompare(doc *restfile.Document, req *restfile.Request, ou
 			),
 			Status:      compareHistoryStatus(row),
 			Duration:    row.Duration,
-			RequestText: request.HistoryText(cmp.Or(row.Executed, req), text),
+			RequestText: request.HistoryText(cmp.Or(row.Executed, req), rowText),
+			SentExact:   row.SentExact,
 		}
 		switch {
 		case row.Canceled:

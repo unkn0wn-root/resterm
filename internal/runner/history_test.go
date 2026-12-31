@@ -20,6 +20,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/history"
 	histdb "github.com/unkn0wn-root/resterm/internal/history/sqlite"
+	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/redact"
 	runfail "github.com/unkn0wn-root/resterm/internal/runx/fail"
 	"github.com/unkn0wn-root/resterm/internal/vars"
@@ -808,6 +809,7 @@ func TestRunHistoryKeepsNoLoginValue(t *testing.T) {
 				if _, err := RunContext(t.Context(), Options{
 					FilePath: filepath.Join(dir, "h.http"), FileContent: []byte(src), WorkspaceRoot: dir,
 					StateDir: state, History: true, Select: Select{All: true}, Catalog: cat, Selection: sel,
+					HTTPOptions: httpx.Options{FollowRedirects: true},
 				}); err != nil {
 					t.Fatal(err)
 				}

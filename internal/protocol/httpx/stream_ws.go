@@ -120,22 +120,30 @@ func (c *Client) StartWebSocket(
 	}
 
 	wsOpts := req.WebSocket.Options
-	var subscribe string
+	var (
+		subscribe string
+		sentGQL   *SentGraphQL
+	)
 	if req.Body.GraphQL != nil {
 		wsOpts.Subprotocols = []string{restfile.GraphQLWSProtocol}
-		msg, err := c.GraphQLSubscribeMessage(req.Body.GraphQL, resolver, opts)
+		msg, gqlSent, err := c.prepareGraphQLSubscribe(req.Body.GraphQL, resolver, opts)
 		if err != nil {
 			return nil, nil, err
 		}
 		subscribe = msg
+		sentGQL = gqlSent
 	}
 	handshakeCtx, handshakeCancel := ctxWithTimeout(ctx, wsOpts.HandshakeTimeout, nil)
 	defer handshakeCancel()
 
-	httpReq, effectiveOpts, err := c.prepareHTTPRequest(handshakeCtx, req, resolver, opts)
+	prepared, err := c.prepareRequest(handshakeCtx, req, resolver, opts, false)
 	if err != nil {
 		handshakeCancel()
 		return nil, nil, err
+	}
+	httpReq, effectiveOpts := prepared.request, prepared.options
+	if prepared.sent != nil {
+		prepared.sent.GraphQL = sentGQL
 	}
 	if effectiveOpts.digest != nil {
 		return nil, nil, diag.New(
@@ -187,6 +195,7 @@ func (c *Client) StartWebSocket(
 				return nil, nil, readErr
 			}
 			answer := respFromHTTP(resp.Request, resp, req, body, time.Since(start))
+			answer.Sent = prepared.sent
 			return nil, answer, diag.Newf(diag.ClassProtocol, "websocket upgrade refused: %s", answer.Status)
 		}
 		if k8sDiag != nil {
@@ -214,6 +223,7 @@ func (c *Client) StartWebSocket(
 			proto:  "HTTP/1.1",
 		},
 	)
+	meta.Sent = prepared.sent
 	// The handshake runs over http or https. Report the ws or wss URL the session used.
 	if u, err := url.Parse(meta.EffectiveURL); err == nil && schemeWebSocket.apply(u) == nil {
 		meta.EffectiveURL = u.String()

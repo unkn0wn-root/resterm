@@ -52,6 +52,7 @@ func (m *Model) responseMsgFromRunState(res engine.RequestResult, done bool) res
 		checked:        res.Checked,
 		executed:       res.Executed,
 		requestText:    res.RequestText,
+		sentExact:      res.SentExact,
 		runtimeSecrets: append([]string(nil), res.RuntimeSecrets...),
 		environment:    res.Environment,
 		selection:      res.Selection,

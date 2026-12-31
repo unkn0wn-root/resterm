@@ -74,9 +74,9 @@ func walk(v reflect.Value, path string, f func(path, s string)) {
 
 func TestEntryMaskedMasksEveryField(t *testing.T) {
 	for typ, n := range map[reflect.Type]int{
-		reflect.TypeFor[Entry]():          18,
+		reflect.TypeFor[Entry]():          19,
 		reflect.TypeFor[CompareEntry]():   3,
-		reflect.TypeFor[CompareResult]():  9,
+		reflect.TypeFor[CompareResult]():  10,
 		reflect.TypeFor[ProfileResults](): 16,
 		reflect.TypeFor[ProfileFailure](): 5,
 		reflect.TypeFor[TraceSummary]():   8,

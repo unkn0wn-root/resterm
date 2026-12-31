@@ -231,6 +231,7 @@ func TestReplayHistoryRefusesMissingStructuredSelection(t *testing.T) {
 		Environment:          "credentials=removed",
 		EnvironmentSelection: history.EnvironmentSelection{"credentials": "removed"},
 		RequestText:          "GET https://example.com\n",
+		SentExact:            true,
 	}
 	model.historyEntries = []history.Entry{entry}
 	model.historyList.SetItems(makeHistoryItems(model.historyEntries, model.historyScope))
@@ -1284,7 +1285,7 @@ func TestReplayHistoryCancelsActiveRun(t *testing.T) {
 	first := m.sendActiveRequest()
 	a := make(chan tea.Msg, 1)
 	go func() { a <- findRunMsg(first) }()
-	m.historyEntries = []history.Entry{{ID: "h", RequestText: "GET https://example.com/h\n"}}
+	m.historyEntries = []history.Entry{{ID: "h", RequestText: "GET https://example.com/h\n", SentExact: true}}
 	m.historyList.SetItems(makeHistoryItems(m.historyEntries, m.historyScope))
 	m.historyList.Select(0)
 	seq := m.sendSeq

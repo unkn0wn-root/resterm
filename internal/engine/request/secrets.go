@@ -103,6 +103,9 @@ func sensitiveRequestSecrets(req *restfile.Request, resp *httpx.Response) []stri
 	}
 	if resp != nil {
 		out.Add(httptarget.PasswordSecrets(resp.EffectiveURL)...)
+		if resp.Sent != nil {
+			out.Add(httptarget.PasswordSecrets(resp.Sent.URL)...)
+		}
 	}
 	if req == nil || req.Metadata.AllowSensitiveHeaders {
 		return out.Values()
@@ -110,6 +113,9 @@ func sensitiveRequestSecrets(req *restfile.Request, resp *httpx.Response) []stri
 	addSensitiveHeaderSecrets(&out, req.Headers)
 	if resp != nil {
 		addSensitiveHeaderSecrets(&out, resp.RequestHeaders)
+		if resp.Sent != nil {
+			addSensitiveHeaderSecrets(&out, resp.Sent.Headers)
+		}
 	}
 	if req.GRPC != nil {
 		for _, pair := range req.GRPC.Metadata {

@@ -13,6 +13,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/engine"
 	"github.com/unkn0wn-root/resterm/internal/engine/request"
 	"github.com/unkn0wn-root/resterm/internal/history"
+	httptarget "github.com/unkn0wn-root/resterm/internal/http/target"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
@@ -23,19 +24,21 @@ const maxProfileHistoryFailures = 20
 // HistoryEntry builds a record without samples or response bodies.
 func (s ProfileSnapshot) HistoryEntry(req *restfile.Request, env vars.Environment, path string) history.Entry {
 	now := time.Now()
+	text := cmp.Or(s.SentText, request.RenderRequestText(req))
 	return history.Entry{
 		ID:                   history.NewID(),
 		ExecutedAt:           now,
 		Environment:          env.Label(),
 		EnvironmentSelection: history.EnvironmentSelection(env.Selection().Groups()),
-		RequestName:          engine.ReqID(req),
+		RequestName:          httptarget.RedactPassword(engine.ReqID(req)),
 		FilePath:             path,
 		Method:               req.Method,
-		URL:                  req.URL,
+		URL:                  httptarget.RedactPassword(req.URL),
 		Status:               s.historyStatus(),
 		Duration:             s.Progress.Elapsed,
 		BodySnippet:          "<profile run - see profileResults>",
-		RequestText:          request.HistoryText(cmp.Or(s.Sent, req), request.RenderRequestText(req)),
+		RequestText:          request.HistoryText(cmp.Or(s.Sent, req), text),
+		SentExact:            s.SentExact,
 		Description:          strings.TrimSpace(req.Metadata.Description),
 		Tags:                 engine.Tags(req.Metadata.Tags),
 		ProfileResults:       s.historyResults(),

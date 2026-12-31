@@ -20,6 +20,7 @@ type AttemptPlan struct {
 	http    *http.Client
 	body    []byte
 	hasBody bool
+	sent    *SentRequest
 }
 
 // PrepareAttempts resolves a request once and buffers its body for reuse.
@@ -29,22 +30,23 @@ func (c *Client) PrepareAttempts(
 	resolver *vars.Resolver,
 	opts Options,
 ) (*AttemptPlan, error) {
-	prepared, effective, body, err := c.BuildHTTPRequest(ctx, req, resolver, opts)
+	prepared, err := c.prepareRequest(ctx, req, resolver, opts, true)
 	if err != nil {
 		return nil, err
 	}
-	client, err := c.httpClient(effective)
+	client, err := c.httpClient(prepared.options)
 	if err != nil {
 		return nil, err
 	}
 	return &AttemptPlan{
 		owner:   c,
-		request: prepared,
+		request: prepared.request,
 		source:  req,
-		options: effective,
+		options: prepared.options,
 		http:    client,
-		body:    body,
-		hasBody: prepared.Body != nil && prepared.Body != http.NoBody,
+		body:    prepared.body,
+		hasBody: prepared.request.Body != nil && prepared.request.Body != http.NoBody,
+		sent:    prepared.sent,
 	}, nil
 }
 
@@ -63,5 +65,5 @@ func (p *AttemptPlan) Execute(ctx context.Context) (*Response, error) {
 	} else {
 		req.Body = http.NoBody
 	}
-	return p.owner.executeHTTPRequest(req, p.source, p.options, p.http)
+	return p.owner.executeHTTPRequest(req, p.source, p.options, p.http, p.sent)
 }

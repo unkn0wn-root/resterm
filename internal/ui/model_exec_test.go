@@ -2682,7 +2682,7 @@ func TestSendWaitsForCanceledAggregate(t *testing.T) {
 		{"explain", (*Model).explainActiveRequest},
 		{"history", func(m *Model) tea.Cmd {
 			// A finished run syncs history, which drops the selection.
-			m.historyEntries = []history.Entry{{ID: "h", RequestText: "GET https://example.com/h\n"}}
+			m.historyEntries = []history.Entry{{ID: "h", RequestText: "GET https://example.com/h\n", SentExact: true}}
 			m.historyList.SetItems(makeHistoryItems(m.historyEntries, m.historyScope))
 			m.historyList.Select(0)
 			return m.replayHistorySelection()

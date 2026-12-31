@@ -455,8 +455,10 @@ func (x *execCtx) applySettings() *xrunResult {
 	x.configureGRPC()
 
 	var scopes []map[string]string
-	for _, l := range x.env.Layers() {
-		scopes = append(scopes, settings.FromValues(l))
+	if !x.replay {
+		for _, l := range x.env.Layers() {
+			scopes = append(scopes, settings.FromValues(l))
+		}
 	}
 	if x.doc != nil {
 		scopes = append(scopes, x.doc.Settings)

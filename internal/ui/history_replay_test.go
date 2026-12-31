@@ -1,21 +1,27 @@
 package ui
 
 import (
+	"database/sql"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	_ "modernc.org/sqlite"
 
 	rqeng "github.com/unkn0wn-root/resterm/internal/engine/request"
 	"github.com/unkn0wn-root/resterm/internal/history"
 	histdb "github.com/unkn0wn-root/resterm/internal/history/sqlite"
 	"github.com/unkn0wn-root/resterm/internal/parser"
+	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/runner"
+	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
 func TestReplaySendsTheSameOrNothing(t *testing.T) {
@@ -147,5 +153,375 @@ func TestEnterLoadsAnEntryWithAMaskedLogin(t *testing.T) {
 	_ = r.loadHistorySelection(false)
 	if got := r.editor.Value(); got != entries[0].RequestText {
 		t.Fatalf("editor holds %q, want the entry", got)
+	}
+}
+
+func TestReplayHitsOriginalServerNotEnvironmentOverride(t *testing.T) {
+	type hit struct {
+		server string
+		method string
+		path   string
+		auth   string
+		body   string
+	}
+	hits := make(chan hit, 8)
+	recordServer := func(name string) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			b, _ := io.ReadAll(r.Body)
+			hits <- hit{
+				server: name,
+				method: r.Method,
+				path:   r.URL.Path,
+				auth:   r.Header.Get("Authorization"),
+				body:   string(b),
+			}
+			w.WriteHeader(http.StatusOK)
+		}))
+	}
+	srvA := recordServer("A")
+	defer srvA.Close()
+	srvB := recordServer("B")
+	defer srvB.Close()
+
+	nextHit := func(t *testing.T) hit {
+		t.Helper()
+		select {
+		case h := <-hits:
+			return h
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for HTTP request")
+			return hit{}
+		}
+	}
+
+	cat, err := vars.NewCatalog(vars.EnvironmentSet{
+		"dev": {
+			"base":              srvB.URL,
+			"settings.base-url": srvB.URL,
+			"settings.proxy":    "http://127.0.0.1:1",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sel, err := cat.Select("dev", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name     string
+		file     string
+		addAuth  bool
+		wantPath string
+		wantBody string
+	}{
+		{
+			name:     "file base beats env base on replay",
+			file:     "# @file base " + srvA.URL + "\n\n### del\nDELETE {{base}}/item\n",
+			wantPath: "/item",
+		},
+		{
+			name:     "file base-url beats env base-url on replay",
+			file:     "# @setting base-url " + srvA.URL + "\n\n### del\nDELETE /item\n",
+			wantPath: "/item",
+		},
+		{
+			name:     "literal template written by script is not re-expanded on replay",
+			file:     "### raw\n# @script pre-request\n> request.setBody(\"{{base}}\");\nPOST " + srvA.URL + "/raw\nContent-Type: text/plain\n",
+			wantPath: "/raw",
+			wantBody: "{{base}}",
+		},
+		{
+			name:     "global auth added later does not attach on replay",
+			file:     "### del\nDELETE " + srvA.URL + "/item\n",
+			addAuth:  true,
+			wantPath: "/item",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir, state := t.TempDir(), t.TempDir()
+			path := filepath.Join(dir, "saved.http")
+			writeSampleFile(t, path, tt.file)
+
+			runCat, err := vars.NewCatalog(vars.EnvironmentSet{
+				"dev": {
+					"base":              srvB.URL,
+					"settings.base-url": srvB.URL,
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			runSel, err := runCat.Select("dev", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rep, err := runner.RunContext(t.Context(), runner.Options{
+				FilePath:      path,
+				WorkspaceRoot: dir,
+				StateDir:      state,
+				History:       true,
+				Catalog:       runCat,
+				Selection:     runSel,
+				Select:        runner.Select{All: true},
+			})
+			if err != nil || !rep.Success() {
+				t.Fatalf("initial run failed: %v", err)
+			}
+			first := nextHit(t)
+			if first.server != "A" || first.path != tt.wantPath || first.body != tt.wantBody {
+				t.Fatalf("initial hit = %+v, want server A path %q body %q", first, tt.wantPath, tt.wantBody)
+			}
+
+			if tt.addAuth {
+				writeSampleFile(
+					t,
+					filepath.Join(dir, "global.http"),
+					"# @auth global bearer late-global-token\n\n### g\nGET http://127.0.0.1:1\n",
+				)
+			}
+
+			store := histdb.New(filepath.Join(state, "history.db"))
+			defer func() { _ = store.Close() }()
+			entries, err := store.Entries()
+			if err != nil || len(entries) != 1 {
+				t.Fatalf("entries = %d, %v", len(entries), err)
+			}
+			if !entries[0].SentExact {
+				t.Fatalf("entry SentExact = false, text:\n%s", entries[0].RequestText)
+			}
+
+			m := New(Config{
+				FilePath:       path,
+				InitialContent: "### other\nGET " + srvB.URL + "/other\n",
+				WorkspaceRoot:  dir,
+				Env:            vars.Config{Catalog: cat, Selection: sel},
+				HTTPOptions: httpx.Options{
+					BaseURL:  srvB.URL,
+					ProxyURL: "http://127.0.0.1:1",
+				},
+			})
+			m.historyEntries = entries
+			m.historyList.SetItems(makeHistoryItems(entries, m.historyScope))
+			m.historyList.Select(0)
+
+			cmd := m.replayHistorySelection()
+			if cmd == nil {
+				t.Fatalf("replay refused with status %q", m.statusMessage.text)
+			}
+			runCmds(cmd, make(chan tea.Msg, 16))
+			again := nextHit(t)
+			if again.server != "A" || again.path != tt.wantPath || again.body != tt.wantBody || again.auth != "" {
+				t.Fatalf(
+					"replay hit = %+v, want server A path %q body %q auth empty",
+					again,
+					tt.wantPath,
+					tt.wantBody,
+				)
+			}
+		})
+	}
+}
+
+func TestReplayRefusesLegacyAndNonExactEntries(t *testing.T) {
+	t.Run("migrated v3 tunnel entry", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "history.db")
+		raw, err := sql.Open("sqlite", dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = raw.Exec(`
+			CREATE TABLE hist (
+				id TEXT PRIMARY KEY, id_num INTEGER, exec_ns INTEGER NOT NULL,
+				env TEXT, env_sel_json BLOB, req_name TEXT, file_path TEXT, file_norm TEXT,
+				method TEXT, url TEXT, status TEXT, status_code INTEGER NOT NULL,
+				dur_ns INTEGER NOT NULL, snippet TEXT, req_text TEXT, descr TEXT,
+				tags_json BLOB, prof_json BLOB, trace_json BLOB, cmp_json BLOB
+			);
+			PRAGMA user_version = 3;
+			INSERT INTO hist (
+				id, id_num, exec_ns, env, req_name, file_path, method, url,
+				status, status_code, dur_ns, snippet, req_text, descr
+			)
+			VALUES (
+				'old-1', 0, 1, '', '', '', 'DELETE', 'http://127.0.0.1:1/item',
+				'200 OK', 200, 10, '', 'DELETE http://127.0.0.1:1/item', ''
+			);
+		`)
+		_ = raw.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		store := histdb.New(dbPath)
+		defer func() { _ = store.Close() }()
+		entries, err := store.Entries()
+		if err != nil || len(entries) != 1 {
+			t.Fatalf("entries = %d, %v", len(entries), err)
+		}
+
+		r := newNavigatorRun(t, navigatorRunSrc)
+		r.historyList.SetItems(makeHistoryItems(entries, r.historyScope))
+		r.historyList.Select(0)
+
+		if cmd := r.replayHistorySelection(); cmd != nil || !strings.HasPrefix(r.statusMessage.text, "Not sent.") {
+			t.Fatalf("legacy entry replayed %v with status %q, want refusal", cmd != nil, r.statusMessage.text)
+		}
+		_ = r.loadHistorySelection(false)
+		if got := r.editor.Value(); got != entries[0].RequestText {
+			t.Fatalf("Enter did not load legacy entry: got %q", got)
+		}
+	})
+
+	t.Run("skipped without auth and non-exact binary file body", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer srv.Close()
+
+		for name, setup := range map[string]func(dir string) string{
+			"skipped": func(string) string {
+				return "### s\n# @when false\nDELETE " + srv.URL + "/item\n"
+			},
+			"binary body": func(dir string) string {
+				if err := os.WriteFile(filepath.Join(dir, "blob.bin"), []byte{0xff, 0x00, 0xfe}, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				return "### b\nPOST " + srv.URL + "/upload\nContent-Type: application/octet-stream\n\n< ./blob.bin\n"
+			},
+			"comment in script body": func(string) string {
+				return "### c\n# @script pre-request\n> request.setBody(\"a\\n# comment\\nb\");\nPOST " + srv.URL + "/raw\nContent-Type: text/plain\n"
+			},
+		} {
+			t.Run(name, func(t *testing.T) {
+				dir, state := t.TempDir(), t.TempDir()
+				path := filepath.Join(dir, "req.http")
+				writeSampleFile(t, path, setup(dir))
+
+				rep, err := runner.RunContext(t.Context(), runner.Options{
+					FilePath:      path,
+					WorkspaceRoot: dir,
+					StateDir:      state,
+					History:       true,
+					Select:        runner.Select{All: true},
+				})
+				if err != nil || !rep.Success() {
+					t.Fatalf("run failed: %v", err)
+				}
+				store := histdb.New(filepath.Join(state, "history.db"))
+				defer func() { _ = store.Close() }()
+				entries, err := store.Entries()
+				if err != nil || len(entries) != 1 {
+					t.Fatalf("entries = %d, %v", len(entries), err)
+				}
+				if entries[0].SentExact {
+					t.Fatalf("%s: SentExact = true, want false\n%s", name, entries[0].RequestText)
+				}
+
+				r := newNavigatorRun(t, navigatorRunSrc)
+				r.historyList.SetItems(makeHistoryItems(entries, r.historyScope))
+				r.historyList.Select(0)
+				cmd := r.replayHistorySelection()
+				if cmd != nil || !strings.HasPrefix(r.statusMessage.text, "Not sent.") {
+					t.Fatalf("%s: replayed %v with status %q, want refusal", name, cmd != nil, r.statusMessage.text)
+				}
+				_ = r.loadHistorySelection(false)
+				if got := r.editor.Value(); got != entries[0].RequestText {
+					t.Fatalf("%s: Enter did not load entry: got %q", name, got)
+				}
+			})
+		}
+	})
+}
+
+func TestReplayPreservesNoFollowRedirects(t *testing.T) {
+	hits := make(chan string, 8)
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits <- "other"
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer other.Close()
+
+	orig := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits <- "orig"
+		http.Redirect(w, r, other.URL+"/moved", http.StatusFound)
+	}))
+	defer orig.Close()
+
+	nextHit := func() string {
+		t.Helper()
+		select {
+		case h := <-hits:
+			return h
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for HTTP request")
+			return ""
+		}
+	}
+
+	dir, state := t.TempDir(), t.TempDir()
+	path := filepath.Join(dir, "redir.http")
+	writeSampleFile(t, path, "### redir\nGET "+orig.URL+"/start\n")
+
+	// The original request disables redirects. The UI enables them by default.
+	rep, err := runner.RunContext(t.Context(), runner.Options{
+		FilePath:      path,
+		WorkspaceRoot: dir,
+		StateDir:      state,
+		History:       true,
+		Select:        runner.Select{All: true},
+	})
+	if err != nil || !rep.Success() {
+		t.Fatalf("initial run failed: %v", err)
+	}
+	if got := nextHit(); got != "orig" {
+		t.Fatalf("initial hit = %q, want orig", got)
+	}
+
+	store := histdb.New(filepath.Join(state, "history.db"))
+	defer func() { _ = store.Close() }()
+	entries, err := store.Entries()
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("entries = %d, %v", len(entries), err)
+	}
+
+	m := New(Config{
+		FilePath:       path,
+		InitialContent: "GET " + orig.URL + "/start\n",
+		WorkspaceRoot:  dir,
+		HTTPOptions:    httpx.Options{FollowRedirects: true},
+	})
+	m.historyEntries = entries
+	m.historyList.SetItems(makeHistoryItems(entries, m.historyScope))
+	m.historyList.Select(0)
+
+	cmd := m.replayHistorySelection()
+	if cmd == nil {
+		t.Fatalf("replay refused with status %q", m.statusMessage.text)
+	}
+	done := make(chan tea.Msg, 16)
+	runCmds(cmd, done)
+	if got := nextHit(); got != "orig" {
+		t.Fatalf("replay hit = %q, want orig", got)
+	}
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case msg := <-done:
+			if _, ok := msg.(runReqMsg); ok {
+				goto checked
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for replay runReqMsg")
+		}
+	}
+checked:
+	select {
+	case extra := <-hits:
+		t.Fatalf("replay followed redirect to %q, want no redirect", extra)
+	default:
 	}
 }

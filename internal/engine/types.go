@@ -100,6 +100,7 @@ type RequestResult struct {
 	ScriptErr      error
 	Executed       *restfile.Request
 	RequestText    string
+	SentExact      bool
 	RuntimeSecrets []string
 	Captures       []restfile.Variable
 	Environment    string
@@ -168,6 +169,8 @@ type CompareRow struct {
 	RuntimeSecrets []string
 	Captures       []restfile.Variable
 	Executed       *restfile.Request
+	RequestText    string
+	SentExact      bool
 	Skipped        bool
 	SkipReason     string
 	Canceled       bool

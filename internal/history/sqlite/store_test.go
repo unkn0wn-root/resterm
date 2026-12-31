@@ -356,13 +356,14 @@ func TestEntryRoundTrip(t *testing.T) {
 		Duration:             1500 * time.Millisecond,
 		BodySnippet:          `{"id":1}`,
 		RequestText:          "GET https://api.test/users/1",
+		SentExact:            true,
 		Description:          "fetch one user",
 		Tags:                 []string{"smoke", "users"},
 		ProfileResults:       &history.ProfileResults{TotalRuns: 3, SuccessfulRuns: 3},
 		Trace:                &history.TraceSummary{Duration: time.Second, Error: "slow"},
 		Compare: &history.CompareEntry{
 			Baseline: "dev",
-			Results:  []history.CompareResult{{Environment: "dev", StatusCode: 200}},
+			Results:  []history.CompareResult{{Environment: "dev", StatusCode: 200, SentExact: true}},
 		},
 	}
 	if err := s.Append(want); err != nil {

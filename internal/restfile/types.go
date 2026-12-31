@@ -548,6 +548,19 @@ func (req *Request) SetWrittenHeader(name string, values ...string) {
 	req.AddWrittenHeader(name, values...)
 }
 
+// MarkAllHeadersWritten prevents replay from expanding templates in saved headers.
+func (req *Request) MarkAllHeadersWritten() {
+	if req == nil || len(req.Headers) == 0 {
+		return
+	}
+	if req.Written.headers == nil {
+		req.Written.headers = make(map[string]int, len(req.Headers))
+	}
+	for name, vals := range req.Headers {
+		req.Written.headers[http.CanonicalHeaderKey(name)] = len(vals)
+	}
+}
+
 // A header that is sent only once keeps the last value.
 func (req *Request) AddWrittenHeader(name string, values ...string) {
 	if len(values) == 0 {

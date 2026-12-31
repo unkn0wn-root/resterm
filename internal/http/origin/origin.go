@@ -172,3 +172,18 @@ func (s Set) String() string {
 	}
 	return strings.Join(names, ", ")
 }
+
+// SettingValue formats s for forward-credentials-on-redirect.
+func (s Set) SettingValue() string {
+	switch {
+	case s.all:
+		return "true"
+	case len(s.origins) == 0:
+		return ""
+	}
+	names := make([]string, len(s.origins))
+	for i, o := range s.origins {
+		names[i] = o.String()
+	}
+	return strings.Join(names, ",")
+}

@@ -30,6 +30,9 @@ func (e *Engine) executeProfile(
 	snap := acc.Snapshot()
 	ent := snap.HistoryEntry(e.rq.WithInheritedAuth(doc, req), env, e.filePath(doc))
 	if hs := e.history(); hs != nil {
+		if l, ok := hs.(history.Learner); ok {
+			l.Learn(snap.Secrets...)
+		}
 		_ = hs.Append(ent)
 	}
 	if err != nil {

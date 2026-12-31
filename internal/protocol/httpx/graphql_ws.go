@@ -35,19 +35,32 @@ func (c *Client) GraphQLSubscribeMessage(
 	resolver *vars.Resolver,
 	opts Options,
 ) (string, error) {
+	msg, _, err := c.prepareGraphQLSubscribe(gql, resolver, opts)
+	return msg, err
+}
+
+func (c *Client) prepareGraphQLSubscribe(
+	gql *restfile.GraphQLBody,
+	resolver *vars.Resolver,
+	opts Options,
+) (string, *SentGraphQL, error) {
 	op, err := c.prepareGraphQLOperation(gql, resolver, opts)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	payload, err := buildGraphQLPayload(op)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	msg, err := json.Marshal(graphQLWSMessage{ID: graphQLWSID, Type: "subscribe", Payload: payload})
 	if err != nil {
-		return "", diag.WrapAs(diag.ClassProtocol, err, "encode graphql subscribe message")
+		return "", nil, diag.WrapAs(diag.ClassProtocol, err, "encode graphql subscribe message")
 	}
-	return string(msg), nil
+	return string(msg), &SentGraphQL{
+		Query:         op.query,
+		OperationName: op.name,
+		Variables:     op.varsJSON,
+	}, nil
 }
 
 type graphQLWS struct {

@@ -85,6 +85,7 @@ func (e *Engine) recordHTTP(
 		Duration:    res.Elapsed,
 		BodySnippet: snip,
 		RequestText: HistoryText(req, res.RequestText),
+		SentExact:   res.SentExact,
 		Description: strings.TrimSpace(req.Metadata.Description),
 		Tags:        engine.Tags(req.Metadata.Tags),
 	}
@@ -161,6 +162,7 @@ func (e *Engine) recordGRPC(
 		Duration:    res.Elapsed,
 		BodySnippet: snip,
 		RequestText: HistoryText(req, res.RequestText),
+		SentExact:   res.SentExact,
 		Description: strings.TrimSpace(req.Metadata.Description),
 		Tags:        engine.Tags(req.Metadata.Tags),
 	}
@@ -360,6 +362,7 @@ type runResult struct {
 	GRPC           *grpcx.Response
 	RuntimeSecrets []string
 	RequestText    string
+	SentExact      bool
 	Env            vars.ResolvedEnv
 	Skipped        bool
 	SkipReason     string

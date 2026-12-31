@@ -80,7 +80,9 @@ type ProfileSnapshot struct {
 	SkipReason string
 	Err        error
 	// Sent is the first request that ran, or nil.
-	Sent *restfile.Request
+	Sent      *restfile.Request
+	SentText  string
+	SentExact bool
 	// Legacy identifies history records saved before failure details were kept.
 	Legacy bool
 }
@@ -124,23 +126,25 @@ func perSecond(n int, d time.Duration) float64 {
 
 // ProfileAccumulator builds snapshots from profile events and their timestamps.
 type ProfileAccumulator struct {
-	prog     ProfileProgress
-	delay    time.Duration
-	started  time.Time
-	ended    time.Time
-	from     time.Time
-	to       time.Time
-	active   time.Duration
-	ok       []time.Duration
-	codes    map[int]int
-	fails    []engine.ProfileFailure
-	secrets  vars.Secrets
-	sent     *restfile.Request
-	canceled bool
-	skipped  bool
-	skipMsg  string
-	err      error
-	stats    analysis.LatencyStats
+	prog      ProfileProgress
+	delay     time.Duration
+	started   time.Time
+	ended     time.Time
+	from      time.Time
+	to        time.Time
+	active    time.Duration
+	ok        []time.Duration
+	codes     map[int]int
+	fails     []engine.ProfileFailure
+	secrets   vars.Secrets
+	sent      *restfile.Request
+	sentText  string
+	sentExact bool
+	canceled  bool
+	skipped   bool
+	skipMsg   string
+	err       error
+	stats     analysis.LatencyStats
 }
 
 func NewProfileAccumulator(pl *ProfilePlan) *ProfileAccumulator {
@@ -201,6 +205,8 @@ func (a *ProfileAccumulator) Snapshot() ProfileSnapshot {
 		SkipReason:  a.skipMsg,
 		Err:         a.err,
 		Sent:        a.sent,
+		SentText:    a.sentText,
+		SentExact:   a.sentExact,
 	}
 	s.Stats.Percentiles = maps.Clone(a.stats.Percentiles)
 	s.Stats.Histogram = slices.Clone(a.stats.Histogram)
@@ -215,7 +221,11 @@ func (a *ProfileAccumulator) Snapshot() ProfileSnapshot {
 func (a *ProfileAccumulator) addIter(e ProIterDone) {
 	res := e.Result
 	a.secrets.Add(res.RuntimeSecrets...)
-	a.sent = cmp.Or(a.sent, res.Executed)
+	if a.sent == nil && res.Executed != nil {
+		a.sent = res.Executed
+		a.sentText = res.RequestText
+		a.sentExact = res.SentExact
+	}
 	switch {
 	case errors.Is(res.Err, context.Canceled):
 		a.canceled = true

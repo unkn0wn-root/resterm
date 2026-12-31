@@ -187,6 +187,7 @@ type Response struct {
 	Duration       time.Duration
 	EffectiveURL   string
 	Request        *restfile.Request
+	Sent           *SentRequest
 	Timeline       *nettrace.Timeline
 	TraceReport    *nettrace.Report
 }
@@ -205,16 +206,16 @@ func (c *Client) Execute(
 	resolver *vars.Resolver,
 	opts Options,
 ) (resp *Response, err error) {
-	httpReq, effectiveOpts, err := c.prepareHTTPRequest(ctx, req, resolver, opts)
+	prepared, err := c.prepareRequest(ctx, req, resolver, opts, false)
 	if err != nil {
 		return nil, err
 	}
 
-	client, err := c.httpClient(effectiveOpts)
+	client, err := c.httpClient(prepared.options)
 	if err != nil {
 		return nil, err
 	}
-	return c.executeHTTPRequest(httpReq, req, effectiveOpts, client)
+	return c.executeHTTPRequest(prepared.request, req, prepared.options, client, prepared.sent)
 }
 
 func (c *Client) executeHTTPRequest(
@@ -222,6 +223,7 @@ func (c *Client) executeHTTPRequest(
 	req *restfile.Request,
 	effectiveOpts Options,
 	client *http.Client,
+	sent *SentRequest,
 ) (resp *Response, err error) {
 	proxy := proxyForRequest(httpReq, effectiveOpts, client)
 
@@ -309,6 +311,7 @@ func (c *Client) executeHTTPRequest(
 	duration := time.Since(start)
 
 	resp = respFromHTTP(httpReq, httpResp, req, body, duration)
+	resp.Sent = sent
 	resp.Timeline = timeline
 	resp.TraceReport = traceReport
 

@@ -83,6 +83,7 @@ type ExecOptions struct {
 	Run        *RunScope
 	Locals     rts.Locals
 	Record     bool
+	Replay     bool
 	Ctx        context.Context
 	Mode       ExecMode
 	OnWarning  func(Warning)
@@ -171,8 +172,14 @@ func (e *Engine) ExecuteWith(
 	req = CloneRequest(req)
 	// Snapshot references before scripts can change declarations.
 	env := ResolveEnvironment(src, doc, req)
-	// History needs the effective auth even if the request is skipped or fails early.
-	e.ResolveInheritedAuth(doc, req)
+	if opt.Replay {
+		req.Written.URL = true
+		req.Written.Body = true
+		req.MarkAllHeadersWritten()
+	} else {
+		// History needs the effective auth even if the request is skipped or fails early.
+		e.ResolveInheritedAuth(doc, req)
+	}
 	opts := e.resolveHTTPOptions(doc, e.cfg.HTTPOptions)
 	if opts.CookieJar == nil {
 		if cs := e.rt.Cookies(); cs != nil {
@@ -226,6 +233,7 @@ func (e *Engine) ExecuteWith(
 			GRPC:           res.GRPC,
 			RuntimeSecrets: res.RuntimeSecrets,
 			RequestText:    res.RequestText,
+			SentExact:      res.SentExact,
 			Env:            env,
 			Skipped:        res.Skipped,
 			SkipReason:     res.SkipReason,
@@ -277,6 +285,7 @@ func toResult(res xrunResult) engine.RequestResult {
 		Checked:        res.Checked,
 		Executed:       res.Executed,
 		RequestText:    res.RequestText,
+		SentExact:      res.SentExact,
 		RuntimeSecrets: append([]string(nil), res.RuntimeSecrets...),
 		Environment:    res.Environment,
 		Selection:      res.Selection,
@@ -289,12 +298,13 @@ func toResult(res xrunResult) engine.RequestResult {
 }
 
 type execCtx struct {
-	eng  *Engine
-	doc  *restfile.Document
-	file *rts.File
-	req  *restfile.Request
-	env  vars.ResolvedEnv
-	mod  ExecMode
+	eng    *Engine
+	doc    *restfile.Document
+	file   *rts.File
+	req    *restfile.Request
+	env    vars.ResolvedEnv
+	mod    ExecMode
+	replay bool
 
 	opts httpx.Options
 
@@ -374,6 +384,7 @@ func newExec(
 		req:        req,
 		env:        env,
 		mod:        opt.Mode,
+		replay:     opt.Replay,
 		opts:       opts,
 		sendCtx:    ctx,
 		cancel:     cancel,
@@ -462,6 +473,17 @@ func (x *execCtx) withCtxErr(err error) error {
 
 func (x *execCtx) reqText() string { return renderRequestText(x.req) }
 
+func (x *execCtx) sentHTTPText(resp *httpx.Response) (string, bool) {
+	if resp == nil || resp.Sent == nil {
+		return x.reqText(), false
+	}
+	return renderSentHTTPText(x.req, resp.Sent, x.mset)
+}
+
+func (x *execCtx) sentGRPCText() (string, bool) {
+	return renderSentGRPCText(x.req, x.grpcOpts)
+}
+
 func (x *execCtx) addScriptVars(set vars.NameMap[string]) {
 	x.run.scripts.Merge(set)
 }
@@ -529,7 +551,9 @@ func (x *execCtx) sentScope(vv map[string]string) evalScope {
 	})
 	_, pending := plan.scriptValues()
 	sc := x.evalScope(vv)
-	sc.resolve = pendingLookup(pending, x.res.WithProviders(plan.providers()...).ResolveExpr)
+	if x.res != nil {
+		sc.resolve = pendingLookup(pending, x.res.WithProviders(plan.providers()...).ResolveExpr)
+	}
 	return sc
 }
 
@@ -1073,7 +1097,9 @@ func (f flow) PrepareRequest() *xexec.RequestResult {
 		return nil
 	}
 	x := f.ctx
-	x.buildResolver()
+	if !x.replay {
+		x.buildResolver()
+	}
 	if out := x.resolveRoute(); out != nil {
 		return out
 	}
@@ -1186,7 +1212,7 @@ func (x *execCtx) executeInteractiveWebSocket() xexec.RequestResult {
 
 	res := x.base()
 	res.Response = resp
-	res.RequestText = x.reqText()
+	res.RequestText, res.SentExact = x.sentHTTPText(resp)
 	res.Explain = x.exp.finish(xplain.StatusReady, "HTTP request sent", nil)
 	return res
 }
@@ -1233,7 +1259,7 @@ func (f flow) ExecuteGRPC() xexec.RequestResult {
 		res := x.base()
 		res.Err = sErr
 		res.GRPC = resp
-		res.RequestText = x.reqText()
+		res.RequestText, res.SentExact = x.sentGRPCText()
 		res.Explain = x.exp.finish(xplain.StatusError, "gRPC request failed", sErr)
 		return res
 	}
@@ -1248,7 +1274,7 @@ func (f flow) ExecuteGRPC() xexec.RequestResult {
 		res.GRPC = resp
 		res.Stream = info
 		res.Transcript = copyBytes(raw)
-		res.RequestText = x.reqText()
+		res.RequestText, res.SentExact = x.sentGRPCText()
 		res.Explain = x.exp.finish(xplain.StatusError, "gRPC request failed", err)
 		return res
 	}
@@ -1285,7 +1311,7 @@ func (f flow) ExecuteGRPC() xexec.RequestResult {
 		res.GRPC = resp
 		res.Stream = info
 		res.Transcript = copyBytes(raw)
-		res.RequestText = x.reqText()
+		res.RequestText, res.SentExact = x.sentGRPCText()
 		res.Explain = x.exp.finish(xplain.StatusError, "Capture evaluation failed", err)
 		return res
 	}
@@ -1309,7 +1335,7 @@ func (f flow) ExecuteGRPC() xexec.RequestResult {
 	res.Transcript = copyBytes(raw)
 	res.Tests = tests
 	res.ScriptErr = testErr
-	res.RequestText = x.reqText()
+	res.RequestText, res.SentExact = x.sentGRPCText()
 	return x.finishChecks(res, "gRPC request sent")
 }
 
@@ -1555,7 +1581,7 @@ func (x *execCtx) finishHTTP(res xexec.HTTPResult) xexec.RequestResult {
 			x.exp.setHTTP(res.Response)
 		}
 		out.Err = res.Err
-		out.RequestText = x.reqText()
+		out.RequestText, out.SentExact = x.sentHTTPText(res.Response)
 		out.Explain = x.exp.finish(xplain.StatusError, res.Decision, res.Err)
 		return out
 	}
@@ -1565,6 +1591,6 @@ func (x *execCtx) finishHTTP(res xexec.HTTPResult) xexec.RequestResult {
 	}
 	out.Tests = res.Tests
 	out.ScriptErr = res.ScriptErr
-	out.RequestText = x.reqText()
+	out.RequestText, out.SentExact = x.sentHTTPText(res.Response)
 	return x.finishChecks(out, res.Decision)
 }

@@ -3,7 +3,9 @@ package request
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -44,6 +46,14 @@ func renderRequestText(req *restfile.Request) string {
 
 type requestTextWriter struct {
 	strings.Builder
+}
+
+func (w *requestTextWriter) writeSettings(set map[string]string) {
+	for _, key := range slices.Sorted(maps.Keys(set)) {
+		if val := strings.TrimSpace(set[key]); val != "" {
+			w.writeLine(directive.Setting.Comment() + " " + key + " " + val)
+		}
+	}
 }
 
 func (w *requestTextWriter) writeBodyOptions(opts restfile.BodyOptions) {
@@ -166,10 +176,11 @@ func (w *requestTextWriter) writeGRPCSection(grpc *restfile.GRPCRequest) {
 	}
 
 	w.blankLine()
-	switch {
-	case strings.TrimSpace(grpc.Message) != "":
+	if msg, ok := grpc.MessageExpanded.Get(); ok && strings.TrimSpace(msg) != "" {
+		w.writeTextBlock(msg)
+	} else if strings.TrimSpace(grpc.Message) != "" {
 		w.writeTextBlock(grpc.Message)
-	case strings.TrimSpace(grpc.MessageFile) != "":
+	} else if strings.TrimSpace(grpc.MessageFile) != "" {
 		w.writeFileReference(strings.TrimSpace(grpc.MessageFile))
 	}
 }

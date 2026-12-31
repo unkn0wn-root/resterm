@@ -153,10 +153,15 @@ func (c *Client) StartSSE(
 	streamOpts := req.SSE.Options
 	streamCtx, cancel := ctxWithTimeout(ctx, streamOpts.TotalTimeout, errStreamLimit)
 
-	httpReq, effectiveOpts, err := c.prepareHTTPRequest(streamCtx, req, resolver, opts)
+	prepared, err := c.prepareRequest(streamCtx, req, resolver, opts, false)
 	if err != nil {
 		cancel()
 		return nil, nil, err
+	}
+	httpReq, effectiveOpts := prepared.request, prepared.options
+	if req.Body.GraphQL != nil && prepared.sent != nil {
+		// Plain SSE history would lose the GraphQL event framing.
+		prepared.sent.NonReplayable = true
 	}
 	if httpReq.Header.Get("Accept") == "" {
 		httpReq.Header.Set("Accept", sseMediaType)
@@ -217,6 +222,7 @@ func (c *Client) StartSSE(
 			return nil, nil, diag.WrapAs(diag.ClassProtocol, closeErr, "close response body")
 		}
 		answer := respFromHTTP(httpReq, httpResp, req, body, time.Since(start))
+		answer.Sent = prepared.sent
 		why := answer.Status
 		if httpResp.StatusCode == http.StatusOK && contentType != "" {
 			why += fmt.Sprintf(" with content type %q", contentType)
@@ -234,6 +240,7 @@ func (c *Client) StartSSE(
 	}
 
 	meta := buildStreamMeta(req, httpReq, httpResp, effectiveOpts.BaseDir, metaDefaults{})
+	meta.Sent = prepared.sent
 
 	var event func(SSEEvent) (bool, error)
 	if req.Body.GraphQL != nil {

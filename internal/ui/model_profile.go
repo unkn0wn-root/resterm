@@ -214,7 +214,7 @@ func profileStatusLevel(snap core.ProfileSnapshot) statusLevel {
 
 // @no-log does not skip profile history because profile entries store no body.
 func (m *Model) recordProfileHistory(st *profileState, snap core.ProfileSnapshot) tea.Cmd {
-	return m.appendHistory(snap.HistoryEntry(st.req, st.env, m.historyFilePath()))
+	return m.appendHistory(snap.HistoryEntry(st.req, st.env, m.historyFilePath()), snap.Secrets...)
 }
 
 // Wait for RunDone after cancellation so the result has final counts.

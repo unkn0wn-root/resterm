@@ -122,19 +122,21 @@ func (m *Model) recordRunHistory(msg responseMsg) tea.Cmd {
 			msg.runtimeSecrets...,
 		)
 	case msg.grpc != nil:
-		return m.recordGRPCHistory(
+		return m.recordGRPCHistoryExact(
 			msg.grpc,
 			msg.executed,
 			msg.requestText,
+			msg.sentExact,
 			msg.environment,
 			msg.selection,
 			msg.runtimeSecrets...,
 		)
 	default:
-		return m.recordHTTPHistory(
+		return m.recordHTTPHistoryExact(
 			msg.response,
 			msg.executed,
 			msg.requestText,
+			msg.sentExact,
 			msg.environment,
 			msg.selection,
 			msg.runtimeSecrets...,
@@ -744,6 +746,18 @@ func (m *Model) recordHTTPHistory(
 	sel vars.Selection,
 	secrets ...string,
 ) tea.Cmd {
+	return m.recordHTTPHistoryExact(resp, req, requestText, false, environment, sel, secrets...)
+}
+
+func (m *Model) recordHTTPHistoryExact(
+	resp *httpx.Response,
+	req *restfile.Request,
+	requestText string,
+	sentExact bool,
+	environment string,
+	sel vars.Selection,
+	secrets ...string,
+) tea.Cmd {
 	if resp == nil || req == nil {
 		return nil
 	}
@@ -771,15 +785,16 @@ func (m *Model) recordHTTPHistory(
 		EnvironmentSelection: history.EnvironmentSelection(
 			sel.Groups(),
 		),
-		RequestName: requestIdentifier(req),
+		RequestName: httptarget.RedactPassword(requestIdentifier(req)),
 		FilePath:    m.historyFilePath(),
 		Method:      req.Method,
-		URL:         req.URL,
+		URL:         httptarget.RedactPassword(req.URL),
 		Status:      resp.Status,
 		StatusCode:  resp.StatusCode,
 		Duration:    resp.Duration,
 		BodySnippet: snippet,
 		RequestText: rqeng.HistoryText(req, requestText),
+		SentExact:   sentExact,
 		Description: desc,
 		Tags:        tags,
 	}
@@ -816,10 +831,10 @@ func (m *Model) recordSkippedHistory(
 		EnvironmentSelection: history.EnvironmentSelection(
 			sel.Groups(),
 		),
-		RequestName: requestIdentifier(req),
+		RequestName: httptarget.RedactPassword(requestIdentifier(req)),
 		FilePath:    m.historyFilePath(),
 		Method:      req.Method,
-		URL:         req.URL,
+		URL:         httptarget.RedactPassword(req.URL),
 		Status:      "SKIPPED",
 		StatusCode:  0,
 		Duration:    0,
@@ -848,6 +863,18 @@ func (m *Model) recordGRPCHistory(
 	sel vars.Selection,
 	secrets ...string,
 ) tea.Cmd {
+	return m.recordGRPCHistoryExact(resp, req, requestText, false, environment, sel, secrets...)
+}
+
+func (m *Model) recordGRPCHistoryExact(
+	resp *grpcx.Response,
+	req *restfile.Request,
+	requestText string,
+	sentExact bool,
+	environment string,
+	sel vars.Selection,
+	secrets ...string,
+) tea.Cmd {
 	if resp == nil || req == nil {
 		return nil
 	}
@@ -866,15 +893,16 @@ func (m *Model) recordGRPCHistory(
 		EnvironmentSelection: history.EnvironmentSelection(
 			sel.Groups(),
 		),
-		RequestName: requestIdentifier(req),
+		RequestName: httptarget.RedactPassword(requestIdentifier(req)),
 		FilePath:    m.historyFilePath(),
 		Method:      req.Method,
-		URL:         req.URL,
+		URL:         httptarget.RedactPassword(req.URL),
 		Status:      resp.StatusCode.String(),
 		StatusCode:  int(resp.StatusCode),
 		Duration:    resp.Duration,
 		BodySnippet: snippet,
 		RequestText: rqeng.HistoryText(req, requestText),
+		SentExact:   sentExact,
 		Description: desc,
 		Tags:        tags,
 	}
@@ -1739,6 +1767,7 @@ func (m *Model) loadHistorySelection(send bool) tea.Cmd {
 	}
 	entry := item.entry
 	requestText := entry.RequestText
+	exact := entry.SentExact
 	targetEnv := entry.Environment
 	targetSelection := entry.EnvironmentSelection
 	var compareBundle *compareBundle
@@ -1746,6 +1775,7 @@ func (m *Model) loadHistorySelection(send bool) tea.Cmd {
 		if selected := selectCompareHistoryResult(entry); selected != nil {
 			if strings.TrimSpace(selected.RequestText) != "" {
 				requestText = selected.RequestText
+				exact = selected.SentExact
 			}
 			if strings.TrimSpace(selected.Environment) != "" {
 				targetEnv = selected.Environment
@@ -1779,6 +1809,13 @@ func (m *Model) loadHistorySelection(send bool) tea.Cmd {
 				strings.Join(missing, ", "),
 				redact.Mask,
 			),
+			level: statusWarn,
+		})
+		return nil
+	}
+	if send && !exact {
+		m.setStatusMessage(statusMsg{
+			text:  "Not sent. History did not record the exact request that was sent. Press Enter to load and review it.",
 			level: statusWarn,
 		})
 		return nil
@@ -1824,7 +1861,9 @@ func (m *Model) loadHistorySelection(send bool) tea.Cmd {
 
 	// The replayed entry's own file wins when resolving relative paths.
 	options := m.runOptions()
-	if basePath != "" {
+	if send {
+		options = m.replayOptions(basePath)
+	} else if basePath != "" {
 		options.BaseDir = filepath.Dir(basePath)
 	}
 
@@ -1882,7 +1921,14 @@ func (m *Model) loadHistorySelection(send bool) tea.Cmd {
 		return m.presentHistoryEntry(entry, req)
 	}
 
-	run, started := m.startRun(runSpec{doc: doc, req: req, opts: options, sel: m.ws.sel, record: true})
+	run, started := m.startRun(runSpec{
+		doc:    doc,
+		req:    req,
+		opts:   options,
+		sel:    m.ws.sel,
+		record: true,
+		replay: true,
+	})
 	if !started {
 		return run
 	}

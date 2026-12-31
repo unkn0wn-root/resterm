@@ -13,6 +13,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/engine/core"
 	rqeng "github.com/unkn0wn-root/resterm/internal/engine/request"
 	"github.com/unkn0wn-root/resterm/internal/history"
+	httptarget "github.com/unkn0wn-root/resterm/internal/http/target"
 	"github.com/unkn0wn-root/resterm/internal/protocol/grpcx"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
@@ -290,7 +291,8 @@ func (m *Model) consumeCompareRow(
 		ScriptErr:      msg.scriptErr,
 		RuntimeSecrets: append([]string(nil), msg.runtimeSecrets...),
 		Sent:           msg.executed,
-		RequestText:    state.requestText,
+		RequestText:    cmp.Or(msg.requestText, state.requestText),
+		SentExact:      msg.sentExact,
 		Canceled:       canceled,
 		Skipped:        msg.skipped,
 		SkipReason:     msg.skipReason,
@@ -304,9 +306,6 @@ func (m *Model) consumeCompareRow(
 	}
 	if currentReq != nil {
 		result.Request = currentReq.Clone()
-	}
-	if strings.TrimSpace(result.RequestText) == "" {
-		result.RequestText = strings.TrimSpace(msg.requestText)
 	}
 
 	var cmds []tea.Cmd
@@ -472,20 +471,25 @@ func (m *Model) recordCompareHistory(state *compareState) tea.Cmd {
 	}
 
 	sent := baseReq
+	firstText := rqeng.RenderRequestText(baseReq)
+	firstExact := false
 	if len(state.results) > 0 {
 		sent = cmp.Or(state.results[0].Sent, baseReq)
+		firstText = cmp.Or(state.results[0].RequestText, firstText)
+		firstExact = state.results[0].SentExact
 	}
 	entry := history.Entry{
 		ID:          history.NewID(),
 		ExecutedAt:  time.Now(),
-		RequestName: requestIdentifier(baseReq),
+		RequestName: httptarget.RedactPassword(requestIdentifier(baseReq)),
 		FilePath:    m.historyFilePath(),
 		Method:      restfile.HistoryMethodCompare,
-		URL:         baseReq.URL,
+		URL:         httptarget.RedactPassword(baseReq.URL),
 		Description: strings.TrimSpace(baseReq.Metadata.Description),
 		Tags:        normalizedTags(baseReq.Metadata.Tags),
 		Status:      state.progressSummary(),
-		RequestText: rqeng.HistoryText(sent, rqeng.RenderRequestText(baseReq)),
+		RequestText: rqeng.HistoryText(sent, firstText),
+		SentExact:   firstExact,
 		Compare:     &history.CompareEntry{},
 	}
 	entry.Environment = m.ws.active.Label()
@@ -500,9 +504,13 @@ func (m *Model) recordCompareHistory(state *compareState) tea.Cmd {
 	entry.Compare.Baseline = state.baseline
 	entry.Compare.Group = state.group
 
-	var totalDur time.Duration
+	var (
+		totalDur time.Duration
+		secrets  []string
+	)
 	results := make([]history.CompareResult, 0, len(state.results))
 	for _, res := range state.results {
+		secrets = append(secrets, res.RuntimeSecrets...)
 		item := buildCompareHistoryResult(res)
 		if item.Duration > 0 {
 			totalDur += item.Duration
@@ -514,7 +522,7 @@ func (m *Model) recordCompareHistory(state *compareState) tea.Cmd {
 	if entry.Status == "" {
 		entry.Status = fmt.Sprintf("Compare %d env", len(results))
 	}
-	return m.appendHistory(entry)
+	return m.appendHistory(entry, secrets...)
 }
 
 func buildCompareHistoryResult(result compareResult) history.CompareResult {
@@ -528,6 +536,7 @@ func buildCompareHistoryResult(result compareResult) history.CompareResult {
 		Status:               status,
 		Duration:             result.Duration,
 		RequestText:          strings.TrimSpace(result.RequestText),
+		SentExact:            result.SentExact,
 	}
 
 	req := result.Request
