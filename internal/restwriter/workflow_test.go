@@ -28,7 +28,6 @@ func TestRenderWorkflowDeterministic(t *testing.T) {
 			Expect: restfile.WorkflowExpect{
 				Status:      "200 OK",
 				StatusCodes: []int{200, 201},
-				Extra:       map[string]string{"b": "two", "a": "one"},
 			},
 			Vars:    map[string]string{"vars.z": "z", "vars.a": "a value"},
 			Options: map[string]string{"z": "two", "a": "one"},
@@ -41,7 +40,7 @@ func TestRenderWorkflowDeterministic(t *testing.T) {
 		"# @description second",
 		"# @tag smoke fast",
 		"# @when ready",
-		`# @step Fetch using="request one" on-failure=stop expect.status="200 OK" expect.statuscode=200,201 expect.a=one expect.b=two vars.a="a value" vars.z=z a=one z=two`,
+		`# @step Fetch using="request one" on-failure=stop expect.status="200 OK" expect.statuscode=200,201 vars.a="a value" vars.z=z a=one z=two`,
 	}, "\n")
 
 	for range 20 {
@@ -189,7 +188,6 @@ func TestRenderWorkflowRoundTrip(t *testing.T) {
 			When:      &restfile.ConditionSpec{Expression: "ready"},
 			Expect: restfile.WorkflowExpect{
 				StatusCodes: codes,
-				Extra:       map[string]string{"body": "created"},
 			},
 			Vars: map[string]string{"vars.workflow.id": "service one"},
 		}},
@@ -219,7 +217,6 @@ func TestRenderWorkflowRoundTrip(t *testing.T) {
 		step.When == nil ||
 		step.When.Expression != "ready" ||
 		!slices.Equal(step.Expect.StatusCodes, codes) ||
-		step.Expect.Extra["body"] != "created" ||
 		step.Vars["vars.workflow.id"] != "service one" {
 		t.Fatalf("workflow step changed after round trip:\nwant: %#v\ngot:  %#v", wf.Steps[0], step)
 	}

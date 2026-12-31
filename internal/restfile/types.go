@@ -875,11 +875,9 @@ func (s WorkflowStep) Label() string {
 
 // WorkflowExpect holds a step's status checks. A response must match
 // Status and one of StatusCodes when both are set.
-// Extra preserves unknown expect.* options for the writer.
 type WorkflowExpect struct {
 	Status      string
 	StatusCodes []int
-	Extra       map[string]string
 }
 
 func (e WorkflowExpect) HasStatus() bool {
@@ -887,7 +885,7 @@ func (e WorkflowExpect) HasStatus() bool {
 }
 
 func (e WorkflowExpect) Empty() bool {
-	return !e.HasStatus() && len(e.Extra) == 0
+	return !e.HasStatus()
 }
 
 // WorkflowVarKeys returns the request and workflow scoped variable keys for a

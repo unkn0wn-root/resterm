@@ -64,7 +64,7 @@ By default, a step fails on HTTP 400 or higher. For a cleanup step, `expect.stat
 
 Use `expect.statuscode=201` to check just the code or `expect.status="201 Created"` to match the full status. If you set both options, the response must match both. An `@assert` on the request doesn't change which codes the step accepts.
 
-Quote lists with spaces, as in `expect.statuscode="200, 201"`, or escape each space with `\ `. Codes must be non-negative integers. Resterm rejects empty values and missing codes such as `200,,201`.
+Quote lists with spaces, as in `expect.statuscode="200, 201"`, or escape each space with `\ `. Codes must be non-negative integers. Resterm rejects empty values and missing codes such as `200,,201`. Only `expect.status` and `expect.statuscode` are valid `expect.*` options.
 
 A gRPC error such as `NotFound` still fails the step even if you list its code. The same applies when the server refuses an `@sse` or `@websocket` connection.
 

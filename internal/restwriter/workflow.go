@@ -73,9 +73,8 @@ func (w workflowWriter) writeRequest(step restfile.WorkflowStep) {
 		}
 		w.option("expect.statuscode", strings.Join(items, ","))
 	}
-	w.writeOptions("expect.", step.Expect.Extra)
-	w.writeOptions("", step.Vars)
-	w.writeOptions("", step.Options)
+	w.writeOptions(step.Vars)
+	w.writeOptions(step.Options)
 	w.end()
 }
 
@@ -127,8 +126,8 @@ func (w workflowWriter) writeWorkflowOptions(wf restfile.Workflow) {
 	}
 }
 
-func (w workflowWriter) writeOptions(prefix string, opts map[string]string) {
+func (w workflowWriter) writeOptions(opts map[string]string) {
 	for _, key := range slices.Sorted(maps.Keys(opts)) {
-		w.option(prefix+key, opts[key])
+		w.option(key, opts[key])
 	}
 }

@@ -280,6 +280,9 @@ func (b *workflowBuilder) handleWorkflowIf(
 		if b.ifb == nil {
 			return true, errors.New("@elif without @if")
 		}
+		if b.ifb.els != nil {
+			return true, errors.New("@elif must come before @else")
+		}
 		cond, run, fail, err := parseExprRun(directive.Elif, rest, "@elif expression missing")
 		if fatalErr(err) {
 			return true, err
@@ -411,11 +414,16 @@ func cutBranch(rest string) (expr, opts string) {
 // rejects a branch left with neither.
 func parseWorkflowRunOptions(name directive.Name, raw string) (run, fail string, err error) {
 	opts, err := directive.ParseOptions(name, raw)
-	run, _ = opts.First("run", "using")
-	fail = opts.Get("fail")
+	run, _ = opts.PopAny("run", "using")
+	fail = opts.Pop("fail")
+	left := opts.Unknown(name)
+	if opts.Loose(name) != nil {
+		// A bare word is often the rest of a name, as in run=Get User.
+		left = fmt.Errorf("%w. Use quotes around a value that has spaces", left)
+	}
 	err = errors.Join(err, opts.Missing(name))
 	switch {
-	case run == "" && fail == "" && err == nil:
+	case run == "" && fail == "" && errors.Join(err, left) == nil:
 		err = errors.New("missing a run= or fail= option")
 	case run != "" && fail != "":
 		err = errors.Join(err, errors.New("cannot combine run and fail"))
@@ -424,7 +432,7 @@ func parseWorkflowRunOptions(name directive.Name, raw string) (run, fail string,
 	if fatalErr(err) {
 		return "", "", err
 	}
-	return run, fail, err
+	return run, fail, errors.Join(err, left)
 }
 
 func (b *workflowBuilder) addStep(line int, rest string) error {
@@ -488,25 +496,25 @@ func applyStepOpts(step *restfile.WorkflowStep, opts directive.Options) error {
 	}
 	var errs []error
 	var badCodes bool
+	var unknown []string
 	var left map[string]string
 	// Expectations and vars take values. Other options keep a bare key as true.
 	raw := maps.Collect(opts.All())
 	for _, key := range opts.Keys() {
 		switch {
-		case strings.HasPrefix(key, "expect."):
+		case key == "expect.status" || key == "expect.statuscode":
 			val, ok := opts.Lookup(key)
 			if !ok {
 				continue
 			}
-			switch suf := strings.TrimPrefix(key, "expect."); suf {
-			case "":
-			case "status":
+			switch key {
+			case "expect.status":
 				if strings.TrimSpace(val) == "" {
 					errs = append(errs, errors.New("expect.status requires a value"))
 					continue
 				}
 				step.Expect.Status = val
-			case "statuscode":
+			case "expect.statuscode":
 				if strings.TrimSpace(val) == "" {
 					errs = append(errs, errors.New("expect.statuscode requires a value"))
 					continue
@@ -518,12 +526,9 @@ func applyStepOpts(step *restfile.WorkflowStep, opts directive.Options) error {
 					continue
 				}
 				step.Expect.StatusCodes = codes
-			default:
-				if step.Expect.Extra == nil {
-					step.Expect.Extra = make(map[string]string)
-				}
-				step.Expect.Extra[suf] = val
 			}
+		case strings.HasPrefix(key, "expect."):
+			unknown = append(unknown, key)
 		case strings.HasPrefix(key, "vars."):
 			val, ok := opts.Lookup(key)
 			if !ok {
@@ -546,6 +551,9 @@ func applyStepOpts(step *restfile.WorkflowStep, opts directive.Options) error {
 	}
 	if len(left) > 0 {
 		step.Options = left
+	}
+	if err := directive.UnknownOption(directive.Step, unknown...); err != nil {
+		errs = append(errs, fmt.Errorf("%w. Use expect.status or expect.statuscode", err))
 	}
 	// Avoid a second error for "401" in an unquoted list like 200, 401.
 	if !badCodes {

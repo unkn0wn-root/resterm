@@ -1,6 +1,9 @@
 package parser
 
 import (
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/unkn0wn-root/resterm/internal/restfile"
@@ -452,6 +455,51 @@ func TestCutBranch(t *testing.T) {
 			expr, opts := cutBranch(tt.rest)
 			if expr != tt.expr || opts != tt.opts {
 				t.Fatalf("cutBranch(%q) = %q, %q, want %q, %q", tt.rest, expr, opts, tt.expr, tt.opts)
+			}
+		})
+	}
+}
+
+func TestWorkflowLinesRefuseUnknownOptions(t *testing.T) {
+	const (
+		quote  = ". Use quotes around a value that has spaces"
+		expect = ". Use expect.status or expect.statuscode"
+	)
+	for lines, want := range map[string][]string{
+		"@if true run=A": nil,
+		"@if true using=A\n@elif false fail=no\n@else run=B":                  nil,
+		"@switch 1\n@case 1 run=A\n@default fail=no":                          nil,
+		`@if true run="Get User"`:                                             nil,
+		"@step using=A expect.status=OK expect.statuscode=200 note=x dry-run": nil,
+
+		"@if true run=A expect.statuscode=200":          {`3 unknown @if option "expect.statuscode"`},
+		"@if true run=A vars.request.id=1":              {`3 unknown @if option "vars.request.id"`},
+		"@if true run=Get User":                         {`3 unknown @if option "user"` + quote},
+		"@if true run=Get User\n@else run=B":            {`3 unknown @if option "user"` + quote},
+		"@if true rum=A":                                {`3 unknown @if option "rum"`},
+		"@if true run=A\n@elif true run=B x=1 y=2":      {`4 unknown @elif options "x", "y"`},
+		"@if true run=A\n@else run=B x=1":               {`4 unknown @else option "x"`},
+		"@switch 1\n@case 1 run=A x=1\n@default run=A":  {`4 unknown @case option "x"`},
+		"@switch 1\n@default run=A x=1":                 {`4 unknown @default option "x"`},
+		"@if true run=A\n@else run=B\n@elif true run=C": {"5 @elif must come before @else"},
+		"@if true run=A\n@else run=B\n@else run=C":      {"5 @else already defined"},
+		"@step using=A expect.statuscod=201":            {`3 unknown @step option "expect.statuscod"` + expect},
+		"@step using=A expect.code":                     {`3 unknown @step option "expect.code"` + expect},
+		"@step using=A expect.=1 expect.body=x":         {`3 unknown @step options "expect.", "expect.body"` + expect},
+	} {
+		t.Run(lines, func(t *testing.T) {
+			src := "### w\n# @workflow w\n# " + strings.ReplaceAll(
+				lines,
+				"\n",
+				"\n# ",
+			) + "\n\n### A\n# @name A\nGET http://example.com\n"
+			doc := Parse("w.http", []byte(src))
+			var got []string
+			for _, e := range doc.Errors {
+				got = append(got, fmt.Sprintf("%d %s", e.Span.Start.Line, e.Message))
+			}
+			if !slices.Equal(got, want) || len(doc.Warnings) != 0 {
+				t.Errorf("errors = %q, warnings = %v, want %q", got, doc.Warnings, want)
 			}
 		})
 	}
