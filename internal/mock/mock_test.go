@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/unkn0wn-root/resterm/internal/parser"
+	"github.com/unkn0wn-root/resterm/internal/redact"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
@@ -98,13 +99,28 @@ func TestDigestFollowsLatency(t *testing.T) {
 	}
 }
 
-func TestCompileMasksDeclaredSecretsInParseErrors(t *testing.T) {
+func TestCompileMasksDeclaredSecrets(t *testing.T) {
 	const token = "Kx7QmPz9TvLw2RbN"
-	src := "# @file-secret token " + token + "\n# @mock method=POST path=/login\n# @match json=" + token + "\nHTTP/1.1 200 OK\n"
-	_, err := Compile([]*restfile.Document{parser.Parse("api.http", []byte(src))})
-	if err == nil || strings.Contains(err.Error(), token) ||
-		!strings.Contains(err.Error(), "invalid @match json: •••") {
-		t.Fatalf("Compile() error = %v, want the declared secret masked", err)
+	for name, mock := range map[string]string{
+		"match json":      "# @mock method=POST path=/login\n# @match json=TOKEN\nHTTP/1.1 200 OK\n",
+		"template":        "# @mock method=GET path=/x\nHTTP/1.1 200 OK\n\n{{TOKEN}}\n",
+		"header template": "# @mock method=GET path=/x\nHTTP/1.1 200 OK\nX-Id: {{TOKEN}}\n",
+		"fixture":         "# @mock method=GET path=/x\nHTTP/1.1 200 OK\n\n< ./TOKEN.json\n",
+		"same scenario":   "# @mock method=GET path=/x name=TOKEN\nHTTP/1.1 200 OK\n\n### two\n# @mock method=GET path=/x name=TOKEN\nHTTP/1.1 200 OK\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			docs := []*restfile.Document{
+				parser.Parse("a.http", []byte("# @global-secret token "+token+"\n")),
+				parser.Parse("b.http", []byte(strings.ReplaceAll(mock, "TOKEN", token))),
+			}
+			_, err := Compile(docs)
+			if err == nil || strings.Contains(err.Error(), token) || !strings.Contains(err.Error(), redact.Mask) {
+				t.Errorf("Compile() error = %v, want the declared secret masked", err)
+			}
+			if err != nil && !strings.HasPrefix(err.Error(), "b.http:") {
+				t.Errorf("Compile() error = %v, want the place in the file", err)
+			}
+		})
 	}
 }
 

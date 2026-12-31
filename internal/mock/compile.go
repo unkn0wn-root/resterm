@@ -10,6 +10,7 @@ import (
 
 	"golang.org/x/net/http/httpguts"
 
+	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
@@ -28,8 +29,20 @@ func Compile(docs []*restfile.Document) (*Handler, error) {
 }
 
 func compile(docs []*restfile.Document, read fixtureReader) (*Handler, error) {
-	c := &compiler{read: read, index: make(map[string]*route)}
 	docs = sortDocs(docs)
+	h, err := newHandler(docs, read)
+	if err != nil {
+		// A compile error can quote a secret declared in another file.
+		for _, doc := range docs {
+			err = diag.Redact(err, parser.Secrets(doc).Text)
+		}
+		return nil, err
+	}
+	return h, nil
+}
+
+func newHandler(docs []*restfile.Document, read fixtureReader) (*Handler, error) {
+	c := &compiler{read: read, index: make(map[string]*route)}
 	for _, doc := range docs {
 		if err := c.addDoc(doc); err != nil {
 			return nil, err
@@ -254,7 +267,7 @@ func docError(doc *restfile.Document) error {
 		if !e.Mock && !inMocks(doc.Mocks, line) {
 			continue
 		}
-		return fmt.Errorf("%s: %s", loc{doc.Path, line}, parser.Secrets(doc).Text(e.Message))
+		return fmt.Errorf("%s: %s", loc{doc.Path, line}, e.Message)
 	}
 	return nil
 }
