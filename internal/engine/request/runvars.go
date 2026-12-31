@@ -59,7 +59,14 @@ func (e *Engine) EvalOverlay(
 		// inside the template.
 		text, _, err := res.ResolveExpr(name)
 		if err != nil {
-			errs.Set(name, diag.WrapAs(diag.ClassScript, err, ""))
+			if line > 0 {
+				err = &vars.PlaceholderError{
+					Match: "{{" + name + "}}",
+					Span:  diag.Span{Start: pos, End: pos},
+					Err:   err,
+				}
+			}
+			errs.Set(name, withSource(diag.WrapAs(diag.ClassScript, err, ""), d.Doc))
 			continue
 		}
 		vals.Set(name, vars.Value{Text: text, Final: true})

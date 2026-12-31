@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/engine"
 	"github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/vars"
@@ -407,4 +408,33 @@ POST HOST/a
 			t.Fatalf("sent %q, want one pinned batch uuid across iterations", got)
 		}
 	})
+}
+
+func TestWorkflowStepVarErrorKeepsFileAndLine(t *testing.T) {
+	for name, stepLine := range map[string]string{
+		"undefined variable": "# @step using=A vars.request.v={{nosuch}}",
+		"variable cycle":     "# @step using=A vars.request.v={{vars.request.v}}",
+		"broken expression":  `# @step using=A vars.request.v="{{= nosuch() }}"`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := "### flow\n# @workflow w\n" + stepLine + "\n\n### A\n# @name A\nGET http://127.0.0.1:1/a\n"
+			doc := parser.Parse("wf.http", []byte(src))
+			if len(doc.Errors) != 0 || len(doc.Workflows) != 1 {
+				t.Fatalf("errors = %v, workflows = %d", doc.Errors, len(doc.Workflows))
+			}
+			e := New(engine.Config{FilePath: "wf.http"})
+			defer func() { _ = e.Close() }()
+			res, err := e.ExecuteWorkflowContext(t.Context(), doc, &doc.Workflows[0], vars.Selection{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Success || len(res.Steps) != 1 || res.Steps[0].Err == nil {
+				t.Fatalf("steps = %+v, want failed step with error", res.Steps)
+			}
+			rendered := diag.Render(res.Steps[0].Err)
+			if !strings.Contains(rendered, "--> wf.http:3") || !strings.Contains(rendered, stepLine) {
+				t.Fatalf("rendered error missing file:line and source:\n%s", rendered)
+			}
+		})
+	}
 }
