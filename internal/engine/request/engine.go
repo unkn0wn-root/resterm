@@ -35,9 +35,26 @@ import (
 
 type xrunResult = xexec.RequestResult
 
-type lastState struct {
-	http *httpx.Response
-	grpc *grpcx.Response
+// LastResponse holds the most recent HTTP or gRPC response available to scripts.
+type LastResponse struct {
+	HTTP *httpx.Response
+	GRPC *grpcx.Response
+}
+
+// Update keeps responses even when the request fails. A request without
+// a response clears last. Skips and previews leave it unchanged.
+func (l *LastResponse) Update(skipped, preview bool, resp *httpx.Response, grpc *grpcx.Response) {
+	switch {
+	case skipped || preview:
+	case grpc != nil:
+		l.HTTP = nil
+		l.GRPC = grpc
+	case resp.Answered():
+		l.HTTP = resp
+		l.GRPC = nil
+	default:
+		*l = LastResponse{}
+	}
 }
 
 type Engine struct {
@@ -48,7 +65,7 @@ type Engine struct {
 	sc   *scripts.Runner
 	re   *rtshost.Engine
 	rg   *registry.Index
-	last lastState
+	last LastResponse
 }
 
 type ExecMode uint8
@@ -178,9 +195,10 @@ func (e *Engine) ExecuteWith(
 			Executed:    req,
 			Environment: env.Label(),
 			Selection:   env.Selection(),
+			Preview:     opt.Mode == ExecModePreview,
 			Explain:     exp.finish(xplain.StatusError, "Route resolution failed", err),
 		}
-		e.last = lastState{}
+		e.last.Update(false, opt.Mode == ExecModePreview, nil, nil)
 		return out, nil
 	}
 	if req.Metadata.Trace != nil && req.Metadata.Trace.Enabled {
@@ -217,11 +235,8 @@ func (e *Engine) ExecuteWith(
 	return redactResult(out), nil
 }
 
-// A skipped request preserves last. A failed request without a response clears it.
 func (e *Engine) store(res xrunResult) {
-	if !res.Skipped {
-		e.seedLast(res.Response, res.GRPC)
-	}
+	e.last.Update(res.Skipped, res.Preview, res.Response, res.GRPC)
 }
 
 // The UI can replace or finish a response outside ExecuteWith. seedLast keeps
@@ -229,13 +244,11 @@ func (e *Engine) store(res xrunResult) {
 func (e *Engine) seedLast(resp *httpx.Response, grpc *grpcx.Response) {
 	switch {
 	case grpc != nil:
-		e.last.grpc = grpc
-		e.last.http = nil
+		e.last = LastResponse{GRPC: grpc}
 	case resp != nil:
-		e.last.http = resp
-		e.last.grpc = nil
+		e.last = LastResponse{HTTP: resp}
 	default:
-		e.last = lastState{}
+		e.last = LastResponse{}
 	}
 }
 

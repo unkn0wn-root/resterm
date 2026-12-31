@@ -31,6 +31,7 @@ const responseLoadingTickInterval = 200 * time.Millisecond
 type responseLoadingTickMsg struct{}
 
 func (m *Model) handleResponseMessage(msg responseMsg) tea.Cmd {
+	defer m.recordLastResponse(msg)
 	m.recordHeaderTelemetry(msg)
 
 	m.lastError = nil
@@ -39,8 +40,6 @@ func (m *Model) handleResponseMessage(msg responseMsg) tea.Cmd {
 
 	if msg.preview {
 		m.lastError = nil
-		m.lastResponse = nil
-		m.lastGRPC = nil
 		m.testResults = nil
 		m.scriptError = nil
 		return m.consumeExplainPreview(msg.environment, msg.explain)
@@ -66,8 +65,7 @@ func (m *Model) handleResponseMessage(msg responseMsg) tea.Cmd {
 	}
 
 	if msg.err != nil {
-		// A transport error leaves a response with no status.
-		answered := msg.response != nil && msg.response.StatusCode != 0
+		answered := msg.response.Answered()
 		// A script error needs its source lines.
 		if answered && !canceled && diag.ClassOf(msg.err) != diag.ClassScript {
 			return m.consumeFailedResponse(msg)
@@ -77,8 +75,6 @@ func (m *Model) handleResponseMessage(msg responseMsg) tea.Cmd {
 		} else {
 			m.lastError = nil
 		}
-		m.lastResponse = nil
-		m.lastGRPC = nil
 
 		cmd := m.consumeRequestError(msg)
 		m.setStatusMessage(requestErrorStatus(canceled))
@@ -89,12 +85,9 @@ func (m *Model) handleResponseMessage(msg responseMsg) tea.Cmd {
 	return batchCommands(cmd, m.recordRunHistory(msg))
 }
 
-// Show the answer of a failed request without exposing it as `last`.
 func (m *Model) consumeFailedResponse(msg responseMsg) tea.Cmd {
-	previousHTTP, previousGRPC := m.lastResponse, m.lastGRPC
 	m.lastError = msg.err
 	cmd := m.consumeHTTPResponse(msg)
-	m.lastResponse, m.lastGRPC = previousHTTP, previousGRPC
 	poll := errors.Is(msg.err, xexec.ErrPollTimeout)
 	text := firstErrLine(msg.err.Error()) + " ✗ · response shown"
 	if poll {
@@ -358,8 +351,6 @@ func (m *Model) consumeHTTPResponse(msg responseMsg) tea.Cmd {
 	resp := msg.response
 	tests := msg.tests
 	scriptErr := msg.scriptErr
-	m.lastGRPC = nil
-	m.lastResponse = resp
 
 	if m.responseLatest != nil && m.responseLatest.ready {
 		m.responsePrevious = m.responseLatest
@@ -677,8 +668,6 @@ func (m *Model) consumeGRPCResponse(msg responseMsg) tea.Cmd {
 	tests := msg.tests
 	scriptErr := msg.scriptErr
 	req := msg.executed
-	m.lastResponse = nil
-	m.lastGRPC = resp
 	if m.responseLatest != nil && m.responseLatest.ready {
 		m.responsePrevious = m.responseLatest
 	}

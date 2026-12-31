@@ -191,6 +191,11 @@ type Response struct {
 	TraceReport    *nettrace.Report
 }
 
+// Answered excludes responses that contain only timing data after a transport error.
+func (r *Response) Answered() bool {
+	return r != nil && r.StatusCode != 0
+}
+
 // Wraps the HTTP roundtrip with telemetry spans and network tracing.
 // Trace session hooks into http.Client's transport to capture timing info,
 // while the defer ensures we always report metrics even on failure.

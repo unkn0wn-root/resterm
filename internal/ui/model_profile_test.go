@@ -238,7 +238,7 @@ func TestProfileRunFinishKeepsUserTab(t *testing.T) {
 	for _, stay := range []bool{true, false} {
 		m := newOrchTestModel(t, Config{})
 		prev := newTextSnapshot("previous", "")
-		m.applyRunSnapshot(prev, nil, nil)
+		m.applyRunSnapshot(prev)
 		r := startTestProfile(t, &m, restfile.ProfileSpec{Count: 1}, restfile.RequestMetadata{})
 		pane := m.pane(responsePanePrimary)
 		if !stay {

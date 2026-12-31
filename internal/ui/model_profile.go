@@ -75,7 +75,7 @@ func (m *Model) startProfileRun(
 		latGen: m.latencySeries.generation(),
 	}
 	m.profileRun = st
-	m.applyRunSnapshot(st.live, nil, nil)
+	m.applyRunSnapshot(st.live)
 	m.showProfileProgress(st)
 
 	spin := m.startSending()
@@ -103,6 +103,7 @@ func (m *Model) handleProfileRunEvt(evt core.Evt) tea.Cmd {
 		msg := m.responseMsgFromRunState(v.Result, false)
 		msg.latGen = st.latGen
 		m.recordHeaderTelemetry(msg)
+		m.recordLastResponse(msg)
 		st.last = msg
 		st.view.snap = st.acc.Snapshot()
 		m.invalidateStatsCaches(st.live)
@@ -171,6 +172,7 @@ func (m *Model) showProfileResponse(st *profileState) tea.Cmd {
 	} else {
 		cmd = m.consumeHTTPResponse(msg)
 	}
+	m.recordLastResponse(msg)
 	if latest := m.responseLatest; latest != nil {
 		latest.profile = st.view
 	}

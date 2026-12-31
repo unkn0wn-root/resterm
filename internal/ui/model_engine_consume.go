@@ -8,8 +8,7 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/engine"
-	"github.com/unkn0wn-root/resterm/internal/protocol/grpcx"
-	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
+	rqeng "github.com/unkn0wn-root/resterm/internal/engine/request"
 	"github.com/unkn0wn-root/resterm/internal/scriptapi"
 	"github.com/unkn0wn-root/resterm/internal/scripts"
 )
@@ -65,11 +64,14 @@ func (m *Model) responseMsgFromRunState(res engine.RequestResult, done bool) res
 	}
 }
 
-func (m *Model) applyRunSnapshot(
-	sn *responseSnapshot,
-	hr *httpx.Response,
-	gr *grpcx.Response,
-) {
+func (m *Model) recordLastResponse(msg responseMsg) {
+	last := rqeng.LastResponse{HTTP: m.lastResponse, GRPC: m.lastGRPC}
+	last.Update(msg.skipped, msg.preview, msg.response, msg.grpc)
+	m.lastResponse = last.HTTP
+	m.lastGRPC = last.GRPC
+}
+
+func (m *Model) applyRunSnapshot(sn *responseSnapshot) {
 	if sn == nil {
 		return
 	}
@@ -77,8 +79,6 @@ func (m *Model) applyRunSnapshot(
 		m.responsePrevious = m.responseLatest
 	}
 	m.setResponseSnapshotContent(sn)
-	m.lastResponse = hr
-	m.lastGRPC = gr
 }
 
 // consumeStreamTranscript shows a finished stream run: the transcript the run
@@ -88,7 +88,7 @@ func (m *Model) applyRunSnapshot(
 func (m *Model) consumeStreamTranscript(msg responseMsg) tea.Cmd {
 	snap := newStreamSnapshot(msg.stream, msg.transcript, msg.environment)
 	m.bindSnapshotStream(snap, msg.streamID)
-	m.applyRunSnapshot(snap, nil, nil)
+	m.applyRunSnapshot(snap)
 	return m.syncResponsePanes()
 }
 

@@ -266,6 +266,7 @@ func (m *Model) consumeCompareRow(
 	}
 	state.current = nil
 	m.stopSending()
+	m.recordLastResponse(msg)
 
 	canceled := state.canceled || isCanceled(msg.err)
 	if canceled {

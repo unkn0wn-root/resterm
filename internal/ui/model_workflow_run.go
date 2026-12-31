@@ -348,6 +348,7 @@ func (m *Model) handleWorkflowReqDone(st *workflowState, evt core.ReqDone) tea.C
 	m.recordHeaderTelemetry(msg)
 	if isCanceled(evt.Result.Err) {
 		m.lastError = nil
+		m.recordLastResponse(msg)
 		return nil
 	}
 	return batchCmds(m.wfConsume(st, msg))
@@ -433,6 +434,7 @@ func workflowResultFromRun(step restfile.WorkflowStep, evt core.WfStepDone, dur 
 }
 
 func (m *Model) wfConsume(st *workflowState, msg responseMsg) []tea.Cmd {
+	defer m.recordLastResponse(msg)
 	var cmds []tea.Cmd
 	switch {
 	case msg.skipped:

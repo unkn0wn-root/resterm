@@ -83,7 +83,7 @@ Values passed to `request.set*` or `request.addHeader`, or returned in a patch, 
 
 `last` describes the most recent response through `status`, `statusCode`, `statusText`, `url`, `headers`, `header(name)`, `text()`, and `json(path)`.
 
-Resterm clears `last` if no response arrives, as when a connection is refused. Skipped requests leave `last` unchanged.
+If a request fails after the server responds, `last` keeps that response. This includes the final response from a poll that times out. Resterm clears `last` if no response arrives, as when a connection is refused. Skipped requests leave `last` unchanged.
 
 Header values use the same string-or-list form as `request.headers`, and `header(name)` returns the first value. `json(path)` accepts dot and `[index]` paths, with an optional leading `$`, and returns null when a value is missing. Negative indexes count from the end. Invalid paths such as `items[*]` return an error. Quote a key that contains dots or spaces, as in `last.json("user['display.name']")`. `json` is a function, so read a field with `last.json().name` or `last.json("name")`. The `last.json.name` shorthand works only in an `@capture` expression, not inside `{{= ... }}`.
 

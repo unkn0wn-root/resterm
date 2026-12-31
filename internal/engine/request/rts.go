@@ -69,10 +69,10 @@ func rtsUses(doc *restfile.Document, file *rts.File, req *restfile.Request) []rt
 
 func (e *Engine) rtsLast() (*rtshost.Response, error) {
 	switch {
-	case e.last.http != nil:
-		return rtsHTTP(e.last.http)
-	case e.last.grpc != nil:
-		return rtsGRPC(e.last.grpc)
+	case e.last.HTTP != nil:
+		return rtsHTTP(e.last.HTTP)
+	case e.last.GRPC != nil:
+		return rtsGRPC(e.last.GRPC)
 	default:
 		return nil, nil
 	}
@@ -82,8 +82,8 @@ func (e *Engine) rtsLast() (*rtshost.Response, error) {
 // (trace.enabled(), trace.withinBudget(), trace.breaches()) resolves against it
 // when no explicit trace is supplied.
 func (e *Engine) rtsLastTrace() *rtshost.Trace {
-	if e.last.http != nil {
-		return rtsTrace(e.last.http)
+	if e.last.HTTP != nil {
+		return rtsTrace(e.last.HTTP)
 	}
 	return nil
 }
