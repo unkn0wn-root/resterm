@@ -404,17 +404,12 @@ func parseAuthSpec(fields []directive.Field) (*restfile.AuthSpec, error) {
 	params := make(map[string]string)
 	switch authType {
 	case restfile.AuthBasic, restfile.AuthDigest:
-		if len(fields) < 3 {
-			return nil, fmt.Errorf("@auth %s requires a username and a password", authType)
+		if len(fields) > 2 {
+			params["username"] = fields[1].Value
+			params["password"] = joinValues(fields[2:])
 		}
-		params["username"] = fields[1].Value
-		params["password"] = joinValues(fields[2:])
 	case restfile.AuthBearer:
-		tok := joinValues(fields[1:])
-		if tok == "" {
-			return nil, errors.New("@auth bearer requires a token")
-		}
-		params["token"] = tok
+		params["token"] = joinValues(fields[1:])
 	case restfile.AuthAPIKey:
 		if len(fields) < 4 || fields[2].Value == "" || joinValues(fields[3:]) == "" {
 			return nil, errors.New("@auth apikey requires a placement, a name and a value")
@@ -431,9 +426,6 @@ func parseAuthSpec(fields []directive.Field) (*restfile.AuthSpec, error) {
 		if params, err = authOptionFields(fields[1:]); err != nil {
 			return nil, err
 		}
-		if params["token_url"] == "" && params["cache_key"] == "" {
-			return nil, errors.New("@auth oauth2 requires token_url or cache_key")
-		}
 	case restfile.AuthCommand:
 		var err error
 		if params, err = authOptionFields(fields[1:]); err != nil {
@@ -442,13 +434,9 @@ func parseAuthSpec(fields []directive.Field) (*restfile.AuthSpec, error) {
 		// authName reads the name. It names the definition and is not a command option.
 		name := params["name"]
 		delete(params, "name")
-		switch {
-		case params["cmd"] != "" || params["argv"] != "":
-		case name != "":
+		if name != "" && params["cmd"] == "" && params["argv"] == "" {
 			// A named command must work even with an empty cache.
 			return nil, fmt.Errorf("@auth command %s requires cmd or argv", name)
-		case params["cache_key"] == "":
-			return nil, errors.New("@auth command requires cmd, argv or cache_key")
 		}
 	default:
 		val := joinValues(fields[1:])
@@ -460,6 +448,9 @@ func parseAuthSpec(fields []directive.Field) (*restfile.AuthSpec, error) {
 		authType = restfile.AuthHeader
 	}
 	spec := &restfile.AuthSpec{Type: authType, Params: params}
+	if err := spec.Check(); err != nil {
+		return nil, fmt.Errorf("@auth %w", err)
+	}
 	if bad := spec.UnknownParams(); len(bad) > 0 {
 		msg := fmt.Sprintf("@auth %s does not accept %s", authType, strings.Join(bad, ", "))
 		if params["cmd"] != "" {

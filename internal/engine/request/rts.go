@@ -929,6 +929,9 @@ func (e *Engine) parseApplyAuth(
 		SourcePath: pos.Path(),
 		Written:    true,
 	}
+	if err := spec.Check(); err != nil {
+		return nil, applyErr("auth", err.Error())
+	}
 	if bad := spec.UnknownParams(); len(bad) > 0 {
 		return nil, applyErr("auth", fmt.Sprintf("%s does not accept %s", spec.Kind(), strings.Join(bad, ", ")))
 	}
