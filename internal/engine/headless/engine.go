@@ -100,14 +100,11 @@ func (e *Engine) ExecuteRequestContext(
 	}
 
 	spec := e.compareSpec(req)
+	if err := checkModes(req, spec); err != nil {
+		return engine.RequestResult{}, err
+	}
 	switch {
 	case req.Metadata.ForEach != nil:
-		if spec != nil {
-			return engine.RequestResult{}, errCompareWithForEach
-		}
-		if req.Metadata.Profile != nil {
-			return engine.RequestResult{}, errProfileWithForEach
-		}
 		out, err := e.executeForEach(runCtx(ctx), doc, req, env)
 		if err != nil {
 			return engine.RequestResult{}, err
@@ -120,9 +117,6 @@ func (e *Engine) ExecuteRequestContext(
 			Workflow:    out,
 		}, nil
 	case spec != nil:
-		if req.Metadata.Profile != nil {
-			return engine.RequestResult{}, errProfileDuringCompare
-		}
 		out, err := e.executeCompare(runCtx(ctx), doc, req, spec, env)
 		if err != nil {
 			return engine.RequestResult{}, err
@@ -152,6 +146,20 @@ func (e *Engine) ExecuteRequestContext(
 			Record: true,
 			Ctx:    runCtx(ctx),
 		})
+	}
+}
+
+func checkModes(req *restfile.Request, spec *restfile.CompareSpec) error {
+	each, profile := req.Metadata.ForEach != nil, req.Metadata.Profile != nil
+	switch {
+	case each && spec != nil:
+		return errCompareWithForEach
+	case each && profile:
+		return errProfileWithForEach
+	case profile && spec != nil:
+		return errProfileDuringCompare
+	default:
+		return nil
 	}
 }
 

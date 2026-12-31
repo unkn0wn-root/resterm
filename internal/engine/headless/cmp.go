@@ -16,11 +16,19 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
-// CheckCompare resolves the compare targets req would run with, so a run can
-// reject an unknown environment before it sends anything.
-func (e *Engine) CheckCompare(req *restfile.Request, sel vars.Selection) error {
-	spec := core.NormalizeCompareSpec(e.compareSpec(req))
-	if spec == nil {
+// CheckRequest rejects conflicting directives and unknown compare targets.
+func (e *Engine) CheckRequest(req *restfile.Request, sel vars.Selection) error {
+	if e == nil {
+		return nil
+	}
+	if req == nil {
+		return errNilRequest
+	}
+	spec := e.compareSpec(req)
+	if err := checkModes(req, spec); err != nil {
+		return err
+	}
+	if spec = core.NormalizeCompareSpec(spec); spec == nil {
 		return nil
 	}
 	env, err := e.environment(sel)

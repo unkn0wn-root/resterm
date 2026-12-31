@@ -223,8 +223,15 @@ func RunPlan(ctx context.Context, pl *Plan) (_ *Report, err error) {
 		}
 	}()
 
-	for _, req := range tg.requests {
-		if err := exec.CheckCompare(req, opt.Selection); err != nil {
+	reqs := slices.Clone(tg.requests)
+	for i, req := range reqs {
+		if opt.Profile && req.Metadata.Profile == nil && req.GRPC == nil {
+			// The plan reuses its parsed document, so keep this default on the current run.
+			r := *req
+			r.Metadata.Profile = &restfile.ProfileSpec{}
+			reqs[i] = &r
+		}
+		if err := exec.CheckRequest(reqs[i], opt.Selection); err != nil {
 			return nil, UsageError{err: fmt.Errorf("%s: %w", requestName(req), err)}
 		}
 	}
@@ -251,15 +258,8 @@ func RunPlan(ctx context.Context, pl *Plan) (_ *Report, err error) {
 	}
 
 	rep.Results = make([]Result, 0, len(tg.requests))
-	for i, req := range tg.requests {
-		runReq := req
-		if opt.Profile && req.Metadata.Profile == nil && req.GRPC == nil {
-			// The plan reuses its parsed document, so keep this default on the current run.
-			r := *req
-			r.Metadata.Profile = &restfile.ProfileSpec{}
-			runReq = &r
-		}
-		res, err := exec.ExecuteRequestContext(ctx, doc, runReq, opt.Selection)
+	for i, req := range reqs {
+		res, err := exec.ExecuteRequestContext(ctx, doc, req, opt.Selection)
 		if err != nil {
 			return nil, err
 		}
@@ -267,11 +267,11 @@ func RunPlan(ctx context.Context, pl *Plan) (_ *Report, err error) {
 		case res.Workflow != nil:
 			rep.add(workflowRunResult(*res.Workflow, envName))
 		case res.Compare != nil:
-			rep.add(compareRunResult(runReq, *res.Compare, envName))
+			rep.add(compareRunResult(req, *res.Compare, envName))
 		case res.Profile != nil:
-			rep.add(profileRunResult(runReq, *res.Profile, envName))
+			rep.add(profileRunResult(req, *res.Profile, envName))
 		default:
-			rep.add(requestRunResult(runReq, res, envName))
+			rep.add(requestRunResult(req, res, envName))
 		}
 		var reason string
 		switch {

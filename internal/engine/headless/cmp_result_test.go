@@ -140,3 +140,17 @@ func TestCompareRowFailsOnTraceBreach(t *testing.T) {
 		t.Fatalf("summary = %q, want failure mark", res.Summary)
 	}
 }
+
+func TestCheckGuardsNilInputs(t *testing.T) {
+	e := New(engine.Config{})
+	defer func() { _ = e.Close() }()
+	if err := e.CheckWorkflow(&restfile.Document{}, nil); err == nil {
+		t.Fatal("CheckWorkflow(doc, nil) = nil, want error")
+	}
+	if err := e.CheckRequest(nil, vars.Selection{}); err == nil {
+		t.Fatal("CheckRequest(nil) = nil, want error")
+	}
+	if err := (*Engine)(nil).CheckRequest(nil, vars.Selection{}); err != nil {
+		t.Fatalf("(*Engine)(nil).CheckRequest() = %v, want nil", err)
+	}
+}

@@ -404,7 +404,7 @@ Accept-Encoding: gzip
 	}
 }
 
-func TestRunHistoryOnEngineError(t *testing.T) {
+func TestRefusedRunWritesNoHistory(t *testing.T) {
 	srv := historyServer(t)
 	dir := t.TempDir()
 	stateDir := filepath.Join(dir, "state")
@@ -412,8 +412,7 @@ func TestRunHistoryOnEngineError(t *testing.T) {
 	src := strings.Join([]string{
 		"### Login",
 		"# @name Login",
-		"# @capture file-secret tok {{response.json.token}}",
-		"GET " + srv.URL + "/cap?v=later-cap-77aa-bbcc",
+		"GET " + srv.URL + "/ok",
 		"",
 		"### Bad",
 		"# @name Bad",
@@ -431,18 +430,11 @@ func TestRunHistoryOnEngineError(t *testing.T) {
 		StateDir:      stateDir,
 		History:       true,
 		Select:        Select{All: true},
-	}); err == nil {
-		t.Fatal("Run passed, want the engine error")
+	}); !IsUsageError(err) {
+		t.Fatalf("Run = %v, want a usage error", err)
 	}
-	es := readHistory(t, stateDir)
-	if len(es) != 1 || es[0].RequestName != "Login" {
-		t.Fatalf("entries = %+v, want Login only", es)
-	}
-	if text := historyText(
-		es[0],
-	); strings.Contains(text, "later-cap-77aa-bbcc") ||
-		!strings.Contains(text, redact.Mask) {
-		t.Errorf("Login holds the captured secret:\n%s", text)
+	if es := readHistory(t, stateDir); len(es) != 0 {
+		t.Fatalf("entries = %+v, want none", es)
 	}
 }
 
