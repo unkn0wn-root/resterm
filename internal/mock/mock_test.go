@@ -177,6 +177,24 @@ HTTP/1.1 200 OK`,
 	}
 }
 
+func TestCompileMasksCrossDocumentSubstringSecret(t *testing.T) {
+	shortDoc := parser.Parse("a.http", []byte("# @file-secret short tok-prefix\n"))
+	fullDoc := parser.Parse("b.http", []byte(`# @file-secret full tok-prefix-TAIL-999
+# @mock method=GET path=/x
+# @match header.X-Tok="tok-prefix-TAIL-999"
+# @match header.X-Tok="other"
+HTTP/1.1 200 OK
+`))
+	// Masking the prefix first would expose -TAIL-999.
+	_, err := Compile([]*restfile.Document{shortDoc, fullDoc})
+	if err == nil {
+		t.Fatal("Compile() = nil, want duplicate-header parse error")
+	}
+	if strings.Contains(err.Error(), "tok-prefix") || strings.Contains(err.Error(), "TAIL-999") {
+		t.Fatalf("Compile() leaked part of secret: %v", err)
+	}
+}
+
 func TestCompileRejectsInvalidResponseLists(t *testing.T) {
 	response := restfile.MockResponse{Status: http.StatusOK}
 	tests := []struct {

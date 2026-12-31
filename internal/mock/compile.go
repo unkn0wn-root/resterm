@@ -10,7 +10,6 @@ import (
 
 	"golang.org/x/net/http/httpguts"
 
-	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
@@ -32,9 +31,11 @@ func compile(docs []*restfile.Document, read fixtureReader) (*Handler, error) {
 	docs = sortDocs(docs)
 	h, err := newHandler(docs, read)
 	if err != nil {
-		// A compile error can quote a secret declared in another file.
-		for _, doc := range docs {
-			err = diag.Redact(err, parser.Secrets(doc).Text)
+		// Mask across all files at once. A wrapped error can still expose the
+		// original secret through Unwrap.
+		text := parser.Secrets(docs...).Text(err.Error())
+		if text != err.Error() {
+			return nil, errors.New(text)
 		}
 		return nil, err
 	}

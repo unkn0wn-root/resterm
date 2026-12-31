@@ -54,11 +54,14 @@ func Parse(path string, data []byte) *restfile.Document {
 
 // Secrets includes lowercase variants because the parser lowercases
 // directive and option names before reporting them.
-func Secrets(doc *restfile.Document) redact.Set {
-	vals := doc.SecretValues()
-	for _, v := range vals {
-		if lower := strings.ToLower(v); lower != v {
-			vals = append(vals, lower)
+func Secrets(docs ...*restfile.Document) redact.Set {
+	var vals []string
+	for _, doc := range docs {
+		for _, v := range doc.SecretValues() {
+			vals = append(vals, v)
+			if lower := strings.ToLower(v); lower != v {
+				vals = append(vals, lower)
+			}
 		}
 	}
 	return redact.New(vals...)
