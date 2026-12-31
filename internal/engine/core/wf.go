@@ -940,6 +940,9 @@ func prepareWorkflow(
 					i+1,
 				)
 			}
+			if _, err := workflowForEach(step, req); err != nil {
+				return nil, nil, fmt.Errorf("workflow %s: step %d: %w", wf.Name, i+1, err)
+			}
 			out = append(out, WorkflowStepRuntime{Step: step, Req: req})
 		case restfile.WorkflowStepKindIf:
 			if step.If == nil {

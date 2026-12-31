@@ -5956,3 +5956,39 @@ func TestRunRefusesDirectivesThatCannotRunTogether(t *testing.T) {
 		})
 	}
 }
+
+func TestRunRefusesDuplicateForEachInWorkflowBeforeSending(t *testing.T) {
+	var sent atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { sent.Add(1) }))
+	defer srv.Close()
+	src := `# @workflow w
+# @step using=first
+# @for-each [1, 2] as a
+# @step using=second
+
+### first
+# @name first
+GET ` + srv.URL + `/first
+
+### second
+# @name second
+# @for-each [3, 4] as b
+GET ` + srv.URL + `/second
+`
+	pl, err := Build(Options{
+		FilePath:    filepath.Join(t.TempDir(), "wf.http"),
+		FileContent: []byte(src),
+		Select:      Select{Workflow: "w"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = RunPlan(t.Context(), pl)
+	if sent.Load() != 0 {
+		t.Fatalf("sent %d requests, want 0 before duplicate @for-each error", sent.Load())
+	}
+	const want = "cannot combine workflow @for-each with request @for-each"
+	if !IsUsageError(err) || !strings.Contains(err.Error(), want) {
+		t.Fatalf("error = %v, want usage error containing %q", err, want)
+	}
+}
