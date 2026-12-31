@@ -1,7 +1,6 @@
 package request
 
 import (
-	"context"
 	"strings"
 	"testing"
 
@@ -147,20 +146,11 @@ func TestRunRTSApplyUsesDocumentGlobalPatchProfiles(t *testing.T) {
 		},
 	}
 
-	if err := e.runRTSApply(
-		context.Background(),
-		doc,
-		e.RunDoc(doc).File,
-		req,
-		testEnv("").Resolve(),
-		"",
-		evalScope{},
-		rts.Locals{},
-	); err != nil {
-		t.Fatalf("runRTSApply() error = %v", err)
+	if err := e.ApplyPatches(t.Context(), doc, req, testEnv(""), "", nil, rts.Locals{}); err != nil {
+		t.Fatalf("ApplyPatches() error = %v", err)
 	}
 	if got := req.Headers.Get("Authorization"); got != "Bearer abc" {
-		t.Fatalf("runRTSApply() authorization = %q, want %q", got, "Bearer abc")
+		t.Fatalf("ApplyPatches() authorization = %q, want %q", got, "Bearer abc")
 	}
 }
 

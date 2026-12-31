@@ -485,6 +485,20 @@ func (x *execCtx) evalScope(vv map[string]string) evalScope {
 	return sc
 }
 
+// applyScope is what an @apply expression reads after the writes in w.
+func (x *execCtx) applyScope(w vars.Writes) evalScope {
+	globals, run := x.withWrites(w)
+	sc := x.eng.readScope(x.sendCtx, EvalInput{
+		RunDoc: RunDoc{Doc: x.doc, File: x.file},
+		Req:    x.req,
+		Env:    x.env,
+		Base:   x.opts.BaseDir,
+		Locals: x.locals,
+	}, globals, run)
+	sc.expand = x.scriptExpand
+	return sc
+}
+
 // scriptExpand renders an authored request value as a script reads it.
 // Variables and expressions see the writes in w. A helper written in the
 // value stays as written, since each render makes a new value. Helpers in
@@ -716,7 +730,8 @@ func (f flow) RunPreRequest() *xexec.RequestResult {
 	}
 	// @for-each binds its item as a typed value, and @apply reads it the same way
 	// every other expression in the run does.
-	err := x.eng.runRTSApply(x.sendCtx, x.doc, x.file, x.req, x.env, x.opts.BaseDir, x.evalScope(vv), x.locals)
+	d := RunDoc{Doc: x.doc, File: x.file}
+	_, err := x.eng.runRTSApply(x.sendCtx, d, x.req, x.env, x.opts.BaseDir, x.applyScope, x.locals)
 	if x.sendCtx.Err() != nil {
 		return x.canceled()
 	}

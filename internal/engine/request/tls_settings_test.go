@@ -1,7 +1,6 @@
 package request
 
 import (
-	"context"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -417,18 +416,8 @@ func TestApplySettingsCaseFormsResolveInOrder(t *testing.T) {
 				Expression: `{settings: {"Insecure": true, "insecure": false}}`,
 			}}},
 		}
-		env := testEnv("").Resolve()
-		if err := e.runRTSApply(
-			context.Background(),
-			doc,
-			e.RunDoc(doc).File,
-			req,
-			env,
-			"",
-			evalScope{},
-			rts.Locals{},
-		); err != nil {
-			t.Fatalf("runRTSApply() error = %v", err)
+		if err := e.ApplyPatches(t.Context(), doc, req, testEnv(""), "", nil, rts.Locals{}); err != nil {
+			t.Fatalf("ApplyPatches() error = %v", err)
 		}
 		if !maps.Equal(req.Settings, want) {
 			t.Fatalf("Settings = %v, want %v", req.Settings, want)

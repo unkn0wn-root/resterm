@@ -16,7 +16,7 @@
 # @apply use=jsonApi,use=authProd
 ```
 
-Use `@apply` on a request to change its fields before pre-request scripts run. You can add more than one; Resterm evaluates them in order. Each expression must return a dict with the patch keys listed under `@patch` below.
+Use `@apply` on a request to change its fields before pre-request scripts run. You can add more than one; Resterm evaluates them in order. Each expression must return a dict with the patch keys listed under `@patch` below. `vars.get("name")` returns the value that `{{name}}` would give, including variables that an earlier `@apply` set.
 
 Header names in a patch follow the same rule as `request.setHeader`: they must be HTTP field names, whitespace is not trimmed, and a patch that names one header twice is an error, so the result never depends on map order. See [Keys and names](language.md#keys-and-names).
 
