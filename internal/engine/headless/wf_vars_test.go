@@ -19,6 +19,9 @@ func runWorkflow(t *testing.T, src string) (got []string, passed bool) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		got = append(got, strings.TrimSpace(r.Method+" "+r.URL.Path+" "+string(body)))
+		if r.URL.Path == "/deny" {
+			w.WriteHeader(http.StatusForbidden)
+		}
 		_, _ = w.Write([]byte(`{"id":"42","text":"{{secret}}","list":["{{secret}}","b"]}`))
 	}))
 	defer srv.Close()

@@ -145,7 +145,7 @@ func TestExecuteRequestRejectsNonBooleanPollPredicate(t *testing.T) {
 	}
 }
 
-func TestPollTimeoutDoesNotReplaceLastResponse(t *testing.T) {
+func TestPollTimeoutLeavesItsOwnLastResponse(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		probeCalls := 0
 		client := newHTTPClientWithFactory(func(httpx.Options) (*http.Client, error) {
@@ -176,7 +176,7 @@ GET https://example.com/seed
 GET https://example.com/poll
 
 ### Probe
-# @when last.json().status == "previous"
+# @when last.json().status == "pending"
 GET https://example.com/probe
 `))
 		if err := parser.Check(doc); err != nil {
@@ -211,7 +211,7 @@ GET https://example.com/probe
 			t.Fatalf("probe request = err %v, result error %v", err, probe.Err)
 		}
 		if probe.Skipped || probeCalls != 1 {
-			t.Fatalf("probe skipped=%v calls=%d; poll timeout replaced last", probe.Skipped, probeCalls)
+			t.Fatalf("probe skipped=%v calls=%d; last is not the answer to the poll", probe.Skipped, probeCalls)
 		}
 	})
 }

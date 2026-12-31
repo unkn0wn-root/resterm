@@ -178,6 +178,7 @@ func (e *Engine) ExecuteWith(
 			Selection:   env.Selection(),
 			Explain:     exp.finish(xplain.StatusError, "Route resolution failed", err),
 		}
+		e.last = lastState{}
 		return out, nil
 	}
 	if req.Metadata.Trace != nil && req.Metadata.Trace.Enabled {
@@ -214,14 +215,10 @@ func (e *Engine) ExecuteWith(
 	return redactResult(out), nil
 }
 
+// A skipped request preserves last. A failed request without a response clears it.
 func (e *Engine) store(res xrunResult) {
-	switch {
-	case res.GRPC != nil:
-		e.last.grpc = res.GRPC
-		e.last.http = nil
-	case res.Err == nil && res.Response != nil:
-		e.last.http = res.Response
-		e.last.grpc = nil
+	if !res.Skipped {
+		e.seedLast(res.Response, res.GRPC)
 	}
 }
 
