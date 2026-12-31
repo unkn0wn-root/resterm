@@ -338,6 +338,9 @@ func newExec(
 	if opt.Run != nil {
 		run.RunScope = *opt.Run
 	}
+	secrets := cmp.Or(run.Secrets, &vars.Secrets{})
+	secrets.Add(env.Secrets()...)
+	run.Secrets = secrets
 	storeG := e.collectStoredGlobalValues(env)
 	run.helpers = e.pinHelpers(varSources{
 		doc:     doc,
@@ -349,8 +352,6 @@ func newExec(
 	})
 	base := e.collectVariables(doc, req, env, run)
 	hasRTS, hasJS := detectPreRequestScripts(req)
-	secrets := &vars.Secrets{}
-	secrets.Add(env.Secrets()...)
 	exp := newExplainBuilder(e, doc, req, env, opt.Mode == ExecModePreview, secrets)
 	if req != nil &&
 		(req.Metadata.When != nil || len(req.Metadata.Applies) > 0 || hasRTS || hasJS) {

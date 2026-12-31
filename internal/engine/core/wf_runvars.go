@@ -21,7 +21,7 @@ type runVarSet struct {
 }
 
 func (r *wfRun) evalWorkflowRunVars(ctx context.Context) {
-	var sc request.RunScope
+	sc := request.RunScope{Secrets: r.secrets}
 	for _, name := range slices.Sorted(maps.Keys(r.pl.Vars)) {
 		sc.Overlay.Set(name, vars.Value{Text: r.pl.Vars[name]})
 	}

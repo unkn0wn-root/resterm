@@ -251,7 +251,7 @@ func (e *Engine) planResolver(
 	opt ExprEvalOptions,
 ) *vars.Resolver {
 	in.Vars, in.pending = plan.scriptValues()
-	res := vars.NewResolver(plan.providers()...)
+	res := plan.resolver()
 	res.SetExprEval(e.ExprEvalWithOptions(ctx, in, opt))
 	res.SetExprPos(e.rtsPos(in.Doc, in.Req))
 	return res

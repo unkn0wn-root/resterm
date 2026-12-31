@@ -47,6 +47,13 @@ type Dep interface {
 		env vars.Environment,
 		opt request.ExecOptions,
 	) (engine.RequestResult, error)
+	MaskResult(
+		doc request.RunDoc,
+		req *restfile.Request,
+		env vars.Environment,
+		res engine.RequestResult,
+		secrets *vars.Secrets,
+	) engine.RequestResult
 	EvalCondition(
 		ctx context.Context,
 		doc request.RunDoc,

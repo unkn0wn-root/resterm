@@ -33,7 +33,7 @@ func (r *navigatorRun) finish(cmd tea.Cmd) {
 	}
 	run(cmd)
 	timeout := time.After(10 * time.Second)
-	for r.sending || r.compareRun != nil || r.profileRun != nil {
+	for r.sending || r.workflowRun != nil || r.compareRun != nil || r.profileRun != nil {
 		var msg tea.Msg
 		select {
 		case msg = <-r.msgs:

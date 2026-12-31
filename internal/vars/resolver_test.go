@@ -3,6 +3,7 @@ package vars
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -856,5 +857,31 @@ func TestResolverReportsWhyAValueIsMissing(t *testing.T) {
 	}
 	if _, ok, err := res.ResolveExpr("c"); ok || err != nil {
 		t.Errorf("ResolveExpr(c) = %v, %v, want it undefined", ok, err)
+	}
+}
+
+// The resolver adds a secret when it works it out, also inside another value.
+func TestResolverCollectsSecretValues(t *testing.T) {
+	provider := NewValueMapTemplateProvider("file", CollectNames(map[string]Value{
+		"part":   {Text: "abc"},
+		"secret": {Text: "sk-{{part}}", Secret: true},
+		"plain":  {Text: "p-{{part}}"},
+		"outer":  {Text: "Bearer {{secret}}"},
+	}))
+	for text, want := range map[string][]string{
+		"{{part}} {{plain}}":   nil,
+		"{{secret}}":           {"sk-abc"},
+		"{{outer}}":            {"sk-abc"},
+		"{{secret}}{{secret}}": {"sk-abc"},
+	} {
+		var got Secrets
+		res := NewResolver(provider)
+		res.SetSecrets(&got)
+		if _, err := res.ExpandTemplates(text); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got.Values(), want) {
+			t.Errorf("%s collected %q, want %q", text, got.Values(), want)
+		}
 	}
 }

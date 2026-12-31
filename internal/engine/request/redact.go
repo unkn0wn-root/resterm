@@ -6,7 +6,22 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/engine"
 	"github.com/unkn0wn-root/resterm/internal/redact"
+	"github.com/unkn0wn-root/resterm/internal/restfile"
+	"github.com/unkn0wn-root/resterm/internal/vars"
 )
+
+// MaskResult masks a step that ended before it sent a request, as ExecuteWith
+// does for the others. secrets holds the values that the step worked out.
+func (e *Engine) MaskResult(
+	d RunDoc,
+	req *restfile.Request,
+	src vars.Environment,
+	res engine.RequestResult,
+	secrets *vars.Secrets,
+) engine.RequestResult {
+	res.RuntimeSecrets = e.secretValues(d.Doc, req, ResolveEnvironment(src, d.Doc, req), secrets.Values()...)
+	return redactResult(res, nil)
+}
 
 // Results are redacted at the engine boundary because errors and test output
 // can be rendered directly by the UI, workflows, and history. The complete

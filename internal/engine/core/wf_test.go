@@ -270,6 +270,16 @@ func (d *fakeDep) EvalOverlay(
 }
 
 // Number evaluations so tests can spot a value that was evaluated again.
+func (*fakeDep) MaskResult(
+	_ request.RunDoc,
+	_ *restfile.Request,
+	_ vars.Environment,
+	res engine.RequestResult,
+	_ *vars.Secrets,
+) engine.RequestResult {
+	return res
+}
+
 func (*fakeDep) NeedsRequest(
 	context.Context,
 	request.RunDoc,

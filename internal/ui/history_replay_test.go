@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"bytes"
+	"cmp"
 	"database/sql"
 	"fmt"
 	"io"
@@ -711,5 +713,68 @@ func TestReplayKeepsTheBodyOfEveryKindOfRun(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// The editor writes no secret to history that a run built from other values, and
+// shows none in the error of a step that never got a request.
+func TestEditorMasksASecretThatItBuilds(t *testing.T) {
+	const (
+		key  = "sk-live-51c5f9e2ab"
+		decl = "# @file part 51c5f9e2ab\n# @file-secret t {{= 'sk-live-' + vars.get('part') }}\n\n"
+		a    = "\n### A\n# @name A\nPOST http://HOST/a\n\n{{t}}\n"
+	)
+	for name, tt := range map[string]struct {
+		decl string
+		src  string
+		sent bool
+	}{
+		"request":               {src: a, sent: true},
+		"compare":               {src: strings.Replace(a, "POST", "# @compare dev prod\nPOST", 1), sent: true},
+		"profile":               {src: strings.Replace(a, "POST", "# @profile count=1\nPOST", 1), sent: true},
+		"step condition fails":  {src: "### w\n# @workflow w\n# @when vars.require(vars.get('t')) == ''\n# @step using=A\n" + a},
+		"step condition, plain": {decl: "# @file-secret t " + key + "\n\n", src: "### w\n# @workflow w\n# @when vars.require(vars.get('t')) == ''\n# @step using=A\n" + a},
+		"@if fails":             {src: "### w\n# @workflow w\n# @if vars.require(vars.get('t')) == '' run=A\n" + a},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "history.db")
+			store := histdb.New(path)
+			t.Cleanup(func() { _ = store.Close() })
+			cat := testCatalog(vars.EnvironmentSet{"dev": {"a": "1"}, "prod": {"a": "2"}})
+			r := newNavigatorRunWith(t, cmp.Or(tt.decl, decl)+tt.src, Config{
+				History: store,
+				Env:     vars.Config{Catalog: cat, Selection: testSelection("dev")},
+			})
+			if len(r.doc.Workflows) > 0 {
+				r.finish(r.startWorkflowRun(r.doc, r.doc.Workflows[0], r.runOptions()))
+			} else {
+				r.moveCursorToLine(6)
+				r.finish(r.sendActiveRequest())
+			}
+			if err := r.hist.Flush(); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(r.hits) > 0; got != tt.sent {
+				t.Fatalf("sent %v, want %v, status %q", got, tt.sent, r.statusMessage.text)
+			}
+			entries, err := store.Entries()
+			if err != nil || len(entries) == 0 {
+				t.Fatalf("%d entries, %v", len(entries), err)
+			}
+			for _, p := range []string{path, path + "-wal"} {
+				if data, err := os.ReadFile(p); err == nil && bytes.Contains(data, []byte(key)) {
+					t.Errorf("%s holds the secret", filepath.Base(p))
+				}
+			}
+			if !tt.sent {
+				if !strings.Contains(entries[0].BodySnippet, "missing required vars") {
+					t.Errorf("history holds %q, want the error", entries[0].BodySnippet)
+				}
+				// The editor pane shows the declaration as it is in the file.
+				if screen := strings.ReplaceAll(r.View(), "@file-secret t "+key, ""); strings.Contains(screen, key) {
+					t.Errorf("the screen shows the secret:\n%s", screen)
+				}
+			}
+		})
 	}
 }

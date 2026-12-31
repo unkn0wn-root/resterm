@@ -22,6 +22,8 @@ type Value struct {
 	Missing bool
 	// Err is why the value is missing, if a reader should fail with it.
 	Err error
+	// Secret marks a value that must be masked in output.
+	Secret bool
 	// Final prevents another round of template expansion.
 	Final bool
 	// Old lets a variable refer directly to its previous value.
@@ -67,6 +69,7 @@ type Resolver struct {
 	trace     *Trace
 	lenient   bool
 	memo      *memoStore
+	secrets   *Secrets
 }
 
 // memoStore lives behind a pointer so derived resolvers share pinned values
@@ -216,6 +219,9 @@ func (r *Resolver) resolve(
 		resolved = value
 	}
 
+	if hit.val.Secret {
+		r.secrets.Add(resolved)
+	}
 	r.traceHit(name, hit, resolved, false)
 	return resolved, true, nil
 }
@@ -439,6 +445,12 @@ func (r *Resolver) ExpandHelpers(input string) (string, error) {
 
 func (r *Resolver) SetTrace(tr *Trace) {
 	r.trace = tr
+}
+
+// SetSecrets makes r add every secret value it works out to s. The declaration
+// alone does not show the value if it holds a template.
+func (r *Resolver) SetSecrets(s *Secrets) {
+	r.secrets = s
 }
 
 func (r *Resolver) SetExprEval(fn ExprEval) {

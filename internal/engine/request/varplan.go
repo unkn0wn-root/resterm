@@ -67,8 +67,9 @@ type variableLayer struct {
 // Layers run from highest to lowest precedence. RTS locals, @use aliases, and
 // host bindings use separate lexical scoping and are not included.
 type variablePlan struct {
-	layers []variableLayer
-	sec    secrecy
+	layers  []variableLayer
+	sec     secrecy
+	secrets *vars.Secrets
 }
 
 type execVars struct {
@@ -105,7 +106,11 @@ func (e *Engine) buildVariablePlan(src varSources) variablePlan {
 
 func (e *Engine) layerPlan(src varSources, env vars.ResolvedEnv, consts []variableEntry) variablePlan {
 	refs := env.Refs()
-	plan := variablePlan{layers: make([]variableLayer, 0, len(sourceTable)), sec: src.sec}
+	plan := variablePlan{
+		layers:  make([]variableLayer, 0, len(sourceTable)),
+		sec:     src.sec,
+		secrets: src.run.Secrets,
+	}
 	plan.add(sourceConst, consts)
 	plan.addLiteral(sourceScript, src.run.scripts)
 	plan.add(sourceWorkflow, entries(sourceWorkflow, src, refs))
@@ -193,6 +198,12 @@ func layerProvider(t sourceTraits, vals vars.NameMap[vars.Value]) vars.Provider 
 	return p
 }
 
+func (p variablePlan) resolver() *vars.Resolver {
+	res := vars.NewResolver(p.providers()...)
+	res.SetSecrets(p.secrets)
+	return res
+}
+
 // Scripts should see ordinary nested references resolved just as templates do.
 // Dynamic helpers and expressions are evaluated later, after pre-request
 // scripts have run.
@@ -222,11 +233,14 @@ func (p variablePlan) scriptValues() (map[string]string, vars.NameMap[struct{}])
 			}
 			if !val.Missing && !val.Final && t.template && vars.HasPlaceholder(val.Text) {
 				if res == nil {
-					res = vars.NewResolver(p.providers()...)
+					res = p.resolver()
 				}
 				expanded, err := res.ExpandTemplatesDeferred(val.Text)
 				if err == nil && val.Old == nil {
 					val.Text = expanded
+				}
+				if val.Secret {
+					p.secrets.Add(val.Text)
 				}
 				// Helpers and expressions run with the request, so an expression
 				// that reads this name must get the value that was sent.
@@ -357,6 +371,7 @@ func entries(source variableSource, src varSources, refs *vars.EnvRefs) []variab
 		case source.traits().allowsEnvRef:
 			val = declaredValue(refs, d.authored, text)
 		}
+		val.Secret = d.secret
 		out = append(out, variableEntry{name: d.name, val: val})
 	}
 	return out

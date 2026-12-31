@@ -47,6 +47,7 @@ type wfRun struct {
 	vars        vars.NameMap[vars.Value]
 	wfRunVars   runVarSet
 	reqRunVars  map[*restfile.Request]runVarSet
+	secrets     *vars.Secrets
 	done        bool
 	seen        bool
 	skip        bool
@@ -145,6 +146,7 @@ func RunPlan(ctx context.Context, dep Dep, sink Sink, pl *WorkflowPlan) error {
 		pl:         pl,
 		doc:        dep.RunDoc(pl.Doc),
 		reqRunVars: make(map[*restfile.Request]runVarSet),
+		secrets:    &vars.Secrets{},
 		skip:       true,
 	}
 	if err := r.emitRunStart(); err != nil {
@@ -551,7 +553,7 @@ func (r *wfRun) commitWorkflowVars(vals vars.NameMap[vars.Value]) {
 // writtenScope holds the vars.* of a step before anything is worked out. Loop
 // items override step values, which override workflow defaults.
 func (r *wfRun) writtenScope(step restfile.WorkflowStep, item loopItem) request.RunScope {
-	sc := request.RunScope{Overlay: r.vars.Clone(), RunVars: r.wfRunVars.vals}
+	sc := request.RunScope{Overlay: r.vars.Clone(), RunVars: r.wfRunVars.vals, Secrets: r.secrets}
 	for name, text := range item.text.All() {
 		// A loop item can contain literal template syntax from a response.
 		sc.Overlay.Set(name, vars.Value{Text: text, Final: true})
@@ -629,6 +631,7 @@ func (r *wfRun) emitManualStep(
 	if err := r.emitStepStart(r.idx, step, req, branch, iter, total); err != nil {
 		return StepFailed, err
 	}
+	res = r.dep.MaskResult(r.doc, req, r.pl.Run.Env, res, r.secrets)
 	v := judgeStep(step.Expect, res)
 	if v.Outcome != StepSkipped {
 		r.dep.ClearLast()

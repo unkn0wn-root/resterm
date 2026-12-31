@@ -21,6 +21,9 @@ type RunScope struct {
 	Pending vars.NameMap[error]
 	// Err applies only if the request passes its conditions.
 	Err error
+	// Secrets collects the secret values that the run works out, so a later step
+	// masks them too.
+	Secrets *vars.Secrets
 	// helpers holds authored declarations with their dynamic helpers rendered
 	// once, so a step and its request see one value for each.
 	helpers map[declKey]string

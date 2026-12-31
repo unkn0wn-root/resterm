@@ -155,6 +155,8 @@ func manualStepRes(
 		skip:   ev.Verdict.Outcome == core.StepSkipped,
 		cancel: ev.Verdict.Outcome == core.StepCanceled,
 		err:    res.Err,
+
+		secrets: res.RuntimeSecrets,
 	}
 	if res.Executed != nil {
 		out.execReq = request.CloneRequest(res.Executed)
