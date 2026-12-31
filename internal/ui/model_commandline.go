@@ -3,6 +3,8 @@ package ui
 import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/unkn0wn-root/resterm/internal/bindings"
 )
 
 type exCommandKind int
@@ -150,16 +152,23 @@ func (m *Model) executeExCommand(input string) tea.Cmd {
 const recordQuitWarning = "Recorder is active or has unsaved captures. " +
 	"Stop recording, export and save captures, or use :q! to discard them"
 
-// Ctrl+Q still discards unsaved edits, but must warn about unsaved captures.
-// Dismiss the modal so the status warning is visible.
+// Dismiss the modal so the status bar warning is visible.
 func (m *Model) quitApp(dismiss func()) tea.Cmd {
-	if !m.hasUnexportedRecordings() {
+	recording := m.hasUnexportedRecordings()
+	if !recording && !m.dirty {
 		return tea.Quit
 	}
 	if dismiss != nil {
 		dismiss()
 	}
-	return statusCmd(statusWarn, recordQuitWarning)
+	if recording {
+		return statusCmd(statusWarn, recordQuitWarning)
+	}
+	key := m.helpActionKey(bindings.ActionQuitApp, "Ctrl+Q")
+	if !m.confirmDiscard(pendingDiscard{action: discardQuit}, "Press "+key+" again to quit.") {
+		return nil
+	}
+	return tea.Quit
 }
 
 func (m *Model) quitFromEx(force bool) tea.Cmd {

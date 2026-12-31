@@ -1788,6 +1788,15 @@ func (m *Model) loadHistorySelection(send bool) tea.Cmd {
 		return nil
 	}
 
+	ask := pendingDiscard{action: discardLoadHistory, item: entry.ID}
+	hint := "Press Enter again to load the entry."
+	if send {
+		ask.action, hint = discardReplayHistory, "Replay it again to confirm."
+	}
+	if !m.confirmDiscard(ask, hint) {
+		return nil
+	}
+
 	docReq := doc.Requests[0]
 	var selectErr error
 	switch {

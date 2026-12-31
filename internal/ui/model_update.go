@@ -639,8 +639,8 @@ func (m *Model) clearRepeatChord() {
 	m.repeatChordKey = ""
 }
 
-type pendingCrossFileNavigation struct {
-	nodeID         string
+type pendingDiscard struct {
+	item           string
 	action         string
 	sourcePath     string
 	targetPath     string
@@ -655,11 +655,17 @@ const (
 	navActionRequestSend    = "request:send"
 	navActionRequestPreview = "request:preview"
 	navActionWorkflowRun    = "workflow:run"
+	discardQuit             = "quit"
+	discardOpenPath         = "open:path"
+	discardNewFile          = "open:new"
+	discardOpenTemp         = "open:temp"
+	discardLoadHistory      = "history:load"
+	discardReplayHistory    = "history:replay"
 )
 
-func (m *Model) clearPendingCrossFileNavigation() {
-	m.clearStatusMessages(m.pendingCrossFile.statusText)
-	m.pendingCrossFile = pendingCrossFileNavigation{}
+func (m *Model) clearPendingDiscard() {
+	m.clearStatusMessages(m.pendingDiscard.statusText)
+	m.pendingDiscard = pendingDiscard{}
 }
 
 func (m *Model) confirmCrossFileNavigation(
@@ -671,38 +677,35 @@ func (m *Model) confirmCrossFileNavigation(
 		return true
 	}
 	path := n.Payload.FilePath
-	if path == "" || fsx.SamePath(path, m.currentFile) || !m.dirty {
-		m.clearPendingCrossFileNavigation()
+	if path == "" || fsx.SamePath(path, m.currentFile) {
+		m.clearPendingDiscard()
 		return true
 	}
-	sourceRevision := m.editor.Revision()
-	pending := pendingCrossFileNavigation{
-		nodeID:         n.ID,
-		action:         action,
-		sourcePath:     m.currentFile,
-		targetPath:     path,
-		sourceRevision: sourceRevision,
-	}
-	if m.pendingCrossFile.matches(pending) {
-		m.clearPendingCrossFileNavigation()
+	return m.confirmDiscard(pendingDiscard{item: n.ID, action: action, targetPath: path}, retryHint)
+}
+
+// Repeating the action confirms the discard only while the prompt is
+// visible and the target and editor revision are unchanged.
+func (m *Model) confirmDiscard(next pendingDiscard, hint string) bool {
+	asked := m.statusMessage.text == m.pendingDiscard.statusText
+	next.sourcePath, next.sourceRevision = m.currentFile, m.editor.Revision()
+	if !m.dirty || asked && m.pendingDiscard.matches(next) {
+		m.clearPendingDiscard()
 		return true
 	}
-	if strings.TrimSpace(retryHint) == "" {
-		retryHint = "Repeat the action to continue."
-	}
-	pending.statusText = fmt.Sprintf("%s Unsaved changes will be discarded.", retryHint)
-	m.pendingCrossFile = pending
+	next.statusText = hint + " Unsaved changes will be discarded."
+	m.pendingDiscard = next
 	// Keep the prompt in the bar so the next key reaches the confirmation handler.
 	m.setStatusMessage(statusMsg{
-		text:    pending.statusText,
+		text:    next.statusText,
 		level:   statusWarn,
 		noModal: true,
 	})
 	return false
 }
 
-func (p pendingCrossFileNavigation) matches(other pendingCrossFileNavigation) bool {
-	if p.nodeID != other.nodeID {
+func (p pendingDiscard) matches(other pendingDiscard) bool {
+	if p.item != other.item {
 		return false
 	}
 	if p.action != other.action {

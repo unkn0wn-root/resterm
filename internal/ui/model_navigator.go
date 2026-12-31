@@ -450,7 +450,7 @@ func (m *Model) syncNavigatorSelection() {
 				m.clearNavigatorOpenFileStatus()
 				m.setActiveRequest(req)
 			} else {
-				if m.pendingCrossFile.nodeID == n.ID {
+				if m.pendingDiscard.item == n.ID {
 					return
 				}
 				m.setActiveRequest(nil)
@@ -469,7 +469,7 @@ func (m *Model) syncNavigatorSelection() {
 		switch {
 		case fsx.SamePath(path, m.currentFile):
 			m.clearNavigatorOpenFileStatus()
-		case m.pendingCrossFile.nodeID != n.ID:
+		case m.pendingDiscard.item != n.ID:
 			m.setStatusMessage(
 				statusMsg{text: navigatorWorkflowEditStatus, level: statusInfo},
 			)
