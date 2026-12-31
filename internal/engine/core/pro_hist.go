@@ -41,6 +41,7 @@ func (s ProfileSnapshot) HistoryEntry(req *restfile.Request, env vars.Environmen
 		Description:          strings.TrimSpace(req.Metadata.Description),
 		Tags:                 engine.Tags(req.Metadata.Tags),
 		ProfileResults:       s.historyResults(),
+		Secrets:              s.OwnSecrets,
 	}
 }
 

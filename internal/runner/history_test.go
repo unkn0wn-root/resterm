@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -1144,5 +1145,97 @@ func TestRunHistoryMasksAHeaderPerRequest(t *testing.T) {
 				t.Errorf("entries of %v, want %v", seen, tt.kept)
 			}
 		})
+	}
+}
+
+// Every kind of run masks the key of a sensitive header wherever the same value
+// turns up: in the request, in the answer and in the errors.
+func TestRunMasksItsOwnHeaderInEveryKindOfRun(t *testing.T) {
+	const key = "hdr-key-31c5f9e2"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, buf, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = io.Copy(io.Discard, r.Body)
+		status, body := "200", `{"saw":"`+r.Header.Get("X-Api-Key")+`"}`
+		if r.URL.Path == "/fail" {
+			status = "500"
+		}
+		_, _ = fmt.Fprintf(buf, "HTTP/1.1 %s saw %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
+			status, r.Header.Get("X-Api-Key"), len(body), body)
+		_ = buf.Flush()
+	}))
+	defer srv.Close()
+
+	for name, tt := range map[string]struct {
+		wf, lines string
+		sel       Select
+	}{
+		"request":         {},
+		"skipped":         {lines: "# @when false\n"},
+		"for-each":        {lines: "# @for-each [1, 2] as i\n"},
+		"compare":         {lines: "# @compare dev prod\n"},
+		"profile":         {lines: "# @profile count=2\n"},
+		"profile, warmup": {lines: "# @profile count=1 warmup=1\n"},
+		"workflow":        {wf: "### w\n# @workflow w\n# @step using=r\n\n", sel: Select{Workflow: "w"}},
+	} {
+		for _, path := range []string{"/ok", "/fail"} {
+			t.Run(name+path, func(t *testing.T) {
+				dir, state, artifacts := t.TempDir(), t.TempDir(), t.TempDir()
+				env := filepath.Join(dir, "resterm.env.json")
+				if err := os.WriteFile(env, []byte(`{"dev":{"a":"1"},"prod":{"a":"2"}}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				cat, err := vars.LoadEnvironmentFile(env)
+				if err != nil {
+					t.Fatal(err)
+				}
+				sel := tt.sel
+				sel.All = sel.Workflow == ""
+				rep, err := RunContext(t.Context(), Options{
+					FilePath: filepath.Join(dir, "api.http"),
+					FileContent: []byte("# @file key " + key + "\n\n" + tt.wf + "### r\n# @name r\n" + tt.lines +
+						"POST " + srv.URL + path + "\nX-Api-Key: {{key}}\n\n{\"key\":\"{{key}}\"}\n"),
+					WorkspaceRoot: dir,
+					StateDir:      state,
+					ArtifactDir:   artifacts,
+					Catalog:       cat,
+					History:       true,
+					Response:      true,
+					Select:        sel,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(readHistory(t, state)) == 0 {
+					t.Error("history is empty")
+				}
+
+				var out strings.Builder
+				if err := errors.Join(rep.WriteJSON(&out), rep.WriteText(&out), rep.WriteJUnit(&out)); err != nil {
+					t.Fatal(err)
+				}
+				if n := strings.Count(out.String(), key); n != 0 {
+					t.Errorf("the report holds the key %d times", n)
+				}
+				for _, root := range []string{state, artifacts} {
+					if err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+						if err != nil || d.IsDir() {
+							return err
+						}
+						data, err := os.ReadFile(path)
+						if n := strings.Count(string(data), key); n != 0 {
+							t.Errorf("%s holds the key %d times", filepath.Base(path), n)
+						}
+						return err
+					}); err != nil {
+						t.Fatal(err)
+					}
+				}
+			})
+		}
 	}
 }

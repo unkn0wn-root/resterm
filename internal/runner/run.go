@@ -486,6 +486,7 @@ func profileRunResult(req *restfile.Request, res engine.ProfileResult, fallbackE
 			Failures: profileFailures(res.Failures),
 		},
 		secrets: res.RuntimeSecrets,
+		own:     res.OwnSecrets,
 	}
 	item.Failure, item.failureFrom = resultFailure(item)
 	return item

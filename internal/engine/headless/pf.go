@@ -66,6 +66,7 @@ func profileResult(
 		Failures:    snap.Failures,
 
 		RuntimeSecrets: snap.Secrets,
+		OwnSecrets:     snap.OwnSecrets,
 	}
 }
 

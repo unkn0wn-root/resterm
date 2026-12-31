@@ -222,6 +222,8 @@ type ProfileResult struct {
 	Failures    []ProfileFailure
 	// RuntimeSecrets contains the values exposed while the profile ran.
 	RuntimeSecrets []string
+	// OwnSecrets are the logins that the profiled requests sent.
+	OwnSecrets []string
 }
 
 type ProfileFailure struct {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/analysis"
 	"github.com/unkn0wn-root/resterm/internal/engine"
+	"github.com/unkn0wn-root/resterm/internal/engine/request"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	runfail "github.com/unkn0wn-root/resterm/internal/runx/fail"
 	"github.com/unkn0wn-root/resterm/internal/scriptapi"
@@ -76,7 +77,9 @@ type ProfileSnapshot struct {
 	StatusCodes map[int]int
 	Failures    []engine.ProfileFailure
 	// Secrets holds the secret values the iterations exposed.
-	Secrets    []string
+	Secrets []string
+	// OwnSecrets holds the logins the iterations sent.
+	OwnSecrets []string
 	SkipReason string
 	Err        error
 	// Sent is the first request that ran, or nil.
@@ -137,6 +140,7 @@ type ProfileAccumulator struct {
 	codes     map[int]int
 	fails     []engine.ProfileFailure
 	secrets   vars.Secrets
+	own       vars.Secrets
 	sent      *restfile.Request
 	sentText  string
 	sentExact bool
@@ -202,6 +206,7 @@ func (a *ProfileAccumulator) Snapshot() ProfileSnapshot {
 		StatusCodes: maps.Clone(a.codes),
 		Failures:    slices.Clone(a.fails),
 		Secrets:     a.secrets.Values(),
+		OwnSecrets:  a.own.Values(),
 		SkipReason:  a.skipMsg,
 		Err:         a.err,
 		Sent:        a.sent,
@@ -221,6 +226,7 @@ func (a *ProfileAccumulator) Snapshot() ProfileSnapshot {
 func (a *ProfileAccumulator) addIter(e ProIterDone) {
 	res := e.Result
 	a.secrets.Add(res.RuntimeSecrets...)
+	a.own.Add(request.OwnSecrets(res.Executed, res.Response)...)
 	if a.sent == nil && res.Executed != nil {
 		a.sent = res.Executed
 		a.sentText = res.RequestText
