@@ -24,6 +24,9 @@ func (m *Model) openOpenModal() tea.Cmd {
 }
 
 func (m *Model) closeOpenModal() {
+	if m.showOpenModal {
+		m.clearPendingDiscardAction(discardOpenPath)
+	}
 	m.showOpenModal = false
 	m.openPathError = ""
 	m.openPathPrompt.close()

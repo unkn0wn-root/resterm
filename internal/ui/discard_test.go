@@ -163,3 +163,87 @@ func TestNewFileExistingTargetDoesNotAskToDiscard(t *testing.T) {
 		t.Fatalf("pendingDiscard = %+v, want none when target already exists", r.pendingDiscard)
 	}
 }
+
+func TestInsertModeCtrlDAndCtrlTAskWithoutEditingText(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		key  string
+		quit bool
+	}{
+		{name: "ctrl+d quits", key: "ctrl+d", quit: true},
+		{name: "ctrl+t opens temp", key: "ctrl+t"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newNavigatorRun(t, navigatorRunSrc)
+			r.typeAbove("### C", "# abcd")
+			// Position the cursor where Ctrl+D and Ctrl+T would both edit the line.
+			r.press("left", "left")
+			before := r.editor.Value()
+
+			r.press(tc.key)
+			if r.editor.Value() != before {
+				t.Fatalf("first %s edited text:\ngot:  %q\nwant: %q", tc.key, r.editor.Value(), before)
+			}
+			if !strings.HasSuffix(r.statusMessage.text, "Unsaved changes will be discarded.") {
+				t.Fatalf("first %s status = %q, want discard confirmation", tc.key, r.statusMessage.text)
+			}
+			if tc.quit && commandHasQuit(r.cmd) {
+				t.Fatalf("first %s quit without confirmation", tc.key)
+			}
+
+			r.press(tc.key)
+			if tc.quit {
+				if !commandHasQuit(r.cmd) {
+					t.Fatalf("second %s did not confirm quit", tc.key)
+				}
+			} else if strings.Contains(r.editor.Value(), "# abcd") {
+				t.Fatalf("second %s did not open temporary document", tc.key)
+			}
+		})
+	}
+}
+
+func TestEscInNewFileAndOpenDialogsClearsDiscardQuestion(t *testing.T) {
+	t.Run("new file dialog", func(t *testing.T) {
+		r := newNavigatorRun(t, navigatorRunSrc)
+		r.typeAbove("### C", "# typed")
+		r.press("esc")
+		r.press("ctrl+n")
+		r.newFileInput.SetValue("sub/new")
+		r.press("enter")
+		if !strings.Contains(r.statusMessage.text, "Unsaved changes") {
+			t.Fatalf("status = %q, want discard prompt", r.statusMessage.text)
+		}
+
+		r.press("esc")
+		if r.showNewFileModal {
+			t.Fatal("esc did not close new-file dialog")
+		}
+		if r.pendingDiscard.action != "" || strings.Contains(r.statusMessage.text, "Unsaved changes") {
+			t.Fatalf("esc left discard question behind: pending=%+v status=%q", r.pendingDiscard, r.statusMessage.text)
+		}
+	})
+
+	t.Run("open dialog", func(t *testing.T) {
+		r := newNavigatorRun(t, navigatorRunSrc)
+		r.typeAbove("### C", "# typed")
+		r.press("esc")
+		r.press("ctrl+o")
+		r.openPathPrompt.input.SetValue(r.other)
+		r.press("enter")
+		if !strings.Contains(r.statusMessage.text, "Unsaved changes") {
+			t.Fatalf("status = %q, want discard prompt", r.statusMessage.text)
+		}
+
+		r.press("esc")
+		if r.showOpenModal {
+			r.press("esc")
+		}
+		if r.showOpenModal {
+			t.Fatal("esc did not close open dialog")
+		}
+		if r.pendingDiscard.action != "" || strings.Contains(r.statusMessage.text, "Unsaved changes") {
+			t.Fatalf("esc left discard question behind: pending=%+v status=%q", r.pendingDiscard, r.statusMessage.text)
+		}
+	})
+}

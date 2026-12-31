@@ -577,6 +577,8 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 	if _, ok := msg.(tea.KeyMsg); ok {
 		m.historyBlockKey = false
 		m.suppressResponseKey = false
+		m.suppressEditorKey = false
+		m.suppressListKey = false
 	}
 	return tea.Batch(cmds...)
 }
@@ -666,6 +668,12 @@ const (
 func (m *Model) clearPendingDiscard() {
 	m.clearStatusMessages(m.pendingDiscard.statusText)
 	m.pendingDiscard = pendingDiscard{}
+}
+
+func (m *Model) clearPendingDiscardAction(action string) {
+	if m.pendingDiscard.action == action {
+		m.clearPendingDiscard()
+	}
 }
 
 func (m *Model) confirmCrossFileNavigation(
@@ -849,6 +857,7 @@ func (m *Model) handleShortcutKey(key string, msg tea.KeyMsg) (tea.Cmd, bool) {
 	if !handled {
 		return nil, false
 	}
+	m.suppressFocusedComponentKey()
 	return cmd, true
 }
 
@@ -872,7 +881,7 @@ func (m *Model) runShortcutBinding(binding bindings.Binding, msg tea.KeyMsg) (te
 	switch binding.Action {
 	case bindings.ActionCycleFocusNext:
 		if m.focus == focusEditor && m.editorInsertMode {
-			return nil, true
+			return nil, false
 		}
 		prev := m.focus
 		cmd := m.cycleFocus(true)
@@ -882,7 +891,7 @@ func (m *Model) runShortcutBinding(binding bindings.Binding, msg tea.KeyMsg) (te
 		return cmd, true
 	case bindings.ActionCycleFocusPrev:
 		if m.focus == focusEditor && m.editorInsertMode {
-			return nil, true
+			return nil, false
 		}
 		prev := m.focus
 		cmd := m.cycleFocus(false)
@@ -939,17 +948,12 @@ func (m *Model) runShortcutBinding(binding bindings.Binding, msg tea.KeyMsg) (te
 		if binding.Action == bindings.ActionPreviousDiagnostic {
 			action = diagnosticPrevious
 		}
-		cmd := m.requestDiagnostics(action)
-		m.suppressFocusedComponentKey()
-		return cmd, true
+		return m.requestDiagnostics(action), true
 	case bindings.ActionShowRequestDetails:
 		m.openRequestDetails()
 		return nil, true
 	case bindings.ActionShowStatusMessage:
-		// The modal may wait for diagnostics, so the chord key must not reach the pane.
-		cmd := m.showStatusMessage()
-		m.suppressFocusedComponentKey()
-		return cmd, true
+		return m.showStatusMessage(), true
 	case bindings.ActionOpenPathModal:
 		return m.openOpenModal(), true
 	case bindings.ActionReloadWorkspace:
@@ -965,7 +969,6 @@ func (m *Model) runShortcutBinding(binding bindings.Binding, msg tea.KeyMsg) (te
 	case bindings.ActionOpenTempDocument:
 		return m.openTemporaryDocument(), true
 	case bindings.ActionReparseDocument:
-		m.suppressEditorKey = true
 		return m.reparseDocument(), true
 	case bindings.ActionReloadFileFromDisk:
 		return m.reloadFileFromDisk(), true
@@ -1163,6 +1166,7 @@ func (m *Model) handleKeyWithChord(msg tea.KeyMsg, allowChord bool) tea.Cmd {
 		m.resetChordState()
 		switch keyStr {
 		case "ctrl+q", "ctrl+d":
+			m.suppressListKey = true
 			return combine(m.quitApp(nil))
 		default:
 			return combine(nil)
@@ -1208,6 +1212,7 @@ func (m *Model) handleKeyWithChord(msg tea.KeyMsg, allowChord bool) tea.Cmd {
 					shortcutKey,
 					msg,
 				); handled {
+					m.suppressFocusedComponentKey()
 					m.suppressListKey = true
 					m.blockHistoryKey()
 					return combine(chordCmd)
@@ -1223,6 +1228,7 @@ func (m *Model) handleKeyWithChord(msg tea.KeyMsg, allowChord bool) tea.Cmd {
 			m.pendingChordMsg = tea.KeyMsg{}
 			if shortcutKey != "" {
 				if handled, chordCmd := m.resolveChord(prefix, shortcutKey, msg); handled {
+					m.suppressFocusedComponentKey()
 					m.suppressListKey = true
 					m.blockHistoryKey()
 					return combine(chordCmd)
@@ -1236,6 +1242,7 @@ func (m *Model) handleKeyWithChord(msg tea.KeyMsg, allowChord bool) tea.Cmd {
 			m.pendingChord = shortcutKey
 			m.pendingChordMsg = msg
 			m.hasPendingChord = true
+			m.suppressFocusedComponentKey()
 			m.suppressListKey = true
 			m.blockHistoryKey()
 			return combine(nil)

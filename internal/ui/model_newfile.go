@@ -36,6 +36,9 @@ func (m *Model) prepareNewFileModal(fromSave bool) {
 }
 
 func (m *Model) closeNewFileModal() {
+	if m.showNewFileModal {
+		m.clearPendingDiscardAction(discardNewFile)
+	}
 	m.showNewFileModal = false
 	m.newFileError = ""
 	m.newFileInput.Blur()
