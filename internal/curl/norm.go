@@ -104,7 +104,7 @@ func normSeg(seg Seg) (*restfile.Request, []string, error) {
 		return nil, nil, err
 	}
 
-	req.URL = sanitizeURL(st.url)
+	req.URL = st.url
 	if len(st.hdr) > 0 {
 		req.Headers = st.hdr
 	}

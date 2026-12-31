@@ -66,7 +66,3 @@ func splitHeader(header string) (string, string) {
 	}
 	return name, value
 }
-
-func sanitizeURL(raw string) string {
-	return strings.Trim(raw, urlQuoteChars)
-}

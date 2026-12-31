@@ -27,6 +27,24 @@ func TestParseCommandSimpleGET(t *testing.T) {
 	}
 }
 
+func TestParseCommandKeepsQuotesInTheURL(t *testing.T) {
+	for cmd, want := range map[string]string{
+		`curl http://a.test/x`:                     `http://a.test/x`,
+		`curl 'http://a.test/x'`:                   `http://a.test/x`,
+		`curl "http://a.test/x"`:                   `http://a.test/x`,
+		`curl 'http://a.test/x?w="q"'`:             `http://a.test/x?w="q"`,
+		`curl "http://a.test/x?w='q'"`:             `http://a.test/x?w='q'`,
+		`curl $'http://a.test/x?w=\'q\''`:          `http://a.test/x?w='q'`,
+		`curl --url 'http://a.test/x?w="q"'`:       `http://a.test/x?w="q"`,
+		`curl -G -d 'v="z"' 'http://a.test/x?w=1'`: `http://a.test/x?w=1&v="z"`,
+	} {
+		req, err := ParseCommand(cmd)
+		if err != nil || req.URL != want {
+			t.Errorf("%s: %v, %v, want %s", cmd, req, err, want)
+		}
+	}
+}
+
 func TestParseCommandWithHeadersAndBody(t *testing.T) {
 	cmd := "curl -X POST https://api.example.com/users -H 'Content-Type: application/json' --data '{\"name\":\"Sam\"}'"
 	req, err := ParseCommand(cmd)
