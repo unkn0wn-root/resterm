@@ -113,7 +113,7 @@ func (b *Buffer) Flush(secrets ...string) error {
 					continue
 				}
 			}
-			e, _ := h.masked(sec)
+			e := h.mask(sec)
 			if err := b.Store.Append(e); err != nil {
 				errs = append(errs, err)
 				continue
@@ -149,8 +149,7 @@ func (b *Buffer) Flush(secrets ...string) error {
 		}
 	}
 	for _, e := range queue {
-		m, _ := e.masked(sec)
-		if err := b.Store.Append(m); err != nil {
+		if err := b.Store.Append(e.mask(sec)); err != nil {
 			// Not retried, so a store that stays down holds no raw bodies.
 			errs = append(errs, err)
 			continue

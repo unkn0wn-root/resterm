@@ -511,6 +511,7 @@ func (m *Model) recordCompareHistory(state *compareState) tea.Cmd {
 	results := make([]history.CompareResult, 0, len(state.results))
 	for _, res := range state.results {
 		secrets = append(secrets, res.RuntimeSecrets...)
+		entry.Secrets = append(entry.Secrets, rqeng.OwnSecrets(res.Sent, res.Response)...)
 		item := buildCompareHistoryResult(res)
 		if item.Duration > 0 {
 			totalDur += item.Duration

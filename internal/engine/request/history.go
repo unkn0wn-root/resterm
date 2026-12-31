@@ -88,6 +88,7 @@ func (e *Engine) recordHTTP(
 		SentExact:   res.SentExact,
 		Description: strings.TrimSpace(req.Metadata.Description),
 		Tags:        engine.Tags(req.Metadata.Tags),
+		Secrets:     OwnSecrets(req, res.Response),
 	}
 	ent.Trace = history.NewTraceSummary(resp.Timeline, resp.TraceReport)
 	_ = hs.Append(ent)
@@ -127,6 +128,7 @@ func (e *Engine) recordSkipped(
 		RequestText: HistoryText(req, txt),
 		Description: strings.TrimSpace(req.Metadata.Description),
 		Tags:        engine.Tags(req.Metadata.Tags),
+		Secrets:     OwnSecrets(req, res.Response),
 	}
 	_ = hs.Append(ent)
 }
@@ -165,6 +167,7 @@ func (e *Engine) recordGRPC(
 		SentExact:   res.SentExact,
 		Description: strings.TrimSpace(req.Metadata.Description),
 		Tags:        engine.Tags(req.Metadata.Tags),
+		Secrets:     OwnSecrets(req, res.Response),
 	}
 	_ = hs.Append(ent)
 }

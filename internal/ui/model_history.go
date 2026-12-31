@@ -797,6 +797,7 @@ func (m *Model) recordHTTPHistoryExact(
 		SentExact:   sentExact,
 		Description: desc,
 		Tags:        tags,
+		Secrets:     rqeng.OwnSecrets(req, resp),
 	}
 	entry.Trace = history.NewTraceSummary(resp.Timeline, resp.TraceReport)
 	return m.appendHistory(entry, secrets...)
@@ -842,6 +843,7 @@ func (m *Model) recordSkippedHistory(
 		RequestText: rqeng.HistoryText(req, requestText),
 		Description: desc,
 		Tags:        tags,
+		Secrets:     rqeng.OwnSecrets(req, nil),
 	}
 	return m.appendHistory(entry, secrets...)
 }
@@ -905,6 +907,7 @@ func (m *Model) recordGRPCHistoryExact(
 		SentExact:   sentExact,
 		Description: desc,
 		Tags:        tags,
+		Secrets:     rqeng.OwnSecrets(req, nil),
 	}
 	return m.appendHistory(entry, secrets...)
 }

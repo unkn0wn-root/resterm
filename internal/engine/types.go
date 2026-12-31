@@ -275,7 +275,9 @@ type WorkflowStep struct {
 	Duration   time.Duration
 
 	RuntimeSecrets []string
-	Captures       []restfile.Variable
+	// OwnSecrets are scoped to this history entry.
+	OwnSecrets []string
+	Captures   []restfile.Variable
 }
 
 type RuntimeState struct {

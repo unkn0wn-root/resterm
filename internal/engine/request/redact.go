@@ -12,8 +12,8 @@ import (
 // can be rendered directly by the UI, workflows, and history. The complete
 // secret set is returned for callers that render additional text. Wrapped
 // errors retain their original cause for errors.Is and errors.As.
-func redactResult(res engine.RequestResult) engine.RequestResult {
-	sec := redact.New(res.RuntimeSecrets...)
+func redactResult(res engine.RequestResult, own []string) engine.RequestResult {
+	sec := redact.New(slices.Concat(res.RuntimeSecrets, own)...)
 	res.Err = diag.Redact(res.Err, sec.Text)
 	res.ScriptErr = diag.Redact(res.ScriptErr, sec.Text)
 	res.Tests = slices.Clone(res.Tests)

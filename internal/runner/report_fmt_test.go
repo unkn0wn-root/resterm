@@ -480,8 +480,8 @@ func TestReportModelKeepsInheritedFailureDetails(t *testing.T) {
 
 func TestReportModelMasksEveryField(t *testing.T) {
 	for typ, want := range map[reflect.Type]int{
-		reflect.TypeFor[Result]():         32,
-		reflect.TypeFor[StepResult]():     27,
+		reflect.TypeFor[Result]():         33,
+		reflect.TypeFor[StepResult]():     28,
 		reflect.TypeFor[ProfileFailure](): 8,
 		reflect.TypeFor[runfmt.Result]():  27,
 		reflect.TypeFor[runfmt.Step]():    25,
@@ -526,6 +526,7 @@ func TestReportModelMasksEveryField(t *testing.T) {
 				Summary: map[string]any{"closeReason": "denied " + esc(sec)},
 			},
 			Trace: &TraceInfo{Summary: &history.TraceSummary{Error: "Get https://h/?k=" + q}},
+			own:   []string{sec},
 		}
 	}
 	grpcResult := Result{
@@ -541,6 +542,7 @@ func TestReportModelMasksEveryField(t *testing.T) {
 	request := Result{
 		Kind:            ResultKindRequest,
 		Name:            "login " + sec + " p1a1n",
+		own:             []string{sec},
 		Method:          "GET",
 		Target:          "https://h/x?k=" + q + "&p=p1a1n",
 		EffectiveTarget: "https://h/final?k=" + esc(sec),

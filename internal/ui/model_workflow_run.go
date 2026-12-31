@@ -11,6 +11,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/unkn0wn-root/resterm/internal/engine/core"
+	rqeng "github.com/unkn0wn-root/resterm/internal/engine/request"
 	xplain "github.com/unkn0wn-root/resterm/internal/explain"
 	"github.com/unkn0wn-root/resterm/internal/history"
 	"github.com/unkn0wn-root/resterm/internal/parser"
@@ -669,6 +670,9 @@ func (m *Model) recordWorkflowHistory(state *workflowState, summary, report stri
 		RequestText: state.definition(),
 		Description: state.workflow.Description,
 		Tags:        normalizedTags(state.workflow.Tags),
+	}
+	for _, res := range state.results {
+		entry.Secrets = append(entry.Secrets, rqeng.OwnSecrets(res.Req, res.HTTP)...)
 	}
 	if entry.RequestName == "" {
 		entry.RequestName = "Workflow"

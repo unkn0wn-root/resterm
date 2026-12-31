@@ -272,6 +272,7 @@ func (e *Engine) recordCompare(doc *restfile.Document, req *restfile.Request, ou
 		},
 	}
 	for _, row := range out.Rows {
+		ent.Secrets = append(ent.Secrets, request.OwnSecrets(row.Executed, row.Response)...)
 		rowText := cmp.Or(row.RequestText, fallback)
 		item := history.CompareResult{
 			Environment: row.Environment,

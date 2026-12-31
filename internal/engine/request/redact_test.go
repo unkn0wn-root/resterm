@@ -31,13 +31,13 @@ func TestRedactResult(t *testing.T) {
 			r.Err, r.Response.Status, r.Response.Body)
 	}
 	before := dump(res)
-	plain := redactResult(res)
+	plain := redactResult(res, nil)
 	if plain.Err != res.Err || plain.ScriptErr != res.ScriptErr || dump(plain) != before {
 		t.Errorf("redactResult without secrets changed the result:\n%s\n%s", before, dump(plain))
 	}
 
 	res.RuntimeSecrets = []string{leakedSecret}
-	out := redactResult(res)
+	out := redactResult(res, nil)
 	res.RuntimeSecrets = nil
 	if dump(res) != before {
 		t.Fatalf("redactResult changed its input:\n%s\n%s", before, dump(res))

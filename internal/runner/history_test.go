@@ -1071,3 +1071,78 @@ func TestRunHistoryKeepsNoLoginOfAURL(t *testing.T) {
 		})
 	}
 }
+
+func TestRunHistoryMasksAHeaderPerRequest(t *testing.T) {
+	const key = "hdr-key-77aa10"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, "echo ", r.Header.Get("X-Api-Key"))
+	}))
+	defer srv.Close()
+
+	const (
+		logs  = "# @log-sensitive-headers true\n"
+		other = "\n### other\n# @file-secret k other-secret-55\nGET HOST\nX-Other: {{k}}\n"
+	)
+	req := func(name, lines string) string {
+		return "\n### " + name + "\n# @name " + name + "\n" + lines + "GET HOST\nX-Api-Key: " + key + "\n"
+	}
+	for name, tt := range map[string]struct {
+		src  string
+		kept map[string]bool
+	}{
+		"alone":          {req("open", logs), map[string]bool{"open": true}},
+		"masked first":   {req("closed", "") + req("open", logs), map[string]bool{"closed": false, "open": true}},
+		"masked last":    {req("open", logs) + req("closed", ""), map[string]bool{"open": true, "closed": false}},
+		"new secret":     {req("closed", "") + req("open", logs) + other, map[string]bool{"closed": false, "open": true}},
+		"for each item":  {req("closed", "# @for-each [1, 2] as i\n") + req("open", logs), map[string]bool{"closed": false, "open": true}},
+		"compare":        {req("closed", "# @compare dev prod\n") + req("open", logs), map[string]bool{"closed": false, "open": true}},
+		"declared value": {"# @file-secret s " + key + "\n" + req("open", logs), map[string]bool{"open": false}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, state := t.TempDir(), t.TempDir()
+			env := filepath.Join(dir, "resterm.env.json")
+			if err := os.WriteFile(env, []byte(`{"dev":{"a":"1"},"prod":{"a":"2"}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cat, err := vars.LoadEnvironmentFile(env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rep, err := RunContext(t.Context(), Options{
+				FilePath:      filepath.Join(dir, "api.http"),
+				FileContent:   []byte(strings.ReplaceAll(tt.src, "HOST", srv.URL)),
+				WorkspaceRoot: dir,
+				StateDir:      state,
+				Catalog:       cat,
+				History:       true,
+				Select:        Select{All: true},
+			})
+			if err != nil || !rep.Success() {
+				t.Fatalf("run failed: %v", err)
+			}
+			seen := make(map[string]bool)
+			for _, e := range readHistory(t, state) {
+				kept, ok := tt.kept[e.RequestName]
+				if !ok {
+					continue
+				}
+				seen[e.RequestName] = true
+				saved := map[string]string{"request": e.RequestText, "body": e.BodySnippet}
+				if e.Compare != nil {
+					delete(saved, "body")
+					for _, r := range e.Compare.Results {
+						saved["request of "+r.Environment], saved["body of "+r.Environment] = r.RequestText, r.BodySnippet
+					}
+				}
+				for part, text := range saved {
+					if got := strings.Contains(text, key); got != kept {
+						t.Errorf("%s of %s holds the key: %v, want %v\n%s", part, e.RequestName, got, kept, text)
+					}
+				}
+			}
+			if len(seen) != len(tt.kept) {
+				t.Errorf("entries of %v, want %v", seen, tt.kept)
+			}
+		})
+	}
+}

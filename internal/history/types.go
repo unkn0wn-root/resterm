@@ -31,6 +31,9 @@ type Entry struct {
 	ProfileResults       *ProfileResults      `json:"profileResults,omitempty"`
 	Trace                *TraceSummary        `json:"trace,omitempty"`
 	Compare              *CompareEntry        `json:"compare,omitempty"`
+
+	// Secrets are masked in this entry only. They are never saved.
+	Secrets []string `json:"-"`
 }
 
 type EnvironmentSelection map[string]string

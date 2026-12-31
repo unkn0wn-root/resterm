@@ -291,16 +291,20 @@ func RunPlan(ctx context.Context, pl *Plan) (_ *Report, err error) {
 	return finishRun(rep, exec, hist, doc, env, pl.state, opt)
 }
 
-// seal runs once the last result is in, so a later secret masks earlier text.
+// Collect secrets after the last capture so later values also mask earlier
+// results. History handles request credentials per entry.
 func (r *Report) seal(exec *engheadless.Engine, doc *restfile.Document, env vars.Environment) []string {
 	secs := exec.Secrets(doc, env)
+	var own []string
 	for _, res := range r.Results {
 		secs = append(secs, res.secrets...)
+		own = append(own, res.own...)
 		for _, st := range res.Steps {
 			secs = append(secs, st.secrets...)
+			own = append(own, st.own...)
 		}
 	}
-	r.secrets = redact.New(secs...)
+	r.secrets = redact.New(slices.Concat(secs, own)...)
 	return secs
 }
 

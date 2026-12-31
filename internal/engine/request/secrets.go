@@ -94,9 +94,10 @@ func addSecretDecls(out *vars.Secrets, xs []restfile.Variable) {
 	}
 }
 
-// Mask credentials echoed in responses and errors. @log-sensitive-headers
-// doesn't apply to URL credentials.
-func sensitiveRequestSecrets(req *restfile.Request, resp *httpx.Response) []string {
+// OwnSecrets collects URL, header and gRPC credentials for this request.
+// Keep them local to its history entry so another request can opt in to
+// logging the same header with @log-sensitive-headers.
+func OwnSecrets(req *restfile.Request, resp *httpx.Response) []string {
 	var out vars.Secrets
 	if req != nil {
 		out.Add(httptarget.LoginSecrets(req.URL)...)

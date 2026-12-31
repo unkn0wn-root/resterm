@@ -331,6 +331,9 @@ func (e *Engine) recordWorkflow(st *wfState, out *engine.WorkflowResult) {
 		Description: strings.TrimSpace(st.wf.Description),
 		Tags:        engine.Tags(st.wf.Tags),
 	}
+	for _, step := range out.Steps {
+		ent.Secrets = append(ent.Secrets, step.OwnSecrets...)
+	}
 	_ = hs.Append(ent)
 }
 

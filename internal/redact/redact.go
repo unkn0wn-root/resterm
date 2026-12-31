@@ -95,6 +95,14 @@ func NewSecrets(secrets ...Secret) Set {
 	return buildSet(out)
 }
 
+// Union returns a set that masks secrets from both inputs.
+func (s Set) Union(t Set) Set {
+	if len(t.needles) == 0 {
+		return s
+	}
+	return buildSet(slices.Concat(s.needles, t.needles))
+}
+
 func addSecretNeedles(out *[]needle, s string, chars int) {
 	*out = append(*out, needle{v: s, chars: chars})
 	// A URL keeps the escapes a secret already has and escapes the rest, and Text decodes both.

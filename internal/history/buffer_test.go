@@ -293,6 +293,35 @@ func form5(s string) string {
 	return strings.ReplaceAll(e2, "%", `\\x25`)
 }
 
+func TestBufferMasksASecretOfOneEntry(t *testing.T) {
+	const own = "own-secret-0002-efgh"
+	ms := &memStore{}
+	b := &Buffer{Store: ms}
+	body := own + " and " + secret
+	for _, e := range []Entry{{ID: "own", BodySnippet: body, Secrets: []string{own}}, {ID: "other", BodySnippet: body}} {
+		if err := b.Append(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tt := range []struct {
+		learn      string
+		own, other string
+	}{
+		{"", redact.Mask + " and " + secret, body},
+		{secret, redact.Mask + " and " + redact.Mask, own + " and " + redact.Mask},
+	} {
+		if err := b.Flush(tt.learn); err != nil {
+			t.Fatal(err)
+		}
+		if got := ms.row("own"); got.BodySnippet != tt.own || got.Secrets != nil {
+			t.Errorf("own entry = %q with %q, want %q", got.BodySnippet, got.Secrets, tt.own)
+		}
+		if got := ms.row("other").BodySnippet; got != tt.other {
+			t.Errorf("other entry = %q, want %q", got, tt.other)
+		}
+	}
+}
+
 func TestBufferRewritesOnlyOnNewSecret(t *testing.T) {
 	ms := &memStore{}
 	b := &Buffer{Store: ms}

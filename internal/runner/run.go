@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/unkn0wn-root/resterm/internal/engine"
+	rqeng "github.com/unkn0wn-root/resterm/internal/engine/request"
 	xplain "github.com/unkn0wn-root/resterm/internal/explain"
 	"github.com/unkn0wn-root/resterm/internal/history"
 	"github.com/unkn0wn-root/resterm/internal/protocol/grpcx"
@@ -122,6 +123,7 @@ type Result struct {
 	failureFrom               runfail.Origin
 	transcript                []byte
 	secrets                   []string
+	own                       []string
 	captures                  []restfile.Variable
 	report                    *runfmt.Response
 	unresolvedTemplateVars    []string
@@ -206,6 +208,7 @@ type StepResult struct {
 	Failure              runfail.Failure
 	transcript           []byte
 	secrets              []string
+	own                  []string
 	captures             []restfile.Variable
 	report               *runfmt.Response
 }
@@ -356,6 +359,7 @@ func requestRunResult(req *restfile.Request, res engine.RequestResult, fallbackE
 		Trace:                traceResult(res.Response),
 		transcript:           bytes.Clone(res.Transcript),
 		secrets:              res.RuntimeSecrets,
+		own:                  rqeng.OwnSecrets(res.Executed, res.Response),
 		captures:             res.Captures,
 	}
 	if res.Explain != nil {
@@ -452,6 +456,7 @@ func compareStepResult(req *restfile.Request, row engine.CompareRow) StepResult 
 		Trace:                traceResult(row.Response),
 		transcript:           bytes.Clone(row.Transcript),
 		secrets:              row.RuntimeSecrets,
+		own:                  rqeng.OwnSecrets(row.Executed, row.Response),
 		captures:             row.Captures,
 	}
 	step.Failure = stepFailure(step)
@@ -582,6 +587,7 @@ func workflowStepResult(step engine.WorkflowStep) StepResult {
 		Trace:                traceResult(step.Response),
 		transcript:           bytes.Clone(step.Transcript),
 		secrets:              step.RuntimeSecrets,
+		own:                  step.OwnSecrets,
 		captures:             step.Captures,
 	}
 	out.Failure = stepFailure(out)
