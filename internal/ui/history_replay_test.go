@@ -2,12 +2,14 @@ package ui
 
 import (
 	"database/sql"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -137,8 +139,8 @@ func TestCompareHistoryNamesTheLoginThatWasSent(t *testing.T) {
 	}}
 	cleared := &restfile.Request{Method: "GET", URL: "http://a", Metadata: restfile.RequestMetadata{AuthDisabled: true}}
 	for want, res := range map[string]compareResult{
-		"# @auth none\nGET http://a":       {Request: login, Sent: cleared, RequestText: "GET http://a\n"},
-		"# @auth bearer •••\nGET http://a": {Request: cleared, Sent: login, RequestText: "GET http://a\n"},
+		"# @auth none\nGET http://a\n":       {Request: login, Sent: cleared, RequestText: "GET http://a\n"},
+		"# @auth bearer •••\nGET http://a\n": {Request: cleared, Sent: login, RequestText: "GET http://a\n"},
 	} {
 		if got := buildCompareHistoryResult(res).RequestText; got != want {
 			t.Errorf("row text = %q, want %q", got, want)
@@ -642,6 +644,72 @@ func TestReplayedLoginStartsASession(t *testing.T) {
 	for _, want := range []string{"/login", "/probe sid=2"} {
 		if line := <-got; line != want {
 			t.Fatalf("sent %q, want %q", line, want)
+		}
+	}
+}
+
+// A replay sends the body of the entry to the last byte, whatever kind of run
+// the editor recorded.
+func TestReplayKeepsTheBodyOfEveryKindOfRun(t *testing.T) {
+	got := make(chan string, 8)
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		got <- string(body)
+	}))
+	defer srv.Close()
+
+	for kind, line := range map[string]string{
+		"request": "",
+		"compare": "# @compare dev prod\n",
+		"profile": "# @profile count=1\n",
+	} {
+		for _, body := range []string{"hi", "hi\n", "hi  ", "hi\n\n\n", "\n  hi\t\n", "a\r\nb\r\n"} {
+			t.Run(fmt.Sprintf("%s %q", kind, body), func(t *testing.T) {
+				store := histdb.New(filepath.Join(t.TempDir(), "history.db"))
+				t.Cleanup(func() { _ = store.Close() })
+				cat := testCatalog(vars.EnvironmentSet{"dev": {"a": "1"}, "prod": {"a": "2"}})
+				src := "### r\n" + line + "# @script pre-request\n> request.setBody(" + strconv.Quote(
+					body,
+				) + ");\nPOST " +
+					srv.URL + "\nContent-Type: text/plain\n"
+				r := newNavigatorRunWith(t, src, Config{
+					History: store,
+					Env:     vars.Config{Catalog: cat, Selection: testSelection("dev")},
+				})
+
+				r.moveCursorToLine(2)
+				r.finish(r.sendActiveRequest())
+				if err := r.hist.Flush(); err != nil {
+					t.Fatal(err)
+				}
+				for range max(1, len(got)) {
+					if sent := <-got; sent != body {
+						t.Fatalf("the request sent %q, want %q", sent, body)
+					}
+				}
+				entries, err := store.Entries()
+				if err != nil || len(entries) != 1 {
+					t.Fatalf("%d entries, %v", len(entries), err)
+				}
+				if kind == "compare" && len(entries[0].Compare.Results) != 2 {
+					t.Fatalf("compare rows = %+v", entries[0].Compare)
+				}
+
+				r.historyList.SetItems(makeHistoryItems(entries, r.historyScope))
+				r.historyList.Select(0)
+				r.finish(r.replayHistorySelection())
+				select {
+				case again := <-got:
+					if again != body {
+						t.Errorf("the replay sent %q, want %q", again, body)
+					}
+				default:
+					// Refusing is allowed only when the entry does not claim to be exact.
+					if entries[0].SentExact {
+						t.Errorf("the replay sent nothing, status %q", r.statusMessage.text)
+					}
+				}
+			})
 		}
 	}
 }

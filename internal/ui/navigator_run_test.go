@@ -48,9 +48,15 @@ type navigatorRun struct {
 	src         string
 	hits        chan string
 	cmd         tea.Cmd
+	msgs        chan tea.Msg // what finish reads
 }
 
 func newNavigatorRun(t *testing.T, src string) *navigatorRun {
+	t.Helper()
+	return newNavigatorRunWith(t, src, Config{})
+}
+
+func newNavigatorRunWith(t *testing.T, src string, cfg Config) *navigatorRun {
 	t.Helper()
 	t.Setenv("RESTERM_CONFIG_DIR", t.TempDir())
 	hits := make(chan string, 8)
@@ -70,7 +76,8 @@ func newNavigatorRun(t *testing.T, src string) *navigatorRun {
 	}
 	writeSampleFile(t, r.file, src)
 	writeSampleFile(t, r.other, src)
-	m := New(Config{WorkspaceRoot: dir, FilePath: r.file, InitialContent: src})
+	cfg.WorkspaceRoot, cfg.FilePath, cfg.InitialContent = dir, r.file, src
+	m := New(cfg)
 	t.Cleanup(m.fileWatcher.Stop)
 	r.Model = &m
 	r.send(diagnosticsInitMsg{})

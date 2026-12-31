@@ -535,12 +535,12 @@ func buildCompareHistoryResult(result compareResult) history.CompareResult {
 		EnvironmentSelection: history.EnvironmentSelection(result.Selection.Groups()),
 		Status:               status,
 		Duration:             result.Duration,
-		RequestText:          strings.TrimSpace(result.RequestText),
+		RequestText:          result.RequestText,
 		SentExact:            result.SentExact,
 	}
 
 	req := result.Request
-	if req != nil && strings.TrimSpace(entry.RequestText) == "" {
+	if req != nil && entry.RequestText == "" {
 		entry.RequestText = rqeng.RenderRequestText(req)
 	}
 	if sent := cmp.Or(result.Sent, req); sent != nil {

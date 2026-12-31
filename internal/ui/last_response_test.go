@@ -21,19 +21,22 @@ import (
 
 func (r *navigatorRun) finish(cmd tea.Cmd) {
 	r.t.Helper()
-	msgs := make(chan tea.Msg, 64)
 	run := func(cmd tea.Cmd) {
 		if cmd != nil {
-			runCmds(cmd, msgs)
+			runCmds(cmd, r.msgs)
 		}
+	}
+	if r.msgs == nil {
+		// Init starts this one. It asks for itself again, so run events stay in order.
+		r.msgs = make(chan tea.Msg, 64)
+		run(r.nextRunMsgCmd())
 	}
 	run(cmd)
 	timeout := time.After(10 * time.Second)
-	for r.sending {
+	for r.sending || r.compareRun != nil || r.profileRun != nil {
 		var msg tea.Msg
 		select {
-		case msg = <-msgs:
-		case msg = <-r.runMsgChan:
+		case msg = <-r.msgs:
 		case <-timeout:
 			r.t.Fatal("the request did not finish")
 		}
