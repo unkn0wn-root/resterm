@@ -89,18 +89,43 @@ type Executor interface {
 	Close() error
 }
 
+// LastResponse holds the most recent HTTP or gRPC response available to scripts.
+type LastResponse struct {
+	HTTP *httpx.Response
+	GRPC *grpcx.Response
+}
+
+// Update keeps responses even when the request fails. A request without
+// a response clears last. Skips and previews leave it unchanged.
+func (l *LastResponse) Update(skipped, preview bool, resp *httpx.Response, grpc *grpcx.Response) {
+	switch {
+	case skipped || preview:
+	case grpc != nil:
+		l.HTTP = nil
+		l.GRPC = grpc
+	case resp.Answered():
+		l.HTTP = resp
+		l.GRPC = nil
+	default:
+		*l = LastResponse{}
+	}
+}
+
 type RequestResult struct {
-	Response       *httpx.Response
-	GRPC           *grpcx.Response
-	Stream         *scripts.StreamInfo
-	StreamID       string
-	Transcript     []byte
-	Err            error
-	Tests          []scriptapi.TestResult
-	ScriptErr      error
-	Executed       *restfile.Request
-	RequestText    string
-	SentExact      bool
+	Response    *httpx.Response
+	GRPC        *grpcx.Response
+	Stream      *scripts.StreamInfo
+	StreamID    string
+	Transcript  []byte
+	Err         error
+	Tests       []scriptapi.TestResult
+	ScriptErr   error
+	Executed    *restfile.Request
+	RequestText string
+	SentExact   bool
+	// Withheld keeps the response available to scripts through last after a
+	// capture error. Reports and history must omit it because it may contain secrets.
+	Withheld       LastResponse
 	RuntimeSecrets []string
 	Captures       []restfile.Variable
 	Environment    string

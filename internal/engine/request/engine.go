@@ -1,6 +1,7 @@
 package request
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -35,28 +36,6 @@ import (
 
 type xrunResult = xexec.RequestResult
 
-// LastResponse holds the most recent HTTP or gRPC response available to scripts.
-type LastResponse struct {
-	HTTP *httpx.Response
-	GRPC *grpcx.Response
-}
-
-// Update keeps responses even when the request fails. A request without
-// a response clears last. Skips and previews leave it unchanged.
-func (l *LastResponse) Update(skipped, preview bool, resp *httpx.Response, grpc *grpcx.Response) {
-	switch {
-	case skipped || preview:
-	case grpc != nil:
-		l.HTTP = nil
-		l.GRPC = grpc
-	case resp.Answered():
-		l.HTTP = resp
-		l.GRPC = nil
-	default:
-		*l = LastResponse{}
-	}
-}
-
 type Engine struct {
 	cfg  engine.Config
 	rt   *rtrun.Runtime
@@ -65,7 +44,7 @@ type Engine struct {
 	sc   *scripts.Runner
 	re   *rtshost.Engine
 	rg   *registry.Index
-	last LastResponse
+	last engine.LastResponse
 }
 
 type ExecMode uint8
@@ -253,11 +232,16 @@ func (e *Engine) ClearLast() {
 	if e == nil {
 		return
 	}
-	e.last = LastResponse{}
+	e.last = engine.LastResponse{}
 }
 
 func (e *Engine) store(res xrunResult) {
-	e.last.Update(res.Skipped, res.Preview, res.Response, res.GRPC)
+	e.last.Update(
+		res.Skipped,
+		res.Preview,
+		cmp.Or(res.Response, res.Withheld.HTTP),
+		cmp.Or(res.GRPC, res.Withheld.GRPC),
+	)
 }
 
 // The UI can replace or finish a response outside ExecuteWith. seedLast keeps
@@ -265,11 +249,11 @@ func (e *Engine) store(res xrunResult) {
 func (e *Engine) seedLast(resp *httpx.Response, grpc *grpcx.Response) {
 	switch {
 	case grpc != nil:
-		e.last = LastResponse{GRPC: grpc}
+		e.last = engine.LastResponse{GRPC: grpc}
 	case resp != nil:
-		e.last = LastResponse{HTTP: resp}
+		e.last = engine.LastResponse{HTTP: resp}
 	default:
-		e.last = LastResponse{}
+		e.last = engine.LastResponse{}
 	}
 }
 
@@ -286,6 +270,7 @@ func toResult(res xrunResult) engine.RequestResult {
 		Executed:       res.Executed,
 		RequestText:    res.RequestText,
 		SentExact:      res.SentExact,
+		Withheld:       res.Withheld,
 		RuntimeSecrets: append([]string(nil), res.RuntimeSecrets...),
 		Environment:    res.Environment,
 		Selection:      res.Selection,
@@ -1308,9 +1293,7 @@ func (f flow) ExecuteGRPC() xexec.RequestResult {
 		x.exp.setPrepared(x.req)
 		res := x.base()
 		res.Err = err
-		res.GRPC = resp
-		res.Stream = info
-		res.Transcript = copyBytes(raw)
+		res.Withheld.GRPC = resp
 		res.RequestText, res.SentExact = x.sentGRPCText()
 		res.Explain = x.exp.finish(xplain.StatusError, "Capture evaluation failed", err)
 		return res
@@ -1575,6 +1558,10 @@ func (x *execCtx) finishHTTP(res xexec.HTTPResult) xexec.RequestResult {
 				nil,
 				res.Err.Error(),
 			)
+			out.Withheld.HTTP = out.Response
+			out.Response = nil
+			out.Stream = nil
+			out.Transcript = nil
 		}
 		x.exp.setPrepared(x.req)
 		if res.Response != nil {

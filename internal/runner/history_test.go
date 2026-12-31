@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"html"
 	"net/http"
@@ -922,5 +923,97 @@ func TestRunHistoryMasksEchoedLoginHeadersAndURLPasswords(t *testing.T) {
 				t.Errorf("%s leaked %q", filepath.Base(f), leak)
 			}
 		}
+	}
+}
+
+func TestFailedCaptureShowsNoAnswer(t *testing.T) {
+	const secret = "cap-secret-8f2e61d0"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Token", secret)
+		if r.Header.Get("Accept") == "text/event-stream" {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", secret)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"value":%q}`, secret)
+	}))
+	defer srv.Close()
+
+	const (
+		token  = "# @capture global-secret token = response.json().value\n"
+		broken = "# @capture global other = nosuch()\n"
+	)
+	for name, tt := range map[string]struct {
+		lines string
+		shown bool
+	}{
+		"all captures work":      {lines: token, shown: true},
+		"failure after a secret": {lines: token + broken},
+		"failure before one":     {lines: broken + token},
+		"the secret one fails":   {lines: "# @capture global-secret token = response.json().value + nosuch()\n"},
+		"template":               {lines: "# @setting capture.strict true\n# @capture global-secret token {{response.json.nosuch}}\n"},
+		"for each item":          {lines: "# @for-each [1, 2] as i\n" + broken + token},
+		"compare":                {lines: "# @compare dev prod\n" + broken + token},
+		"stream":                 {lines: "# @sse\n" + broken + token},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, state, artifacts := t.TempDir(), t.TempDir(), t.TempDir()
+			env := filepath.Join(dir, "resterm.env.json")
+			if err := os.WriteFile(env, []byte(`{"dev":{"a":"1"},"prod":{"a":"2"}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cat, err := vars.LoadEnvironmentFile(env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rep, err := RunContext(t.Context(), Options{
+				FilePath:      filepath.Join(dir, "api.http"),
+				FileContent:   []byte("### r\n" + tt.lines + "GET " + srv.URL + "\n"),
+				WorkspaceRoot: dir,
+				StateDir:      state,
+				ArtifactDir:   artifacts,
+				Catalog:       cat,
+				History:       true,
+				Response:      true,
+				Select:        Select{All: true},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := rep.Success(); got != tt.shown {
+				t.Fatalf("success = %v, want %v", got, tt.shown)
+			}
+			if got := rep.Results[0].Response != nil; got != tt.shown {
+				t.Errorf("the result has a response: %v, want %v", got, tt.shown)
+			}
+
+			var out strings.Builder
+			if err := errors.Join(rep.WriteJSON(&out), rep.WriteText(&out), rep.WriteJUnit(&out)); err != nil {
+				t.Fatal(err)
+			}
+			files, err := filepath.Glob(filepath.Join(state, "history.db*"))
+			if err != nil || tt.shown && len(files) == 0 {
+				t.Fatalf("history files = %q, %v", files, err)
+			}
+			if err := filepath.WalkDir(artifacts, func(path string, d os.DirEntry, err error) error {
+				if err == nil && !d.IsDir() {
+					files = append(files, path)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range files {
+				data, err := os.ReadFile(f)
+				if err != nil {
+					t.Fatal(err)
+				}
+				out.Write(data)
+			}
+			if strings.Contains(out.String(), secret) {
+				t.Error("the secret is shown or saved")
+			}
+		})
 	}
 }

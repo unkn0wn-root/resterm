@@ -55,6 +55,7 @@ type responseMsg struct {
 	executed       *restfile.Request
 	requestText    string
 	sentExact      bool
+	withheld       engine.LastResponse
 	runtimeSecrets []string
 	environment    string
 	selection      vars.Selection

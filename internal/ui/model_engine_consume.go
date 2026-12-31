@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 
@@ -8,7 +9,6 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/engine"
-	rqeng "github.com/unkn0wn-root/resterm/internal/engine/request"
 	"github.com/unkn0wn-root/resterm/internal/scriptapi"
 	"github.com/unkn0wn-root/resterm/internal/scripts"
 )
@@ -53,6 +53,7 @@ func (m *Model) responseMsgFromRunState(res engine.RequestResult, done bool) res
 		executed:       res.Executed,
 		requestText:    res.RequestText,
 		sentExact:      res.SentExact,
+		withheld:       res.Withheld,
 		runtimeSecrets: append([]string(nil), res.RuntimeSecrets...),
 		environment:    res.Environment,
 		selection:      res.Selection,
@@ -66,8 +67,13 @@ func (m *Model) responseMsgFromRunState(res engine.RequestResult, done bool) res
 }
 
 func (m *Model) recordLastResponse(msg responseMsg) {
-	last := rqeng.LastResponse{HTTP: m.lastResponse, GRPC: m.lastGRPC}
-	last.Update(msg.skipped, msg.preview, msg.response, msg.grpc)
+	last := engine.LastResponse{HTTP: m.lastResponse, GRPC: m.lastGRPC}
+	last.Update(
+		msg.skipped,
+		msg.preview,
+		cmp.Or(msg.response, msg.withheld.HTTP),
+		cmp.Or(msg.grpc, msg.withheld.GRPC),
+	)
 	m.lastResponse = last.HTTP
 	m.lastGRPC = last.GRPC
 }
