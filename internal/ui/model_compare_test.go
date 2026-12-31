@@ -4,11 +4,13 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/unkn0wn-root/resterm/internal/engine"
 	"github.com/unkn0wn-root/resterm/internal/engine/core"
+	"github.com/unkn0wn-root/resterm/internal/nettrace"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/scriptapi"
@@ -217,5 +219,31 @@ func TestCompareResultFailsOnAFailedStream(t *testing.T) {
 				t.Fatalf("summarizeCompareDelta() = %q, want %q", got, tt.summary)
 			}
 		})
+	}
+}
+
+func TestCompareResultFailsOnTraceBreach(t *testing.T) {
+	base := &compareResult{Environment: "base", Response: &httpx.Response{StatusCode: http.StatusOK}}
+	res := &compareResult{
+		Environment: "other",
+		Response: &httpx.Response{
+			StatusCode: http.StatusOK,
+			TraceReport: &nettrace.Report{
+				BudgetReport: nettrace.BudgetReport{
+					Breaches: []nettrace.BudgetBreach{{
+						Kind:   nettrace.PhaseTotal,
+						Limit:  10 * time.Millisecond,
+						Actual: 25 * time.Millisecond,
+						Over:   15 * time.Millisecond,
+					}},
+				},
+			},
+		},
+	}
+	if compareResultSuccess(res) {
+		t.Fatal("compareResultSuccess() = true, want false on trace breach")
+	}
+	if got := summarizeCompareDelta(base, res); !strings.Contains(got, "total") {
+		t.Fatalf("summarizeCompareDelta() = %q, want trace breach message", got)
 	}
 }

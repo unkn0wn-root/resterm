@@ -5851,3 +5851,61 @@ GET HOST/ok
 		})
 	}
 }
+
+func TestTraceLimitFailsEveryKindOfRun(t *testing.T) {
+	const slow = "### slow\n# @name slow\n# @trace total<=1ms\n"
+	for name, tt := range map[string]struct {
+		src  string
+		sel  Select
+		sent int
+	}{
+		"request":        {src: slow + "GET HOST/slow\n", sent: 1},
+		"profile":        {src: slow + "# @profile count=2\nGET HOST/slow\n", sent: 2},
+		"for-each":       {src: slow + "# @for-each [1,2] as i\nGET HOST/slow\n", sent: 1},
+		"compare":        {src: slow + "# @compare dev stage\nGET HOST/slow\n", sent: 2},
+		"workflow stops": {src: "### w\n# @workflow w\n# @step using=slow\n# @step using=slow\n" + slow + "GET HOST/slow\n", sel: Select{Workflow: "w"}, sent: 1},
+		"workflow goes on": {
+			src: "### w\n# @workflow w on-failure=continue\n# @step using=slow\n# @step using=slow\n" + slow + "GET HOST/slow\n",
+			sel: Select{Workflow: "w"}, sent: 2,
+		},
+	} {
+		for limit, pass := range map[string]bool{"1ms": false, "10s": true} {
+			t.Run(name+" "+limit, func(t *testing.T) {
+				var sent atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+					sent.Add(1)
+					time.Sleep(5 * time.Millisecond)
+				}))
+				defer srv.Close()
+				cat, err := vars.NewCatalog(vars.EnvironmentSet{"dev": {"a": "1"}, "stage": {"a": "2"}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				src := strings.NewReplacer("HOST", srv.URL, "<=1ms", "<="+limit).Replace(tt.src)
+				pl, err := Build(Options{
+					FilePath:    filepath.Join(t.TempDir(), "t.http"),
+					FileContent: []byte(src),
+					Select:      tt.sel,
+					Catalog:     cat,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				rep, err := RunPlan(t.Context(), pl)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var out strings.Builder
+				if err := rep.WriteText(&out); err != nil {
+					t.Fatal(err)
+				}
+				if rep.Success() != pass || strings.Contains(out.String(), "trace budget breach total") == pass {
+					t.Errorf("passed %v, want %v:\n%s", rep.Success(), pass, out.String())
+				}
+				if !pass && int(sent.Load()) != tt.sent {
+					t.Errorf("sent %d requests, want %d", sent.Load(), tt.sent)
+				}
+			})
+		}
+	}
+}

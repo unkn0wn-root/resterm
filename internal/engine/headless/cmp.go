@@ -126,7 +126,7 @@ func (e *Engine) buildCompareResult(
 	if len(rows) > 0 {
 		for i := range rows {
 			rows[i].Summary = compareSummary(rows[base], rows[i])
-			rows[i].Success = compareSuccess(rows[i])
+			rows[i].Success = core.CompareRowPassed(rows[i])
 		}
 	}
 	out := &engine.CompareResult{

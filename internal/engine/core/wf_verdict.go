@@ -11,7 +11,9 @@ import (
 	"strings"
 
 	"github.com/unkn0wn-root/resterm/internal/engine"
+	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
+	runfail "github.com/unkn0wn-root/resterm/internal/runx/fail"
 )
 
 // StepOutcome defaults to StepFailed so an unset result can't pass.
@@ -89,7 +91,23 @@ func checkResult(res engine.RequestResult) error {
 			return fmt.Errorf("test failed: %s", t.Name)
 		}
 	}
+	if f, ok := TraceFailure(res.Response); ok {
+		return errors.New(f.Message)
+	}
 	return nil
+}
+
+// TraceFailure reports the first @trace limit exceeded by resp.
+func TraceFailure(resp *httpx.Response) (runfail.Failure, bool) {
+	if resp == nil || resp.TraceReport == nil {
+		return runfail.Failure{}, false
+	}
+	breaches := resp.TraceReport.BudgetReport.Breaches
+	if len(breaches) == 0 {
+		return runfail.Failure{}, false
+	}
+	b := breaches[0]
+	return runfail.TraceBudget(runfail.TraceBudgetBreachMessage(string(b.Kind), b.Limit, b.Actual, b.Over)), true
 }
 
 func checkExpect(want restfile.WorkflowExpect, status string, code int) error {
