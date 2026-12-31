@@ -472,7 +472,9 @@ func (r *wfRun) runSwitch(ctx context.Context, step restfile.WorkflowStep) (bool
 	return r.runBranch(ctx, step, req, branch, sv.scope)
 }
 
-// Evaluate request run variables only after a branch is selected.
+// runBranch runs the request that a condition chose. The condition saw the
+// defaults without a request, so the ones that need it are worked out again. The
+// others keep the value the condition saw, which can be a random one.
 func (r *wfRun) runBranch(
 	ctx context.Context,
 	step restfile.WorkflowStep,
@@ -480,6 +482,11 @@ func (r *wfRun) runBranch(
 	branch string,
 	sc request.RunScope,
 ) (bool, error) {
+	written := r.writtenScope(step, loopItem{})
+	for _, name := range r.dep.NeedsRequest(ctx, r.doc, req, r.pl.Run.Env, written) {
+		val, _ := written.Overlay.Get(name)
+		sc.Overlay.Set(name, val)
+	}
 	if _, err := r.resolve(ctx, step, req, &sc, rts.Locals{}, false); err != nil {
 		return r.failStep(ctx, step, req, branch, err)
 	}
@@ -542,19 +549,9 @@ func (r *wfRun) commitWorkflowVars(vals vars.NameMap[vars.Value]) {
 	}
 }
 
-// stepScope resolves vars.* for one request. Loop items override step
-// values, which override workflow defaults. Keep changes separate from
-// r.vars so a skipped step can't affect later steps.
-func (r *wfRun) stepScope(
-	ctx context.Context,
-	step restfile.WorkflowStep,
-	req *restfile.Request,
-	item loopItem,
-	preLoop bool,
-) (stepValues, error) {
-	if r.wfRunVars.err != nil {
-		return stepValues{}, r.wfRunVars.err
-	}
+// writtenScope holds the vars.* of a step before anything is worked out. Loop
+// items override step values, which override workflow defaults.
+func (r *wfRun) writtenScope(step restfile.WorkflowStep, item loopItem) request.RunScope {
 	sc := request.RunScope{Overlay: r.vars.Clone(), RunVars: r.wfRunVars.vals}
 	for name, text := range item.text.All() {
 		// A loop item can contain literal template syntax from a response.
@@ -575,7 +572,22 @@ func (r *wfRun) stepScope(
 		}
 		sc.Overlay.Set(name, val)
 	}
+	return sc
+}
 
+// stepScope resolves vars.* for one request. Keep changes separate from
+// r.vars so a skipped step can't affect later steps.
+func (r *wfRun) stepScope(
+	ctx context.Context,
+	step restfile.WorkflowStep,
+	req *restfile.Request,
+	item loopItem,
+	preLoop bool,
+) (stepValues, error) {
+	if r.wfRunVars.err != nil {
+		return stepValues{}, r.wfRunVars.err
+	}
+	sc := r.writtenScope(step, item)
 	errs, err := r.resolve(ctx, step, req, &sc, item.locals, preLoop)
 	if err != nil {
 		return stepValues{}, err

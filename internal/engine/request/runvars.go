@@ -2,6 +2,7 @@ package request
 
 import (
 	"context"
+	"errors"
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/directive"
@@ -15,8 +16,8 @@ import (
 type RunScope struct {
 	Overlay vars.NameMap[vars.Value]
 	RunVars vars.NameMap[string]
-	// Pending holds the @run names that have no value yet, and why. They hide the
-	// same names in outer scopes.
+	// Pending holds the names of a request that have no value yet, and why. They
+	// hide the same names in outer scopes.
 	Pending vars.NameMap[error]
 	// Err applies only if the request passes its conditions.
 	Err error
@@ -80,6 +81,32 @@ func (e *Engine) EvalOverlay(
 		vals.Set(name, vars.Value{Text: text, Final: true})
 	}
 	return vals, errs
+}
+
+// NeedsRequest returns the overlay names that have no value without req, because
+// they read a name that it declares or the request itself.
+func (e *Engine) NeedsRequest(
+	ctx context.Context,
+	d RunDoc,
+	req *restfile.Request,
+	src vars.Environment,
+	sc RunScope,
+) []string {
+	unknown := errors.New("the request is not known")
+	for _, v := range req.RunVars {
+		sc.Pending.Set(v.Name, unknown)
+	}
+	for _, v := range req.Variables {
+		sc.Pending.Set(v.Name, unknown)
+	}
+	_, errs := e.EvalOverlay(ctx, d, nil, src, sc, 0, rts.Locals{})
+	var out []string
+	for name := range sc.Overlay.Sorted() {
+		if errs.Has(name) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // EvalRunVars returns the new values alongside those already in sc.RunVars.

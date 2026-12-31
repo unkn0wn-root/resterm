@@ -439,6 +439,74 @@ func TestWorkflowStepVarErrorKeepsFileAndLine(t *testing.T) {
 	}
 }
 
+// @if and @switch give the chosen request the same @workflow values as @step.
+func TestBranchWorksOutDefaultsForItsRequest(t *testing.T) {
+	const (
+		file = "# @file region outer\n"
+		run  = "# @run var region = east\n"
+		skip = "# @skip-if vars.get('vars.workflow.x') == 'east'\n"
+	)
+	for name, tt := range map[string]struct {
+		top, wf string
+		x       string // the default of vars.workflow.x
+		req     string
+		want    []string
+	}{
+		"run value":                {x: "{{region}}", req: run, want: []string{"DELETE /east"}},
+		"run value, workflow":      {wf: "\n# @run var region = outer", x: "{{region}}", req: run, want: []string{"DELETE /east"}},
+		"run value, file":          {top: file, x: "{{region}}", req: run, want: []string{"DELETE /east"}},
+		"run value, constant wins": {top: "# @const region c\n", x: "{{region}}", req: run, want: []string{"DELETE /c"}},
+		"request variable":         {top: file, x: "{{region}}", req: "# @var request region east\n", want: []string{"DELETE /east"}},
+		"expression":               {top: file, x: `"{{= vars.get('region') }}"`, req: run, want: []string{"DELETE /east"}},
+		"expression, fallback":     {x: `"{{= vars.get('region') ?? 'none' }}"`, req: run, want: []string{"DELETE /east"}},
+		"expression, has":          {x: `"{{= vars.has('region') }}"`, req: run, want: []string{"DELETE /true"}},
+		"other default":            {top: file, x: "{{vars.workflow.y}} vars.workflow.y={{region}}", req: run, want: []string{"DELETE /east"}},
+		"method":                   {x: `"{{= request.method }}"`, want: []string{"DELETE /DELETE"}},
+		"method, fallback":         {x: `"{{= request.method ?? 'none' }}"`, want: []string{"DELETE /DELETE"}},
+		"header":                   {x: `"{{= request.header('X-Region') }}"`, want: []string{"DELETE /head"}},
+		"nothing of the request":   {top: file, x: "{{region}}", want: []string{"DELETE /outer"}},
+
+		"skipped, run value":        {top: file, x: "{{region}}", req: run + skip},
+		"skipped, request variable": {top: file, x: "{{region}}", req: "# @var request region east\n" + skip},
+		"skipped, fallback":         {x: `"{{= vars.get('region') ?? 'none' }}"`, req: run + skip},
+		"not skipped":               {top: file, x: "{{region}}", req: skip, want: []string{"DELETE /outer"}},
+	} {
+		for kind, step := range map[string]string{
+			"@step":   "# @step using=A",
+			"@if":     "# @if true run=A",
+			"@else":   "# @if false run=B\n# @else run=A",
+			"@switch": "# @switch 1\n# @case 1 run=A",
+			// The condition sees the outer value or none, the request its own.
+			"@if that reads it": "# @if vars.get('vars.workflow.x') == 'nothing' run=B\n# @else run=A",
+		} {
+			t.Run(name+", "+kind, func(t *testing.T) {
+				got, _, report := runFlow(t, tt.top+"### w\n# @workflow w vars.workflow.x="+tt.x+tt.wf+"\n"+step+
+					"\n\n### A\n# @name A\n"+tt.req+"DELETE HOST/{{vars.workflow.x}}\nX-Region: head\n\n### B\n# @name B\nGET HOST/b\n")
+				if !slices.Equal(got, tt.want) {
+					t.Errorf("sent %q, want %q:\n%s", got, tt.want, report)
+				}
+			})
+		}
+	}
+}
+
+// A default that does not need the request keeps the value the condition saw.
+func TestBranchKeepsWhatItsConditionSaw(t *testing.T) {
+	const steps = 24
+	got, _, report := runFlow(t, "### w\n# @workflow w vars.workflow.x={{$randomInt(0, 1)}}\n"+
+		strings.Repeat("# @if vars.get('vars.workflow.x') == '0' run=Zero\n# @else run=One\n", steps)+
+		"\n### Zero\n# @name Zero\n# @run var region = east\nGET HOST/0/{{vars.workflow.x}}\n"+
+		"\n### One\n# @name One\nGET HOST/1/{{vars.workflow.x}}\n")
+	if len(got) != steps {
+		t.Fatalf("sent %d requests, want %d:\n%s", len(got), steps, report)
+	}
+	for _, sent := range got {
+		if sent != "GET /0/0" && sent != "GET /1/1" {
+			t.Errorf("sent %q, want the value the condition saw", sent)
+		}
+	}
+}
+
 // Before a request is chosen, reading it is an error and never empty text.
 func TestWorkflowConditionCannotReadARequest(t *testing.T) {
 	const reqs = "\n### A\n# @name A\nGET HOST/a\n\n### B\n# @name B\nDELETE HOST/b\n"

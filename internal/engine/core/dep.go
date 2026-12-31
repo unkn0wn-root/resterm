@@ -26,6 +26,13 @@ type Dep interface {
 		line int,
 		locals rts.Locals,
 	) (vars.NameMap[vars.Value], vars.NameMap[error])
+	NeedsRequest(
+		ctx context.Context,
+		doc request.RunDoc,
+		req *restfile.Request,
+		env vars.Environment,
+		sc request.RunScope,
+	) []string
 	EvalRunVars(
 		ctx context.Context,
 		doc request.RunDoc,

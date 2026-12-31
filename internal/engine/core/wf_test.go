@@ -281,6 +281,16 @@ func (d *fakeDep) EvalOverlay(
 }
 
 // Number evaluations so tests can spot a value that was evaluated again.
+func (*fakeDep) NeedsRequest(
+	context.Context,
+	request.RunDoc,
+	*restfile.Request,
+	vars.Environment,
+	request.RunScope,
+) []string {
+	return nil
+}
+
 func (d *fakeDep) EvalRunVars(
 	ctx context.Context,
 	doc request.RunDoc,
