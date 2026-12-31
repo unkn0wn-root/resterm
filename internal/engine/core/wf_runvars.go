@@ -13,22 +13,11 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
-// runVarSet holds the @run values that one request sees. Names in waiting have no
-// value yet. A failure is kept, so later steps report it without trying again.
+// runVarSet holds the @run values that a request has fixed so far. A failure is
+// kept, so later steps report it without trying again.
 type runVarSet struct {
-	vals    vars.NameMap[string]
-	waiting vars.NameMap[error]
-	err     error
-}
-
-// newRunVarSet starts with every declared name waiting, so nothing reads it from
-// an outer scope before the request has its own value.
-func newRunVarSet(outer vars.NameMap[string], decls []restfile.RunVar) runVarSet {
-	set := runVarSet{vals: outer}
-	for _, d := range decls {
-		set.waiting.Set(d.Name, fmt.Errorf("%s %s has no value yet", directive.RunVarTag, d.Name))
-	}
-	return set
+	vals vars.NameMap[string]
+	err  error
 }
 
 func (r *wfRun) evalWorkflowRunVars(ctx context.Context) {
@@ -69,41 +58,42 @@ func (r *wfRun) resolve(
 		return errs, nil
 	}
 
-	set, ok := r.reqRunVars[req]
-	if !ok {
-		set = newRunVarSet(r.wfRunVars.vals, req.RunVars)
-	}
+	set := r.reqRunVars[req]
 	if set.err != nil {
 		return errs, set.err
 	}
-	sc.RunVars, sc.Pending = set.vals, set.waiting
-	eval()
 
-	// A declaration sees the names below it, and its own, in the outer scope.
-	var above vars.NameMap[error]
+	// Each name waits for its declaration, even if an earlier step or item fixed
+	// its value. So a declaration that is tried again sees only the ones above it.
+	sc.RunVars = r.wfRunVars.vals.Clone()
 	for _, decl := range req.RunVars {
-		if !set.waiting.Has(decl.Name) {
-			continue
-		}
-		seen := sc.Hold(errs)
-		seen.Pending = above
-		vals, err := r.dep.EvalRunVars(ctx, r.doc, req, r.pl.Run.Env, seen, []restfile.RunVar{decl})
-		if err != nil && (!preLoop || ctx.Err() != nil) {
-			r.reqRunVars[req] = runVarSet{err: err}
-			return errs, err
-		}
-		if err != nil {
-			set.waiting.Set(decl.Name, err)
-			above.Set(decl.Name, err)
-			continue
-		}
-		set.vals = vals
-		set.waiting.Delete(decl.Name)
-		sc.RunVars = vals
-		if errs.Len() > 0 {
-			eval()
-		}
+		sc.Pending.Set(decl.Name, fmt.Errorf("%s %s has no value yet", directive.RunVarTag, decl.Name))
 	}
+	var failed vars.NameMap[error]
+	for _, decl := range req.RunVars {
+		val, ok := set.vals.Get(decl.Name)
+		if !ok {
+			eval()
+			// Its own name and the ones below it come from the outer scope.
+			seen := sc.Hold(errs)
+			seen.Pending = failed
+			vals, err := r.dep.EvalRunVars(ctx, r.doc, req, r.pl.Run.Env, seen, []restfile.RunVar{decl})
+			if err != nil && (!preLoop || ctx.Err() != nil) {
+				r.reqRunVars[req] = runVarSet{err: err}
+				return errs, err
+			}
+			if err != nil {
+				sc.Pending.Set(decl.Name, err)
+				failed.Set(decl.Name, err)
+				continue
+			}
+			val, _ = vals.Get(decl.Name)
+			set.vals.Set(decl.Name, val)
+		}
+		sc.RunVars.Set(decl.Name, val)
+		sc.Pending.Delete(decl.Name)
+	}
+	eval()
 	r.reqRunVars[req] = set
 	return errs, nil
 }

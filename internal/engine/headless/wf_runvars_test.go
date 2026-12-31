@@ -382,3 +382,58 @@ GET HOST/b/{{vars.request.x}}/{{region}}
 		t.Errorf("sent %q, want %q:\n%s", got, want, report)
 	}
 }
+
+// A declaration reads the ones above it, and names below it only from outer
+// scopes. A loop tries a value again once it has an item, which changes nothing.
+func TestRequestRunVarOrderHoldsInLoops(t *testing.T) {
+	const (
+		outer = "\n# @run var region = outer"
+		east  = "region = east"
+		item  = "{{vars.request.i}}"
+	)
+	for name, tt := range map[string]struct {
+		wf    string
+		x     string // vars.request.x of the step
+		decls []string
+		want  string
+		fail  string
+	}{
+		"below":                 {decls: []string{"a = {{region}}-" + item, east}, fail: "undefined variable: region"},
+		"below, no item":        {decls: []string{"a = {{region}}", east}, fail: "undefined variable: region"},
+		"below, outer value":    {wf: outer, decls: []string{"a = {{region}}-" + item, east}, want: "/outer-1/east"},
+		"below, in expression":  {wf: outer, decls: []string{"a = {{= vars.get('region') + '-' + vars.get('vars.request.i') }}", east}, want: "/outer-1/east"},
+		"below, with fallback":  {decls: []string{"a = {{= vars.get('region') ?? 'none' }}-" + item, east}, want: "/none-1/east"},
+		"below, by step value":  {wf: outer, x: "{{region}}", decls: []string{"a = {{vars.request.x}}-" + item, east}, fail: "@run var region has no value yet"},
+		"its own name":          {wf: outer, decls: []string{"region = {{region}}-" + item, "a = {{region}}"}, want: "/outer-1/outer-1"},
+		"above":                 {wf: outer, decls: []string{east, "a = {{region}}-" + item}, want: "/east-1/east"},
+		"above, by step value":  {wf: outer, x: "{{region}}", decls: []string{east, "a = {{vars.request.x}}-" + item}, want: "/east-1/east"},
+		"above, waits for item": {decls: []string{"b = " + item, "a = {{b}}-x", east}, want: "/1-x/east"},
+	} {
+		for loop, lines := range map[string]struct{ step, req, item string }{
+			"no loop":             {item: " vars.request.i=1"},
+			"loop on the step":    {step: "# @for-each [1] as i\n"},
+			"loop on the request": {req: "# @for-each [1] as i\n"},
+		} {
+			t.Run(name+", "+loop, func(t *testing.T) {
+				step := lines.step + "# @step using=A" + lines.item
+				if tt.x != "" {
+					step += " vars.request.x=" + tt.x
+				}
+				src := "### w\n# @workflow w" + tt.wf + "\n" + step + "\n" + step + "\n\n### A\n# @name A\n" + lines.req
+				for _, d := range tt.decls {
+					src += "# @run var " + d + "\n"
+				}
+				got, passed, report := runFlow(t, src+"DELETE HOST/{{a}}/{{region}}\n")
+				if tt.fail != "" {
+					if passed || len(got) != 0 || !strings.Contains(report, tt.fail) {
+						t.Fatalf("sent %q, want nothing and %q in:\n%s", got, tt.fail, report)
+					}
+					return
+				}
+				if want := []string{"DELETE " + tt.want, "DELETE " + tt.want}; !slices.Equal(got, want) {
+					t.Errorf("sent %q, want %q:\n%s", got, want, report)
+				}
+			})
+		}
+	}
+}
