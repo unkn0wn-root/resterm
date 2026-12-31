@@ -1535,3 +1535,47 @@ func TestRenderBodyBytesBinaryDetection(t *testing.T) {
 		})
 	}
 }
+
+func TestRenderSaysThatARequestWasSkipped(t *testing.T) {
+	render := func(res runner.Result, opt Options) string {
+		res.Kind, res.Name = runner.ResultKindRequest, "items"
+		out, err := Render(&runner.Report{Results: []runner.Result{res}}, opt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out + "\n"
+	}
+	reason := "@when evaluated to false: vars.has(\"x\")"
+	for _, mode := range []Mode{ModePretty, ModeRaw} {
+		if out := render(
+			runner.Result{Skipped: true, SkipReason: reason},
+			Options{Mode: mode},
+		); !strings.Contains(
+			out,
+			"Status: skipped ("+reason+")\n",
+		) {
+			t.Errorf("%s: %q does not say why the request was skipped", mode, out)
+		} else if strings.Contains(out, "Body:") {
+			t.Errorf("%s: %q shows a body", mode, out)
+		}
+	}
+	if out := render(runner.Result{Skipped: true}, Options{}); !strings.Contains(out, "Status: skipped\n") {
+		t.Errorf("%q does not say that the request was skipped", out)
+	}
+	if out := render(
+		runner.Result{Skipped: true, SkipReason: "one\ntwo\x1b[2J"},
+		Options{},
+	); strings.Contains(out, "\ntwo") ||
+		strings.Contains(out, "\x1b") {
+		t.Errorf("%q lets the reason leave its row", out)
+	}
+	if out := render(
+		runner.Result{Response: &httpx.Response{Status: "200 OK", StatusCode: 200}},
+		Options{},
+	); strings.Contains(
+		out,
+		"skipped",
+	) {
+		t.Errorf("%q calls a request that was sent skipped", out)
+	}
+}

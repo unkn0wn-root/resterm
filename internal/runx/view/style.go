@@ -127,6 +127,8 @@ func formatHeaders(headers http.Header, s styler) string {
 
 func statusTone(res runner.Result) tone {
 	switch {
+	case res.Skipped:
+		return toneCaution
 	case res.Response != nil:
 		return httpTone(res.Response.StatusCode)
 	case res.GRPC != nil:

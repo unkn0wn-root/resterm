@@ -352,6 +352,9 @@ func requestBody(
 	def *theme.Definition,
 	st styler,
 ) string {
+	if res.Skipped {
+		return ""
+	}
 	if res.Response != nil && res.Response.BodyDropped {
 		return ""
 	}
@@ -653,6 +656,11 @@ func requestSourceTargetText(res runner.Result) string {
 
 func statusText(res runner.Result, sec redact.Set) string {
 	switch {
+	case res.Skipped:
+		if reason := sec.Text(strings.TrimSpace(res.SkipReason)); reason != "" {
+			return "skipped (" + termtext.Row(reason) + ")"
+		}
+		return "skipped"
 	case res.Response != nil:
 		return strings.TrimSpace(res.Response.Status)
 	case res.GRPC != nil:
