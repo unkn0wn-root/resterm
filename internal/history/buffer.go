@@ -39,7 +39,8 @@ type Buffer struct {
 	queue []Entry  // appended, not yet taken by a Flush
 }
 
-// Append holds e until the next Flush and always returns nil.
+// Append masks a login in the URL of e and holds e until the next Flush. It always
+// returns nil.
 func (b *Buffer) Append(e Entry) error {
 	e.URL = target.RedactLogin(e.URL)
 	e.RequestName = target.RedactLogin(e.RequestName)

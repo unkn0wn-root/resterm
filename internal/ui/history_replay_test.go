@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -523,5 +524,124 @@ checked:
 	case extra := <-hits:
 		t.Fatalf("replay followed redirect to %q, want no redirect", extra)
 	default:
+	}
+}
+
+func TestReplayAndSessionCookies(t *testing.T) {
+	got := make(chan string, 16)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got <- strings.TrimSpace(r.Method + " " + r.URL.Path + " " + r.Header.Get("Cookie"))
+		switch r.URL.Path {
+		case "/login":
+			http.SetCookie(w, &http.Cookie{Name: "sid", Value: "1", Path: "/"})
+		case "/enter":
+			http.SetCookie(w, &http.Cookie{Name: "way", Value: "in", Path: "/"})
+			http.Redirect(w, r, "/home", http.StatusFound)
+		case "/events":
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: x\n\n")
+		}
+	}))
+	defer srv.Close()
+	const login = "### login\nGET HOST/login\n\n"
+
+	for name, tt := range map[string]struct {
+		src     string
+		sent    []string
+		refused bool
+	}{
+		"sent before the session":  {src: "### r\nDELETE HOST/act\n", sent: []string{"DELETE /act"}},
+		"sent with the session":    {src: login + "### r\nDELETE HOST/act\n", sent: []string{"DELETE /act sid=1"}, refused: true},
+		"event stream":             {src: login + "### r\n# @sse\nGET HOST/events\n", sent: []string{"GET /events sid=1"}, refused: true},
+		"retried":                  {src: login + "### r\n# @retry count=2 delay=1ms\nPUT HOST/act\n", sent: []string{"PUT /act sid=1"}, refused: true},
+		"cookies switched off":     {src: login + "### r\n# @setting no-cookies true\nDELETE HOST/act\n", sent: []string{"DELETE /act"}},
+		"cookie of a redirect":     {src: "### r\nGET HOST/enter\n", sent: []string{"GET /enter", "GET /home way=in"}},
+		"redirect and the session": {src: login + "### r\nGET HOST/enter\n", sent: []string{"GET /enter sid=1", "GET /home sid=1; way=in"}, refused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := strings.ReplaceAll(tt.src, "HOST", srv.URL)
+			r := newNavigatorRun(t, strings.ReplaceAll(login+"### probe\nGET HOST/probe\n", "HOST", srv.URL))
+			state := t.TempDir()
+			sent := func() (lines []string) {
+				for {
+					select {
+					case line := <-got:
+						lines = append(lines, line)
+					default:
+						return lines
+					}
+				}
+			}
+
+			opts := httpx.Options{FollowRedirects: true}
+			rep, err := runner.RunContext(t.Context(), runner.Options{
+				FilePath:    filepath.Join(filepath.Dir(r.file), "saved.http"),
+				FileContent: []byte(src),
+				WorkspaceRoot: filepath.Dir(
+					r.file,
+				),
+				StateDir:    state,
+				History:     true,
+				HTTPOptions: opts,
+				Select:      runner.Select{All: true},
+			})
+			if err != nil || !rep.Success() {
+				t.Fatalf("run failed: %v", err)
+			}
+			lines := sent()
+			if n := len(tt.sent); len(lines) < n || !slices.Equal(lines[len(lines)-n:], tt.sent) {
+				t.Fatalf("the request sent %q, want %q at the end", lines, tt.sent)
+			}
+			store := histdb.New(filepath.Join(state, "history.db"))
+			defer func() { _ = store.Close() }()
+			entries, err := store.Entries()
+			if err != nil || len(entries) == 0 {
+				t.Fatalf("%d entries, %v", len(entries), err)
+			}
+
+			r.moveCursorToLine(2)
+			r.finish(r.sendActiveRequest())
+			if lines := sent(); !slices.Equal(lines, []string{"GET /login"}) {
+				t.Fatalf("the login sent %q", lines)
+			}
+			r.historyList.SetItems(makeHistoryItems(entries, r.historyScope))
+			r.historyList.Select(0)
+			r.finish(r.replayHistorySelection())
+			lines = sent()
+			if tt.refused {
+				if len(lines) != 0 || !strings.Contains(r.statusMessage.text, "Not sent.") {
+					t.Fatalf("the replay sent %q with status %q, want it refused", lines, r.statusMessage.text)
+				}
+				return
+			}
+			if !slices.Equal(lines, tt.sent) {
+				t.Fatalf("the replay sent %q, want %q", lines, tt.sent)
+			}
+		})
+	}
+}
+
+func TestReplayedLoginStartsASession(t *testing.T) {
+	got := make(chan string, 8)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got <- strings.TrimSpace(r.URL.Path + " " + r.Header.Get("Cookie"))
+		if r.URL.Path == "/login" {
+			http.SetCookie(w, &http.Cookie{Name: "sid", Value: "2", Path: "/"})
+		}
+	}))
+	defer srv.Close()
+	r := newNavigatorRun(t, "### probe\nGET "+srv.URL+"/probe\n")
+	r.historyList.SetItems(makeHistoryItems([]history.Entry{{
+		ID: "1", Method: http.MethodGet, SentExact: true, RequestText: "GET " + srv.URL + "/login\n",
+	}}, r.historyScope))
+	r.historyList.Select(0)
+	r.finish(r.replayHistorySelection())
+	r.finish(r.openFile(r.file))
+	r.moveCursorToLine(2)
+	r.finish(r.sendActiveRequest())
+	for _, want := range []string{"/login", "/probe sid=2"} {
+		if line := <-got; line != want {
+			t.Fatalf("sent %q, want %q", line, want)
+		}
 	}
 }

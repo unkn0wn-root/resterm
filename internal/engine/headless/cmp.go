@@ -13,7 +13,6 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/engine/core"
 	"github.com/unkn0wn-root/resterm/internal/engine/request"
 	"github.com/unkn0wn-root/resterm/internal/history"
-	httptarget "github.com/unkn0wn-root/resterm/internal/http/target"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
@@ -255,10 +254,10 @@ func (e *Engine) recordCompare(doc *restfile.Document, req *restfile.Request, ou
 		EnvironmentSelection: history.EnvironmentSelection(
 			out.Selection.Groups(),
 		),
-		RequestName: httptarget.RedactLogin(engine.ReqID(req)),
+		RequestName: engine.ReqID(req),
 		FilePath:    e.filePath(doc),
 		Method:      restfile.HistoryMethodCompare,
-		URL:         httptarget.RedactLogin(req.URL),
+		URL:         req.URL,
 		Status:      out.Summary,
 		Duration:    compareDuration(out.Rows),
 		RequestText: request.HistoryText(cmp.Or(out.Rows[0].Executed, req), firstText),

@@ -165,6 +165,7 @@ func (e *Engine) ExecuteWith(
 			opts.CookieJar = cs.Jar(env.Scope())
 		}
 	}
+	opts.OwnCookies = opt.Replay
 	if tunnel.HasConflict(req.SSH != nil, req.K8s != nil) {
 		err := diag.New(diag.ClassRoute, "@ssh cannot be combined with @k8s")
 		exp := newExplainBuilder(e, doc, req, env, opt.Mode == ExecModePreview, nil)

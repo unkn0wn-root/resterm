@@ -13,7 +13,6 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/engine"
 	"github.com/unkn0wn-root/resterm/internal/engine/request"
 	"github.com/unkn0wn-root/resterm/internal/history"
-	httptarget "github.com/unkn0wn-root/resterm/internal/http/target"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
@@ -30,10 +29,10 @@ func (s ProfileSnapshot) HistoryEntry(req *restfile.Request, env vars.Environmen
 		ExecutedAt:           now,
 		Environment:          env.Label(),
 		EnvironmentSelection: history.EnvironmentSelection(env.Selection().Groups()),
-		RequestName:          httptarget.RedactLogin(engine.ReqID(req)),
+		RequestName:          engine.ReqID(req),
 		FilePath:             path,
 		Method:               req.Method,
-		URL:                  httptarget.RedactLogin(req.URL),
+		URL:                  req.URL,
 		Status:               s.historyStatus(),
 		Duration:             s.Progress.Elapsed,
 		BodySnippet:          "<profile run - see profileResults>",

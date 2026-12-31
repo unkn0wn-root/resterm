@@ -100,6 +100,9 @@ func (c *Client) prepareRequest(
 	if err != nil {
 		return preparedHTTPRequest{options: effective, optionsSet: true}, err
 	}
+	if effective.CookieJar != nil {
+		effective.CookieJar = newRequestJar(effective, sent)
+	}
 
 	return preparedHTTPRequest{
 		request:    httpReq,

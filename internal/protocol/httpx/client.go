@@ -50,6 +50,9 @@ type Options struct {
 	SSH                *ssh.Plan
 	K8s                *k8s.Plan
 	CookieJar          http.CookieJar
+	// OwnCookies ignores existing session cookies. Responses still update
+	// CookieJar, and redirects can use cookies set during this request.
+	OwnCookies bool
 	// UserAgent is the default for HTTP requests and proxy CONNECT.
 	UserAgent string
 

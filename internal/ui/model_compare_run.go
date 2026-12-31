@@ -13,7 +13,6 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/engine/core"
 	rqeng "github.com/unkn0wn-root/resterm/internal/engine/request"
 	"github.com/unkn0wn-root/resterm/internal/history"
-	httptarget "github.com/unkn0wn-root/resterm/internal/http/target"
 	"github.com/unkn0wn-root/resterm/internal/protocol/grpcx"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
@@ -481,10 +480,10 @@ func (m *Model) recordCompareHistory(state *compareState) tea.Cmd {
 	entry := history.Entry{
 		ID:          history.NewID(),
 		ExecutedAt:  time.Now(),
-		RequestName: httptarget.RedactLogin(requestIdentifier(baseReq)),
+		RequestName: requestIdentifier(baseReq),
 		FilePath:    m.historyFilePath(),
 		Method:      restfile.HistoryMethodCompare,
-		URL:         httptarget.RedactLogin(baseReq.URL),
+		URL:         baseReq.URL,
 		Description: strings.TrimSpace(baseReq.Metadata.Description),
 		Tags:        normalizedTags(baseReq.Metadata.Tags),
 		Status:      state.progressSummary(),
