@@ -344,7 +344,7 @@ func TestWebSocketServerCloseDuringOutboundPublication(t *testing.T) {
 		cancel:  session.Cancel,
 	}
 
-	w := runtime.beginOutbound()
+	w := runtime.beginOutbound(nil)
 	if w == nil {
 		t.Fatal("begin outbound publication")
 	}
@@ -2130,7 +2130,7 @@ func TestWebSocketKeepsTheFirstWriteError(t *testing.T) {
 			session := stream.NewSession(t.Context(), stream.KindWebSocket, stream.Config{})
 			session.MarkOpen()
 			rt := &wsRuntime{session: session, end: true, endErr: net.ErrClosed}
-			a, b := rt.beginOutbound(), rt.beginOutbound()
+			a, b := rt.beginOutbound(nil), rt.beginOutbound(nil)
 			rt.finishOutbound(a, nil, broken)
 			rt.finishOutbound(b, nil, last)
 			if _, err := session.State(); !errors.Is(err, broken) {
@@ -2153,7 +2153,7 @@ func TestWebSocketBoundsWhatItQueuesDuringASend(t *testing.T) {
 			session := stream.NewSession(t.Context(), stream.KindWebSocket, stream.Config{})
 			session.MarkOpen()
 			rt := &wsRuntime{session: session}
-			if rt.beginOutbound() == nil {
+			if rt.beginOutbound(nil) == nil {
 				t.Fatal("begin outbound")
 			}
 			for range tt.frames {

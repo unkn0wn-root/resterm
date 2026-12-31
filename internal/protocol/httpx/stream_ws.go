@@ -250,7 +250,8 @@ func (c *Client) StartWebSocket(
 			subscribed:     make(chan struct{}),
 			wake:           make(chan struct{}, 1),
 		}
-		runtime.check, runtime.observe, runtime.pending, runtime.sent = gql.check, gql.receive, gql.pending, gql.sent
+		runtime.check, runtime.observe, runtime.pending = gql.check, gql.receive, gql.pending
+		runtime.admit, runtime.began, runtime.sent = gql.admit, gql.began, gql.sent
 		runtime.over = func() bool { return gql.over }
 	}
 

@@ -75,6 +75,9 @@ type graphQLWS struct {
 	// Session shutdown reads acked concurrently. Only the read loop accesses over.
 	acked atomic.Bool
 	over  bool
+	// subscribing is set once subscribe has its place in the transcript. The
+	// runtime calls began and admit under its lock.
+	subscribing bool
 
 	// mu guards the replies the read loop owes the server until run sends them.
 	mu            sync.Mutex
@@ -92,9 +95,31 @@ func (g *graphQLWS) hasSubscribed() bool {
 	}
 }
 
+func (g *graphQLWS) isSubscribe(evt *stream.Event) bool {
+	return evt.WS.Step == graphQLWSStep && evt.WS.Type == stream.WSJSON &&
+		bytes.Equal(evt.Payload, g.subscribeBytes)
+}
+
+func (g *graphQLWS) began(evt *stream.Event) {
+	if g.isSubscribe(evt) {
+		g.subscribing = true
+	}
+}
+
+// admit refuses an answer that arrived before subscribe. t is the type that
+// check returned.
+func (g *graphQLWS) admit(t string) error {
+	switch t {
+	case "next", "error", "complete":
+		if !g.subscribing {
+			return diag.Newf(diag.ClassProtocol, "server sent %s before subscribe", t)
+		}
+	}
+	return nil
+}
+
 func (g *graphQLWS) sent(evt *stream.Event) {
-	if evt.WS.Step == graphQLWSStep && evt.WS.Type == stream.WSJSON &&
-		bytes.Equal(evt.Payload, g.subscribeBytes) {
+	if g.isSubscribe(evt) {
 		g.subOnce.Do(func() { close(g.subscribed) })
 	}
 }
@@ -132,8 +157,9 @@ func (g *graphQLWS) receive(ctx context.Context, t string, err error) {
 	_ = g.sender.Close(ctx, code, reason, graphQLWSStep)
 }
 
-// A normal close or idle timeout before subscribe leaves the operation
-// unstarted. An error close fails any operation still in progress.
+// A session that ends before subscribe went out never started its operation,
+// even if the server says that it is over. An error close fails any operation
+// still in progress.
 func (g *graphQLWS) pending(evt *stream.Event) error {
 	idle := evt.WS.ClosedBy == stream.WSClosedByTimeout
 	var before string
@@ -148,6 +174,9 @@ func (g *graphQLWS) pending(evt *stream.Event) error {
 	case !g.hasSubscribed():
 		if idle {
 			return diag.New(diag.ClassTimeout, "graphql subscribe was not sent before the idle timeout")
+		}
+		if evt.WS.ClosedBy == stream.WSClosedByClient {
+			return diag.New(diag.ClassProtocol, "server ended the operation before subscribe was sent")
 		}
 		before = "subscribe"
 	default:

@@ -32,11 +32,17 @@ type wsRuntime struct {
 	// if the frame is recorded, so the transcript and the outcome agree.
 	check   func(stream.WSType, []byte) (string, error)
 	observe func(context.Context, string, error)
-	// pending returns why a session fails when evt, a close from the peer or
-	// an idle timeout, ends it before its subprotocol has opened.
+	// admit judges a message against the writes before it in the transcript. It
+	// runs under mu as the frame is recorded.
+	admit func(string) error
+	// pending returns why a session fails when evt ends it before its subprotocol
+	// has opened. That is a close from the peer, an idle timeout, or resterm's own
+	// close once the subprotocol has finished.
 	pending func(evt *stream.Event) error
-	// sent runs under mu after the outbound frame enters the transcript.
-	sent func(evt *stream.Event)
+	// began runs under mu when an outbound frame gets its place in the transcript,
+	// before it is written. sent runs under mu after the frame enters it.
+	began func(evt *stream.Event)
+	sent  func(evt *stream.Event)
 	// over reports whether the subprotocol has finished.
 	over func() bool
 	// q keeps the transcript in the order things happened without holding mu
@@ -95,11 +101,16 @@ func (rt *wsRuntime) publishQueued(e *wsQueued) {
 // event. Past DefaultWebSocketTranscriptBytes everything but the writes goes
 // out first and later frames go out as they arrive, so a long write cannot
 // hold them all.
-func (rt *wsRuntime) publishReceive(evt *stream.Event, err error) {
+//
+// It returns err, or why admit refuses the message of type t.
+func (rt *wsRuntime) publishReceive(evt *stream.Event, t string, err error) error {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	if rt.done {
-		return
+		return err
+	}
+	if err == nil && rt.admit != nil {
+		err = rt.admit(t)
 	}
 	if err != nil && rt.failure == nil {
 		rt.failure = err
@@ -107,7 +118,7 @@ func (rt *wsRuntime) publishReceive(evt *stream.Event, err error) {
 	if rt.out > 0 && rt.qBytes < DefaultWebSocketTranscriptBytes {
 		rt.q = append(rt.q, &wsQueued{evt: evt})
 		rt.qBytes += evt.Size()
-		return
+		return err
 	}
 	writes := rt.q[:0]
 	for _, e := range rt.q {
@@ -119,6 +130,7 @@ func (rt *wsRuntime) publishReceive(evt *stream.Event, err error) {
 	}
 	rt.q = writes
 	rt.session.Publish(evt)
+	return err
 }
 
 // finish ends the session once Read has returned err. Only the read loop calls
@@ -192,8 +204,13 @@ func (rt *wsRuntime) finish(err error) {
 	}
 	// Defer the pending check until endWith records any in-flight writes.
 	// The final write may have started the subscription.
-	if rt.pending != nil && rt.failure == nil && (peer && !asked || rt.idle != nil) {
-		rt.pendingEvt = events[len(events)-1]
+	if rt.pending != nil && rt.failure == nil {
+		switch {
+		case peer && !asked || rt.idle != nil:
+			rt.pendingEvt = events[len(events)-1]
+		case err == nil && rt.over():
+			rt.pendingEvt = &stream.Event{WS: rt.ending}
+		}
 	}
 	if rt.out > 0 {
 		for _, ev := range events {
@@ -306,7 +323,7 @@ func (rt *wsRuntime) sendClose(ctx context.Context, code stream.WSCloseCode, rea
 
 // beginOutbound returns the write's place in the transcript, or nil once the
 // session is done.
-func (rt *wsRuntime) beginOutbound() *wsQueued {
+func (rt *wsRuntime) beginOutbound(evt *stream.Event) *wsQueued {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	if rt.done {
@@ -315,6 +332,9 @@ func (rt *wsRuntime) beginOutbound() *wsQueued {
 	rt.out++
 	w := &wsQueued{writing: true}
 	rt.q = append(rt.q, w)
+	if rt.began != nil {
+		rt.began(evt)
+	}
 	return w
 }
 
@@ -354,7 +374,7 @@ func (rt *wsRuntime) finishOutbound(w *wsQueued, evt *stream.Event, err error) {
 }
 
 func (rt *wsRuntime) writeAndPublish(op string, write func() error, evt *stream.Event) error {
-	w := rt.beginOutbound()
+	w := rt.beginOutbound(evt)
 	if w == nil {
 		return diag.Wrap(errWebSocketClosed, op)
 	}
@@ -397,7 +417,7 @@ func (rt *wsRuntime) readLoop() {
 		if rt.check != nil {
 			t, verdict = rt.check(typ, data)
 		}
-		rt.receive(typ, data, verdict)
+		verdict = rt.publishReceive(receivedFrame(typ, data), t, verdict)
 		if rt.observe != nil {
 			rt.observe(ctx, t, verdict)
 		}
@@ -417,13 +437,17 @@ func (rt *wsRuntime) pongReceived(_ context.Context, payload []byte) {
 }
 
 func (rt *wsRuntime) receive(typ stream.WSType, payload []byte, err error) {
-	rt.publishReceive(&stream.Event{
+	_ = rt.publishReceive(receivedFrame(typ, payload), "", err)
+}
+
+func receivedFrame(typ stream.WSType, payload []byte) *stream.Event {
+	return &stream.Event{
 		Kind:      stream.KindWebSocket,
 		Direction: stream.DirReceive,
 		Timestamp: time.Now(),
 		Payload:   append([]byte(nil), payload...),
 		WS:        stream.WSMetadata{Type: typ},
-	}, err)
+	}
 }
 
 func (rt *wsRuntime) idleWatch(limit time.Duration) {

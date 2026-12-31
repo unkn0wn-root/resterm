@@ -1805,3 +1805,107 @@ func TestPlainWebSocketImmediateCloseReportsMissingStep(t *testing.T) {
 		}
 	}
 }
+
+// The server cannot answer an operation that was not sent. The race with a
+// subscribe on its way decides how that shows, never whether it passes.
+func TestGraphQLWebSocketAnswerBeforeSubscribe(t *testing.T) {
+	for typ, msgs := range map[string][]string{
+		"next":     {gqlNext, gqlComplete},
+		"complete": {gqlComplete},
+		"error":    {`{"id":"1","type":"error","payload":[{"message":"no"}]}`},
+	} {
+		t.Run(typ, func(t *testing.T) {
+			for range 25 {
+				url := startRawPeer(t, "graphql-transport-ws", func(p *rawPeer) {
+					p.read()
+					p.write(0x1, []byte(gqlAck))
+					for _, msg := range msgs {
+						p.write(0x1, []byte(msg))
+					}
+					p.close(1000, "bye")
+				})
+				tr := gqlRun(t, gqlRequest(url, restfile.WebSocketRequest{}))
+				frames, sum := gqlFrames(tr), tr.Summary
+				subscribe, answer := slices.Index(frames, "send subscribe"), slices.Index(frames, "receive "+typ)
+				if sum.Err() == nil && (subscribe < 0 || subscribe > answer) {
+					t.Fatalf("passed with %q", frames)
+				}
+				early := "server sent " + typ + " before subscribe"
+				if sum.Err() != nil &&
+					(sum.ErrorClass != diag.ClassProtocol || sum.CloseReason != early || subscribe >= 0 && subscribe < answer) {
+					t.Fatalf("summary = %+v with %q, want %q", sum, frames, early)
+				}
+			}
+		})
+	}
+}
+
+func TestGraphQLWebSocketChecksTheOrder(t *testing.T) {
+	const other = `{"id":"2","type":"complete"}`
+	g := &graphQLWS{subscribed: make(chan struct{})}
+	expect := func(state, msg, want string) {
+		t.Helper()
+		typ, err := g.check(stream.WSText, []byte(msg))
+		if err == nil {
+			err = g.admit(typ)
+		}
+		if got := fmt.Sprint(err); got != want {
+			t.Errorf("%s: check(%s) = %s, want %s", state, msg, got, want)
+		}
+	}
+	expect("no ack", gqlComplete, "server sent complete before connection_ack")
+	g.acked.Store(true)
+	expect("acked", gqlNext, "server sent next before subscribe")
+	expect("acked", gqlComplete, "server sent complete before subscribe")
+	expect("acked", other, "<nil>")
+	g.subscribing = true
+	expect("subscribing", gqlComplete, "<nil>")
+}
+
+// The transcript decides whether an answer came too early, not the moment the
+// write of subscribe returned.
+func TestGraphQLWebSocketPlacesTheAnswer(t *testing.T) {
+	for _, first := range []string{"answer", "subscribe"} {
+		t.Run(first+" first", func(t *testing.T) {
+			session := stream.NewSession(t.Context(), stream.KindWebSocket, stream.Config{})
+			session.MarkOpen()
+			g := &graphQLWS{subscribeBytes: []byte("{}"), subscribed: make(chan struct{})}
+			rt := &wsRuntime{session: session, admit: g.admit, began: g.began, sent: g.sent}
+			subscribe := &stream.Event{
+				Direction: stream.DirSend,
+				Payload:   g.subscribeBytes,
+				WS:        stream.WSMetadata{Type: stream.WSJSON, Step: graphQLWSStep},
+			}
+			if first == "subscribe" {
+				rt.beginOutbound(subscribe)
+			}
+			err := rt.publishReceive(receivedFrame(stream.WSText, []byte(gqlComplete)), "complete", nil)
+			if first == "subscribe" && err != nil {
+				t.Fatalf("answer to a subscribe on its way: %v", err)
+			}
+			if first == "answer" && (err == nil || !errors.Is(rt.failure, err)) {
+				t.Fatalf("early answer: %v, failure %v, want a refusal", err, rt.failure)
+			}
+		})
+	}
+}
+
+// The server ends the operation while subscribe is still being written.
+func TestGraphQLWebSocketEndsBeforeSubscribeIsOut(t *testing.T) {
+	url := startRawPeer(t, "graphql-transport-ws", func(p *rawPeer) {
+		p.read()
+		p.write(0x1, []byte(gqlAck))
+		_, _ = p.r.Peek(2)
+		p.write(0x1, []byte(gqlComplete))
+		p.close(1000, "bye")
+		// Hanging up at once could drop the answer before resterm reads it.
+		time.Sleep(300 * time.Millisecond)
+	})
+	req := gqlRequest(url, restfile.WebSocketRequest{})
+	req.Body.GraphQL.Query += " #" + strings.Repeat("x", 16<<20) // more than the socket buffers hold
+	tr := gqlRun(t, req)
+	const want = "server ended the operation before subscribe was sent"
+	if sum := tr.Summary; sum.ErrorClass != diag.ClassProtocol || sum.CloseReason != want {
+		t.Fatalf("summary = %+v with %q, want %q", sum, gqlFrames(tr), want)
+	}
+}
