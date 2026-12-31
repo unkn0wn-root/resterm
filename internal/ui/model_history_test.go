@@ -620,8 +620,12 @@ func TestFailedRequestShowsTheAnswerOnlyWhenTheServerSentOne(t *testing.T) {
 			if model.lastError != tt.lastErr {
 				t.Fatalf("last error = %v, want %v", model.lastError, tt.lastErr)
 			}
-			if model.lastResponse == tt.resp {
-				t.Fatal("the failed answer became the last response")
+			var last *httpx.Response
+			if tt.resp.Answered() {
+				last = tt.resp
+			}
+			if model.lastResponse != last {
+				t.Fatalf("last response = %+v, want %+v", model.lastResponse, last)
 			}
 			if got := ansi.Strip(model.pane(responsePanePrimary).viewport.View()); !strings.Contains(got, tt.pane) {
 				t.Fatalf("pane = %q, want it to contain %q", got, tt.pane)
