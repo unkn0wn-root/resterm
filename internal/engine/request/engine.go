@@ -660,13 +660,13 @@ func (f flow) EvaluateCondition() *xexec.RequestResult {
 	}
 	ok, reason, err := x.eng.evalCondition(
 		x.sendCtx,
-		x.doc,
-		x.file,
+		RunDoc{Doc: x.doc, File: x.file},
 		x.req,
 		x.env,
 		x.opts.BaseDir,
 		x.req.Metadata.When,
-		x.evalScope(x.baseVars),
+		x.storeG,
+		x.run,
 		x.locals,
 	)
 	if x.sendCtx.Err() != nil {

@@ -139,8 +139,11 @@ func TestRunPlanBranchSeesRunVars(t *testing.T) {
 	if err := RunPlan(context.Background(), dep, nil, pl); err != nil {
 		t.Fatalf("RunPlan: %v", err)
 	}
-	if len(dep.evalVars) != 1 || dep.evalVars[0]["suffix"] != "wf-1" {
-		t.Fatalf("@if saw %v, want suffix=wf-1", dep.evalVars)
+	if len(dep.evalRuns) != 1 {
+		t.Fatalf("@if was evaluated %d times, want once", len(dep.evalRuns))
+	}
+	if got, _ := dep.evalRuns[0].RunVars.Get("suffix"); got != "wf-1" {
+		t.Fatalf("@if saw suffix = %q, want wf-1", got)
 	}
 	if len(dep.sent) != 1 {
 		t.Fatalf("sent %d requests, want 1", len(dep.sent))

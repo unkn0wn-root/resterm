@@ -39,7 +39,7 @@ Key directives and tokens:
 - `vars.workflow.*` keys persist between steps and are available anywhere in the workflow as `{{vars.workflow.<name>}}`, so later requests can reuse or change shared values such as `vars.workflow.userId`.
 - `vars.*` assignments accept templates and expressions such as `vars.request.id="{{= last.json('id') }}"`. Resterm expands `@workflow` defaults for each step and evaluates `@step` assignments once per request.
 
-  An `@if` or `@switch` condition runs before a request is chosen, so it can't read `request` and it ignores the variables that a request declares. Defaults that use them are expanded again for the chosen request. All other defaults keep the value that the condition used.
+  An `@if` or `@switch` condition runs before a request is chosen, so it can't read `request` and it ignores the variables that a request declares. Defaults that use them are expanded again for the chosen request. All other defaults keep the value that the condition used. Reading a default that has no value yet is an error, and no request is sent.
 
   An assignment on `@step` can use other values from the same step, the current loop item and `@run var` values from the workflow or request. Loop items are literal text, even if they contain `{{...}}`. If Resterm can't resolve a step assignment, the step fails before sending a request.
 - Put `@when` or `@skip-if`, and `@for-each`, above a `@step` to apply them to that step. A step takes one of each, in either order. A false `@when` or a true `@skip-if` skips the step; `@for-each` runs it once per item.

@@ -11,12 +11,12 @@ import (
 )
 
 type Dep interface {
-	CollectVariables(
-		doc *restfile.Document,
+	PinHelpers(
+		doc request.RunDoc,
 		req *restfile.Request,
 		env vars.Environment,
 		sc request.RunScope,
-	) map[string]string
+	) request.RunScope
 	EvalOverlay(
 		ctx context.Context,
 		doc request.RunDoc,

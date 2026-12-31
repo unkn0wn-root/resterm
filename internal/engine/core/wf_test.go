@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"errors"
-	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -242,26 +241,16 @@ type fakeDep struct {
 	onExec       func()
 	runVarEvals  int
 	sent         []request.ExecOptions
-	evalVars     []map[string]string
+	evalRuns     []request.RunScope
 }
 
-func (d *fakeDep) CollectVariables(
-	doc *restfile.Document,
-	req *restfile.Request,
-	env vars.Environment,
+func (*fakeDep) PinHelpers(
+	_ request.RunDoc,
+	_ *restfile.Request,
+	_ vars.Environment,
 	sc request.RunScope,
-) map[string]string {
-	out := make(map[string]string)
-	if doc != nil {
-		for _, v := range doc.Variables {
-			out[v.Name] = v.Value
-		}
-	}
-	for name, v := range sc.Overlay.All() {
-		out[name] = v.Text
-	}
-	maps.Copy(out, sc.RunVars.Map())
-	return out
+) request.RunScope {
+	return sc
 }
 
 func (d *fakeDep) EvalOverlay(
@@ -390,7 +379,7 @@ func (d *fakeDep) EvalForEachItems(
 }
 
 func (d *fakeDep) EvalValue(ctx context.Context, in request.EvalInput) (rts.Value, error) {
-	d.evalVars = append(d.evalVars, in.Vars)
+	d.evalRuns = append(d.evalRuns, in.Run)
 	switch strings.TrimSpace(in.Expr) {
 	case "true":
 		return rts.Bool(true), nil

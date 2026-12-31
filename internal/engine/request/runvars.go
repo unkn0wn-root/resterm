@@ -21,6 +21,9 @@ type RunScope struct {
 	Pending vars.NameMap[error]
 	// Err applies only if the request passes its conditions.
 	Err error
+	// helpers holds authored declarations with their dynamic helpers rendered
+	// once, so a step and its request see one value for each.
+	helpers map[declKey]string
 }
 
 // Hold makes the overlay values in errs missing, so a reader fails with their
@@ -33,13 +36,19 @@ func (sc RunScope) Hold(errs vars.NameMap[error]) RunScope {
 	return sc
 }
 
-// missing fails for a name that has no value yet.
-func (sc RunScope) missing(name string) (string, bool, error) {
-	if v, ok := sc.Overlay.Get(name); ok {
-		return "", false, v.Err
-	}
-	err, _ := sc.Pending.Get(name)
-	return "", false, err
+// PinHelpers fixes the declared helpers in sc, so conditions read the values that
+// the request sends.
+func (e *Engine) PinHelpers(d RunDoc, req *restfile.Request, src vars.Environment, sc RunScope) RunScope {
+	env := ResolveEnvironment(src, d.Doc, req)
+	sc.helpers = e.pinHelpers(varSources{
+		doc:     d.Doc,
+		req:     req,
+		env:     env,
+		globals: e.collectStoredGlobalValues(env),
+		sec:     keepSecrets,
+		run:     execVars{RunScope: sc},
+	})
+	return sc
 }
 
 // EvalOverlay uses one resolver so shared references expand once.

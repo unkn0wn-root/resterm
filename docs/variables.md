@@ -228,9 +228,9 @@ Declarations other than `@run var`, and values in the selected environment, may 
 
 In templates, put a source name in front of a variable to read it from that source and skip the ones above it. `{{file.token}}` reads the `@file` value even when a request variable or a capture also defines `token`, or when a missing `env:NAME` reference hides `{{token}}`. The source names are `const`, `script`, `workflow`, `run`, `request`, `global` (runtime globals), `document-global` (`@global`), `file`, `environment`, and `env` (OS variables). A variable whose full name matches comes first, so one declared as `file.token` wins over this lookup.
 
-Scripts receive declared values with ordinary variable references already expanded. For example, `vars.get("name")` returns the same value as `{{name}}`. Dynamic helpers in declarations run once when the request starts, so the script reads the same generated value that the request sends.
+Scripts receive declared values with ordinary variable references already expanded. For example, `vars.get("name")` returns the same value as `{{name}}`. Dynamic helpers in declarations run once when the request starts, so the script reads the same generated value that the request sends. In a workflow they run once for each step, so conditions on the step read that value too.
 
-Expressions such as `{{= ... }}` stay as text until the request runs. Inside a `{{= ... }}` template expression, `vars` returns the same value as `{{name}}`, with helpers already evaluated. After sending, `@capture`, `@assert`, `@poll until=`, and `@retry-when` read the value the request used.
+Expressions such as `{{= ... }}` stay as text until the request runs. Inside a `{{= ... }}` template expression, `vars` returns the same value as `{{name}}`, with helpers already evaluated. Conditions such as `@when`, `@skip-if`, `@if`, and `@switch`, and `@for-each`, read that value as well, and reading a variable whose value has an undefined name is an error. After sending, `@capture`, `@assert`, `@poll until=`, and `@retry-when` read the value the request used.
 
 Spaces and non-ASCII characters in a URL path or query are percent-encoded when the request is sent. Encode a query value yourself when it may contain special characters such as `&`, `=`, `#`, `+`, `%`, `;`, `"`, `<`, or `>`, as in `?q={{= url.encode(vars.get("search")) }}`.
 

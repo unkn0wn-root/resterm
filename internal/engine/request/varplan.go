@@ -74,9 +74,6 @@ type variablePlan struct {
 type execVars struct {
 	RunScope
 	scripts vars.NameMap[string]
-	// helpers holds authored declarations with their dynamic helpers rendered
-	// once, so one execution sees one value for each.
-	helpers map[declKey]string
 }
 
 // declKey names an authored declaration by its source, name, and text.
@@ -365,12 +362,13 @@ func entries(source variableSource, src varSources, refs *vars.EnvRefs) []variab
 	return out
 }
 
-// pinHelpers renders the dynamic helpers in each authored declaration once.
-// References stay as written, so they still read later script writes. An env:
-// reference is left alone because its name may not hold a helper.
+// pinHelpers renders the dynamic helpers in each authored declaration once. The
+// ones that src already holds keep their value. References stay as written, so
+// they still read later script writes. An env: reference is left alone because
+// its name may not hold a helper.
 func (e *Engine) pinHelpers(src varSources) map[declKey]string {
 	res := vars.NewResolver(e.buildVariablePlan(src).providers()...)
-	var out map[declKey]string
+	out := maps.Clone(src.run.helpers)
 	for i, t := range sourceTable {
 		source := variableSource(i)
 		// Constants are pinned once per document in constEntries.
@@ -378,6 +376,10 @@ func (e *Engine) pinHelpers(src varSources) map[declKey]string {
 			continue
 		}
 		for _, d := range declarations(source, src) {
+			key := declKey{source: source, name: d.name, text: d.text}
+			if _, ok := out[key]; ok {
+				continue
+			}
 			text, ok := renderHelpers(res, d)
 			if !ok {
 				continue
@@ -385,7 +387,7 @@ func (e *Engine) pinHelpers(src varSources) map[declKey]string {
 			if out == nil {
 				out = make(map[declKey]string)
 			}
-			out[declKey{source: source, name: d.name, text: d.text}] = text
+			out[key] = text
 		}
 	}
 	return out

@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -450,9 +451,10 @@ func TestBranchWorksOutDefaultsForItsRequest(t *testing.T) {
 		top, wf string
 		x       string // the default of vars.workflow.x
 		req     string
+		early   bool // without the request there is no value
 		want    []string
 	}{
-		"run value":                {x: "{{region}}", req: run, want: []string{"DELETE /east"}},
+		"run value":                {early: true, x: "{{region}}", req: run, want: []string{"DELETE /east"}},
 		"run value, workflow":      {wf: "\n# @run var region = outer", x: "{{region}}", req: run, want: []string{"DELETE /east"}},
 		"run value, file":          {top: file, x: "{{region}}", req: run, want: []string{"DELETE /east"}},
 		"run value, constant wins": {top: "# @const region c\n", x: "{{region}}", req: run, want: []string{"DELETE /c"}},
@@ -461,9 +463,9 @@ func TestBranchWorksOutDefaultsForItsRequest(t *testing.T) {
 		"expression, fallback":     {x: `"{{= vars.get('region') ?? 'none' }}"`, req: run, want: []string{"DELETE /east"}},
 		"expression, has":          {x: `"{{= vars.has('region') }}"`, req: run, want: []string{"DELETE /true"}},
 		"other default":            {top: file, x: "{{vars.workflow.y}} vars.workflow.y={{region}}", req: run, want: []string{"DELETE /east"}},
-		"method":                   {x: `"{{= request.method }}"`, want: []string{"DELETE /DELETE"}},
-		"method, fallback":         {x: `"{{= request.method ?? 'none' }}"`, want: []string{"DELETE /DELETE"}},
-		"header":                   {x: `"{{= request.header('X-Region') }}"`, want: []string{"DELETE /head"}},
+		"method":                   {early: true, x: `"{{= request.method }}"`, want: []string{"DELETE /DELETE"}},
+		"method, fallback":         {early: true, x: `"{{= request.method ?? 'none' }}"`, want: []string{"DELETE /DELETE"}},
+		"header":                   {early: true, x: `"{{= request.header('X-Region') }}"`, want: []string{"DELETE /head"}},
 		"nothing of the request":   {top: file, x: "{{region}}", want: []string{"DELETE /outer"}},
 
 		"skipped, run value":        {top: file, x: "{{region}}", req: run + skip},
@@ -476,14 +478,18 @@ func TestBranchWorksOutDefaultsForItsRequest(t *testing.T) {
 			"@if":     "# @if true run=A",
 			"@else":   "# @if false run=B\n# @else run=A",
 			"@switch": "# @switch 1\n# @case 1 run=A",
-			// The condition sees the outer value or none, the request its own.
+			// The condition sees the outer value, the request its own.
 			"@if that reads it": "# @if vars.get('vars.workflow.x') == 'nothing' run=B\n# @else run=A",
 		} {
 			t.Run(name+", "+kind, func(t *testing.T) {
 				got, _, report := runFlow(t, tt.top+"### w\n# @workflow w vars.workflow.x="+tt.x+tt.wf+"\n"+step+
 					"\n\n### A\n# @name A\n"+tt.req+"DELETE HOST/{{vars.workflow.x}}\nX-Region: head\n\n### B\n# @name B\nGET HOST/b\n")
-				if !slices.Equal(got, tt.want) {
-					t.Errorf("sent %q, want %q:\n%s", got, tt.want, report)
+				want := tt.want
+				if tt.early && kind == "@if that reads it" {
+					want = nil
+				}
+				if !slices.Equal(got, want) {
+					t.Errorf("sent %q, want %q:\n%s", got, want, report)
 				}
 			})
 		}
@@ -530,5 +536,193 @@ func TestWorkflowConditionCannotReadARequest(t *testing.T) {
 	)
 	if !passed || !slices.Equal(got, []string{"DELETE /b"}) {
 		t.Fatalf("a step condition sent %q, want DELETE /b:\n%s", got, report)
+	}
+}
+
+// Every directive that reads a variable sees what a template would: the value, or
+// an error if there is none. It never sees the text of the declaration.
+func TestDirectivesReadVariablesLikeTemplates(t *testing.T) {
+	const get = "vars.get('NAME')"
+	type source struct{ name, top, wf, req string }
+	sources := map[string]source{
+		"default": {name: "vars.workflow.m", wf: " vars.workflow.m=VALUE"},
+		"file":    {name: "m", top: "# @file m VALUE\n"},
+		"global":  {name: "m", top: "# @global m VALUE\n"},
+		"request": {name: "m", req: "# @var request m VALUE\n"},
+	}
+	readers := map[string]struct {
+		steps, req string
+		branch     bool // no request is chosen yet
+		want       string
+	}{
+		"step @skip-if": {steps: "# @skip-if " + get + " == '7'\n# @step using=A\n# @step using=B", want: "GET /b"},
+		"step @when":    {steps: "# @when " + get + " != '7'\n# @step using=A\n# @step using=B", want: "GET /b"},
+		"request @skip-if": {
+			steps: "# @step using=A\n# @step using=B",
+			req:   "# @skip-if " + get + " == '7'\n",
+			want:  "GET /b",
+		},
+		"request @when": {
+			steps: "# @step using=A\n# @step using=B",
+			req:   "# @when " + get + " != '7'\n",
+			want:  "GET /b",
+		},
+		"@if": {steps: "# @if " + get + " == '7' run=B\n# @else run=A", branch: true, want: "GET /b"},
+		"@elif": {
+			steps:  "# @if false run=A\n# @elif " + get + " == '7' run=B\n# @else run=A",
+			branch: true,
+			want:   "GET /b",
+		},
+		"@switch": {
+			steps:  "# @switch " + get + "\n# @case '7' run=B\n# @default run=A",
+			branch: true,
+			want:   "GET /b",
+		},
+		"@case": {
+			steps:  "# @switch '7'\n# @case " + get + " run=B\n# @default run=A",
+			branch: true,
+			want:   "GET /b",
+		},
+		"step @for-each":    {steps: "# @for-each [" + get + "] as i\n# @step using=Item", want: "GET /7"},
+		"request @for-each": {steps: "# @step using=Item", req: "# @for-each [" + get + "] as i\n", want: "GET /7"},
+	}
+	for srcName, src := range sources {
+		for valName, val := range map[string]struct{ text, fail string }{
+			"text":           {text: "7"},
+			"reference":      {text: "{{seven}}"},
+			"expression":     {text: `"{{= 3 + 4 }}"`},
+			"helper":         {text: `"{{$randomInt(7, 7)}}"`},
+			"undefined name": {text: "{{nowhere}}", fail: "undefined variable: nowhere"},
+		} {
+			for readName, read := range readers {
+				if read.branch && src.req != "" {
+					continue
+				}
+				t.Run(srcName+", "+valName+", "+readName, func(t *testing.T) {
+					text := val.text
+					if src.wf == "" {
+						text = strings.Trim(text, `"`)
+					}
+					req := src.req + read.req
+					flow := "# @const seven 7\n" + src.top + "### w\n# @workflow w" + src.wf + "\n" + read.steps +
+						"\n\n### A\n# @name A\n" + req + "DELETE HOST/item\n" +
+						"\n### Item\n# @name Item\n" + req + "GET HOST/{{vars.request.i}}\n" +
+						"\n### B\n# @name B\nGET HOST/b\n"
+					got, passed, report := runFlow(
+						t,
+						strings.NewReplacer("NAME", src.name, "VALUE", text).Replace(flow),
+					)
+					if val.fail != "" {
+						if passed || len(got) != 0 || !strings.Contains(report, val.fail) {
+							t.Fatalf("sent %q, want nothing and %q in:\n%s", got, val.fail, report)
+						}
+						return
+					}
+					if !passed || !slices.Equal(got, []string{read.want}) {
+						t.Errorf("sent %q, want %q:\n%s", got, read.want, report)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestDirectivesAcceptVariablesWithoutAValue(t *testing.T) {
+	t.Setenv("RESTERM_TEST_UNSET", "")
+	if err := os.Unsetenv("RESTERM_TEST_UNSET"); err != nil {
+		t.Fatal(err)
+	}
+	const unset = "# @file t env:RESTERM_TEST_UNSET\n"
+	for name, tt := range map[string]struct{ top, wf, steps, req, want string }{
+		"has":                       {steps: "# @step using=A", req: "# @when vars.has('t')\n"},
+		"has, unset env":            {top: unset, steps: "# @step using=A", req: "# @when vars.has('t')\n"},
+		"has, unset env, on step":   {top: unset, steps: "# @when vars.has('t')\n# @step using=A"},
+		"has, unset env, @if":       {top: unset, steps: "# @if vars.has('t') run=A\n# @else run=B", want: "GET /b"},
+		"fallback, unset env":       {top: unset, steps: "# @if (vars.get('t') ?? 'x') == 'x' run=B\n# @else run=A", want: "GET /b"},
+		"fallback, not declared":    {steps: "# @if (vars.get('t') ?? 'x') == 'x' run=B\n# @else run=A", want: "GET /b"},
+		"undefined, nobody reads":   {wf: " vars.workflow.m={{nowhere}}", steps: "# @if true run=B", want: "GET /b"},
+		"undefined, script sets it": {wf: " vars.workflow.m={{nowhere}}", steps: "# @step using=S", want: "GET /set"},
+		"item with braces": {
+			steps: "# @for-each ['{{nowhere}}'] as i\n# @when vars.get('vars.request.i') == '{{nowhere}}'\n# @step using=B", want: "GET /b",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, passed, report := runFlow(t, tt.top+"### w\n# @workflow w"+tt.wf+"\n"+tt.steps+
+				"\n\n### A\n# @name A\n"+tt.req+"DELETE HOST/item\n"+
+				"\n### S\n# @name S\n# @script pre-request\n> vars.set('nowhere', 'set');\nGET HOST/{{vars.workflow.m}}\n"+
+				"\n### B\n# @name B\nGET HOST/b\n")
+			if tt.want == "" {
+				if len(got) != 0 || !strings.Contains(report, "[SKIPPED]") {
+					t.Errorf("sent %q, want a skipped step:\n%s", got, report)
+				}
+				return
+			}
+			if !passed || !slices.Equal(got, []string{tt.want}) {
+				t.Errorf("sent %q, want %q:\n%s", got, tt.want, report)
+			}
+		})
+	}
+}
+
+// A declared helper has one value for a step, its conditions and its request.
+func TestStepSharesTheValueOfAHelper(t *testing.T) {
+	const (
+		steps = 24
+		reqs  = "\n### Zero\n# @name Zero\nGET HOST/0/URL\n\n### One\n# @name One\nGET HOST/1/URL\n" +
+			"\n### Bad\n# @name Bad\nDELETE HOST/bad\n"
+	)
+	for name, tt := range map[string]struct{ top, wf, step, req, url string }{
+		"@if chain": {
+			top: "# @file m {{$randomInt(0, 1)}}\n", url: "{{m}}",
+			step: "# @if vars.get('m') == '0' run=Zero\n# @elif vars.get('m') == '1' run=One\n# @else run=Bad\n",
+		},
+		"@switch": {
+			top: "# @file m {{$randomInt(0, 1)}}\n", url: "{{m}}",
+			step: "# @switch vars.get('m')\n# @case '0' run=Zero\n# @case '1' run=One\n# @default run=Bad\n",
+		},
+		"@when on a step": {
+			top: "# @file m {{$randomInt(0, 1)}}\n", url: "{{m}}",
+			step: "# @when vars.get('m') == '0'\n# @step using=Zero\n",
+		},
+		"step value": {
+			top: "# @file m {{$randomInt(0, 1)}}\n", url: "{{m}}",
+			step: "# @when vars.get('vars.request.x') == '0'\n# @step using=Zero vars.request.x={{m}}\n",
+		},
+		"default that needs the request": {
+			wf: " vars.workflow.m={{a}}{{$randomInt(0, 1)}}\n# @run var a = w", req: "# @var request a w\n", url: "{{vars.workflow.m}}",
+			step: "# @if vars.get('vars.workflow.m') == 'w0' run=Zero\n# @elif vars.get('vars.workflow.m') == 'w1' run=One\n# @else run=Bad\n",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, _, report := runFlow(t, tt.top+"### w\n# @workflow w"+tt.wf+"\n"+strings.Repeat(tt.step, steps)+
+				strings.ReplaceAll(strings.ReplaceAll(reqs, "URL", tt.url), "\nGET", "\n"+tt.req+"GET"))
+			if len(got) == 0 {
+				t.Fatalf("sent nothing:\n%s", report)
+			}
+			for _, sent := range got {
+				if sent = strings.Replace(sent, "/w", "/", 1); sent != "GET /0/0" && sent != "GET /1/1" {
+					t.Errorf("sent %q, want the value that the condition read", sent)
+				}
+			}
+		})
+	}
+}
+
+// Each step and each item still gets a value of its own.
+func TestStepsDoNotShareTheValueOfAHelper(t *testing.T) {
+	got, _, report := runFlow(t, "# @file id {{$uuid}}\n### w\n# @workflow w vars.workflow.id={{$uuid}}\n"+
+		"# @step using=A\n# @step using=A\n# @for-each [1, 2] as i\n# @step using=A\n"+
+		"\n### A\n# @name A\nGET HOST/{{id}}/{{vars.workflow.id}}/{{id}}\n")
+	seen := make(map[string]bool)
+	for _, sent := range got {
+		ids := strings.Split(strings.TrimPrefix(sent, "GET /"), "/")
+		if len(ids) != 3 || ids[0] != ids[2] || seen[ids[0]] || seen[ids[1]] {
+			t.Errorf("sent %q, want one new value per step", sent)
+			continue
+		}
+		seen[ids[0]], seen[ids[1]] = true, true
+	}
+	if len(got) != 4 {
+		t.Errorf("sent %d requests, want 4:\n%s", len(got), report)
 	}
 }

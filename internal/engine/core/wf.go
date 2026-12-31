@@ -413,7 +413,7 @@ func (r *wfRun) runIf(ctx context.Context, step restfile.WorkflowStep) (bool, er
 	if err != nil {
 		return r.failStep(ctx, step, nil, "", err)
 	}
-	br, err := r.selectIfBranch(ctx, step, sv.vars)
+	br, err := r.selectIfBranch(ctx, step, sv.scope)
 	if err != nil {
 		return r.failStep(ctx, step, nil, "", err)
 	}
@@ -450,7 +450,7 @@ func (r *wfRun) runSwitch(ctx context.Context, step restfile.WorkflowStep) (bool
 	if err != nil {
 		return r.failStep(ctx, step, nil, "", err)
 	}
-	sel, err := r.selectSwitchCase(ctx, step, sv.vars)
+	sel, err := r.selectSwitchCase(ctx, step, sv.scope)
 	if err != nil {
 		return r.failStep(ctx, step, nil, "", err)
 	}
@@ -539,7 +539,6 @@ type loopItem struct {
 
 type stepValues struct {
 	scope  request.RunScope
-	vars   map[string]string
 	wfVars vars.NameMap[vars.Value]
 }
 
@@ -587,7 +586,7 @@ func (r *wfRun) stepScope(
 	if r.wfRunVars.err != nil {
 		return stepValues{}, r.wfRunVars.err
 	}
-	sc := r.writtenScope(step, item)
+	sc := r.dep.PinHelpers(r.doc, req, r.pl.Run.Env, r.writtenScope(step, item))
 	errs, err := r.resolve(ctx, step, req, &sc, item.locals, preLoop)
 	if err != nil {
 		return stepValues{}, err
@@ -615,7 +614,6 @@ func (r *wfRun) stepScope(
 	}
 	return stepValues{
 		scope:  sc,
-		vars:   r.dep.CollectVariables(r.pl.Doc, req, r.pl.Run.Env, sc),
 		wfVars: wfVars,
 	}, nil
 }
@@ -723,7 +721,7 @@ func (r *wfRun) evalStepValue(
 	line int,
 	tag string,
 	expr string,
-	vv map[string]string,
+	sc request.RunScope,
 	locals rts.Locals,
 ) (rts.Value, error) {
 	expr = strings.TrimSpace(expr)
@@ -740,7 +738,7 @@ func (r *wfRun) evalStepValue(
 		Expr:   expr,
 		Site:   tag + " " + str.FoldLines(expr),
 		Pos:    r.doc.At(req, line),
-		Vars:   vv,
+		Run:    sc,
 		Locals: locals,
 	})
 }
@@ -751,10 +749,10 @@ func (r *wfRun) evalStepBool(
 	line int,
 	tag string,
 	expr string,
-	vv map[string]string,
+	sc request.RunScope,
 	locals rts.Locals,
 ) (bool, error) {
-	val, err := r.evalStepValue(ctx, req, line, tag, expr, vv, locals)
+	val, err := r.evalStepValue(ctx, req, line, tag, expr, sc, locals)
 	if err != nil {
 		return false, err
 	}
@@ -776,9 +774,9 @@ func requestKey(name string) string {
 func (r *wfRun) selectIfBranch(
 	ctx context.Context,
 	step restfile.WorkflowStep,
-	vv map[string]string,
+	sc request.RunScope,
 ) (*restfile.WorkflowIfBranch, error) {
-	ok, err := r.evalStepBool(ctx, nil, step.If.Then.Line, directive.If.Tag(), step.If.Then.Cond, vv, rts.Locals{})
+	ok, err := r.evalStepBool(ctx, nil, step.If.Then.Line, directive.If.Tag(), step.If.Then.Cond, sc, rts.Locals{})
 	if err != nil {
 		return nil, diag.WrapAs(diag.ClassScript, err, directive.If.Tag())
 	}
@@ -787,7 +785,7 @@ func (r *wfRun) selectIfBranch(
 	}
 	for i := range step.If.Elifs {
 		item := &step.If.Elifs[i]
-		ok, err = r.evalStepBool(ctx, nil, item.Line, directive.Elif.Tag(), item.Cond, vv, rts.Locals{})
+		ok, err = r.evalStepBool(ctx, nil, item.Line, directive.Elif.Tag(), item.Cond, sc, rts.Locals{})
 		if err != nil {
 			return nil, diag.WrapAs(diag.ClassScript, err, directive.Elif.Tag())
 		}
@@ -804,7 +802,7 @@ func (r *wfRun) selectIfBranch(
 func (r *wfRun) selectSwitchCase(
 	ctx context.Context,
 	step restfile.WorkflowStep,
-	vv map[string]string,
+	sc request.RunScope,
 ) (*restfile.WorkflowSwitchCase, error) {
 	if strings.TrimSpace(step.Switch.Expr) == "" {
 		return nil, diag.New(diag.ClassUI, "@switch expression missing")
@@ -815,7 +813,7 @@ func (r *wfRun) selectSwitchCase(
 		step.Switch.Line,
 		directive.Switch.Tag(),
 		step.Switch.Expr,
-		vv,
+		sc,
 		rts.Locals{},
 	)
 	if err != nil {
@@ -827,7 +825,7 @@ func (r *wfRun) selectSwitchCase(
 		if expr == "" {
 			continue
 		}
-		val, err := r.evalStepValue(ctx, nil, item.Line, directive.Case.Tag(), expr, vv, rts.Locals{})
+		val, err := r.evalStepValue(ctx, nil, item.Line, directive.Case.Tag(), expr, sc, rts.Locals{})
 		if err != nil {
 			return nil, diag.WrapAs(diag.ClassScript, err, directive.Case.Tag())
 		}

@@ -209,7 +209,7 @@ GET http://example.test
 				t.Fatal("captured value kept the declaration flag")
 			}
 		}
-		vv := eng.CollectVariables(doc, req, envWith(t, "dev", nil), RunScope{})
+		vv := eng.collectVariables(doc, req, ResolveEnvironment(envWith(t, "dev", nil), doc, req), execVars{})
 		if vv["token"] != literal {
 			t.Fatalf("captured token = %q, want the response text unchanged", vv["token"])
 		}

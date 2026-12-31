@@ -84,7 +84,7 @@ GET http://example.test
 		if _, err := eng.ExecuteWith(doc, req, envWith(t, "dev", nil), ExecOptions{}); err != nil {
 			t.Fatalf("ExecuteWith() error = %v", err)
 		}
-		vv := eng.CollectVariables(doc, req, envWith(t, "dev", nil), RunScope{})
+		vv := eng.collectVariables(doc, req, ResolveEnvironment(envWith(t, "dev", nil), doc, req), execVars{})
 		if vv["token"] != "declared-value" {
 			t.Fatalf("token = %q, want the declared name to stand", vv["token"])
 		}
@@ -238,11 +238,12 @@ func TestEnvironmentValuesAreNotTemplatesInEitherRole(t *testing.T) {
 # @name one
 GET http://example.test
 `)
-	vv := newTestEngine().CollectVariables(doc, req, envWith(t, "dev", map[string]string{
+	env := envWith(t, "dev", map[string]string{
 		"picked":   "{{indirect}}",
 		"indirect": "RESTERM_ENV_LAYER_TARGET",
 		"token":    "env:{{picked}}",
-	}), RunScope{})
+	})
+	vv := newTestEngine().collectVariables(doc, req, ResolveEnvironment(env, doc, req), execVars{})
 
 	if got := vv["picked"]; got != "{{indirect}}" {
 		t.Fatalf("picked = %q, want the environment value left literal", got)
