@@ -46,11 +46,11 @@ func (e Entry) masked(sec redact.Set) (Entry, bool) {
 		return string(m[:n])
 	}
 
-	if u := target.RedactPassword(e.URL); u != e.URL {
+	if u := target.RedactLogin(e.URL); u != e.URL {
 		hit = true
 		e.URL = u
 	}
-	if n := target.RedactPassword(e.RequestName); n != e.RequestName {
+	if n := target.RedactLogin(e.RequestName); n != e.RequestName {
 		hit = true
 		e.RequestName = n
 	}

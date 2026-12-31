@@ -255,10 +255,10 @@ func (e *Engine) recordCompare(doc *restfile.Document, req *restfile.Request, ou
 		EnvironmentSelection: history.EnvironmentSelection(
 			out.Selection.Groups(),
 		),
-		RequestName: httptarget.RedactPassword(engine.ReqID(req)),
+		RequestName: httptarget.RedactLogin(engine.ReqID(req)),
 		FilePath:    e.filePath(doc),
 		Method:      restfile.HistoryMethodCompare,
-		URL:         httptarget.RedactPassword(req.URL),
+		URL:         httptarget.RedactLogin(req.URL),
 		Status:      out.Summary,
 		Duration:    compareDuration(out.Rows),
 		RequestText: request.HistoryText(cmp.Or(out.Rows[0].Executed, req), firstText),

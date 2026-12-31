@@ -490,7 +490,7 @@ func (x *execCtx) applySettings() *xrunResult {
 		)
 		return x.fail(err, "Settings application failed")
 	}
-	x.secrets.Add(httptarget.PasswordSecrets(x.opts.ProxyURL)...)
+	x.secrets.Add(httptarget.LoginSecrets(x.opts.ProxyURL)...)
 	x.timeout = defaultTimeout(resolveRequestTimeout(x.req, x.opts.Timeout))
 	return nil
 }

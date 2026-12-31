@@ -1017,3 +1017,57 @@ func TestFailedCaptureShowsNoAnswer(t *testing.T) {
 		})
 	}
 }
+
+func TestRunHistoryKeepsNoLoginOfAURL(t *testing.T) {
+	const secret = "url-token-4c1b77"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, r.Header.Get("Authorization"), r.Header.Get("Proxy-Authorization"))
+	}))
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "http://")
+
+	for name, src := range map[string]string{
+		"user":                     "GET http://" + secret + "@" + host,
+		"user and empty password":  "GET http://" + secret + ":@" + host,
+		"user and other password":  "GET http://" + secret + ":x@" + host,
+		"password":                 "GET http://ann:" + secret + "@" + host,
+		"proxy user":               "# @setting proxy http://" + secret + "@" + host + "\nGET http://api.example/x",
+		"proxy password":           "# @setting proxy http://ann:" + secret + "@" + host + "\nGET http://api.example/x",
+		"user in the request name": "# @name http://" + secret + "@" + host + "\nGET " + srv.URL,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, state := t.TempDir(), t.TempDir()
+			rep, err := RunContext(t.Context(), Options{
+				FilePath:      filepath.Join(dir, "api.http"),
+				FileContent:   []byte("### r\n" + src + "\n"),
+				WorkspaceRoot: dir,
+				StateDir:      state,
+				History:       true,
+				Select:        Select{All: true},
+			})
+			if err != nil || !rep.Success() {
+				t.Fatalf("run failed: %v", err)
+			}
+			files, err := filepath.Glob(filepath.Join(state, "history.db*"))
+			if err != nil || len(files) == 0 {
+				t.Fatalf("history files = %q, %v", files, err)
+			}
+			for _, f := range files {
+				data, err := os.ReadFile(f)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, s := range []string{
+					secret,
+					base64.StdEncoding.EncodeToString([]byte(secret + ":")),
+					base64.StdEncoding.EncodeToString([]byte(secret + ":x")),
+					base64.StdEncoding.EncodeToString([]byte("ann:" + secret)),
+				} {
+					if strings.Contains(string(data), s) {
+						t.Errorf("%s holds %q", filepath.Base(f), s)
+					}
+				}
+			}
+		})
+	}
+}

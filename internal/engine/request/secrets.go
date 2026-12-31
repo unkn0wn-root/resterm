@@ -95,16 +95,16 @@ func addSecretDecls(out *vars.Secrets, xs []restfile.Variable) {
 }
 
 // Mask credentials echoed in responses and errors. @log-sensitive-headers
-// doesn't apply to URL passwords.
+// doesn't apply to URL credentials.
 func sensitiveRequestSecrets(req *restfile.Request, resp *httpx.Response) []string {
 	var out vars.Secrets
 	if req != nil {
-		out.Add(httptarget.PasswordSecrets(req.URL)...)
+		out.Add(httptarget.LoginSecrets(req.URL)...)
 	}
 	if resp != nil {
-		out.Add(httptarget.PasswordSecrets(resp.EffectiveURL)...)
+		out.Add(httptarget.LoginSecrets(resp.EffectiveURL)...)
 		if resp.Sent != nil {
-			out.Add(httptarget.PasswordSecrets(resp.Sent.URL)...)
+			out.Add(httptarget.LoginSecrets(resp.Sent.URL)...)
 		}
 	}
 	if req == nil || req.Metadata.AllowSensitiveHeaders {

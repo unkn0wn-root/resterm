@@ -1,6 +1,7 @@
 package target
 
 import (
+	"cmp"
 	"encoding/base64"
 	"net/url"
 	"strings"
@@ -8,49 +9,48 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/redact"
 )
 
-// RedactPassword masks the password in a URL or user:password@host target
-// without rewriting templates elsewhere in the string.
-func RedactPassword(raw string) string {
-	start, end, ok := passwordSpan(raw)
+// RedactLogin masks URL credentials without rewriting the rest of the URL.
+// The username can itself be a token.
+func RedactLogin(raw string) string {
+	start, end, ok := loginSpan(raw)
 	if !ok {
 		return raw
 	}
-	return raw[:start] + redact.Mask + raw[end:]
+	mask := func(s string) string {
+		if s == "" {
+			return ""
+		}
+		return redact.Mask
+	}
+	user, pass, colon := strings.Cut(raw[start:end], ":")
+	masked := mask(user)
+	if colon {
+		masked += ":" + mask(pass)
+	}
+	return raw[:start] + masked + raw[end:]
 }
 
-// PasswordSecrets returns the raw and decoded URL password and the Basic
-// credential derived from the URL.
-func PasswordSecrets(raw string) []string {
-	uStart, pStart, pEnd, ok := userinfoPasswordSpan(raw)
-	if !ok {
+// LoginSecrets returns the URL password (or username if the password is
+// empty), its decoded form and the Basic credential used by net/http.
+func LoginSecrets(raw string) []string {
+	start, end, ok := loginSpan(raw)
+	if !ok || strings.Contains(raw[start:end], "{{") {
 		return nil
 	}
-	rawUser := raw[uStart : pStart-1]
-	rawPass := raw[pStart:pEnd]
-	if rawPass == "" || rawPass == redact.Mask {
+	user, pass, _ := strings.Cut(raw[start:end], ":")
+	secret := cmp.Or(pass, user)
+	if secret == redact.Mask {
 		return nil
 	}
-	var out []string
-	add := func(s string) {
-		if s == "" || s == redact.Mask {
-			return
-		}
-		for _, prev := range out {
-			if prev == s {
-				return
-			}
-		}
-		out = append(out, s)
+	basic := unescapeLogin(user) + ":" + unescapeLogin(pass)
+	out := []string{secret, base64.StdEncoding.EncodeToString([]byte(basic))}
+	if dec := unescapeLogin(secret); dec != secret {
+		out = append(out, dec)
 	}
-	add(rawPass)
-	user := unescapeUserinfo(rawUser)
-	pass := unescapeUserinfo(rawPass)
-	add(pass)
-	add(base64.StdEncoding.EncodeToString([]byte(user + ":" + pass)))
 	return out
 }
 
-func unescapeUserinfo(s string) string {
+func unescapeLogin(s string) string {
 	if !strings.ContainsRune(s, '%') {
 		return s
 	}
@@ -60,45 +60,35 @@ func unescapeUserinfo(s string) string {
 	return s
 }
 
-func passwordSpan(raw string) (start, end int, ok bool) {
-	_, start, end, ok = userinfoPasswordSpan(raw)
-	return start, end, ok
-}
-
-func userinfoPasswordSpan(raw string) (uStart, pStart, pEnd int, ok bool) {
-	authStart := 0
+func loginSpan(raw string) (start, end int, ok bool) {
+	schemed := true
 	if sep := strings.Index(raw, "://"); sep > 0 && validScheme(raw[:sep]) {
-		authStart = sep + 3
+		start = sep + len("://")
 	} else if strings.HasPrefix(raw, "//") {
-		authStart = 2
+		start = len("//")
+	} else {
+		schemed = false
 	}
-	rest := raw[authStart:]
-	authEnd := len(rest)
-	if idx := strings.IndexAny(rest, "/?#"); idx >= 0 {
-		authEnd = idx
-	}
-	auth := rest[:authEnd]
-	if authStart == 0 && strings.ContainsAny(auth, " \t\r\n") {
-		return 0, 0, 0, false
+	auth := raw[start:]
+	if i := strings.IndexAny(auth, "/?#"); i >= 0 {
+		auth = auth[:i]
 	}
 	at := strings.LastIndexByte(auth, '@')
-	if at < 0 {
-		return 0, 0, 0, false
+	if at < 0 || strings.Trim(auth[:at], ":") == "" {
+		return 0, 0, false
 	}
 	host := auth[at+1:]
 	if host == "" || strings.ContainsAny(host, " \t\r\n") {
-		return 0, 0, 0, false
+		return 0, 0, false
 	}
-	// A bare target may be a request name containing an email address.
-	if authStart == 0 && !looksLikeHost(host) {
-		return 0, 0, 0, false
+	// Bare targets can also be request names containing email addresses.
+	if !schemed {
+		_, pass, _ := strings.Cut(auth[:at], ":")
+		if pass == "" || strings.ContainsAny(auth, " \t\r\n") || !looksLikeHost(host) {
+			return 0, 0, false
+		}
 	}
-	userinfo := auth[:at]
-	colon := strings.IndexByte(userinfo, ':')
-	if colon < 0 || colon+1 >= len(userinfo) {
-		return 0, 0, 0, false
-	}
-	return authStart, authStart + colon + 1, authStart + at, true
+	return start, start + at, true
 }
 
 func validScheme(s string) bool {

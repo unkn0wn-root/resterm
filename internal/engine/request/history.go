@@ -76,10 +76,10 @@ func (e *Engine) recordHTTP(
 		EnvironmentSelection: history.EnvironmentSelection(
 			res.Env.Selection().Groups(),
 		),
-		RequestName: httptarget.RedactPassword(engine.ReqID(req)),
+		RequestName: httptarget.RedactLogin(engine.ReqID(req)),
 		FilePath:    e.filePath(doc),
 		Method:      req.Method,
-		URL:         httptarget.RedactPassword(req.URL),
+		URL:         httptarget.RedactLogin(req.URL),
 		Status:      resp.Status,
 		StatusCode:  resp.StatusCode,
 		Duration:    res.Elapsed,
@@ -118,10 +118,10 @@ func (e *Engine) recordSkipped(
 		EnvironmentSelection: history.EnvironmentSelection(
 			res.Env.Selection().Groups(),
 		),
-		RequestName: httptarget.RedactPassword(engine.ReqID(req)),
+		RequestName: httptarget.RedactLogin(engine.ReqID(req)),
 		FilePath:    e.filePath(doc),
 		Method:      req.Method,
-		URL:         httptarget.RedactPassword(req.URL),
+		URL:         httptarget.RedactLogin(req.URL),
 		Status:      "SKIPPED",
 		BodySnippet: snip,
 		RequestText: HistoryText(req, txt),
@@ -153,10 +153,10 @@ func (e *Engine) recordGRPC(
 		EnvironmentSelection: history.EnvironmentSelection(
 			res.Env.Selection().Groups(),
 		),
-		RequestName: httptarget.RedactPassword(engine.ReqID(req)),
+		RequestName: httptarget.RedactLogin(engine.ReqID(req)),
 		FilePath:    e.filePath(doc),
 		Method:      req.Method,
-		URL:         httptarget.RedactPassword(req.URL),
+		URL:         httptarget.RedactLogin(req.URL),
 		Status:      resp.StatusCode.String(),
 		StatusCode:  int(resp.StatusCode),
 		Duration:    res.Elapsed,
@@ -193,9 +193,9 @@ func (e *Engine) Secrets(doc *restfile.Document, req *restfile.Request, env vars
 
 // HistoryText marks omitted auth and tunnel settings to prevent unsafe replay.
 // @log-sensitive-headers preserves sensitive headers and gRPC metadata.
-// URL passwords are always masked.
+// URL credentials are always masked.
 func HistoryText(sent *restfile.Request, text string) string {
-	text = redactRequestLinePasswords(text)
+	text = redactRequestLineLogin(text)
 	if sent == nil {
 		return redactGRPCMetadataLines(header.RedactLines(text))
 	}
@@ -220,7 +220,7 @@ func HistoryText(sent *restfile.Request, text string) string {
 	return w.String()
 }
 
-func redactRequestLinePasswords(text string) string {
+func redactRequestLineLogin(text string) string {
 	var b strings.Builder
 	done, end := 0, 0
 	for line := range strings.Lines(text) {
@@ -246,7 +246,7 @@ func redactRequestLinePasswords(text string) string {
 			}
 		}
 		rawTarget := text[targetStart : targetStart+targetLen]
-		masked := httptarget.RedactPassword(rawTarget)
+		masked := httptarget.RedactLogin(rawTarget)
 		if masked != rawTarget {
 			b.Grow(len(text))
 			b.WriteString(text[done:targetStart])

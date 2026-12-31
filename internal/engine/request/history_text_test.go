@@ -111,7 +111,7 @@ func TestHistoryTextMasksGRPCMetadataAndURLPasswords(t *testing.T) {
 		if strings.Contains(got, sec) {
 			t.Fatalf("URL password leaked:\n%s", got)
 		}
-		if !strings.Contains(got, "GET https://alice:•••@127.0.0.1:1/x") {
+		if !strings.Contains(got, "GET https://•••:•••@127.0.0.1:1/x") {
 			t.Fatalf("unexpected URL history text:\n%s", got)
 		}
 		if missing := MissingFromHistory(got); !slices.Equal(missing, []string{"the request line"}) {

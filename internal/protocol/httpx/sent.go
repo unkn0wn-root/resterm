@@ -113,7 +113,7 @@ func sentSettings(opts Options, isWS bool) (map[string]string, bool) {
 	}
 
 	if opts.ProxyURL != "" {
-		put("proxy", httptarget.RedactPassword(opts.ProxyURL))
+		put("proxy", httptarget.RedactLogin(opts.ProxyURL))
 	}
 	if opts.InsecureSkipVerify {
 		put("http-insecure", "true")

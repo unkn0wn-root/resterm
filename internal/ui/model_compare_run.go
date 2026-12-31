@@ -481,10 +481,10 @@ func (m *Model) recordCompareHistory(state *compareState) tea.Cmd {
 	entry := history.Entry{
 		ID:          history.NewID(),
 		ExecutedAt:  time.Now(),
-		RequestName: httptarget.RedactPassword(requestIdentifier(baseReq)),
+		RequestName: httptarget.RedactLogin(requestIdentifier(baseReq)),
 		FilePath:    m.historyFilePath(),
 		Method:      restfile.HistoryMethodCompare,
-		URL:         httptarget.RedactPassword(baseReq.URL),
+		URL:         httptarget.RedactLogin(baseReq.URL),
 		Description: strings.TrimSpace(baseReq.Metadata.Description),
 		Tags:        normalizedTags(baseReq.Metadata.Tags),
 		Status:      state.progressSummary(),

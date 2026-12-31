@@ -785,10 +785,10 @@ func (m *Model) recordHTTPHistoryExact(
 		EnvironmentSelection: history.EnvironmentSelection(
 			sel.Groups(),
 		),
-		RequestName: httptarget.RedactPassword(requestIdentifier(req)),
+		RequestName: httptarget.RedactLogin(requestIdentifier(req)),
 		FilePath:    m.historyFilePath(),
 		Method:      req.Method,
-		URL:         httptarget.RedactPassword(req.URL),
+		URL:         httptarget.RedactLogin(req.URL),
 		Status:      resp.Status,
 		StatusCode:  resp.StatusCode,
 		Duration:    resp.Duration,
@@ -831,10 +831,10 @@ func (m *Model) recordSkippedHistory(
 		EnvironmentSelection: history.EnvironmentSelection(
 			sel.Groups(),
 		),
-		RequestName: httptarget.RedactPassword(requestIdentifier(req)),
+		RequestName: httptarget.RedactLogin(requestIdentifier(req)),
 		FilePath:    m.historyFilePath(),
 		Method:      req.Method,
-		URL:         httptarget.RedactPassword(req.URL),
+		URL:         httptarget.RedactLogin(req.URL),
 		Status:      "SKIPPED",
 		StatusCode:  0,
 		Duration:    0,
@@ -893,10 +893,10 @@ func (m *Model) recordGRPCHistoryExact(
 		EnvironmentSelection: history.EnvironmentSelection(
 			sel.Groups(),
 		),
-		RequestName: httptarget.RedactPassword(requestIdentifier(req)),
+		RequestName: httptarget.RedactLogin(requestIdentifier(req)),
 		FilePath:    m.historyFilePath(),
 		Method:      req.Method,
-		URL:         httptarget.RedactPassword(req.URL),
+		URL:         httptarget.RedactLogin(req.URL),
 		Status:      resp.StatusCode.String(),
 		StatusCode:  int(resp.StatusCode),
 		Duration:    resp.Duration,
@@ -1153,7 +1153,7 @@ func (m *Model) historyEntriesForScope() ([]history.Entry, error) {
 		if identifier == "" {
 			return nil, nil
 		}
-		return hs.ByRequest(m.historySecrets().Text(httptarget.RedactPassword(identifier)))
+		return hs.ByRequest(m.historySecrets().Text(httptarget.RedactLogin(identifier)))
 	case historyScopeFile:
 		return m.historyEntriesForFileScope()
 	default:
