@@ -843,3 +843,82 @@ func TestRunHistoryKeepsNoLoginValue(t *testing.T) {
 		}
 	}
 }
+
+func TestRunHistoryMasksEchoedLoginHeadersAndURLPasswords(t *testing.T) {
+	const (
+		bearerTok = "hdr-bearer-secret-9911"
+		apiKeyTok = "hdr-apikey-secret-9922"
+		cookieTok = "hdr-cookie-secret-9933"
+		basicKey  = "basic-empty-pass-9944"
+		urlPass   = "url-userinfo-pass-9955"
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(
+			w,
+			`{"auth":%q,"apikey":%q,"cookie":%q}`,
+			r.Header.Get("Authorization"),
+			r.Header.Get("X-Api-Key"),
+			r.Header.Get("Cookie"),
+		)
+	}))
+	defer srv.Close()
+
+	urlWithPass := strings.Replace(srv.URL, "http://", "http://alice:"+urlPass+"@", 1)
+	src := strings.Join([]string{
+		"### plain headers",
+		"GET " + srv.URL + "/echo",
+		"Authorization: Bearer " + bearerTok,
+		"X-Api-Key: " + apiKeyTok,
+		"Cookie: sid=" + cookieTok,
+		"",
+		"### empty-pass basic auth",
+		`# @auth basic ` + basicKey + ` ""`,
+		"GET " + srv.URL + "/echo",
+		"",
+		"### url password",
+		"GET " + urlWithPass + "/echo",
+		"",
+	}, "\n")
+
+	dir, state := t.TempDir(), t.TempDir()
+	if _, err := RunContext(t.Context(), Options{
+		FilePath:      filepath.Join(dir, "echo.http"),
+		FileContent:   []byte(src),
+		WorkspaceRoot: dir,
+		StateDir:      state,
+		History:       true,
+		Select:        Select{All: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	entries := readHistory(t, state)
+	if len(entries) != 3 {
+		t.Fatalf("entries = %d, want 3", len(entries))
+	}
+	files, err := filepath.Glob(filepath.Join(state, "history.db*"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("history files = %q, %v", files, err)
+	}
+	leaks := []string{
+		bearerTok,
+		apiKeyTok,
+		cookieTok,
+		basicKey,
+		base64.StdEncoding.EncodeToString([]byte(basicKey + ":")),
+		urlPass,
+		base64.StdEncoding.EncodeToString([]byte("alice:" + urlPass)),
+	}
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, leak := range leaks {
+			if strings.Contains(string(data), leak) {
+				t.Errorf("%s leaked %q", filepath.Base(f), leak)
+			}
+		}
+	}
+}

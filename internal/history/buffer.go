@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/unkn0wn-root/resterm/internal/http/target"
 	"github.com/unkn0wn-root/resterm/internal/redact"
 )
 
@@ -40,6 +41,8 @@ type Buffer struct {
 
 // Append holds e until the next Flush and always returns nil.
 func (b *Buffer) Append(e Entry) error {
+	e.URL = target.RedactPassword(e.URL)
+	e.RequestName = target.RedactPassword(e.RequestName)
 	b.smu.Lock()
 	defer b.smu.Unlock()
 	b.queue = append(b.queue, e)

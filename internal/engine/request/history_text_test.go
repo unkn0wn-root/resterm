@@ -84,3 +84,38 @@ func TestHistoryTextNilRequestRedactsSensitiveHeaders(t *testing.T) {
 		t.Fatalf("HistoryText(nil, ...) = %q, want masked sensitive header", got)
 	}
 }
+
+func TestHistoryTextMasksGRPCMetadataAndURLPasswords(t *testing.T) {
+	const sec = "tok-ABCDEF1234567890"
+	t.Run("gRPC sensitive metadata", func(t *testing.T) {
+		src := "# @grpc pkg.Svc/Call\n# @grpc-metadata authorization: Bearer " + sec +
+			"\n# @grpc-metadata x-api-key-bin: " + sec +
+			"\n# @grpc-metadata x-plain: ok\nGRPC 127.0.0.1:50051\n\n{}\n"
+		got := savedText(t, src)
+		if strings.Contains(got, sec) {
+			t.Fatalf("gRPC metadata leaked secret:\n%s", got)
+		}
+		if !strings.Contains(got, "# @grpc-metadata authorization: •••") ||
+			!strings.Contains(got, "# @grpc-metadata x-api-key-bin: •••") ||
+			!strings.Contains(got, "# @grpc-metadata x-plain: ok") {
+			t.Fatalf("unexpected gRPC history text:\n%s", got)
+		}
+		if missing := MissingFromHistory(got); !slices.Equal(missing, []string{"@grpc-metadata"}) {
+			t.Fatalf("MissingFromHistory = %q, want [@grpc-metadata]", missing)
+		}
+	})
+
+	t.Run("URL password", func(t *testing.T) {
+		src := "GET https://alice:" + sec + "@127.0.0.1:1/x\n"
+		got := savedText(t, src)
+		if strings.Contains(got, sec) {
+			t.Fatalf("URL password leaked:\n%s", got)
+		}
+		if !strings.Contains(got, "GET https://alice:•••@127.0.0.1:1/x") {
+			t.Fatalf("unexpected URL history text:\n%s", got)
+		}
+		if missing := MissingFromHistory(got); !slices.Equal(missing, []string{"the request line"}) {
+			t.Fatalf("MissingFromHistory = %q, want [the request line]", missing)
+		}
+	})
+}

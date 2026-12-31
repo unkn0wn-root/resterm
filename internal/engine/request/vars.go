@@ -9,6 +9,7 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	xplain "github.com/unkn0wn-root/resterm/internal/explain"
+	httptarget "github.com/unkn0wn-root/resterm/internal/http/target"
 	"github.com/unkn0wn-root/resterm/internal/k8s"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
@@ -487,6 +488,7 @@ func (x *execCtx) applySettings() *xrunResult {
 		)
 		return x.fail(err, "Settings application failed")
 	}
+	x.secrets.Add(httptarget.PasswordSecrets(x.opts.ProxyURL)...)
 	x.timeout = defaultTimeout(resolveRequestTimeout(x.req, x.opts.Timeout))
 	return nil
 }

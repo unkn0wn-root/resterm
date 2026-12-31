@@ -11,6 +11,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/engine"
 	"github.com/unkn0wn-root/resterm/internal/history"
 	"github.com/unkn0wn-root/resterm/internal/http/header"
+	httptarget "github.com/unkn0wn-root/resterm/internal/http/target"
 	"github.com/unkn0wn-root/resterm/internal/protocol/grpcx"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/redact"
@@ -75,10 +76,10 @@ func (e *Engine) recordHTTP(
 		EnvironmentSelection: history.EnvironmentSelection(
 			res.Env.Selection().Groups(),
 		),
-		RequestName: engine.ReqID(req),
+		RequestName: httptarget.RedactPassword(engine.ReqID(req)),
 		FilePath:    e.filePath(doc),
 		Method:      req.Method,
-		URL:         req.URL,
+		URL:         httptarget.RedactPassword(req.URL),
 		Status:      resp.Status,
 		StatusCode:  resp.StatusCode,
 		Duration:    res.Elapsed,
@@ -116,10 +117,10 @@ func (e *Engine) recordSkipped(
 		EnvironmentSelection: history.EnvironmentSelection(
 			res.Env.Selection().Groups(),
 		),
-		RequestName: engine.ReqID(req),
+		RequestName: httptarget.RedactPassword(engine.ReqID(req)),
 		FilePath:    e.filePath(doc),
 		Method:      req.Method,
-		URL:         req.URL,
+		URL:         httptarget.RedactPassword(req.URL),
 		Status:      "SKIPPED",
 		BodySnippet: snip,
 		RequestText: HistoryText(req, txt),
@@ -151,10 +152,10 @@ func (e *Engine) recordGRPC(
 		EnvironmentSelection: history.EnvironmentSelection(
 			res.Env.Selection().Groups(),
 		),
-		RequestName: engine.ReqID(req),
+		RequestName: httptarget.RedactPassword(engine.ReqID(req)),
 		FilePath:    e.filePath(doc),
 		Method:      req.Method,
-		URL:         req.URL,
+		URL:         httptarget.RedactPassword(req.URL),
 		Status:      resp.StatusCode.String(),
 		StatusCode:  int(resp.StatusCode),
 		Duration:    res.Elapsed,
@@ -188,15 +189,17 @@ func (e *Engine) Secrets(doc *restfile.Document, req *restfile.Request, env vars
 	return e.secretValues(doc, req, ResolveEnvironment(env, doc, req))
 }
 
-// HistoryText marks omitted auth and tunnel settings so replay can't silently
-// use different credentials or routes. @log-sensitive-headers preserves sensitive headers.
+// HistoryText marks omitted auth and tunnel settings to prevent unsafe replay.
+// @log-sensitive-headers preserves sensitive headers and gRPC metadata.
+// URL passwords are always masked.
 func HistoryText(sent *restfile.Request, text string) string {
+	text = redactRequestLinePasswords(text)
 	if sent == nil {
-		return header.RedactLines(text)
+		return redactGRPCMetadataLines(header.RedactLines(text))
 	}
 	md := sent.Metadata
 	if !md.AllowSensitiveHeaders {
-		text = header.RedactLines(text)
+		text = redactGRPCMetadataLines(header.RedactLines(text))
 	}
 	var w requestTextWriter
 	switch {
@@ -213,6 +216,93 @@ func HistoryText(sent *restfile.Request, text string) string {
 	}
 	w.WriteString(text)
 	return w.String()
+}
+
+func redactRequestLinePasswords(text string) string {
+	var b strings.Builder
+	done, end := 0, 0
+	for line := range strings.Lines(text) {
+		start := end
+		end += len(line)
+		s := strings.TrimSpace(line)
+		if s == "" || strings.HasPrefix(s, "#") || strings.HasPrefix(s, "//") {
+			continue
+		}
+		// The method and HTTP version are optional on a request line.
+		lead := len(line) - len(strings.TrimLeft(line, " \t"))
+		body := strings.TrimRight(line[lead:], "\r\n")
+		targetStart := start + lead
+		targetLen := len(body)
+		if sp := strings.IndexAny(body, " \t"); sp >= 0 {
+			afterMethod := body[sp:]
+			ws := len(afterMethod) - len(strings.TrimLeft(afterMethod, " \t"))
+			targetStart = start + lead + sp + ws
+			rest := afterMethod[ws:]
+			targetLen = len(rest)
+			if tail := strings.IndexAny(rest, " \t"); tail >= 0 {
+				targetLen = tail
+			}
+		}
+		rawTarget := text[targetStart : targetStart+targetLen]
+		masked := httptarget.RedactPassword(rawTarget)
+		if masked != rawTarget {
+			b.Grow(len(text))
+			b.WriteString(text[done:targetStart])
+			b.WriteString(masked)
+			done = targetStart + targetLen
+		}
+		break
+	}
+	if b.Len() == 0 {
+		return text
+	}
+	b.WriteString(text[done:])
+	return b.String()
+}
+
+func redactGRPCMetadataLines(text string) string {
+	const tag = "@grpc-metadata"
+	var b strings.Builder
+	done, end := 0, 0
+	for line := range strings.Lines(text) {
+		end += len(line)
+		rest := strings.TrimLeft(line, " \t")
+		switch {
+		case strings.HasPrefix(rest, "#"):
+			rest = rest[1:]
+		case strings.HasPrefix(rest, "//"):
+			rest = rest[2:]
+		default:
+			continue
+		}
+		rest = strings.TrimLeft(rest, " \t")
+		if len(rest) < len(tag) || !strings.EqualFold(rest[:len(tag)], tag) {
+			continue
+		}
+		after := rest[len(tag):]
+		if after == "" || (after[0] != ' ' && after[0] != '\t') {
+			continue
+		}
+		after = strings.TrimLeft(after, " \t")
+		key, val, ok := strings.Cut(after, ":")
+		if !ok || !header.SensitiveMetadata(key) {
+			continue
+		}
+		if b.Len() == 0 {
+			b.Grow(len(text))
+		}
+		val = strings.TrimRight(val, "\r\n")
+		pad := len(val) - len(strings.TrimLeft(val, " \t"))
+		valOff := end - len(after) + len(key) + 1
+		b.WriteString(text[done : valOff+pad])
+		b.WriteString(redact.Mask)
+		done = valOff + len(val)
+	}
+	if b.Len() == 0 {
+		return text
+	}
+	b.WriteString(text[done:])
+	return b.String()
 }
 
 // MissingFromHistory lists the masked parts of a request that prevent replay.

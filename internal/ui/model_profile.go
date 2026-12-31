@@ -10,6 +10,7 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/engine/core"
 	"github.com/unkn0wn-root/resterm/internal/history"
+	httptarget "github.com/unkn0wn-root/resterm/internal/http/target"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/vars"
@@ -240,7 +241,8 @@ func (m *Model) profileBaseline(k core.ProfileKey, before time.Time) *core.Profi
 	}
 	// Entries hold names and URLs masked, so the key is masked the same way.
 	sec := m.historySecrets()
-	k.Request, k.URL = sec.Text(k.Request), sec.Text(k.URL)
+	k.Request = sec.Text(httptarget.RedactPassword(k.Request))
+	k.URL = sec.Text(httptarget.RedactPassword(k.URL))
 	entries, err := hs.ByRequest(k.Request)
 	if err != nil {
 		return nil

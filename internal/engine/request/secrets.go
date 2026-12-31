@@ -1,10 +1,16 @@
 package request
 
 import (
+	"encoding/base64"
+	"net/http"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	rtrun "github.com/unkn0wn-root/resterm/internal/engine/runtime"
+	"github.com/unkn0wn-root/resterm/internal/http/header"
+	httptarget "github.com/unkn0wn-root/resterm/internal/http/target"
+	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
@@ -86,4 +92,95 @@ func addSecretDecls(out *vars.Secrets, xs []restfile.Variable) {
 			out.Add(v.Value)
 		}
 	}
+}
+
+// Mask credentials echoed in responses and errors. @log-sensitive-headers
+// doesn't apply to URL passwords.
+func sensitiveRequestSecrets(req *restfile.Request, resp *httpx.Response) []string {
+	var out vars.Secrets
+	if req != nil {
+		out.Add(httptarget.PasswordSecrets(req.URL)...)
+	}
+	if resp != nil {
+		out.Add(httptarget.PasswordSecrets(resp.EffectiveURL)...)
+	}
+	if req == nil || req.Metadata.AllowSensitiveHeaders {
+		return out.Values()
+	}
+	addSensitiveHeaderSecrets(&out, req.Headers)
+	if resp != nil {
+		addSensitiveHeaderSecrets(&out, resp.RequestHeaders)
+	}
+	if req.GRPC != nil {
+		for _, pair := range req.GRPC.Metadata {
+			if header.SensitiveMetadata(pair.Key) {
+				addSensitiveValueSecrets(&out, pair.Key, pair.Value)
+			}
+		}
+	}
+	return out.Values()
+}
+
+func addSensitiveHeaderSecrets(out *vars.Secrets, hdr http.Header) {
+	for name, vals := range hdr {
+		if !header.Sensitive(name) {
+			continue
+		}
+		for _, val := range vals {
+			addSensitiveValueSecrets(out, name, val)
+		}
+	}
+}
+
+func addSensitiveValueSecrets(out *vars.Secrets, name, val string) {
+	val = strings.TrimSpace(val)
+	if val == "" || vars.HasPlaceholder(val) {
+		return
+	}
+	out.Add(val)
+	if !strings.EqualFold(name, "authorization") && !strings.EqualFold(name, "proxy-authorization") {
+		return
+	}
+	scheme, rest, ok := strings.Cut(val, " ")
+	if !ok {
+		return
+	}
+	rest = strings.TrimSpace(rest)
+	if rest == "" {
+		return
+	}
+	switch {
+	case strings.EqualFold(scheme, "basic"):
+		out.Add(rest)
+		if dec, err := base64.StdEncoding.DecodeString(rest); err == nil {
+			if _, pass, ok := strings.Cut(string(dec), ":"); ok && strings.TrimSpace(pass) != "" {
+				out.Add(strings.TrimSpace(pass))
+			}
+		}
+	case strings.EqualFold(scheme, "digest"):
+		if resp := digestResponseToken(rest); resp != "" {
+			out.Add(resp)
+		}
+	default:
+		out.Add(rest)
+	}
+}
+
+func digestResponseToken(params string) string {
+	lower := strings.ToLower(params)
+	idx := strings.Index(lower, "response=")
+	if idx < 0 {
+		return ""
+	}
+	rest := strings.TrimSpace(params[idx+len("response="):])
+	if strings.HasPrefix(rest, `"`) {
+		if end := strings.IndexByte(rest[1:], '"'); end >= 0 {
+			return strings.TrimSpace(rest[1 : 1+end])
+		}
+		return ""
+	}
+	if end := strings.IndexByte(rest, ','); end >= 0 {
+		rest = rest[:end]
+	}
+	return strings.TrimSpace(rest)
 }

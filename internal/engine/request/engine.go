@@ -214,7 +214,12 @@ func (e *Engine) ExecuteWith(
 	end := time.Now()
 	res.Timing = requestTiming(start, end, res)
 	res.Err = withSource(res.Err, doc)
-	res.RuntimeSecrets = e.secretValues(doc, res.Executed, env, res.RuntimeSecrets...)
+	res.RuntimeSecrets = e.secretValues(
+		doc,
+		res.Executed,
+		env,
+		append(slices.Clone(res.RuntimeSecrets), sensitiveRequestSecrets(res.Executed, res.Response)...)...,
+	)
 	if opt.Record {
 		e.record(doc, req, runResult{
 			Response:       res.Response,

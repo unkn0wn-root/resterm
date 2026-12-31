@@ -68,6 +68,12 @@ var setCookies = Set{
 
 func Sensitive(name string) bool { return sensitive.Has(name) }
 
+// SensitiveMetadata checks both the gRPC key and its name without the -bin suffix.
+func SensitiveMetadata(name string) bool {
+	key := identity(name)
+	return sensitive.Has(key) || sensitive.Has(strings.TrimSuffix(key, "-bin"))
+}
+
 // RedactLines masks the value of each line of text that names a sensitive header.
 // It keeps the whitespace before the value and the line break after it.
 func RedactLines(text string) string {

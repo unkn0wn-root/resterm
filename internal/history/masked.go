@@ -5,6 +5,7 @@ import (
 	"slices"
 	"unicode/utf8"
 
+	"github.com/unkn0wn-root/resterm/internal/http/target"
 	"github.com/unkn0wn-root/resterm/internal/redact"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
@@ -45,6 +46,14 @@ func (e Entry) masked(sec redact.Set) (Entry, bool) {
 		return string(m[:n])
 	}
 
+	if u := target.RedactPassword(e.URL); u != e.URL {
+		hit = true
+		e.URL = u
+	}
+	if n := target.RedactPassword(e.RequestName); n != e.RequestName {
+		hit = true
+		e.RequestName = n
+	}
 	e.RequestName = text(e.RequestName)
 	e.URL = text(e.URL)
 	e.Status = text(e.Status)

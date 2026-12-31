@@ -17,6 +17,7 @@ import (
 	xexec "github.com/unkn0wn-root/resterm/internal/exec"
 	xplain "github.com/unkn0wn-root/resterm/internal/explain"
 	"github.com/unkn0wn-root/resterm/internal/history"
+	httptarget "github.com/unkn0wn-root/resterm/internal/http/target"
 	"github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/protocol/grpcx"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
@@ -1124,7 +1125,7 @@ func (m *Model) historyEntriesForScope() ([]history.Entry, error) {
 		if identifier == "" {
 			return nil, nil
 		}
-		return hs.ByRequest(m.historySecrets().Text(identifier))
+		return hs.ByRequest(m.historySecrets().Text(httptarget.RedactPassword(identifier)))
 	case historyScopeFile:
 		return m.historyEntriesForFileScope()
 	default:
