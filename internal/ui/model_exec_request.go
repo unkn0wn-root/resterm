@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/unkn0wn-root/resterm/internal/curl"
@@ -32,15 +31,7 @@ func inlineAtCursor(doc *restfile.Document, ed requestEditor) (*restfile.Request
 		if line < item.LineRange.Start || line > end {
 			continue
 		}
-		if item.Request != nil {
-			return item.Request, nil
-		}
-		req, err := curl.ParseCommand(item.Curl)
-		if err != nil {
-			return nil, fmt.Errorf("curl: %w", err)
-		}
-		req.LineRange = item.LineRange
-		return req, nil
+		return curl.InlineRequest(item)
 	}
 	return nil, nil
 }

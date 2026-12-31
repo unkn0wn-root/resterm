@@ -836,6 +836,53 @@ func TestExportWarnsOnMissingJSONFileTarget(t *testing.T) {
 	}
 }
 
+func TestExportBundlesTheFilesOfCurlCommands(t *testing.T) {
+	for cmd, want := range map[string]string{
+		"curl http://a.test/x -d @p/data.json":            "p/data.json",
+		"curl http://a.test/x --data-binary @p/data.json": "p/data.json",
+		"curl -T p/data.json http://a.test/x":             "p/data.json",
+		"curl http://a.test/x -F f=@p/data.json -F x=1":   "p/data.json",
+		"curl http://a.test/x -d plain":                   "",
+		"http://a.test/x":                                 "",
+	} {
+		t.Run(cmd, func(t *testing.T) {
+			ws, out := t.TempDir(), filepath.Join(t.TempDir(), "out")
+			writeFile(t, ws, "c.http", "### c\n"+cmd+"\n")
+			writeFile(t, ws, "p/data.json", "{}")
+			res, err := ExportBundle(t.Context(), ExportOptions{Workspace: ws, OutDir: out, Recursive: true})
+			if err != nil || len(res.Warnings) != 0 {
+				t.Fatalf("export: %v, warnings %q", err, res.Warnings)
+			}
+			_, err = os.Stat(filepath.Join(out, "p", "data.json"))
+			if bundled := err == nil; bundled != (want != "") {
+				t.Errorf("bundled %v, want %q", bundled, want)
+			}
+		})
+	}
+}
+
+func TestExportNamesCurlCommandsItCannotUse(t *testing.T) {
+	ws := t.TempDir()
+	writeFile(t, ws, "c.http", "### c\ncurl http://a.test/x --data-urlencode n@p.txt\n")
+	res, err := ExportBundle(
+		t.Context(),
+		ExportOptions{Workspace: ws, OutDir: filepath.Join(t.TempDir(), "out"), Recursive: true},
+	)
+	want := []string{"c.http:2: curl command cannot be read, so files it uses are not bundled"}
+	if err != nil || !slices.Equal(res.Warnings, want) {
+		t.Errorf("warnings = %q, %v, want %q", res.Warnings, err, want)
+	}
+
+	writeFile(t, ws, "c.http", "### c\ncurl http://a.test/x -d @missing.json\n")
+	_, err = ExportBundle(
+		t.Context(),
+		ExportOptions{Workspace: ws, OutDir: filepath.Join(t.TempDir(), "out"), Recursive: true},
+	)
+	if err == nil || !strings.Contains(err.Error(), "c.http:2") || !strings.Contains(err.Error(), "missing.json") {
+		t.Errorf("error = %v, want the missing file and its line", err)
+	}
+}
+
 func TestExportFailsOnMissingRequiredFile(t *testing.T) {
 	ws := t.TempDir()
 	writeFile(t, ws, "api.http", "### Missing\nPOST https://example.com\n\n< ./payloads/missing.json\n")
