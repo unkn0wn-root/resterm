@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -34,7 +35,7 @@ func (s ProfileSnapshot) HistoryEntry(req *restfile.Request, env vars.Environmen
 		Status:               s.historyStatus(),
 		Duration:             s.Progress.Elapsed,
 		BodySnippet:          "<profile run - see profileResults>",
-		RequestText:          request.HistoryText(req, request.RenderRequestText(req)),
+		RequestText:          request.HistoryText(cmp.Or(s.Sent, req), request.RenderRequestText(req)),
 		Description:          strings.TrimSpace(req.Metadata.Description),
 		Tags:                 engine.Tags(req.Metadata.Tags),
 		ProfileResults:       s.historyResults(),

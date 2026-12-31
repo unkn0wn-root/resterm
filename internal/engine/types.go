@@ -167,6 +167,7 @@ type CompareRow struct {
 	// RuntimeSecrets contains the values exposed while this row ran.
 	RuntimeSecrets []string
 	Captures       []restfile.Variable
+	Executed       *restfile.Request
 	Skipped        bool
 	SkipReason     string
 	Canceled       bool

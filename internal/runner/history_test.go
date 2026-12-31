@@ -755,3 +755,91 @@ func TestRunTriesEverySaveAndKeepsTheReport(t *testing.T) {
 		}
 	})
 }
+
+func TestRunHistoryKeepsNoLoginValue(t *testing.T) {
+	const secret = "test-only-secret-123456"
+	logins := map[string]struct {
+		file, lines, want string
+	}{
+		"literal":  {lines: "# @auth bearer " + secret, want: "# @auth bearer •••\n"},
+		"variable": {lines: "# @auth bearer {{tok}}", want: "# @auth bearer •••\n"},
+		"fallback": {
+			lines: `# @auth bearer {{= vars.get("tok") ?? "` + secret + `" }}`,
+			want:  "# @auth bearer •••\n",
+		},
+		"key as user name": {lines: "# @auth basic " + secret + ` ""`, want: "# @auth basic ••• •••\n"},
+		"of the file":      {file: "# @auth file bearer " + secret, want: "# @auth bearer •••\n"},
+		"set by a patch": {
+			lines: `# @apply {auth: {type: "bearer", token: "` + secret + `"}}`,
+			want:  "# @auth bearer •••\n",
+		},
+		"cleared by a patch": {
+			file:  "# @auth file bearer " + secret,
+			lines: "# @apply {auth: null}",
+			want:  "# @auth none\n",
+		},
+		"none": {file: "# @auth file bearer " + secret, lines: "# @auth none", want: "# @auth none\n"},
+	}
+	runs := map[string]string{
+		"request": "",
+		"profile": "# @profile count=1",
+		"compare": "# @compare dev stage",
+		"skipped": "# @when false",
+	}
+	for name, login := range logins {
+		for run, line := range runs {
+			if run == "skipped" && strings.Contains(login.lines, "@apply") {
+				continue // Skipped requests never run @apply.
+			}
+			t.Run(name+" "+run, func(t *testing.T) {
+				srv := historyServer(t)
+				dir, state := t.TempDir(), t.TempDir()
+				cat, err := vars.NewCatalog(
+					vars.EnvironmentSet{"dev": {"tok": "chosen-1"}, "stage": {"tok": "chosen-2"}},
+				)
+				if err != nil {
+					t.Fatal(err)
+				}
+				sel, err := cat.Select("dev", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				src := login.file + "\n\n### r\n" + login.lines + "\n" + line + "\nGET " + srv.URL + "/ok\n"
+				if _, err := RunContext(t.Context(), Options{
+					FilePath: filepath.Join(dir, "h.http"), FileContent: []byte(src), WorkspaceRoot: dir,
+					StateDir: state, History: true, Select: Select{All: true}, Catalog: cat, Selection: sel,
+				}); err != nil {
+					t.Fatal(err)
+				}
+				es := readHistory(t, state)
+				if len(es) != 1 {
+					t.Fatalf("entries = %+v, want one", es)
+				}
+				texts := []string{es[0].RequestText}
+				if es[0].Compare != nil {
+					for _, row := range es[0].Compare.Results {
+						texts = append(texts, row.RequestText)
+					}
+				}
+				for _, text := range texts {
+					if !strings.HasPrefix(text, login.want+"GET ") {
+						t.Errorf("text = %q, want it to start with %q", text, login.want)
+					}
+				}
+				files, err := filepath.Glob(filepath.Join(state, "history.db*"))
+				if err != nil || len(files) == 0 {
+					t.Fatalf("history files = %q, %v", files, err)
+				}
+				for _, f := range files {
+					data, err := os.ReadFile(f)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if strings.Contains(string(data), secret) || strings.Contains(string(data), "chosen-") {
+						t.Errorf("%s holds the login", filepath.Base(f))
+					}
+				}
+			})
+		}
+	}
+}

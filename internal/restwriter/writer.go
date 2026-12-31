@@ -298,18 +298,14 @@ func renderAuth(w directiveWriter, auth *restfile.AuthSpec) error {
 	if auth == nil {
 		return nil
 	}
-	args, err := AuthArgs(*auth)
+	args, err := authArgs(*auth)
 	if err != nil {
 		return err
 	}
-	w.line(directive.Auth, args)
+	if len(args) > 0 {
+		w.line(directive.Auth, strings.Join(args, " "))
+	}
 	return nil
-}
-
-// AuthArgs returns the text that follows @auth.
-func AuthArgs(auth restfile.AuthSpec) (string, error) {
-	args, err := authArgs(auth)
-	return strings.Join(args, " "), err
 }
 
 func renderAuthProfiles(w directiveWriter, profs []restfile.AuthProfile) error {

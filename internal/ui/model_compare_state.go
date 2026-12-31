@@ -32,6 +32,7 @@ type compareResult struct {
 	// RuntimeSecrets contains the values exposed while this row ran.
 	RuntimeSecrets []string
 	Request        *restfile.Request
+	Sent           *restfile.Request
 	RequestText    string
 	Canceled       bool
 	Skipped        bool

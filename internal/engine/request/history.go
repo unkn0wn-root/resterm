@@ -188,19 +188,28 @@ func (e *Engine) Secrets(doc *restfile.Document, req *restfile.Request, env vars
 	return e.secretValues(doc, req, ResolveEnvironment(env, doc, req))
 }
 
-// HistoryText restores auth and tunnel directives omitted from the request text.
-// It masks sensitive headers unless the request sets @log-sensitive-headers.
-func HistoryText(req *restfile.Request, text string) string {
-	if !req.Metadata.AllowSensitiveHeaders {
+// HistoryText marks omitted auth and tunnel settings so replay can't silently
+// use different credentials or routes. @log-sensitive-headers preserves sensitive headers.
+func HistoryText(sent *restfile.Request, text string) string {
+	if sent == nil {
+		return header.RedactLines(text)
+	}
+	md := sent.Metadata
+	if !md.AllowSensitiveHeaders {
 		text = header.RedactLines(text)
 	}
 	var w requestTextWriter
-	w.writeAuth(req.Metadata)
-	if ssh := req.SSH; ssh != nil {
-		w.writeTunnel(directive.SSH, ssh.Use, ssh.Inline == nil)
+	switch {
+	case md.Auth != nil:
+		w.writeLine(directive.Auth.Comment() + " " + maskedAuth(md.Auth))
+	case md.AuthDisabled:
+		w.writeLine(directive.Auth.Comment() + " " + restfile.AuthDisableWord)
 	}
-	if k8s := req.K8s; k8s != nil {
-		w.writeTunnel(directive.K8s, k8s.Use, k8s.Inline == nil)
+	if sent.SSH != nil {
+		w.writeLine(directive.SSH.Comment() + " use=" + redact.Mask)
+	}
+	if sent.K8s != nil {
+		w.writeLine(directive.K8s.Comment() + " use=" + redact.Mask)
 	}
 	w.WriteString(text)
 	return w.String()

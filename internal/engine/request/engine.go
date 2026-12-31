@@ -154,6 +154,8 @@ func (e *Engine) ExecuteWith(
 	req = CloneRequest(req)
 	// Snapshot references before scripts can change declarations.
 	env := ResolveEnvironment(src, doc, req)
+	// History needs the effective auth even if the request is skipped or fails early.
+	e.ResolveInheritedAuth(doc, req)
 	opts := e.resolveHTTPOptions(doc, e.cfg.HTTPOptions)
 	if opts.CookieJar == nil {
 		if cs := e.rt.Cookies(); cs != nil {
@@ -675,7 +677,6 @@ func (f flow) RunPreRequest() *xexec.RequestResult {
 	if err := x.run.Err; err != nil {
 		return x.fail(err, "Workflow value evaluation failed")
 	}
-	x.eng.ResolveInheritedAuth(x.doc, x.req)
 
 	vv := cloneStringMap(x.baseVars)
 	var before *restfile.Request

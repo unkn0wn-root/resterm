@@ -1,9 +1,9 @@
 package request
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -11,8 +11,6 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/directive"
 	"github.com/unkn0wn-root/resterm/internal/redact"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
-	"github.com/unkn0wn-root/resterm/internal/restwriter"
-	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
 func RenderRequestText(req *restfile.Request) string { return renderRequestText(req) }
@@ -70,60 +68,25 @@ func (w *requestTextWriter) writeBodyOptions(opts restfile.BodyOptions) {
 	}
 }
 
-// Mask new auth parameters by default.
-var openAuthParams = []string{
-	"username", "client_id", "placement", "name", "header", "scheme",
-	"token_url", "auth_url", "redirect_uri", "scope", "audience", "resource", "grant",
-	"client_auth", "cache_key", "code_challenge_method",
-	"format", "token_path", "type_path", "expiry_path", "expires_in_path", "ttl", "timeout",
-}
-
-func (w *requestTextWriter) writeAuth(md restfile.RequestMetadata) {
-	args := restfile.AuthDisableWord
-	switch {
-	case md.Auth != nil:
-		var err error
-		if args, err = restwriter.AuthArgs(storedAuth(*md.Auth)); err != nil {
-			args = "use=" + redact.Mask
-		}
-	case !md.AuthDisabled:
-		return
+// Even a variable or profile name could resolve to different credentials on replay.
+func maskedAuth(auth *restfile.AuthSpec) string {
+	const mask = redact.Mask
+	switch kind := auth.Kind(); kind {
+	case restfile.AuthBasic, restfile.AuthDigest:
+		return fmt.Sprintf("%s %s %s", kind, mask, mask)
+	case restfile.AuthBearer:
+		return fmt.Sprintf("%s %s", kind, mask)
+	case restfile.AuthAPIKey:
+		place, _ := restfile.ParseAPIKeyPlacement(auth.Params["placement"])
+		return fmt.Sprintf("%s %s %s %s", kind, cmp.Or(place, restfile.APIKeyHeader), mask, mask)
+	case restfile.AuthHeader:
+		return fmt.Sprintf("%s %s", mask, mask)
+	case restfile.AuthOAuth2:
+		return fmt.Sprintf("%s token_url=%s", kind, mask)
+	default:
+		// Only command auth supports use=.
+		return fmt.Sprintf("%s cmd=%s", restfile.AuthCommand, mask)
 	}
-	w.writeLine(directive.Auth.Comment() + " " + args)
-}
-
-// storedAuth keeps placeholders, so a replay can resolve them again.
-func storedAuth(auth restfile.AuthSpec) restfile.AuthSpec {
-	if auth.Profile != "" {
-		// The command may be defined in another directory.
-		auth.Use = auth.Profile
-	}
-	params := make(map[string]string, len(auth.Params))
-	for key, val := range auth.Params {
-		switch {
-		case auth.Use != "" && !slices.Contains(restfile.AuthUseParams, key):
-			continue
-		case val != "" && !slices.Contains(openAuthParams, key) && (auth.Written || !isPlaceholder(val)):
-			val = redact.Mask
-		}
-		params[key] = val
-	}
-	auth.Params = params
-	return auth
-}
-
-func isPlaceholder(val string) bool {
-	val = strings.TrimSpace(val)
-	at := vars.Placeholders(val)
-	return len(at) == 1 && at[0][0] == 0 && at[0][1] == len(val)
-}
-
-// Inline tunnel settings can contain passwords. Keep only a profile reference.
-func (w *requestTextWriter) writeTunnel(name directive.Name, use string, onlyUse bool) {
-	if use == "" || !onlyUse {
-		use = redact.Mask
-	}
-	w.writeLine(name.Comment() + " use=" + directive.Quote(use))
 }
 
 func (w *requestTextWriter) writeRequestLine(method, url string) {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/analysis"
 	"github.com/unkn0wn-root/resterm/internal/engine"
+	"github.com/unkn0wn-root/resterm/internal/restfile"
 	runfail "github.com/unkn0wn-root/resterm/internal/runx/fail"
 	"github.com/unkn0wn-root/resterm/internal/scriptapi"
 	"github.com/unkn0wn-root/resterm/internal/vars"
@@ -78,6 +79,8 @@ type ProfileSnapshot struct {
 	Secrets    []string
 	SkipReason string
 	Err        error
+	// Sent is the first request that ran, or nil.
+	Sent *restfile.Request
 	// Legacy identifies history records saved before failure details were kept.
 	Legacy bool
 }
@@ -132,6 +135,7 @@ type ProfileAccumulator struct {
 	codes    map[int]int
 	fails    []engine.ProfileFailure
 	secrets  vars.Secrets
+	sent     *restfile.Request
 	canceled bool
 	skipped  bool
 	skipMsg  string
@@ -196,6 +200,7 @@ func (a *ProfileAccumulator) Snapshot() ProfileSnapshot {
 		Secrets:     a.secrets.Values(),
 		SkipReason:  a.skipMsg,
 		Err:         a.err,
+		Sent:        a.sent,
 	}
 	s.Stats.Percentiles = maps.Clone(a.stats.Percentiles)
 	s.Stats.Histogram = slices.Clone(a.stats.Histogram)
@@ -210,6 +215,7 @@ func (a *ProfileAccumulator) Snapshot() ProfileSnapshot {
 func (a *ProfileAccumulator) addIter(e ProIterDone) {
 	res := e.Result
 	a.secrets.Add(res.RuntimeSecrets...)
+	a.sent = cmp.Or(a.sent, res.Executed)
 	switch {
 	case errors.Is(res.Err, context.Canceled):
 		a.canceled = true

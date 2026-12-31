@@ -1,6 +1,7 @@
 package headless
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -113,6 +114,7 @@ func compareRow(meta core.RowMeta, out engine.RequestResult) engine.CompareRow {
 		ScriptErr:      out.ScriptErr,
 		RuntimeSecrets: slices.Clone(out.RuntimeSecrets),
 		Captures:       slices.Clone(out.Captures),
+		Executed:       out.Executed,
 		Skipped:        out.Skipped,
 		SkipReason:     strings.TrimSpace(out.SkipReason),
 		Canceled:       canceled,
@@ -235,6 +237,7 @@ func (e *Engine) recordCompare(doc *restfile.Document, req *restfile.Request, ou
 		return
 	}
 	req = e.rq.WithInheritedAuth(doc, req)
+	text := request.RenderRequestText(req)
 	now := time.Now()
 	ent := history.Entry{
 		ID:          history.NewID(),
@@ -249,7 +252,7 @@ func (e *Engine) recordCompare(doc *restfile.Document, req *restfile.Request, ou
 		URL:         req.URL,
 		Status:      out.Summary,
 		Duration:    compareDuration(out.Rows),
-		RequestText: request.HistoryText(req, request.RenderRequestText(req)),
+		RequestText: request.HistoryText(cmp.Or(out.Rows[0].Executed, req), text),
 		Description: strings.TrimSpace(req.Metadata.Description),
 		Tags:        engine.Tags(req.Metadata.Tags),
 		Compare: &history.CompareEntry{
@@ -267,7 +270,7 @@ func (e *Engine) recordCompare(doc *restfile.Document, req *restfile.Request, ou
 			),
 			Status:      compareHistoryStatus(row),
 			Duration:    row.Duration,
-			RequestText: ent.RequestText,
+			RequestText: request.HistoryText(cmp.Or(row.Executed, req), text),
 		}
 		switch {
 		case row.Canceled:

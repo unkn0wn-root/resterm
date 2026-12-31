@@ -20,48 +20,39 @@ func savedText(t *testing.T, src string) string {
 }
 
 func TestHistoryTextNamesTheLoginAndTheTunnel(t *testing.T) {
-	const s = "tok-ABCDEF1234567890"
-	for lines, tt := range map[string]struct {
-		want    string
-		missing []string
-	}{
-		"# @auth bearer {{token}}":           {want: "# @auth bearer {{token}}\n"},
-		"# @auth basic {{user}} {{pass}}":    {want: "# @auth basic {{user}} {{pass}}\n"},
-		"# @auth apikey query key {{token}}": {want: "# @auth apikey query key {{token}}\n"},
-		"# @auth X-Key {{token}}":            {want: "# @auth X-Key {{token}}\n"},
-		"# @auth none":                       {want: "# @auth none\n"},
-		"# @auth oauth2 token_url=http://a/t client_id=app client_secret={{pass}}": {
-			want: "# @auth oauth2 token_url=http://a/t client_id=app client_secret={{pass}}\n",
-		},
-		"# @ssh use=edge":                        {want: "# @ssh use=edge\n"},
-		"# @k8s use=dev":                         {want: "# @k8s use=dev\n"},
-		"# @auth file bearer {{token}}\n\n### r": {want: "# @auth bearer {{token}}\n"},
-		"# @tag none":                            {want: "GET http"},
+	const s, m = "tok-ABCDEF1234567890", "•••"
+	for lines, want := range map[string]string{
+		"# @tag none":  "",
+		"# @auth none": "# @auth none\n",
 
-		"# @auth bearer " + s:              {want: "# @auth bearer •••\n", missing: []string{"@auth"}},
-		"# @auth bearer a-{{token}}":       {want: "# @auth bearer •••\n", missing: []string{"@auth"}},
-		"# @auth basic ann " + s:           {want: "# @auth basic ann •••\n", missing: []string{"@auth"}},
-		"# @auth digest ann " + s:          {want: "# @auth digest ann •••\n", missing: []string{"@auth"}},
-		"# @auth apikey header X-Key " + s: {want: "# @auth apikey header X-Key •••\n", missing: []string{"@auth"}},
-		"# @auth X-Key " + s:               {want: "# @auth X-Key •••\n", missing: []string{"@auth"}},
-		"# @auth oauth2 token_url=http://a/t password=" + s + " custom=" + s: {
-			want: "# @auth oauth2 token_url=http://a/t password=••• custom=•••\n", missing: []string{"@auth"},
-		},
-		`# @auth command argv=["echo","` + s + `"]`: {want: "# @auth command argv=•••\n", missing: []string{"@auth"}},
-		"# @auth file bearer " + s + "\n\n### r":    {want: "# @auth bearer •••\n", missing: []string{"@auth"}},
-		"# @auth global bearer " + s + "\n\n### r":  {want: "# @auth bearer •••\n", missing: []string{"@auth"}},
-		"# @ssh host=edge password=" + s:            {want: "# @ssh use=•••\n", missing: []string{"@ssh"}},
-		"# @ssh use=edge user=ann password=" + s:    {want: "# @ssh use=•••\n", missing: []string{"@ssh"}},
-		"# @k8s target=pod/a port=80 namespace=dev": {want: "# @k8s use=•••\n", missing: []string{"@k8s"}},
-		"# @ssh host=edge\n# @auth bearer " + s:     {want: "# @auth bearer •••\n# @ssh use=•••\n", missing: []string{"@auth", "@ssh"}},
+		"# @auth bearer " + s:                                                 "# @auth bearer •••\n",
+		"# @auth bearer {{token}}":                                            "# @auth bearer •••\n",
+		"# @auth bearer {{= vars.get(\"a\") ?? \"" + s + "\" }}":              "# @auth bearer •••\n",
+		"# @auth basic ann " + s:                                              "# @auth basic ••• •••\n",
+		"# @auth basic " + s + ` ""`:                                          "# @auth basic ••• •••\n",
+		"# @auth digest ann " + s:                                             "# @auth digest ••• •••\n",
+		"# @auth apikey header X-Key " + s:                                    "# @auth apikey header ••• •••\n",
+		"# @auth apikey query key {{token}}":                                  "# @auth apikey query ••• •••\n",
+		"# @auth X-Key " + s:                                                  "# @auth ••• •••\n",
+		"# @auth oauth2 token_url=http://a/t client_id=" + s + " custom=" + s: "# @auth oauth2 token_url=•••\n",
+		`# @auth command argv=["echo","` + s + `"]`:                           "# @auth command cmd=•••\n",
+		"# @auth use=ci header=X-Key":                                         "# @auth command cmd=•••\n",
+		"# @auth file bearer {{token}}\n\n### r":                              "# @auth bearer •••\n",
+		"# @auth global bearer " + s + "\n\n### r":                            "# @auth bearer •••\n",
+		"# @ssh use=edge":                                                     "# @ssh use=•••\n",
+		"# @ssh host=edge password=" + s:                                      "# @ssh use=•••\n",
+		"# @k8s use=dev":                                                      "# @k8s use=•••\n",
+		"# @k8s target=pod/a port=80":                                         "# @k8s use=•••\n",
+		"# @ssh host=a\n# @auth bearer " + s:                                  "# @auth bearer •••\n# @ssh use=•••\n",
 	} {
 		t.Run(lines, func(t *testing.T) {
-			got := savedText(t, lines+"\nGET http://127.0.0.1:1/x\n")
-			if !strings.HasPrefix(got, tt.want) || strings.Contains(got, s) {
-				t.Errorf("text = %q, want it to start with %q and hold no secret", got, tt.want)
+			const request = "GET http://127.0.0.1:1/x\n"
+			got := savedText(t, lines+"\n"+request)
+			if got != want+request+"\n" {
+				t.Errorf("text = %q, want %q before the request", got, want)
 			}
-			if missing := MissingFromHistory(got); !slices.Equal(missing, tt.missing) {
-				t.Errorf("missing = %q, want %q", missing, tt.missing)
+			if refused := len(MissingFromHistory(got)) > 0; refused != strings.Contains(want, m) {
+				t.Errorf("refused %v with %q", refused, got)
 			}
 			if doc := parser.Parse("", []byte(got)); len(doc.Errors) != 0 || len(doc.Requests) != 1 {
 				t.Errorf("the entry does not load: %v", doc.Errors)
@@ -83,5 +74,13 @@ func TestMissingFromHistoryNamesTheMaskedPart(t *testing.T) {
 		if got := MissingFromHistory(text); !slices.Equal(got, want) {
 			t.Errorf("%q: missing = %q, want %q", text, got, want)
 		}
+	}
+}
+
+func TestHistoryTextNilRequestRedactsSensitiveHeaders(t *testing.T) {
+	const secret = "tok-ABCDEF1234567890"
+	got := HistoryText(nil, "GET http://a/x\nAuthorization: Bearer "+secret+"\n")
+	if strings.Contains(got, secret) || !strings.Contains(got, "•••") {
+		t.Fatalf("HistoryText(nil, ...) = %q, want masked sensitive header", got)
 	}
 }

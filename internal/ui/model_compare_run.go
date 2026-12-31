@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -287,6 +288,7 @@ func (m *Model) consumeCompareRow(
 		Tests:          append([]scriptapi.TestResult(nil), msg.tests...),
 		ScriptErr:      msg.scriptErr,
 		RuntimeSecrets: append([]string(nil), msg.runtimeSecrets...),
+		Sent:           msg.executed,
 		RequestText:    state.requestText,
 		Canceled:       canceled,
 		Skipped:        msg.skipped,
@@ -468,6 +470,10 @@ func (m *Model) recordCompareHistory(state *compareState) tea.Cmd {
 		return nil
 	}
 
+	sent := baseReq
+	if len(state.results) > 0 {
+		sent = cmp.Or(state.results[0].Sent, baseReq)
+	}
 	entry := history.Entry{
 		ID:          history.NewID(),
 		ExecutedAt:  time.Now(),
@@ -478,7 +484,7 @@ func (m *Model) recordCompareHistory(state *compareState) tea.Cmd {
 		Description: strings.TrimSpace(baseReq.Metadata.Description),
 		Tags:        normalizedTags(baseReq.Metadata.Tags),
 		Status:      state.progressSummary(),
-		RequestText: rqeng.HistoryText(baseReq, rqeng.RenderRequestText(baseReq)),
+		RequestText: rqeng.HistoryText(sent, rqeng.RenderRequestText(baseReq)),
 		Compare:     &history.CompareEntry{},
 	}
 	entry.Environment = m.ws.active.Label()
@@ -527,8 +533,8 @@ func buildCompareHistoryResult(result compareResult) history.CompareResult {
 	if req != nil && strings.TrimSpace(entry.RequestText) == "" {
 		entry.RequestText = rqeng.RenderRequestText(req)
 	}
-	if req != nil {
-		entry.RequestText = rqeng.HistoryText(req, entry.RequestText)
+	if sent := cmp.Or(result.Sent, req); sent != nil {
+		entry.RequestText = rqeng.HistoryText(sent, entry.RequestText)
 	}
 
 	switch {
