@@ -11,6 +11,7 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/history"
+	httptarget "github.com/unkn0wn-root/resterm/internal/http/target"
 	"github.com/unkn0wn-root/resterm/internal/protocol/grpcx"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/redact"
@@ -86,10 +87,10 @@ func toFormatResult(res Result, sec redact.Set) runfmt.Result {
 	err, scriptErr := diag.Redact(res.Err, sec.Text), diag.Redact(res.ScriptErr, sec.Text)
 	out := runfmt.Result{
 		Kind:                 string(res.Kind),
-		Name:                 sec.Text(strings.TrimSpace(res.Name)),
+		Name:                 sec.Text(httptarget.RedactLogin(strings.TrimSpace(res.Name))),
 		Method:               sec.Text(strings.TrimSpace(res.Method)),
-		Target:               sec.Text(strings.TrimSpace(res.Target)),
-		EffectiveTarget:      sec.Text(strings.TrimSpace(res.EffectiveTarget)),
+		Target:               sec.Text(httptarget.RedactLogin(strings.TrimSpace(res.Target))),
+		EffectiveTarget:      sec.Text(httptarget.RedactLogin(strings.TrimSpace(res.EffectiveTarget))),
 		Environment:          strings.TrimSpace(res.Environment),
 		EnvironmentSelection: res.EnvironmentSelection,
 		Status:               resultStatusOf(res),
@@ -129,10 +130,10 @@ func toFormatResult(res Result, sec redact.Set) runfmt.Result {
 func toFormatStep(step StepResult, sec redact.Set) runfmt.Step {
 	err, scriptErr := diag.Redact(step.Err, sec.Text), diag.Redact(step.ScriptErr, sec.Text)
 	out := runfmt.Step{
-		Name:                 sec.Text(strings.TrimSpace(step.Name)),
+		Name:                 sec.Text(httptarget.RedactLogin(strings.TrimSpace(step.Name))),
 		Method:               sec.Text(strings.TrimSpace(step.Method)),
-		Target:               sec.Text(strings.TrimSpace(step.Target)),
-		EffectiveTarget:      sec.Text(strings.TrimSpace(step.EffectiveTarget)),
+		Target:               sec.Text(httptarget.RedactLogin(strings.TrimSpace(step.Target))),
+		EffectiveTarget:      sec.Text(httptarget.RedactLogin(strings.TrimSpace(step.EffectiveTarget))),
 		Environment:          strings.TrimSpace(step.Environment),
 		EnvironmentSelection: step.EnvironmentSelection,
 		Branch:               sec.Text(strings.TrimSpace(step.Branch)),

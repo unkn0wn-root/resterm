@@ -3,6 +3,7 @@ package ui
 import (
 	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -54,7 +55,8 @@ func (m *Model) responseMsgFromRunState(res engine.RequestResult, done bool) res
 		requestText:    res.RequestText,
 		sentExact:      res.SentExact,
 		withheld:       res.Withheld,
-		runtimeSecrets: append([]string(nil), res.RuntimeSecrets...),
+		runtimeSecrets: slices.Clone(res.RuntimeSecrets),
+		ownSecrets:     slices.Clone(res.OwnSecrets),
 		environment:    res.Environment,
 		selection:      res.Selection,
 		skipped:        res.Skipped,

@@ -50,18 +50,7 @@ func ReportResponse(
 		return nil
 	}
 
-	out := &runfmt.Response{Headers: make(http.Header, len(src)), BodySize: int64(len(body))}
-	for name, vals := range src {
-		mask := header.Sensitive(name) || header.CarriesCookie(name)
-		for _, v := range vals {
-			if mask {
-				v = redact.Mask
-			} else {
-				v = sec.Text(v)
-			}
-			out.Headers.Add(name, v)
-		}
-	}
+	out := &runfmt.Response{Headers: header.Redact(src, sec), BodySize: int64(len(body))}
 	for _, c := range caps {
 		out.Captures = append(out.Captures, runfmt.Capture{
 			Scope:  c.Scope.String(),

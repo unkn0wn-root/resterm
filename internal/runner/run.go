@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/unkn0wn-root/resterm/internal/engine"
-	rqeng "github.com/unkn0wn-root/resterm/internal/engine/request"
 	xplain "github.com/unkn0wn-root/resterm/internal/explain"
 	"github.com/unkn0wn-root/resterm/internal/history"
 	"github.com/unkn0wn-root/resterm/internal/protocol/grpcx"
@@ -359,7 +358,7 @@ func requestRunResult(req *restfile.Request, res engine.RequestResult, fallbackE
 		Trace:                traceResult(res.Response),
 		transcript:           bytes.Clone(res.Transcript),
 		secrets:              res.RuntimeSecrets,
-		own:                  rqeng.OwnSecrets(res.Executed, res.Response),
+		own:                  slices.Clone(res.OwnSecrets),
 		captures:             res.Captures,
 	}
 	if res.Explain != nil {
@@ -456,7 +455,7 @@ func compareStepResult(req *restfile.Request, row engine.CompareRow) StepResult 
 		Trace:                traceResult(row.Response),
 		transcript:           bytes.Clone(row.Transcript),
 		secrets:              row.RuntimeSecrets,
-		own:                  rqeng.OwnSecrets(row.Executed, row.Response),
+		own:                  slices.Clone(row.OwnSecrets),
 		captures:             row.Captures,
 	}
 	step.Failure = stepFailure(step)

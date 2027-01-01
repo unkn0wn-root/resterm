@@ -127,18 +127,20 @@ type RequestResult struct {
 	// capture error. Reports and history must omit it because it may contain secrets.
 	Withheld       LastResponse
 	RuntimeSecrets []string
-	Captures       []restfile.Variable
-	Environment    string
-	Selection      vars.Selection
-	Skipped        bool
-	SkipReason     string
-	Preview        bool
-	Explain        *xplain.Report
-	Warnings       []string
-	Timing         Timing
-	Compare        *CompareResult
-	Profile        *ProfileResult
-	Workflow       *WorkflowResult
+	// OwnSecrets are scoped to this request and its history entry.
+	OwnSecrets  []string
+	Captures    []restfile.Variable
+	Environment string
+	Selection   vars.Selection
+	Skipped     bool
+	SkipReason  string
+	Preview     bool
+	Explain     *xplain.Report
+	Warnings    []string
+	Timing      Timing
+	Compare     *CompareResult
+	Profile     *ProfileResult
+	Workflow    *WorkflowResult
 	// Checked means Response or GRPC is final, even if checks were canceled.
 	Checked bool
 }
@@ -192,15 +194,17 @@ type CompareRow struct {
 	ScriptErr   error
 	// RuntimeSecrets contains the values exposed while this row ran.
 	RuntimeSecrets []string
-	Captures       []restfile.Variable
-	Executed       *restfile.Request
-	RequestText    string
-	SentExact      bool
-	Skipped        bool
-	SkipReason     string
-	Canceled       bool
-	Success        bool
-	Duration       time.Duration
+	// OwnSecrets are scoped to this row's request and history entry.
+	OwnSecrets  []string
+	Captures    []restfile.Variable
+	Executed    *restfile.Request
+	RequestText string
+	SentExact   bool
+	Skipped     bool
+	SkipReason  string
+	Canceled    bool
+	Success     bool
+	Duration    time.Duration
 }
 
 type ProfileResult struct {

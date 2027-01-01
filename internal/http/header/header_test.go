@@ -197,3 +197,45 @@ func TestRedactLines(t *testing.T) {
 		t.Errorf("RedactLines allocates %v times for text with no sensitive header", n)
 	}
 }
+
+func TestSensitiveMetadata(t *testing.T) {
+	tests := []struct {
+		name string
+		want bool
+	}{
+		{name: "authorization", want: true},
+		{name: "authorization-bin", want: true},
+		{name: "X-API-Key-bin", want: true},
+		{name: "x-trace-bin", want: false},
+		{name: "-bin", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := SensitiveMetadata(tt.name); got != tt.want {
+				t.Fatalf("SensitiveMetadata(%q) = %t, want %t", tt.name, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRedact(t *testing.T) {
+	src := map[string][]string{
+		"authorization": {"Bearer tok"},
+		"x-api-key":     {"k1", "k2"},
+		"set-cookie":    {"sid=1"},
+		"x-trace":       {"val-s3cr3t-tok"},
+	}
+	got := Redact(src, redact.New("s3cr3t-tok"))
+	want := map[string][]string{
+		"Authorization": {redact.Mask},
+		"X-Api-Key":     {redact.Mask, redact.Mask},
+		"Set-Cookie":    {redact.Mask},
+		"X-Trace":       {"val-" + redact.Mask},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Redact() = %v, want %v", got, want)
+	}
+	if src["authorization"][0] != "Bearer tok" {
+		t.Fatal("Redact modified its input")
+	}
+}

@@ -12,7 +12,6 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/analysis"
 	"github.com/unkn0wn-root/resterm/internal/engine"
-	"github.com/unkn0wn-root/resterm/internal/engine/request"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	runfail "github.com/unkn0wn-root/resterm/internal/runx/fail"
 	"github.com/unkn0wn-root/resterm/internal/scriptapi"
@@ -226,7 +225,7 @@ func (a *ProfileAccumulator) Snapshot() ProfileSnapshot {
 func (a *ProfileAccumulator) addIter(e ProIterDone) {
 	res := e.Result
 	a.secrets.Add(res.RuntimeSecrets...)
-	a.own.Add(request.OwnSecrets(res.Executed, res.Response)...)
+	a.own.Add(res.OwnSecrets...)
 	if a.sent == nil && res.Executed != nil {
 		a.sent = res.Executed
 		a.sentText = res.RequestText

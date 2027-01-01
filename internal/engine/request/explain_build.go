@@ -1039,61 +1039,6 @@ func clipExplain(s string) string {
 	return strings.TrimSpace(string(rs[:explainClip])) + " ..."
 }
 
-func AuthSecretValues(auth *restfile.AuthSpec, res *vars.Resolver) []string {
-	if auth == nil || len(auth.Params) == 0 {
-		return nil
-	}
-	// raw expands a param as httpx.ResolveAuth does, without trimming.
-	raw := func(key string) string {
-		val := auth.Params[key]
-		if val == "" || res == nil || auth.Written {
-			return val
-		}
-		out, err := res.ExpandTemplates(val)
-		if err != nil {
-			return val
-		}
-		return out
-	}
-	expand := func(key string) string { return strings.TrimSpace(raw(key)) }
-
-	vals := make(map[string]struct{})
-	add := func(val string) {
-		if strings.TrimSpace(val) == "" {
-			return
-		}
-		vals[val] = struct{}{}
-	}
-
-	switch auth.Kind() {
-	case restfile.AuthBasic:
-		// Servers echo the credential the header sends, so it is a secret too.
-		if pass := raw("password"); strings.TrimSpace(pass) != "" {
-			add(strings.TrimSpace(pass))
-			add(httpx.BasicCredential(raw("username"), pass))
-		}
-	case restfile.AuthDigest:
-		add(expand("password"))
-	case restfile.AuthBearer:
-		add(expand("token"))
-	case restfile.AuthAPIKey, restfile.AuthHeader:
-		add(expand("value"))
-	case restfile.AuthOAuth2:
-		for _, key := range []string{"client_secret", "password", "refresh_token", "access_token"} {
-			add(expand(key))
-		}
-	}
-
-	if len(vals) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(vals))
-	for val := range vals {
-		out = append(out, val)
-	}
-	return out
-}
-
 func (e *Engine) prepareExplainAuthPreview(
 	doc *restfile.Document,
 	req *restfile.Request,

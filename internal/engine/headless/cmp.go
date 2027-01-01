@@ -113,6 +113,7 @@ func compareRow(meta core.RowMeta, out engine.RequestResult) engine.CompareRow {
 		Tests:          slices.Clone(out.Tests),
 		ScriptErr:      out.ScriptErr,
 		RuntimeSecrets: slices.Clone(out.RuntimeSecrets),
+		OwnSecrets:     slices.Clone(out.OwnSecrets),
 		Captures:       slices.Clone(out.Captures),
 		Executed:       out.Executed,
 		RequestText:    out.RequestText,
@@ -271,7 +272,7 @@ func (e *Engine) recordCompare(doc *restfile.Document, req *restfile.Request, ou
 		},
 	}
 	for _, row := range out.Rows {
-		ent.Secrets = append(ent.Secrets, request.OwnSecrets(row.Executed, row.Response)...)
+		ent.Secrets = append(ent.Secrets, row.OwnSecrets...)
 		rowText := cmp.Or(row.RequestText, fallback)
 		item := history.CompareResult{
 			Environment: row.Environment,

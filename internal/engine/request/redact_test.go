@@ -1,13 +1,18 @@
 package request
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/unkn0wn-root/resterm/internal/authcmd"
 	"github.com/unkn0wn-root/resterm/internal/engine"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
+	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/scriptapi"
 	"github.com/unkn0wn-root/resterm/internal/scripts"
 )
@@ -31,13 +36,13 @@ func TestRedactResult(t *testing.T) {
 			r.Err, r.Response.Status, r.Response.Body)
 	}
 	before := dump(res)
-	plain := redactResult(res, nil)
+	plain := redactResult(res)
 	if plain.Err != res.Err || plain.ScriptErr != res.ScriptErr || dump(plain) != before {
 		t.Errorf("redactResult without secrets changed the result:\n%s\n%s", before, dump(plain))
 	}
 
 	res.RuntimeSecrets = []string{leakedSecret}
-	out := redactResult(res, nil)
+	out := redactResult(res)
 	res.RuntimeSecrets = nil
 	if dump(res) != before {
 		t.Fatalf("redactResult changed its input:\n%s\n%s", before, dump(res))
@@ -65,5 +70,57 @@ func TestRedactResult(t *testing.T) {
 	}
 	if got := out.Stream.Summary["closeReason"]; got != "bye "+leakedSecret {
 		t.Errorf("stream summary closeReason = %v, want it raw", got)
+	}
+}
+
+func TestRedactResultUsesOwnSecrets(t *testing.T) {
+	res := engine.RequestResult{
+		Err:        errors.New("echoed " + leakedSecret),
+		OwnSecrets: []string{leakedSecret},
+	}
+	out := redactResult(res)
+	if strings.Contains(out.Err.Error(), leakedSecret) {
+		t.Fatalf("Err = %q, want OwnSecrets masked", out.Err.Error())
+	}
+}
+
+func TestCommandAndInjectedAuthSecretsDecodeBasicAndDigest(t *testing.T) {
+	cred := base64.StdEncoding.EncodeToString([]byte("alice:cmd-pass-123456"))
+	cmdSecs := CommandAuthSecrets(authcmd.Result{
+		Header: "Authorization",
+		Value:  "Basic " + cred,
+	})
+	for _, want := range []string{"Basic " + cred, cred, "cmd-pass-123456"} {
+		if !slices.Contains(cmdSecs, want) {
+			t.Errorf("CommandAuthSecrets() = %q, missing %q", cmdSecs, want)
+		}
+	}
+
+	before := &restfile.Request{}
+	afterBasic := &restfile.Request{
+		Headers: http.Header{"Authorization": {"Basic " + cred}},
+	}
+	injBasic := InjectedAuthSecrets(&restfile.AuthSpec{Type: restfile.AuthHeader}, before, afterBasic)
+	for _, want := range []string{"Basic " + cred, cred, "cmd-pass-123456"} {
+		if !slices.Contains(injBasic, want) {
+			t.Errorf("InjectedAuthSecrets(basic) = %q, missing %q", injBasic, want)
+		}
+	}
+
+	afterDigest := &restfile.Request{
+		Headers: http.Header{"Authorization": {`Digest username="alice", response="deadbeef12345678"`}},
+	}
+	injDigest := InjectedAuthSecrets(&restfile.AuthSpec{Type: restfile.AuthDigest}, before, afterDigest)
+	if !slices.Contains(injDigest, "deadbeef12345678") {
+		t.Errorf("InjectedAuthSecrets(digest) = %q, missing digest response token", injDigest)
+	}
+
+	// Already-resolved injected tokens that happen to contain {{ must still be masked.
+	afterBraces := &restfile.Request{
+		Headers: http.Header{"Authorization": {"Bearer tok{{literal}}"}},
+	}
+	injBraces := InjectedAuthSecrets(&restfile.AuthSpec{Type: restfile.AuthBearer}, before, afterBraces)
+	if !slices.Contains(injBraces, "tok{{literal}}") {
+		t.Errorf("InjectedAuthSecrets(braces) = %q, missing literal token", injBraces)
 	}
 }

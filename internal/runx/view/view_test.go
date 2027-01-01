@@ -1579,3 +1579,38 @@ func TestRenderSaysThatARequestWasSkipped(t *testing.T) {
 		t.Errorf("%q calls a request that was sent skipped", out)
 	}
 }
+
+func TestRenderMasksURLLogins(t *testing.T) {
+	const (
+		src = "https://alice:url-pass-98765432@origin.example.test/start"
+		eff = "https://bob:url-pass-11223344@final.example.test/end"
+	)
+	rep := &runner.Report{
+		Results: []runner.Result{{
+			Kind:            runner.ResultKindRequest,
+			Name:            src,
+			Method:          "GET",
+			Target:          src,
+			EffectiveTarget: eff,
+			Response:        &httpx.Response{Status: "200 OK", StatusCode: 200},
+		}},
+	}
+	out, err := Render(rep, Options{Mode: ModePretty})
+	if err != nil {
+		t.Fatalf("Render(): %v", err)
+	}
+	for _, leak := range []string{"alice", "bob", "url-pass-98765432", "url-pass-11223344"} {
+		if strings.Contains(out, leak) {
+			t.Fatalf("Render() leaked %q:\n%s", leak, out)
+		}
+	}
+	for _, want := range []string{
+		"Name: https://" + redact.Mask + ":" + redact.Mask + "@origin.example.test/start",
+		"Request: GET https://" + redact.Mask + ":" + redact.Mask + "@final.example.test/end",
+		"Source Target: https://" + redact.Mask + ":" + redact.Mask + "@origin.example.test/start",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("Render() missing %q:\n%s", want, out)
+		}
+	}
+}

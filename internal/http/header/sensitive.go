@@ -1,6 +1,9 @@
 package header
 
 import (
+	"maps"
+	"net/textproto"
+	"slices"
 	"strings"
 
 	"github.com/unkn0wn-root/resterm/internal/redact"
@@ -72,6 +75,26 @@ func Sensitive(name string) bool { return sensitive.Has(name) }
 func SensitiveMetadata(name string) bool {
 	key := identity(name)
 	return sensitive.Has(key) || sensitive.Has(strings.TrimSuffix(key, "-bin"))
+}
+
+// Redact returns a copy of src with canonical header keys and masked values.
+// Sensitive and cookie headers are replaced with redact.Mask; other values are
+// masked with sec.
+func Redact(src map[string][]string, sec redact.Set) map[string][]string {
+	out := make(map[string][]string, len(src))
+	for _, name := range slices.Sorted(maps.Keys(src)) {
+		key := textproto.CanonicalMIMEHeaderKey(name)
+		mask := Sensitive(name) || CarriesCookie(name)
+		for _, v := range src[name] {
+			if mask {
+				v = redact.Mask
+			} else {
+				v = sec.Text(v)
+			}
+			out[key] = append(out[key], v)
+		}
+	}
+	return out
 }
 
 // RedactLines masks the value of each line of text that names a sensitive header.

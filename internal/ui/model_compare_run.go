@@ -288,7 +288,8 @@ func (m *Model) consumeCompareRow(
 		Transcript:     append([]byte(nil), msg.transcript...),
 		Tests:          append([]scriptapi.TestResult(nil), msg.tests...),
 		ScriptErr:      msg.scriptErr,
-		RuntimeSecrets: append([]string(nil), msg.runtimeSecrets...),
+		RuntimeSecrets: slices.Clone(msg.runtimeSecrets),
+		OwnSecrets:     slices.Clone(msg.ownSecrets),
 		Sent:           msg.executed,
 		RequestText:    cmp.Or(msg.requestText, state.requestText),
 		SentExact:      msg.sentExact,
@@ -510,7 +511,7 @@ func (m *Model) recordCompareHistory(state *compareState) tea.Cmd {
 	results := make([]history.CompareResult, 0, len(state.results))
 	for _, res := range state.results {
 		secrets = append(secrets, res.RuntimeSecrets...)
-		entry.Secrets = append(entry.Secrets, rqeng.OwnSecrets(res.Sent, res.Response)...)
+		entry.Secrets = append(entry.Secrets, res.OwnSecrets...)
 		item := buildCompareHistoryResult(res)
 		if item.Duration > 0 {
 			totalDur += item.Duration

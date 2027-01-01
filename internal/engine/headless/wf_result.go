@@ -124,7 +124,7 @@ func makeStepRes(
 		sErr:    out.ScriptErr,
 		err:     out.Err,
 		secrets: out.RuntimeSecrets,
-		own:     request.OwnSecrets(out.Executed, out.Response),
+		own:     slices.Clone(out.OwnSecrets),
 		caps:    out.Captures,
 		execReq: request.CloneRequest(out.Executed),
 		reqText: out.RequestText,

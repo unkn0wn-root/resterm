@@ -57,6 +57,7 @@ type responseMsg struct {
 	sentExact      bool
 	withheld       engine.LastResponse
 	runtimeSecrets []string
+	ownSecrets     []string
 	environment    string
 	selection      vars.Selection
 	skipped        bool

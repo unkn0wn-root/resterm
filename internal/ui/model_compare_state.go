@@ -31,14 +31,16 @@ type compareResult struct {
 	ScriptErr   error
 	// RuntimeSecrets contains the values exposed while this row ran.
 	RuntimeSecrets []string
-	Request        *restfile.Request
-	Sent           *restfile.Request
-	RequestText    string
-	SentExact      bool
-	Canceled       bool
-	Skipped        bool
-	SkipReason     string
-	Duration       time.Duration
+	// OwnSecrets are scoped to this row's history entry.
+	OwnSecrets  []string
+	Request     *restfile.Request
+	Sent        *restfile.Request
+	RequestText string
+	SentExact   bool
+	Canceled    bool
+	Skipped     bool
+	SkipReason  string
+	Duration    time.Duration
 }
 
 func (m *Model) resetCompareState() {

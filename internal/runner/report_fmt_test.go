@@ -653,6 +653,45 @@ func TestReportModelMasksEveryField(t *testing.T) {
 	}
 }
 
+func TestReportModelAndArtifactsRedactURLLogins(t *testing.T) {
+	const raw = "https://alice:url-pass-98765432@example.test/v1"
+	const want = "https://" + redact.Mask + ":" + redact.Mask + "@example.test/v1"
+	rep := &Report{
+		secrets: redact.New("url-pass-98765432"),
+		Results: []Result{{
+			Kind:            ResultKindWorkflow,
+			Name:            raw,
+			Method:          "GET",
+			Target:          raw,
+			EffectiveTarget: raw,
+			Steps: []StepResult{{
+				Name:            raw,
+				Method:          "GET",
+				Target:          raw,
+				EffectiveTarget: raw,
+			}},
+		}},
+	}
+
+	got := ReportModel(rep)
+	res := got.Results[0]
+	if res.Name != want || res.Target != want || res.EffectiveTarget != want {
+		t.Fatalf("result URLs = (%q, %q, %q), want %q", res.Name, res.Target, res.EffectiveTarget, want)
+	}
+	step := res.Steps[0]
+	if step.Name != want || step.Target != want || step.EffectiveTarget != want {
+		t.Fatalf("step URLs = (%q, %q, %q), want %q", step.Name, step.Target, step.EffectiveTarget, want)
+	}
+	if name := resultName(rep.Results[0], rep.secrets); strings.Contains(name, "alice") ||
+		strings.Contains(name, "url-pass") {
+		t.Fatalf("resultName() leaked URL login: %q", name)
+	}
+	if name := stepName(rep.Results[0].Steps[0], rep.secrets); strings.Contains(name, "alice") ||
+		strings.Contains(name, "url-pass") {
+		t.Fatalf("stepName() leaked URL login: %q", name)
+	}
+}
+
 func BenchmarkReportModel(b *testing.B) {
 	var secs []string
 	for i := range 20 {

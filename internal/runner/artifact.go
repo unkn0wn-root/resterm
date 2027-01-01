@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	httptarget "github.com/unkn0wn-root/resterm/internal/http/target"
 	"github.com/unkn0wn-root/resterm/internal/redact"
 	"github.com/unkn0wn-root/resterm/internal/str"
 )
@@ -168,11 +169,11 @@ func streamArtifactSlug(name string) string {
 
 // Mask before the cut, so no part of a secret reaches a file name.
 func resultName(item Result, sec redact.Set) string {
-	name := sec.Text(item.Name)
+	name := sec.Text(httptarget.RedactLogin(item.Name))
 	if name != "" {
 		return name
 	}
-	target := sec.Text(item.Target)
+	target := sec.Text(httptarget.RedactLogin(item.Target))
 	if target == "" {
 		return "<unnamed>"
 	}
@@ -183,14 +184,14 @@ func resultName(item Result, sec redact.Set) string {
 }
 
 func stepName(step StepResult, sec redact.Set) string {
-	name := sec.Text(step.Name)
+	name := sec.Text(httptarget.RedactLogin(step.Name))
 	if name != "" {
 		return name
 	}
 	if env := step.Environment; env != "" {
 		return env
 	}
-	target := sec.Text(step.Target)
+	target := sec.Text(httptarget.RedactLogin(step.Target))
 	if target != "" {
 		return target
 	}

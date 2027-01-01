@@ -11,7 +11,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/unkn0wn-root/resterm/internal/engine/core"
-	rqeng "github.com/unkn0wn-root/resterm/internal/engine/request"
 	xplain "github.com/unkn0wn-root/resterm/internal/explain"
 	"github.com/unkn0wn-root/resterm/internal/history"
 	"github.com/unkn0wn-root/resterm/internal/parser"
@@ -432,6 +431,7 @@ func workflowResultFromRun(step restfile.WorkflowStep, evt core.WfStepDone, dur 
 		Tests:      append([]scriptapi.TestResult(nil), res.Tests...),
 		ScriptErr:  res.ScriptErr,
 		Err:        res.Err,
+		OwnSecrets: slices.Clone(res.OwnSecrets),
 	}
 	if out.Status == "" && (out.Stream != nil || len(out.Transcript) > 0) {
 		out.Status = cmp.Or(strings.TrimSpace(streamSummaryText(res.Stream)), "stream completed")
@@ -672,7 +672,7 @@ func (m *Model) recordWorkflowHistory(state *workflowState, summary, report stri
 		Tags:        normalizedTags(state.workflow.Tags),
 	}
 	for _, res := range state.results {
-		entry.Secrets = append(entry.Secrets, rqeng.OwnSecrets(res.Req, res.HTTP)...)
+		entry.Secrets = append(entry.Secrets, res.OwnSecrets...)
 	}
 	if entry.RequestName == "" {
 		entry.RequestName = "Workflow"

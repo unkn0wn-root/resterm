@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -113,12 +114,13 @@ func (m *Model) recordRunHistory(msg responseMsg) tea.Cmd {
 	}
 	switch {
 	case msg.skipped:
-		return m.recordSkippedHistory(
+		return m.recordSkippedHistoryExact(
 			msg.executed,
 			msg.requestText,
 			msg.environment,
 			msg.skipReason,
 			msg.selection,
+			msg.ownSecrets,
 			msg.runtimeSecrets...,
 		)
 	case msg.grpc != nil:
@@ -129,6 +131,7 @@ func (m *Model) recordRunHistory(msg responseMsg) tea.Cmd {
 			msg.sentExact,
 			msg.environment,
 			msg.selection,
+			msg.ownSecrets,
 			msg.runtimeSecrets...,
 		)
 	default:
@@ -139,6 +142,7 @@ func (m *Model) recordRunHistory(msg responseMsg) tea.Cmd {
 			msg.sentExact,
 			msg.environment,
 			msg.selection,
+			msg.ownSecrets,
 			msg.runtimeSecrets...,
 		)
 	}
@@ -746,7 +750,16 @@ func (m *Model) recordHTTPHistory(
 	sel vars.Selection,
 	secrets ...string,
 ) tea.Cmd {
-	return m.recordHTTPHistoryExact(resp, req, requestText, false, environment, sel, secrets...)
+	return m.recordHTTPHistoryExact(
+		resp,
+		req,
+		requestText,
+		false,
+		environment,
+		sel,
+		rqeng.OwnSecrets(req, resp),
+		secrets...,
+	)
 }
 
 func (m *Model) recordHTTPHistoryExact(
@@ -756,6 +769,7 @@ func (m *Model) recordHTTPHistoryExact(
 	sentExact bool,
 	environment string,
 	sel vars.Selection,
+	ownSecrets []string,
 	secrets ...string,
 ) tea.Cmd {
 	if resp == nil || req == nil {
@@ -797,7 +811,7 @@ func (m *Model) recordHTTPHistoryExact(
 		SentExact:   sentExact,
 		Description: desc,
 		Tags:        tags,
-		Secrets:     rqeng.OwnSecrets(req, resp),
+		Secrets:     slices.Clone(ownSecrets),
 	}
 	entry.Trace = history.NewTraceSummary(resp.Timeline, resp.TraceReport)
 	return m.appendHistory(entry, secrets...)
@@ -807,6 +821,24 @@ func (m *Model) recordSkippedHistory(
 	req *restfile.Request,
 	requestText, environment, reason string,
 	sel vars.Selection,
+	secrets ...string,
+) tea.Cmd {
+	return m.recordSkippedHistoryExact(
+		req,
+		requestText,
+		environment,
+		reason,
+		sel,
+		rqeng.OwnSecrets(req, nil),
+		secrets...,
+	)
+}
+
+func (m *Model) recordSkippedHistoryExact(
+	req *restfile.Request,
+	requestText, environment, reason string,
+	sel vars.Selection,
+	ownSecrets []string,
 	secrets ...string,
 ) tea.Cmd {
 	if req == nil {
@@ -843,7 +875,7 @@ func (m *Model) recordSkippedHistory(
 		RequestText: rqeng.HistoryText(req, requestText),
 		Description: desc,
 		Tags:        tags,
-		Secrets:     rqeng.OwnSecrets(req, nil),
+		Secrets:     slices.Clone(ownSecrets),
 	}
 	return m.appendHistory(entry, secrets...)
 }
@@ -865,7 +897,16 @@ func (m *Model) recordGRPCHistory(
 	sel vars.Selection,
 	secrets ...string,
 ) tea.Cmd {
-	return m.recordGRPCHistoryExact(resp, req, requestText, false, environment, sel, secrets...)
+	return m.recordGRPCHistoryExact(
+		resp,
+		req,
+		requestText,
+		false,
+		environment,
+		sel,
+		rqeng.OwnSecrets(req, nil),
+		secrets...,
+	)
 }
 
 func (m *Model) recordGRPCHistoryExact(
@@ -875,6 +916,7 @@ func (m *Model) recordGRPCHistoryExact(
 	sentExact bool,
 	environment string,
 	sel vars.Selection,
+	ownSecrets []string,
 	secrets ...string,
 ) tea.Cmd {
 	if resp == nil || req == nil {
@@ -907,7 +949,7 @@ func (m *Model) recordGRPCHistoryExact(
 		SentExact:   sentExact,
 		Description: desc,
 		Tags:        tags,
-		Secrets:     rqeng.OwnSecrets(req, nil),
+		Secrets:     slices.Clone(ownSecrets),
 	}
 	return m.appendHistory(entry, secrets...)
 }

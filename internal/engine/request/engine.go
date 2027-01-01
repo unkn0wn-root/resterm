@@ -202,11 +202,13 @@ func (e *Engine) ExecuteWith(
 	res.Timing = requestTiming(start, end, res)
 	res.Err = withSource(res.Err, doc)
 	res.RuntimeSecrets = e.secretValues(doc, res.Executed, env, res.RuntimeSecrets...)
+	own := OwnSecrets(cmp.Or(res.Executed, req), res.Response)
 	if opt.Record {
 		e.record(doc, req, runResult{
 			Response:       res.Response,
 			GRPC:           res.GRPC,
 			RuntimeSecrets: res.RuntimeSecrets,
+			OwnSecrets:     own,
 			RequestText:    res.RequestText,
 			SentExact:      res.SentExact,
 			Env:            env,
@@ -218,9 +220,10 @@ func (e *Engine) ExecuteWith(
 	}
 	e.store(res)
 	out := toResult(res)
+	out.OwnSecrets = slices.Clone(own)
 	out.Warnings = x.warnings
 	out.Captures = x.caps
-	return redactResult(out, OwnSecrets(res.Executed, res.Response)), nil
+	return redactResult(out), nil
 }
 
 // ClearLast resets last when a workflow step fails before sending a request.
