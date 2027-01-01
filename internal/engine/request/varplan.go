@@ -70,18 +70,12 @@ type variablePlan struct {
 	layers  []variableLayer
 	sec     secrecy
 	secrets *vars.Secrets
+	draws   vars.Draws
 }
 
 type execVars struct {
 	RunScope
 	scripts vars.NameMap[string]
-}
-
-// declKey names an authored declaration by its source, name, and text.
-type declKey struct {
-	source variableSource
-	name   string
-	text   string
 }
 
 type varSources struct {
@@ -110,6 +104,7 @@ func (e *Engine) layerPlan(src varSources, env vars.ResolvedEnv, consts []variab
 		layers:  make([]variableLayer, 0, len(sourceTable)),
 		sec:     src.sec,
 		secrets: src.run.Secrets,
+		draws:   src.run.Draws,
 	}
 	plan.add(sourceConst, consts)
 	plan.addLiteral(sourceScript, src.run.scripts)
@@ -201,21 +196,25 @@ func layerProvider(t sourceTraits, vals vars.NameMap[vars.Value]) vars.Provider 
 func (p variablePlan) resolver() *vars.Resolver {
 	res := vars.NewResolver(p.providers()...)
 	res.SetSecrets(p.secrets)
+	res.SetDraws(p.draws)
 	return res
 }
 
-// Scripts should see ordinary nested references resolved just as templates do.
-// Dynamic helpers and expressions are evaluated later, after pre-request
-// scripts have run.
+// Leave {{= ... }} expressions as text for pre-request scripts.
 func (p variablePlan) values() map[string]string {
-	out, _ := p.scriptValues()
+	out, _ := p.read((*vars.Resolver).ResolveScript)
 	return out
 }
 
-// pending holds the names left unexpanded, so an expression can resolve them
-// when it reads them. A plan without secrets has none, since it could not
-// resolve a name that uses one.
+// Defer expansion until an expression reads the name. Redacted plans
+// skip this lookup because it could expose a secret.
 func (p variablePlan) scriptValues() (map[string]string, vars.NameMap[struct{}]) {
+	return p.read((*vars.Resolver).ResolveDeferred)
+}
+
+func (p variablePlan) read(
+	expand func(*vars.Resolver, string) (string, bool, error),
+) (map[string]string, vars.NameMap[struct{}]) {
 	var seen vars.NameMap[vars.Value]
 	var pending vars.NameMap[struct{}]
 	var res *vars.Resolver
@@ -235,14 +234,11 @@ func (p variablePlan) scriptValues() (map[string]string, vars.NameMap[struct{}])
 				if res == nil {
 					res = p.resolver()
 				}
-				expanded, err := res.ExpandTemplatesDeferred(val.Text)
-				if err == nil && val.Old == nil {
-					val.Text = expanded
+				text, _, err := expand(res, name)
+				if err == nil {
+					val.Text = text
 				}
-				// Helpers and expressions run with the request, so an expression
-				// that reads this name must get the value that was sent.
-				// Self-references need the variable name to find its previous value.
-				if p.sec == keepSecrets && (err != nil || val.Old != nil || vars.HasPlaceholder(expanded)) {
+				if p.sec == keepSecrets && (err != nil || vars.HasPlaceholder(text)) {
 					pending.Set(name, struct{}{})
 				}
 			}
@@ -361,50 +357,15 @@ func entries(source variableSource, src varSources, refs *vars.EnvRefs) []variab
 		if src.sec == omitSecrets && d.secret && !isEnvRef(d.authored, d.text) {
 			continue
 		}
-		text := d.text
-		if pinned, ok := src.run.helpers[declKey{source: source, name: d.name, text: d.text}]; ok && d.authored {
-			text = pinned
-		}
-		val := vars.Value{Text: text, Final: !d.authored, Old: d.old}
+		val := vars.Value{Text: d.text, Final: !d.authored, Old: d.old}
 		switch {
 		case d.err != nil:
 			val = vars.Value{Missing: true, Err: d.err}
 		case source.traits().allowsEnvRef:
-			val = declaredValue(refs, d.authored, text)
+			val = declaredValue(refs, d.authored, d.text)
 		}
 		val.Secret = d.secret
 		out = append(out, variableEntry{name: d.name, val: val})
-	}
-	return out
-}
-
-// pinHelpers renders the dynamic helpers in each authored declaration once. The
-// ones that src already holds keep their value. References stay as written, so
-// they still read later script writes. An env: reference is left alone because
-// its name may not hold a helper.
-func (e *Engine) pinHelpers(src varSources) map[declKey]string {
-	res := vars.NewResolver(e.buildVariablePlan(src).providers()...)
-	out := maps.Clone(src.run.helpers)
-	for i, t := range sourceTable {
-		source := variableSource(i)
-		// Constants are pinned once per document in constEntries.
-		if !t.template || source == sourceConst {
-			continue
-		}
-		for _, d := range declarations(source, src) {
-			key := declKey{source: source, name: d.name, text: d.text}
-			if _, ok := out[key]; ok {
-				continue
-			}
-			text, ok := renderHelpers(res, d)
-			if !ok {
-				continue
-			}
-			if out == nil {
-				out = make(map[declKey]string)
-			}
-			out[key] = text
-		}
 	}
 	return out
 }

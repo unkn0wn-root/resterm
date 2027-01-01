@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"sync"
+	"time"
 )
 
 const (
@@ -45,8 +46,11 @@ type EvalConfig struct {
 	BaseDir     string
 	ReadFile    func(string) ([]byte, error)
 	AllowRandom bool
-	Site        string
-	MaxSteps    int
+	// UUID and Now override script built-ins. Timeouts use the system clock.
+	UUID     func() (string, error)
+	Now      func() time.Time
+	Site     string
+	MaxSteps int
 }
 
 // EngOption configures an evaluator.
@@ -163,6 +167,11 @@ func (e *Eng) prepare(ctx context.Context, cfg EvalConfig, pos Pos) (*Ctx, *Env,
 	// Keep module loading on the engine budget; its results are cached.
 	if cfg.MaxSteps > 0 {
 		cx.Lim.MaxSteps = cfg.MaxSteps
+	}
+	// Load modules first so cached exports don't depend on the caller's overrides.
+	cx.UUID = cfg.UUID
+	if cfg.Now != nil {
+		cx.Now = cfg.Now
 	}
 	return cx, env, err
 }

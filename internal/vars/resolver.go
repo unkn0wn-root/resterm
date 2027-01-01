@@ -50,10 +50,9 @@ type ExprPos = diag.Pos
 // Lookup reads a variable and reports whether it exists.
 type Lookup func(name string) (string, bool, error)
 
-// ExprEval evaluates a {{= expr}} template.
-// look resolves names in the current expansion and detects cycles.
-// It skips variables available only to templates.
-type ExprEval func(expr string, pos ExprPos, look Lookup) (string, error)
+// ExprEval evaluates a {{= expr}} template. The lookup detects cycles and skips
+// template-only variables. The draw replays UUIDs and timestamps for declarations.
+type ExprEval func(expr string, pos ExprPos, look Lookup, draw *Draw) (string, error)
 
 // Expansion is the result of rendering one template input. Lenient rendering
 // preserves undefined placeholders in Value and reports their presence here.
@@ -70,6 +69,7 @@ type Resolver struct {
 	lenient   bool
 	memo      *memoStore
 	secrets   *Secrets
+	draws     Draws
 }
 
 // memoStore lives behind a pointer so derived resolvers share pinned values
@@ -106,7 +106,11 @@ const (
 	// expandKeepHelpers resolves variables and expressions. A helper stays as
 	// written, since each render of it makes a new value.
 	expandKeepHelpers
+	// expandScript leaves expressions and invalid helpers as literal text.
+	expandScript
 )
+
+func (m expandMode) keepsHelpers() bool { return m == expandKeepHelpers || m == expandScript }
 
 var errDeferred = errors.New("deferred placeholder")
 
@@ -118,6 +122,15 @@ type expandState struct {
 	names map[variableKey]bool
 	stack []string
 	last  variableKey
+}
+
+// Inline placeholders generate fresh values on each render. In a
+// declaration, the byte offset distinguishes repeated placeholders.
+func (r *Resolver) draw(st *expandState, off int) *Draw {
+	if st == nil {
+		return nil
+	}
+	return r.draws.at(drawKey{variable: st.last, off: off})
 }
 
 func (st *expandState) expanding(key variableKey) bool {
@@ -171,6 +184,16 @@ func (r *Resolver) Resolve(name string) (string, bool, error) {
 // ResolveExpr is Resolve for expressions. It skips template-only providers.
 func (r *Resolver) ResolveExpr(name string) (string, bool, error) {
 	return r.resolve(name, exprReach, r.exprPos, expandAll, nil)
+}
+
+// ResolveDeferred expands references but leaves helpers and expressions intact.
+func (r *Resolver) ResolveDeferred(name string) (string, bool, error) {
+	return r.resolve(name, exprReach, r.exprPos, expandDeferred, nil)
+}
+
+// ResolveScript expands declared helpers and leaves expressions as text.
+func (r *Resolver) ResolveScript(name string) (string, bool, error) {
+	return r.resolve(name, exprReach, r.exprPos, expandScript, nil)
 }
 
 // A missing result still wins provider lookup, preventing fallthrough.
@@ -429,10 +452,6 @@ func (r *Resolver) ExpandTemplatesStatic(input string) (string, error) {
 	return CompileTemplate(input).render(r, r.exprPos, nil, expandStatic, nil)
 }
 
-func (r *Resolver) ExpandTemplatesDeferred(input string) (string, error) {
-	return CompileTemplate(input).render(r, r.exprPos, nil, expandDeferred, nil)
-}
-
 func (r *Resolver) ExpandTemplatesKeepHelpers(input string) (string, error) {
 	return CompileTemplate(input).render(r, r.exprPos, nil, expandKeepHelpers, nil)
 }
@@ -451,6 +470,11 @@ func (r *Resolver) SetTrace(tr *Trace) {
 // alone does not show the value if it holds a template.
 func (r *Resolver) SetSecrets(s *Secrets) {
 	r.secrets = s
+}
+
+// SetDraws shares generated values with other resolvers using d.
+func (r *Resolver) SetDraws(d Draws) {
+	r.draws = d
 }
 
 func (r *Resolver) SetExprEval(fn ExprEval) {
@@ -485,6 +509,7 @@ func replaces(err, firstErr error) bool {
 // placeholder cannot be resolved and callers keep it as literal text.
 func (r *Resolver) resolveName(
 	name string,
+	off int,
 	pos ExprPos,
 	mode expandMode,
 	st *expandState,
@@ -493,7 +518,7 @@ func (r *Resolver) resolveName(
 		switch mode {
 		case expandStatic:
 			return "", fmt.Errorf("expressions not allowed")
-		case expandDeferred, expandHelpers:
+		case expandDeferred, expandHelpers, expandScript:
 			return "", errDeferred
 		}
 		expr := strings.TrimSpace(name[1:])
@@ -505,7 +530,7 @@ func (r *Resolver) resolveName(
 		}
 		return r.expr(expr, pos, func(n string) (string, bool, error) {
 			return r.resolve(n, exprReach, pos, mode, st)
-		})
+		}, r.draw(st, off))
 	}
 	if mode == expandHelpers {
 		if !strings.HasPrefix(name, "$") {
@@ -520,7 +545,8 @@ func (r *Resolver) resolveName(
 		}
 		return value, err
 	}
-	if mode == expandAll && strings.HasPrefix(name, "$") {
+	draw := r.draw(st, off)
+	if strings.HasPrefix(name, "$") && (mode == expandAll || draw != nil && mode.keepsHelpers()) {
 		value, ok, err := r.resolve(name, templateReach, pos, mode, st)
 		if err != nil {
 			return "", err
@@ -530,7 +556,10 @@ func (r *Resolver) resolveName(
 		}
 		// A name no helper claims falls through and is reported as undefined.
 		// Anything else is a misused helper, worth saying so.
-		built, err := dynamic.Resolve(name)
+		built, err := draw.Helper(name)
+		if err != nil && mode.keepsHelpers() {
+			return "", errDeferred
+		}
 		if err == nil {
 			r.traceVar(ResolveTrace{
 				Name:    name,
@@ -552,7 +581,7 @@ func (r *Resolver) resolveName(
 	if ok {
 		return value, nil
 	}
-	if (mode == expandDeferred || mode == expandKeepHelpers) && strings.HasPrefix(name, "$") {
+	if (mode == expandDeferred || mode.keepsHelpers()) && strings.HasPrefix(name, "$") {
 		return "", errDeferred
 	}
 	r.traceVar(ResolveTrace{Name: name, Missing: true, Uses: 1})

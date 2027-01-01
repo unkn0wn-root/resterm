@@ -320,7 +320,7 @@ func (e *Engine) ExprEvalWithOptions(
 	prepare := sync.OnceValues(func() (rtshost.PreparedScope, error) {
 		return prepareScope(in.Env, in.globals, secrets)
 	})
-	return func(expr string, pos vars.ExprPos, look vars.Lookup) (string, error) {
+	return func(expr string, pos vars.ExprPos, look vars.Lookup, draw *vars.Draw) (string, error) {
 		prep, err := prepare()
 		if err != nil {
 			return "", err
@@ -341,6 +341,7 @@ func (e *Engine) ExprEvalWithOptions(
 		if err != nil {
 			return "", err
 		}
+		rt.UUID, rt.Now = draw.UUID, draw.Now
 		at := in.file.Pos(pos.Line, pos.Col)
 		if at.Path() != pos.Path {
 			at = docFile(in.Doc, pos.Path).Pos(pos.Line, pos.Col)

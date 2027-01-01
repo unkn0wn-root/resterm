@@ -127,6 +127,8 @@ func evalConfig(st *evalState) rts.EvalConfig {
 		BaseDir:     rt.BaseDir,
 		ReadFile:    rt.ReadFile,
 		AllowRandom: rt.AllowRandom,
+		UUID:        rt.UUID,
+		Now:         rt.Now,
 		Site:        rt.Site,
 	}
 	return cfg

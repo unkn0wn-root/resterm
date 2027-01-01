@@ -300,7 +300,7 @@ func (t Template) renderResult(
 		if locate != nil && seg.name[0] == '=' {
 			at = t.exprPos(seg, off, pos, locate)
 		}
-		value, err := r.resolveName(seg.name, at, mode, st)
+		value, err := r.resolveName(seg.name, off, at, mode, st)
 		if errors.Is(err, errDeferred) {
 			return seg.text
 		}

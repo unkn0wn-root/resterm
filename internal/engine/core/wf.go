@@ -216,7 +216,13 @@ func (r *wfRun) runReqStep(
 		return r.failStep(ctx, step, req, branch, diag.WrapAs(diag.ClassScript, err, directive.ForEach.Tag()))
 	}
 
-	sv, err := r.stepScope(ctx, step, req, loopItem{}, spec != nil)
+	draws := vars.NewDraws()
+	var sv stepValues
+	if spec != nil {
+		sv.scope, err = r.loopScope(ctx, step, req, draws)
+	} else {
+		sv, err = r.stepScope(ctx, step, req, loopItem{}, draws)
+	}
 	if err != nil {
 		return r.failStep(ctx, step, req, branch, err)
 	}
@@ -294,6 +300,10 @@ func (r *wfRun) runReqStep(
 	reqKey, wfKey := restfile.WorkflowVarKeys(spec.Var, r.pl.WfVars)
 	at := r.doc.At(req, spec.Line)
 	for i, item := range items {
+		// The first item shares any values generated while resolving @run var.
+		if i > 0 {
+			draws = draws.Next()
+		}
 		itemStr, err := r.dep.ValueString(ctx, at, item)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -319,7 +329,7 @@ func (r *wfRun) runReqStep(
 
 		loc := rts.Local(spec.Var, item)
 		text := vars.CollectNames(map[string]string{wfKey: itemStr, reqKey: itemStr})
-		loop, err := r.stepScope(ctx, step, req, loopItem{text: text, locals: loc}, false)
+		loop, err := r.stepScope(ctx, step, req, loopItem{text: text, locals: loc}, draws)
 		if err != nil {
 			return r.failStep(ctx, step, req, branch, err)
 		}
@@ -411,11 +421,12 @@ func (r *wfRun) runIf(ctx context.Context, step restfile.WorkflowStep) (bool, er
 		})
 	}
 
-	sv, err := r.stepScope(ctx, step, nil, loopItem{}, false)
+	draws := vars.NewDraws()
+	sc, err := r.branchScope(step, draws)
 	if err != nil {
 		return r.failStep(ctx, step, nil, "", err)
 	}
-	br, err := r.selectIfBranch(ctx, step, sv.scope)
+	br, err := r.selectIfBranch(ctx, step, sc)
 	if err != nil {
 		return r.failStep(ctx, step, nil, "", err)
 	}
@@ -434,7 +445,7 @@ func (r *wfRun) runIf(ctx context.Context, step restfile.WorkflowStep) (bool, er
 			Err: fmt.Errorf("request %s not found", branch),
 		})
 	}
-	return r.runBranch(ctx, step, req, branch, sv.scope)
+	return r.runBranch(ctx, step, req, branch, draws)
 }
 
 func (r *wfRun) runSwitch(ctx context.Context, step restfile.WorkflowStep) (bool, error) {
@@ -448,11 +459,12 @@ func (r *wfRun) runSwitch(ctx context.Context, step restfile.WorkflowStep) (bool
 		})
 	}
 
-	sv, err := r.stepScope(ctx, step, nil, loopItem{}, false)
+	draws := vars.NewDraws()
+	sc, err := r.branchScope(step, draws)
 	if err != nil {
 		return r.failStep(ctx, step, nil, "", err)
 	}
-	sel, err := r.selectSwitchCase(ctx, step, sv.scope)
+	sel, err := r.selectSwitchCase(ctx, step, sc)
 	if err != nil {
 		return r.failStep(ctx, step, nil, "", err)
 	}
@@ -471,30 +483,23 @@ func (r *wfRun) runSwitch(ctx context.Context, step restfile.WorkflowStep) (bool
 			Err: fmt.Errorf("request %s not found", branch),
 		})
 	}
-	return r.runBranch(ctx, step, req, branch, sv.scope)
+	return r.runBranch(ctx, step, req, branch, draws)
 }
 
-// runBranch runs the request that a condition chose. The condition saw the
-// defaults without a request, so the ones that need it are worked out again. The
-// others keep the value the condition saw, which can be a random one.
+// runBranch runs the request that a condition chose. draws holds what the
+// condition read.
 func (r *wfRun) runBranch(
 	ctx context.Context,
 	step restfile.WorkflowStep,
 	req *restfile.Request,
 	branch string,
-	sc request.RunScope,
+	draws vars.Draws,
 ) (bool, error) {
-	// The request brings declared helpers of its own.
-	sc = r.dep.PinHelpers(r.doc, req, r.pl.Run.Env, sc)
-	written := r.writtenScope(step, loopItem{})
-	for _, name := range r.dep.NeedsRequest(ctx, r.doc, req, r.pl.Run.Env, written) {
-		val, _ := written.Overlay.Get(name)
-		sc.Overlay.Set(name, val)
-	}
-	if _, err := r.resolve(ctx, step, req, &sc, rts.Locals{}, false); err != nil {
+	sv, err := r.stepScope(ctx, step, req, loopItem{}, draws)
+	if err != nil {
 		return r.failStep(ctx, step, req, branch, err)
 	}
-	out, err := r.executeStepRequest(ctx, step, req, branch, 0, 0, sc, rts.Locals{})
+	out, err := r.executeStepRequest(ctx, step, req, branch, 0, 0, sv.scope, rts.Locals{})
 	if err != nil {
 		return false, err
 	}
@@ -554,8 +559,8 @@ func (r *wfRun) commitWorkflowVars(vals vars.NameMap[vars.Value]) {
 
 // writtenScope holds the vars.* of a step before anything is worked out. Loop
 // items override step values, which override workflow defaults.
-func (r *wfRun) writtenScope(step restfile.WorkflowStep, item loopItem) request.RunScope {
-	sc := request.RunScope{Overlay: r.vars.Clone(), RunVars: r.wfRunVars.vals, Secrets: r.secrets}
+func (r *wfRun) writtenScope(step restfile.WorkflowStep, item loopItem, draws vars.Draws) request.RunScope {
+	sc := request.RunScope{Overlay: r.vars.Clone(), RunVars: r.wfRunVars.vals, Secrets: r.secrets, Draws: draws}
 	for name, text := range item.text.All() {
 		// A loop item can contain literal template syntax from a response.
 		sc.Overlay.Set(name, vars.Value{Text: text, Final: true})
@@ -578,6 +583,38 @@ func (r *wfRun) writtenScope(step restfile.WorkflowStep, item loopItem) request.
 	return sc
 }
 
+func (r *wfRun) branchScope(step restfile.WorkflowStep, draws vars.Draws) (request.RunScope, error) {
+	return r.writtenScope(step, loopItem{}, draws.Keep()), r.wfRunVars.err
+}
+
+func (r *wfRun) loopScope(
+	ctx context.Context,
+	step restfile.WorkflowStep,
+	req *restfile.Request,
+	draws vars.Draws,
+) (request.RunScope, error) {
+	if r.wfRunVars.err != nil {
+		return request.RunScope{}, r.wfRunVars.err
+	}
+	sc := r.writtenScope(step, loopItem{}, draws)
+	written := sc.Overlay
+	errs, err := r.resolve(ctx, step, req, &sc, rts.Locals{}, true)
+	if err != nil {
+		return request.RunScope{}, err
+	}
+	// Restore the templates so only values read by the guard or list
+	// are shared across iterations.
+	sc.Overlay, sc.Draws = written, draws.Keep()
+	// Keep assignment errors at their original source lines.
+	var failed vars.NameMap[error]
+	for name := range step.Vars {
+		if err, ok := errs.Get(name); ok {
+			failed.Set(name, err)
+		}
+	}
+	return sc.Hold(failed), nil
+}
+
 // stepScope resolves vars.* for one request. Keep changes separate from
 // r.vars so a skipped step can't affect later steps.
 func (r *wfRun) stepScope(
@@ -585,18 +622,17 @@ func (r *wfRun) stepScope(
 	step restfile.WorkflowStep,
 	req *restfile.Request,
 	item loopItem,
-	preLoop bool,
+	draws vars.Draws,
 ) (stepValues, error) {
 	if r.wfRunVars.err != nil {
 		return stepValues{}, r.wfRunVars.err
 	}
-	sc := r.dep.PinHelpers(r.doc, req, r.pl.Run.Env, r.writtenScope(step, item))
-	errs, err := r.resolve(ctx, step, req, &sc, item.locals, preLoop)
+	sc := r.writtenScope(step, item, draws)
+	errs, err := r.resolve(ctx, step, req, &sc, item.locals, false)
 	if err != nil {
 		return stepValues{}, err
 	}
 
-	var waiting vars.NameMap[error]
 	var wfVars vars.NameMap[vars.Value]
 	for name, val := range sc.Overlay.Sorted() {
 		_, byStep := step.Vars[name]
@@ -605,7 +641,6 @@ func (r *wfRun) stepScope(
 		if err, ok := errs.Get(name); ok {
 			if byStep {
 				sc.Err = cmp.Or(sc.Err, err)
-				waiting.Set(name, err)
 			}
 			continue
 		}
@@ -613,13 +648,7 @@ func (r *wfRun) stepScope(
 			wfVars.Set(name, val)
 		}
 	}
-	if preLoop {
-		sc = sc.Hold(waiting)
-	}
-	return stepValues{
-		scope:  sc,
-		wfVars: wfVars,
-	}, nil
+	return stepValues{scope: sc, wfVars: wfVars}, nil
 }
 
 func (r *wfRun) emitManualStep(

@@ -345,14 +345,7 @@ func newExec(
 	secrets.Add(env.Secrets()...)
 	run.Secrets = secrets
 	storeG := e.collectStoredGlobalValues(env)
-	run.helpers = e.pinHelpers(varSources{
-		doc:     doc,
-		req:     req,
-		env:     env,
-		globals: storeG,
-		sec:     keepSecrets,
-		run:     run,
-	})
+	run.Draws = cmp.Or(run.Draws, vars.NewDraws())
 	base := e.collectVariables(doc, req, env, run)
 	hasRTS, hasJS := detectPreRequestScripts(req)
 	exp := newExplainBuilder(e, doc, req, env, opt.Mode == ExecModePreview, secrets)
@@ -503,10 +496,8 @@ func (x *execCtx) applyScope() evalScope {
 	return sc
 }
 
-// scriptExpand renders an authored request value as a script reads it.
-// Variables and expressions see the writes in w. A helper written in the
-// value stays as written, since each render makes a new value. Helpers in
-// declared values were rendered once when the request started.
+// scriptExpand applies the script's pending writes. Inline helpers stay
+// literal so reading a request field doesn't generate a new value.
 func (x *execCtx) scriptExpand(text string, w vars.Writes) (string, error) {
 	if !vars.HasPlaceholder(text) {
 		return text, nil

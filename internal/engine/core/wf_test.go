@@ -244,15 +244,6 @@ type fakeDep struct {
 	evalRuns     []request.RunScope
 }
 
-func (*fakeDep) PinHelpers(
-	_ request.RunDoc,
-	_ *restfile.Request,
-	_ vars.Environment,
-	sc request.RunScope,
-) request.RunScope {
-	return sc
-}
-
 func (d *fakeDep) EvalOverlay(
 	ctx context.Context,
 	doc request.RunDoc,
@@ -278,16 +269,6 @@ func (*fakeDep) MaskResult(
 	_ *vars.Secrets,
 ) engine.RequestResult {
 	return res
-}
-
-func (*fakeDep) NeedsRequest(
-	context.Context,
-	request.RunDoc,
-	*restfile.Request,
-	vars.Environment,
-	request.RunScope,
-) []string {
-	return nil
 }
 
 func (d *fakeDep) EvalRunVars(
