@@ -187,7 +187,7 @@ func (r *wfRun) runStep(ctx context.Context, rt WorkflowStepRuntime) (bool, erro
 	case restfile.WorkflowStepKindSwitch:
 		return r.runSwitch(ctx, step)
 	case restfile.WorkflowStepKindRequest, restfile.WorkflowStepKindForEach:
-		return r.runReqStep(ctx, step, rt.Req, "")
+		return r.runRequest(ctx, step, rt.Req, "", vars.NewDraws())
 	default:
 		return r.manualFinish(step, rt.Req, "", engine.RequestResult{
 			Err: diag.Newf(diag.ClassUI, "unknown workflow step kind %q", step.Kind),
@@ -195,11 +195,13 @@ func (r *wfRun) runStep(ctx context.Context, rt WorkflowStepRuntime) (bool, erro
 	}
 }
 
-func (r *wfRun) runReqStep(
+// Branches use the same loop and skip rules as explicit @step requests.
+func (r *wfRun) runRequest(
 	ctx context.Context,
 	step restfile.WorkflowStep,
 	req *restfile.Request,
 	branch string,
+	draws vars.Draws,
 ) (bool, error) {
 	if ctx.Err() != nil {
 		r.canceled = true
@@ -216,7 +218,6 @@ func (r *wfRun) runReqStep(
 		return r.failStep(ctx, step, req, branch, diag.WrapAs(diag.ClassScript, err, directive.ForEach.Tag()))
 	}
 
-	draws := vars.NewDraws()
 	var sv stepValues
 	if spec != nil {
 		sv.scope, err = r.loopScope(ctx, step, req, draws)
@@ -445,7 +446,7 @@ func (r *wfRun) runIf(ctx context.Context, step restfile.WorkflowStep) (bool, er
 			Err: fmt.Errorf("request %s not found", branch),
 		})
 	}
-	return r.runBranch(ctx, step, req, branch, draws)
+	return r.runRequest(ctx, step, req, branch, draws)
 }
 
 func (r *wfRun) runSwitch(ctx context.Context, step restfile.WorkflowStep) (bool, error) {
@@ -483,27 +484,7 @@ func (r *wfRun) runSwitch(ctx context.Context, step restfile.WorkflowStep) (bool
 			Err: fmt.Errorf("request %s not found", branch),
 		})
 	}
-	return r.runBranch(ctx, step, req, branch, draws)
-}
-
-// runBranch runs the request that a condition chose. draws holds what the
-// condition read.
-func (r *wfRun) runBranch(
-	ctx context.Context,
-	step restfile.WorkflowStep,
-	req *restfile.Request,
-	branch string,
-	draws vars.Draws,
-) (bool, error) {
-	sv, err := r.stepScope(ctx, step, req, loopItem{}, draws)
-	if err != nil {
-		return r.failStep(ctx, step, req, branch, err)
-	}
-	out, err := r.executeStepRequest(ctx, step, req, branch, 0, 0, sv.scope, rts.Locals{})
-	if err != nil {
-		return false, err
-	}
-	return r.finishStep(step, out, true), nil
+	return r.runRequest(ctx, step, req, branch, draws)
 }
 
 func (r *wfRun) execReq(
