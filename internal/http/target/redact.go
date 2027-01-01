@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"net/url"
 	"strings"
+	"unicode"
 
 	"github.com/unkn0wn-root/resterm/internal/redact"
 )
@@ -28,6 +29,29 @@ func RedactLogin(raw string) string {
 		masked += ":" + mask(pass)
 	}
 	return raw[:start] + masked + raw[end:]
+}
+
+// RedactLogins masks URL credentials in titles and error messages.
+func RedactLogins(text string) string {
+	// A standalone target may contain spaces or omit the scheme.
+	text = RedactLogin(text)
+	var out strings.Builder
+	for {
+		sep := strings.Index(text, "://")
+		if sep < 0 {
+			break
+		}
+		start := len(strings.TrimRightFunc(text[:sep], isSchemeRune))
+		end := len(text)
+		if n := strings.IndexAny(text[sep:], " \t\r\n\"'<>"); n >= 0 {
+			end = sep + n
+		}
+		out.WriteString(text[:start])
+		out.WriteString(RedactLogin(text[start:end]))
+		text = text[end:]
+	}
+	out.WriteString(text)
+	return out.String()
 }
 
 // LoginSecrets returns the URL password (or username if the password is
@@ -92,21 +116,11 @@ func loginSpan(raw string) (start, end int, ok bool) {
 }
 
 func validScheme(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := range len(s) {
-		c := s[i]
-		isAlpha := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-		isDigit := c >= '0' && c <= '9'
-		if i == 0 && !isAlpha {
-			return false
-		}
-		if !isAlpha && !isDigit && c != '+' && c != '-' && c != '.' {
-			return false
-		}
-	}
-	return true
+	return s != "" && unicode.IsLetter(rune(s[0])) && strings.TrimLeftFunc(s, isSchemeRune) == ""
+}
+
+func isSchemeRune(r rune) bool {
+	return r < unicode.MaxASCII && (unicode.IsLetter(r) || unicode.IsDigit(r)) || r == '+' || r == '-' || r == '.'
 }
 
 func looksLikeHost(host string) bool {

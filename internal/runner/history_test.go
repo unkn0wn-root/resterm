@@ -1225,6 +1225,82 @@ func TestRunMasksItsOwnHeaderInEveryKindOfRun(t *testing.T) {
 	}
 }
 
+func TestRunMasksAURLTokenInEveryKindOfRun(t *testing.T) {
+	const token = "tok-51c5f9e2ab77"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if user, _, _ := r.BasicAuth(); user != token {
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	defer srv.Close()
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+
+	for name, tt := range map[string]struct {
+		wf, lines string
+		sel       Select
+	}{
+		"request":  {},
+		"named":    {lines: "# @name r\n"},
+		"for-each": {lines: "# @for-each [1, 2] as i\n"},
+		"traced":   {lines: "# @for-each [1, 2] as i\n# @trace total<=5s\n"},
+		"compare":  {lines: "# @compare dev prod\n"},
+		"profile":  {lines: "# @profile count=2\n"},
+		"sse":      {lines: "# @sse\n"},
+		"ws":       {lines: "# @websocket\n"},
+		"retry":    {lines: "# @retry count=2 delay=1ms\n"},
+		"oauth":    {lines: "# @auth oauth2 token_url=URL/token client_id=a client_secret=b\n"},
+		"workflow": {wf: "### w\n# @workflow w\n# @step using=r\n\n", lines: "# @name r\n", sel: Select{Workflow: "w"}},
+		"branch":   {wf: "### w\n# @workflow w\n# @if true run=r\n\n", lines: "# @name r\n# @for-each [1, 2] as i\n", sel: Select{Workflow: "w"}},
+	} {
+		for login, url := range map[string]string{
+			"answers":          strings.Replace(srv.URL, "://", "://"+token+":x-oauth-basic@", 1),
+			"refused":          strings.Replace(closed.URL, "://", "://"+token+":x-oauth-basic@", 1),
+			"refused, no pass": strings.Replace(closed.URL, "://", "://"+token+"@", 1),
+		} {
+			t.Run(name+", "+login, func(t *testing.T) {
+				cat, err := vars.NewCatalog(vars.EnvironmentSet{"dev": {"a": "1"}, "prod": {"a": "2"}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				sel := tt.sel
+				sel.All = sel.Workflow == ""
+				dir, state, artifacts := t.TempDir(), t.TempDir(), t.TempDir()
+				rep, err := RunContext(t.Context(), Options{
+					FilePath: filepath.Join(dir, "api.http"),
+					FileContent: []byte(
+						tt.wf + "### r\n" + strings.ReplaceAll(tt.lines, "URL", url) + "GET " + url + "/x\n",
+					),
+					WorkspaceRoot: dir,
+					StateDir:      state,
+					ArtifactDir:   artifacts,
+					Catalog:       cat,
+					History:       true,
+					Response:      true,
+					Select:        sel,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if n := countOutput(t, rep, "127.0.0.1", state, artifacts); n == 0 {
+					t.Fatal("nothing shows the host")
+				}
+				if n := countOutput(t, rep, token, state, artifacts); n != 0 {
+					t.Errorf("the run shows the token %d times", n)
+				}
+				if err := filepath.WalkDir(artifacts, func(path string, _ os.DirEntry, err error) error {
+					if strings.Contains(path, token) {
+						t.Errorf("a file name has the token: %s", path)
+					}
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
+	}
+}
+
 // countOutput returns how often text shows up in the reports and the saved files.
 func countOutput(t *testing.T, rep *Report, text string, dirs ...string) int {
 	t.Helper()

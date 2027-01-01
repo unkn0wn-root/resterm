@@ -4,6 +4,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/unkn0wn-root/resterm/internal/http/target"
 	"github.com/unkn0wn-root/resterm/internal/nettrace"
 	"github.com/unkn0wn-root/resterm/internal/tracebudget"
 )
@@ -95,7 +96,7 @@ func NewTraceSummary(tl *nettrace.Timeline, rep *nettrace.Report) *TraceSummary 
 		Started:   tl.Started,
 		Completed: tl.Completed,
 		Duration:  tl.Duration,
-		Error:     tl.Err,
+		Error:     target.RedactLogins(tl.Err),
 		Details:   traceDetailsFromTimeline(tl.Details),
 	}
 	if len(tl.Phases) > 0 {

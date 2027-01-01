@@ -201,7 +201,7 @@ type summaryField struct {
 
 func requestSummary(res runner.Result, sec redact.Set, st styler) string {
 	fields := []summaryField{
-		{"Name", sec.Text(httptarget.RedactLogin(strings.TrimSpace(res.Name))), toneValue},
+		{"Name", sec.Text(httptarget.RedactLogins(strings.TrimSpace(res.Name))), toneValue},
 		{"Request", sec.Text(requestLine(res)), toneValue},
 	}
 	if sourceTarget := requestSourceTargetText(res); sourceTarget != "" {

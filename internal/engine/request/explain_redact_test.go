@@ -1,6 +1,8 @@
 package request
 
 import (
+	"encoding/json"
+	"github.com/unkn0wn-root/resterm/internal/engine"
 	"strings"
 	"testing"
 
@@ -174,5 +176,21 @@ func TestRedactExplainReportMasksGRPCBinaryMetadataAndURLLogins(t *testing.T) {
 	}
 	if got.Final.Details[2].Value != "x-plain-bin: b2s=" {
 		t.Fatalf("plain gRPC metadata was altered: %+v", got.Final.Details[2])
+	}
+}
+
+func TestExplainMasksAURLTokenInAnError(t *testing.T) {
+	const token = "tok-51c5f9e2ab77"
+	doc, req := parseDoc(t, "### one\nGET http://"+token+":x-oauth-basic@127.0.0.1:1/x\n")
+	res, err := New(engine.Config{}, nil).ExecuteWith(doc, req, envWith(t, "dev", nil), ExecOptions{})
+	if err != nil || res.Err == nil {
+		t.Fatalf("error = %v, %v, want a refused connection", err, res.Err)
+	}
+	out, err := json.Marshal(res.Explain)
+	if err != nil || !strings.Contains(string(out), "127.0.0.1:1") {
+		t.Fatalf("explain = %s, %v", out, err)
+	}
+	if strings.Contains(string(out)+res.Err.Error(), token) {
+		t.Errorf("the token shows in %s and %v", out, res.Err)
 	}
 }

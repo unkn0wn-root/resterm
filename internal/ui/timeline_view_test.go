@@ -93,6 +93,14 @@ func TestRenderTimelineShowsStatusIndicators(t *testing.T) {
 	}
 }
 
+func TestRenderTimelineMasksTheLoginInAnError(t *testing.T) {
+	tl := &nettrace.Timeline{Err: `Get "http://t0k3n:***@127.0.0.1:1/x": connection refused`}
+	out := renderTimeline(buildTimelineReport(tl, nil, nil, newTimelineStyles(nil, theme.AppearanceUnknown)), 120)
+	if strings.Contains(out, "t0k3n") || !strings.Contains(out, "127.0.0.1:1/x") {
+		t.Fatalf("timeline = %q, want the error without the login", out)
+	}
+}
+
 func TestRenderTimelinePlacesTotalFirst(t *testing.T) {
 	tl := &nettrace.Timeline{
 		Duration: 90 * time.Millisecond,
