@@ -239,15 +239,16 @@ func (p variablePlan) scriptValues() (map[string]string, vars.NameMap[struct{}])
 				if err == nil && val.Old == nil {
 					val.Text = expanded
 				}
-				if val.Secret {
-					p.secrets.Add(val.Text)
-				}
 				// Helpers and expressions run with the request, so an expression
 				// that reads this name must get the value that was sent.
 				// Self-references need the variable name to find its previous value.
 				if p.sec == keepSecrets && (err != nil || val.Old != nil || vars.HasPlaceholder(expanded)) {
 					pending.Set(name, struct{}{})
 				}
+			}
+			// Scripts read this text directly, so the resolver never sees it.
+			if val.Secret {
+				p.secrets.Add(val.Text)
 			}
 			seen.Set(name, val)
 		}

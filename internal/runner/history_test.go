@@ -1252,8 +1252,7 @@ func countOutput(t *testing.T, rep *Report, text string, dirs ...string) int {
 // wherever a run puts it, and so is an error that quotes it.
 func TestRunMasksASecretThatItBuilds(t *testing.T) {
 	const (
-		key  = "sk-live-51c5f9e2ab"
-		expr = "{{= 'sk-live-' + vars.get('part') }}"
+		key  = "sk-live-7082157082"
 		fail = "vars.require(vars.get('t'))"
 		wf   = "### w\n# @workflow w"
 		step = "\n# @step using=r\n\n"
@@ -1261,38 +1260,66 @@ func TestRunMasksASecretThatItBuilds(t *testing.T) {
 	req := func(lines, body string) string {
 		return "### r\n# @name r\n" + lines + "POST URL/r\n\n" + body + "\n"
 	}
-	for name, tt := range map[string]struct {
-		decl string // of t, "# @file-secret t " + expr by default
+	builds := map[string]string{
+		"expression": "{{= 'sk-live-' + vars.get('part') }}",
+		"reference":  "sk-live-{{part}}",
+		"helper":     "sk-live-{{$randomInt(7082157082, 7082157082)}}",
+	}
+	rows := map[string]struct {
+		decl string // of t, with VALUE for what it builds, "# @file-secret t VALUE" by default
 		src  string
 		sent bool // else the run fails with an error that quotes t
 		open bool // t is not a secret
+		text bool // a script reads an expression as text
 	}{
-		"reference":           {decl: "# @file-secret t sk-live-{{part}}\n", src: req("", "{{t}}"), sent: true},
-		"global":              {decl: "# @global-secret t " + expr + "\n", src: req("", "{{t}}"), sent: true},
-		"of the request":      {decl: "\n", src: req("# @request-secret t "+expr+"\n", "{{t}}"), sent: true},
-		"read by a variable":  {decl: "# @file-secret s " + expr + "\n# @file t {{s}}\n", src: req("", "{{t}}"), sent: true},
-		"reference in @apply": {decl: "# @file-secret t sk-live-{{part}}\n", src: req("# @apply {body: vars.get('t')}\n", ""), sent: true},
-		"not a secret":        {decl: "# @file t " + expr + "\n", src: req("", "{{t}}"), sent: true, open: true},
+		"global":             {decl: "# @global-secret t VALUE\n", src: req("", "{{t}}"), sent: true},
+		"of the request":     {decl: "\n", src: req("# @request-secret t VALUE\n", "{{t}}"), sent: true},
+		"read by a variable": {decl: "# @file-secret s VALUE\n# @file t {{s}}\n", src: req("", "{{t}}"), sent: true},
+		"not a secret":       {decl: "# @file t VALUE\n", src: req("", "{{t}}"), sent: true, open: true},
 
-		"template":           {src: req("", "{{t}}"), sent: true},
-		"expression":         {src: req("", "{{= 'x' + vars.get('t') }}"), sent: true},
-		"@apply":             {src: req("# @apply {body: 'v=' + vars.get('t')}\n", ""), sent: true},
-		"request run value":  {src: req("# @run var x = {{t}}\n", "{{x}}"), sent: true},
-		"loop item":          {src: req("# @for-each [vars.get('t')] as i\n", "{{= i }}"), sent: true},
-		"profile":            {src: req("# @profile count=2\n", "{{t}}"), sent: true},
-		"compare":            {src: req("# @compare dev prod\n", "{{t}}"), sent: true},
-		"step value":         {src: wf + "\n# @step using=r vars.request.x={{t}}\n\n" + req("", "{{vars.request.x}}"), sent: true},
-		"default":            {src: wf + " vars.workflow.x={{t}}" + step + req("", "{{vars.workflow.x}}"), sent: true},
-		"default, branch":    {src: wf + " vars.workflow.x={{t}}\n# @if true run=r\n\n" + req("", "{{vars.workflow.x}}"), sent: true},
+		"template":   {src: req("", "{{t}}"), sent: true},
+		"expression": {src: req("", "{{= 'x' + vars.get('t') }}"), sent: true},
+		"@apply":     {src: req("# @apply {body: 'v=' + vars.get('t')}\n", ""), sent: true},
+		"script": {
+			src:  req("# @script pre-request\n> request.setBody('v=' + vars.get('t'));\n", ""),
+			sent: true,
+			text: true,
+		},
+		"rts script": {
+			src:  req("# @rts pre-request\n> request.setBody('v=' + vars.get('t'))\n", ""),
+			sent: true,
+			text: true,
+		},
+		"request run value": {src: req("# @run var x = {{t}}\n", "{{x}}"), sent: true},
+		"loop item":         {src: req("# @for-each [vars.get('t')] as i\n", "{{= i }}"), sent: true},
+		"profile":           {src: req("# @profile count=2\n", "{{t}}"), sent: true},
+		"compare":           {src: req("# @compare dev prod\n", "{{t}}"), sent: true},
+		"step value": {
+			src:  wf + "\n# @step using=r vars.request.x={{t}}\n\n" + req("", "{{vars.request.x}}"),
+			sent: true,
+		},
+		"default": {src: wf + " vars.workflow.x={{t}}" + step + req("", "{{vars.workflow.x}}"), sent: true},
+		"default, branch": {
+			src:  wf + " vars.workflow.x={{t}}\n# @if true run=r\n\n" + req("", "{{vars.workflow.x}}"),
+			sent: true,
+		},
 		"workflow run value": {src: wf + "\n# @run var x = {{t}}" + step + req("", "{{x}}"), sent: true},
-		"loop on a step":     {src: wf + "\n# @for-each [vars.get('t')] as i" + step + req("", "{{vars.request.i}}"), sent: true},
+		"loop on a step": {
+			src:  wf + "\n# @for-each [vars.get('t')] as i" + step + req("", "{{vars.request.i}}"),
+			sent: true,
+		},
 		"captured by the step before": {
 			src: wf + "\n# @step using=a" + step + "### a\n# @name a\n# @capture global got {{= response.text() }}\nPOST URL/a\n\n{{t}}\n\n" +
-				req("", "{{got}}"), sent: true,
+				req(
+					"",
+					"{{got}}",
+				),
+			sent: true,
 		},
 
 		"worked out by a later step": {
-			src: wf + "\n# @step using=a\n# @when vars.get('t') == ''\n# @step using=a\n\n### a\n# @name a\nPOST URL/a\n\n" + key + "\n", sent: true,
+			src:  wf + "\n# @step using=a\n# @when vars.get('t') == ''\n# @step using=a\n\n### a\n# @name a\nPOST URL/a\n\n" + key + "\n",
+			sent: true,
 		},
 
 		"error in a condition":      {src: req("# @when "+fail+" == ''\n", "")},
@@ -1301,55 +1328,61 @@ func TestRunMasksASecretThatItBuilds(t *testing.T) {
 		"error in a step condition": {src: wf + "\n# @when " + fail + " == ''" + step + req("", "")},
 		"error in @if":              {src: wf + "\n# @if " + fail + " == '' run=r\n\n" + req("", "")},
 		"error in a loop":           {src: wf + "\n# @for-each [" + fail + "] as i" + step + req("", "")},
-		"error in a step value":     {src: wf + "\n# @step using=r vars.request.x=\"{{= " + fail + " }}\"\n\n" + req("", "")},
-		"error in a run value":      {src: wf + "\n# @run var x = {{= " + fail + " }}" + step + req("", "")},
-	} {
-		t.Run(name, func(t *testing.T) {
-			var sent atomic.Int32
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				body, _ := io.ReadAll(r.Body)
-				if strings.Contains(string(body), key) {
-					sent.Add(1)
-				}
-				_, _ = w.Write(bytes.TrimSpace(body))
-			}))
-			defer srv.Close()
+		"error in a step value": {
+			src: wf + "\n# @step using=r vars.request.x=\"{{= " + fail + " }}\"\n\n" + req("", ""),
+		},
+		"error in a run value": {src: wf + "\n# @run var x = {{= " + fail + " }}" + step + req("", "")},
+	}
+	for how, value := range builds {
+		for name, tt := range rows {
+			if tt.text && how == "expression" {
+				continue
+			}
+			t.Run(name+", "+how, func(t *testing.T) {
+				var sent atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					body, _ := io.ReadAll(r.Body)
+					if strings.Contains(string(body), key) {
+						sent.Add(1)
+					}
+					_, _ = w.Write(bytes.TrimSpace(body))
+				}))
+				defer srv.Close()
 
-			cat, err := vars.NewCatalog(vars.EnvironmentSet{"dev": {"a": "1"}, "prod": {"a": "2"}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			decl := cmp.Or(tt.decl, "# @file-secret t "+expr+"\n")
-			sel := Select{All: true}
-			if strings.HasPrefix(tt.src, wf) {
-				sel = Select{Workflow: "w"}
-			}
-			dir, state, artifacts := t.TempDir(), t.TempDir(), t.TempDir()
-			rep, err := RunContext(t.Context(), Options{
-				FilePath: filepath.Join(dir, "api.http"),
-				FileContent: []byte(
-					"# @file part 51c5f9e2ab\n" + decl + "\n" + strings.ReplaceAll(tt.src, "URL", srv.URL),
-				),
-				WorkspaceRoot: dir,
-				StateDir:      state,
-				ArtifactDir:   artifacts,
-				Catalog:       cat,
-				History:       true,
-				Response:      true,
-				Select:        sel,
+				cat, err := vars.NewCatalog(vars.EnvironmentSet{"dev": {"a": "1"}, "prod": {"a": "2"}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				sel := Select{All: true}
+				if strings.HasPrefix(tt.src, wf) {
+					sel = Select{Workflow: "w"}
+				}
+				dir, state, artifacts := t.TempDir(), t.TempDir(), t.TempDir()
+				rep, err := RunContext(t.Context(), Options{
+					FilePath: filepath.Join(dir, "api.http"),
+					FileContent: []byte(strings.NewReplacer("VALUE", value, "URL", srv.URL).Replace(
+						"# @file part 7082157082\n" + cmp.Or(tt.decl, "# @file-secret t VALUE\n") + "\n" + tt.src)),
+					WorkspaceRoot: dir,
+					StateDir:      state,
+					ArtifactDir:   artifacts,
+					Catalog:       cat,
+					History:       true,
+					Response:      true,
+					Select:        sel,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tt.sent != (sent.Load() > 0) || tt.sent != rep.Success() {
+					t.Fatalf("sent %d times, success %v, want sent %v", sent.Load(), rep.Success(), tt.sent)
+				}
+				if !tt.sent && countOutput(t, rep, "missing required vars") == 0 {
+					t.Fatal("the report does not hold the error")
+				}
+				if n := countOutput(t, rep, key, state, artifacts); (n > 0) != tt.open {
+					t.Errorf("the run shows the value %d times, want it %v", n, tt.open)
+				}
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if tt.sent != (sent.Load() > 0) || tt.sent != rep.Success() {
-				t.Fatalf("sent %d times, success %v, want sent %v", sent.Load(), rep.Success(), tt.sent)
-			}
-			if !tt.sent && countOutput(t, rep, "missing required vars") == 0 {
-				t.Fatal("the report does not hold the error")
-			}
-			if n := countOutput(t, rep, key, state, artifacts); (n > 0) != tt.open {
-				t.Errorf("the run shows the value %d times, want it %v", n, tt.open)
-			}
-		})
+		}
 	}
 }
