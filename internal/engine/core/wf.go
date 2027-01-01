@@ -484,6 +484,8 @@ func (r *wfRun) runBranch(
 	branch string,
 	sc request.RunScope,
 ) (bool, error) {
+	// The request brings declared helpers of its own.
+	sc = r.dep.PinHelpers(r.doc, req, r.pl.Run.Env, sc)
 	written := r.writtenScope(step, loopItem{})
 	for _, name := range r.dep.NeedsRequest(ctx, r.doc, req, r.pl.Run.Env, written) {
 		val, _ := written.Overlay.Get(name)

@@ -2,6 +2,7 @@ package headless
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -705,6 +706,48 @@ func TestStepSharesTheValueOfAHelper(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A generated value that a request declares is the same in the defaults, the
+// conditions and the request, whatever kind of step runs it.
+func TestStepSharesTheValuesOfItsRequest(t *testing.T) {
+	const same = "# @skip-if vars.get('vars.workflow.id') == vars.get('id')\n"
+	for kind, step := range map[string]struct{ lines, req string }{
+		"@step":               {lines: "# @step using=A"},
+		"@if":                 {lines: "# @if true run=A"},
+		"@else":               {lines: "# @if false run=B\n# @else run=A"},
+		"@switch":             {lines: "# @switch 1\n# @case 1 run=A"},
+		"loop on the step":    {lines: "# @for-each [1] as i\n# @step using=A"},
+		"loop on the request": {lines: "# @step using=A", req: "# @for-each [1] as i\n"},
+	} {
+		for decl, req := range map[string]string{
+			"variable":              "# @var request id {{$uuid}}\n",
+			"run value":             "# @run var id = {{$uuid}}\n",
+			"variable over another": "# @var request part {{$uuid}}\n# @var request id x-{{part}}\n",
+		} {
+			t.Run(decl+", "+kind, func(t *testing.T) {
+				flow := "### w\n# @workflow w vars.workflow.id={{id}}\n" + step.lines + "\n# @step using=B\n"
+				reqs := step.req + req + "%sDELETE HOST/{{vars.workflow.id}}/{{id}}\n\n### B\n# @name B\nGET HOST/b\n"
+
+				got, _, report := runFlow(t, flow+"\n### A\n# @name A\n"+fmt.Sprintf(reqs, ""))
+				if len(got) != 2 {
+					t.Fatalf("sent %q, want two requests:\n%s", got, report)
+				}
+				if ids := strings.Split(
+					strings.TrimPrefix(got[0], "DELETE /"),
+					"/",
+				); len(ids) != 2 ||
+					ids[0] != ids[1] {
+					t.Errorf("sent %q, want one value twice", got[0])
+				}
+
+				got, _, report = runFlow(t, flow+"\n### A\n# @name A\n"+fmt.Sprintf(reqs, same))
+				if !slices.Equal(got, []string{"GET /b"}) {
+					t.Errorf("sent %q, want the DELETE skipped:\n%s", got, report)
+				}
+			})
+		}
 	}
 }
 
