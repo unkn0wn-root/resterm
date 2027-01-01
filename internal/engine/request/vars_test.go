@@ -146,7 +146,7 @@ func TestRunRTSApplyUsesDocumentGlobalPatchProfiles(t *testing.T) {
 		},
 	}
 
-	if err := e.ApplyPatches(t.Context(), doc, req, testEnv(""), "", nil, rts.Locals{}); err != nil {
+	if err := e.ApplyPatches(t.Context(), doc, req, testEnv(""), "", rts.Locals{}); err != nil {
 		t.Fatalf("ApplyPatches() error = %v", err)
 	}
 	if got := req.Headers.Get("Authorization"); got != "Bearer abc" {

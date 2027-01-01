@@ -161,14 +161,6 @@ func newEvalScope(vv map[string]string, globals vars.Globals) evalScope {
 	return evalScope{vars: vv, globals: globals}
 }
 
-func (e *Engine) storedScope(
-	doc *restfile.Document,
-	env vars.ResolvedEnv,
-	vv map[string]string,
-) evalScope {
-	return newEvalScope(vv, e.collectGlobalValues(doc, env))
-}
-
 type rtIn struct {
 	doc  *restfile.Document
 	file *rts.File
@@ -1095,32 +1087,31 @@ func (e *Engine) findPatchProfile(
 	return e.registryIndex().PatchNamed(doc, name)
 }
 
-// runRTSApply applies the patches of req in order. scope returns what an
-// expression reads after the writes of the earlier ones.
+// runRTSApply applies the patches of req in order. A patch can set variables of
+// req, so scope returns what the next expression reads.
 func (e *Engine) runRTSApply(
 	ctx context.Context,
 	d RunDoc,
 	req *restfile.Request,
 	env vars.ResolvedEnv,
 	base string,
-	scope func(vars.Writes) evalScope,
+	scope func() evalScope,
 	locals rts.Locals,
-) (vars.Writes, error) {
-	var w vars.Writes
+) error {
 	if req == nil {
-		return w, nil
+		return nil
 	}
 	for idx, spec := range req.Metadata.Applies {
 		if err := ctx.Err(); err != nil {
-			return w, err
+			return err
 		}
 		exprs, err := e.applyExprs(d.Doc, d.File, req, spec, idx)
 		if err != nil {
-			return w, err
+			return err
 		}
 		for _, ex := range exprs {
 			if err := ctx.Err(); err != nil {
-				return w, err
+				return err
 			}
 			val, err := e.rtsEvalValue(ctx, EvalInput{
 				RunDoc: d,
@@ -1131,21 +1122,20 @@ func (e *Engine) runRTSApply(
 				Site:   ex.st,
 				Pos:    ex.ps,
 				Locals: locals,
-			}, scope(w))
+			}, scope())
 			if err != nil {
-				return w, diag.HideExcerpt(err, ex.ps.Path())
+				return diag.HideExcerpt(err, ex.ps.Path())
 			}
 			patch, err := e.parseApplyPatch(ctx, ex.ps, val)
 			if err != nil {
-				return w, err
+				return err
 			}
 			if err := applyPatchToRequest(req, patch); err != nil {
-				return w, err
+				return err
 			}
-			w.Variables.Merge(patch.out.Variables)
 		}
 	}
-	return w, nil
+	return nil
 }
 
 func (e *Engine) ApplyPatches(
@@ -1154,14 +1144,11 @@ func (e *Engine) ApplyPatches(
 	req *restfile.Request,
 	src vars.Environment,
 	base string,
-	vv map[string]string,
 	locals rts.Locals,
 ) error {
-	env := ResolveEnvironment(src, doc, req)
-	w, err := e.runRTSApply(ctx, e.RunDoc(doc), req, env, base, func(w vars.Writes) evalScope {
-		vars.MergeInto(vv, w.Variables)
-		return e.storedScope(doc, env, vv)
+	d, env := e.RunDoc(doc), ResolveEnvironment(src, doc, req)
+	in := EvalInput{RunDoc: d, Req: req, Env: env, Base: base, Locals: locals}
+	return e.runRTSApply(ctx, d, req, env, base, func() evalScope {
+		return e.readScope(ctx, in, e.collectStoredGlobalValues(env), execVars{})
 	}, locals)
-	vars.MergeInto(vv, w.Variables)
-	return err
 }

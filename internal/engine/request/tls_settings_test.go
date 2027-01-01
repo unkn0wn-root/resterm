@@ -416,7 +416,7 @@ func TestApplySettingsCaseFormsResolveInOrder(t *testing.T) {
 				Expression: `{settings: {"Insecure": true, "insecure": false}}`,
 			}}},
 		}
-		if err := e.ApplyPatches(t.Context(), doc, req, testEnv(""), "", nil, rts.Locals{}); err != nil {
+		if err := e.ApplyPatches(t.Context(), doc, req, testEnv(""), "", rts.Locals{}); err != nil {
 			t.Fatalf("ApplyPatches() error = %v", err)
 		}
 		if !maps.Equal(req.Settings, want) {

@@ -291,10 +291,6 @@ func (e *Engine) collectVariablesWithGlobals(
 	}).values()
 }
 
-func (e *Engine) collectGlobalValues(doc *restfile.Document, env vars.ResolvedEnv) vars.Globals {
-	return effectiveGlobalValues(doc, e.collectStoredGlobalValues(env), env.Refs())
-}
-
 // ResolveEnvironment snapshots every declared env: reference for one run,
 // including unused values that may need redaction.
 func ResolveEnvironment(

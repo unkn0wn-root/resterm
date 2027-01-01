@@ -489,16 +489,16 @@ func (x *execCtx) evalScope(vv map[string]string) evalScope {
 	return sc
 }
 
-// applyScope is what an @apply expression reads after the writes in w.
-func (x *execCtx) applyScope(w vars.Writes) evalScope {
-	globals, run := x.withWrites(w)
+// applyScope is what an @apply expression reads. A variable that an earlier patch
+// set is a variable of the request by then.
+func (x *execCtx) applyScope() evalScope {
 	sc := x.eng.readScope(x.sendCtx, EvalInput{
 		RunDoc: RunDoc{Doc: x.doc, File: x.file},
 		Req:    x.req,
 		Env:    x.env,
 		Base:   x.opts.BaseDir,
 		Locals: x.locals,
-	}, globals, run)
+	}, x.storeG, x.run)
 	sc.expand = x.scriptExpand
 	return sc
 }
@@ -735,7 +735,7 @@ func (f flow) RunPreRequest() *xexec.RequestResult {
 	// @for-each binds its item as a typed value, and @apply reads it the same way
 	// every other expression in the run does.
 	d := RunDoc{Doc: x.doc, File: x.file}
-	_, err := x.eng.runRTSApply(x.sendCtx, d, x.req, x.env, x.opts.BaseDir, x.applyScope, x.locals)
+	err := x.eng.runRTSApply(x.sendCtx, d, x.req, x.env, x.opts.BaseDir, x.applyScope, x.locals)
 	if x.sendCtx.Err() != nil {
 		return x.canceled()
 	}

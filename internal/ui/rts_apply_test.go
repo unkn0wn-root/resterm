@@ -36,10 +36,9 @@ func TestRunRTSApplyPatch(t *testing.T) {
 			},
 		},
 	}
-	vars := map[string]string{"existing": "1"}
 
 	if err := model.requestSvc(httpx.Options{}).ApplyPatches(
-		context.Background(), nil, req, testEnv(""), "", vars, rts.Locals{},
+		context.Background(), nil, req, testEnv(""), "", rts.Locals{},
 	); err != nil {
 		t.Fatalf("ApplyPatches: %v", err)
 	}
@@ -98,11 +97,8 @@ func TestRunRTSApplyPatch(t *testing.T) {
 		t.Fatalf("expected followredirects false, got %q", req.Settings["followredirects"])
 	}
 
-	if vars["token"] != "abc" || vars["existing"] != "1" {
-		t.Fatalf("unexpected vars map: %#v", vars)
-	}
-	if _, ok := findReqVar(req, "token"); !ok {
-		t.Fatalf("expected request variable token to be set")
+	if v, ok := findReqVar(req, "token"); !ok || v.Value != "abc" {
+		t.Fatalf("request variable token = %q, want abc", v.Value)
 	}
 	if _, ok := findReqVar(req, "old"); !ok {
 		t.Fatalf("expected existing request variable to be preserved")
@@ -133,7 +129,6 @@ func TestRunRTSApplyOrder(t *testing.T) {
 		req,
 		testEnv(""),
 		"",
-		map[string]string{},
 		rts.Locals{},
 	); err != nil {
 		t.Fatalf("ApplyPatches: %v", err)
@@ -167,7 +162,7 @@ func TestRunRTSApplyClearsAuthAndDeletesSetting(t *testing.T) {
 	}
 
 	if err := m.requestSvc(httpx.Options{}).ApplyPatches(
-		context.Background(), nil, req, testEnv(""), "", nil, rts.Locals{},
+		context.Background(), nil, req, testEnv(""), "", rts.Locals{},
 	); err != nil {
 		t.Fatalf("ApplyPatches: %v", err)
 	}
@@ -195,7 +190,7 @@ func TestRunRTSApplyTemplatedURLQuery(t *testing.T) {
 	}
 
 	if err := model.requestSvc(httpx.Options{}).ApplyPatches(
-		context.Background(), nil, req, testEnv(""), "", nil, rts.Locals{},
+		context.Background(), nil, req, testEnv(""), "", rts.Locals{},
 	); err != nil {
 		t.Fatalf("ApplyPatches: %v", err)
 	}
@@ -234,7 +229,7 @@ func TestRunRTSApplyTemplatedQueryPreservesTemplate(t *testing.T) {
 	}
 
 	if err := model.requestSvc(httpx.Options{}).ApplyPatches(
-		context.Background(), nil, req, testEnv(""), "", nil, rts.Locals{},
+		context.Background(), nil, req, testEnv(""), "", rts.Locals{},
 	); err != nil {
 		t.Fatalf("ApplyPatches: %v", err)
 	}
@@ -292,7 +287,7 @@ func TestRunRTSApplyUseProfiles(t *testing.T) {
 	}
 
 	if err := m.requestSvc(httpx.Options{}).ApplyPatches(
-		context.Background(), doc, req, testEnv(""), "", nil, rts.Locals{},
+		context.Background(), doc, req, testEnv(""), "", rts.Locals{},
 	); err != nil {
 		t.Fatalf("ApplyPatches: %v", err)
 	}
@@ -323,7 +318,7 @@ func TestRunRTSApplyUseMissingProfile(t *testing.T) {
 	}
 
 	err := m.requestSvc(httpx.Options{}).ApplyPatches(
-		context.Background(), nil, req, testEnv(""), "", nil, rts.Locals{},
+		context.Background(), nil, req, testEnv(""), "", rts.Locals{},
 	)
 	if err == nil {
 		t.Fatalf("expected missing profile error")

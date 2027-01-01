@@ -1,12 +1,13 @@
 package request
 
 import (
+	"cmp"
 	"strings"
 	"testing"
 )
 
-// An @apply expression reads a variable as a template does, with the variables
-// that earlier patches set on top.
+// An @apply expression reads a variable as a template does. Variables that an
+// earlier patch set are request variables, so a run value ranks above them.
 func TestApplyReadsVariablesLikeTemplates(t *testing.T) {
 	const read = "# @apply {query: {q: vars.get('m')}}\n"
 	for name, tt := range map[string]struct {
@@ -25,13 +26,14 @@ func TestApplyReadsVariablesLikeTemplates(t *testing.T) {
 		"undefined, nobody reads": {top: "# @file m {{nowhere}}\n", req: "# @apply {query: {q: 'x'}}\n", want: "x"},
 		"not declared":            {req: "# @apply {query: {q: vars.get('m') ?? 'none'}}\n", want: "none"},
 
-		"earlier patch":                     {top: "# @file m {{= 3 + 4 }}\n", req: "# @apply {vars: {m: 'set'}}\n" + read, want: "set"},
-		"earlier patch, run value":          {req: "# @run var m = r\n# @apply {vars: {m: 'set'}}\n" + read, want: "set"},
-		"earlier patch, text with braces":   {top: "# @file m x\n", req: "# @apply {vars: {m: '{{a}}'}}\n" + read, want: "{{a}}"},
-		"earlier patch sets what it reads":  {top: "# @file a 1\n# @file m {{a}}\n", req: "# @apply {vars: {a: '2'}}\n" + read, want: "2"},
-		"earlier patch, read by expression": {top: "# @file a 1\n# @file m {{= vars.get('a') }}\n", req: "# @apply {vars: {a: '2'}}\n" + read, want: "2"},
+		"earlier patch":                     {top: "# @file m {{= 3 + 4 }}\n", req: "# @apply {vars: {m: 'set'}}\n" + read, url: "{{m}}", want: "set"},
+		"earlier patch, request variable":   {req: "# @var request m r\n# @apply {vars: {m: 'set'}}\n" + read, url: "{{m}}", want: "set"},
+		"earlier patch, run value":          {req: "# @run var m = r\n# @apply {vars: {m: 'set'}}\n" + read, url: "{{m}}", want: "r"},
+		"earlier patch, text with braces":   {top: "# @file m x\n", req: "# @apply {vars: {m: '{{a}}'}}\n" + read, url: "{{m}}", want: "{{a}}"},
+		"earlier patch sets what it reads":  {top: "# @file a 1\n# @file m {{a}}\n", req: "# @apply {vars: {a: '2'}}\n" + read, url: "{{m}}", want: "2"},
+		"earlier patch, read by expression": {top: "# @file a 1\n# @file m {{= vars.get('a') }}\n", req: "# @apply {vars: {a: '2'}}\n" + read, url: "{{m}}", want: "2"},
 		"later patch":                       {top: "# @file m 1\n", req: read + "# @apply {vars: {m: '2'}}\n", want: "1"},
-		"two patches":                       {req: "# @apply {vars: {m: '1'}}\n# @apply {vars: {m: vars.get('m') + '2'}}\n" + read, want: "12"},
+		"two patches":                       {req: "# @apply {vars: {m: '1'}}\n# @apply {vars: {m: vars.get('m') + '2'}}\n" + read, url: "{{m}}", want: "12"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			doc, req := parseDoc(t, tt.top+"\n### one\n# @name one\n"+tt.req+"GET http://example.test/"+tt.url+"\n")
@@ -51,7 +53,10 @@ func TestApplyReadsVariablesLikeTemplates(t *testing.T) {
 			}
 			want := tt.want
 			if tt.url != "" {
-				want = strings.TrimPrefix(st.wire.URL.Path, "/")
+				path := strings.TrimPrefix(st.wire.URL.Path, "/")
+				if want = cmp.Or(want, path); path != want {
+					t.Errorf("the URL holds %q, want %q", path, want)
+				}
 			}
 			if got := st.wire.URL.Query().Get("q"); got != want {
 				t.Errorf("q = %q, want %q", got, want)
