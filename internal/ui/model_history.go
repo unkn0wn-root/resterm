@@ -1198,7 +1198,7 @@ func (m *Model) historyEntriesForScope() ([]history.Entry, error) {
 		if identifier == "" {
 			return nil, nil
 		}
-		return hs.ByRequest(m.historySecrets().Text(httptarget.RedactLogin(identifier)))
+		return hs.ByRequest(m.historySecrets().Text(httptarget.RedactLogins(identifier)))
 	case historyScopeFile:
 		return m.historyEntriesForFileScope()
 	default:

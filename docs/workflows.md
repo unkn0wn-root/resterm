@@ -42,11 +42,13 @@ Key directives and tokens:
   An `@if` or `@switch` condition runs before a request is chosen, so it can't read `request` and it ignores the variables that a request declares. Defaults that use them are expanded again for the chosen request. All other defaults keep the value that the condition used. Reading a default that has no value yet is an error, and no request is sent.
 
   An assignment on `@step` can use other values from the same step, the current loop item and `@run var` values from the workflow or request. Loop items are literal text, even if they contain `{{...}}`. If Resterm can't resolve a step assignment, the step fails before sending a request.
-- Put `@when` or `@skip-if`, and `@for-each`, above a `@step` to apply them to that step. A step takes one of each, in either order. A false `@when` or a true `@skip-if` skips the step; `@for-each` runs it once per item.
+- Put `@when` or `@skip-if` above `@step` to control whether it runs. A false `@when` or a true `@skip-if` skips the step.
+- Put `@for-each` on the step or on the request it uses, never both. The request runs once per item, even when an `@if` or `@switch` branch selects it. An empty list skips the step and sends nothing.
 
-  If the step has its own `@for-each`, its condition is checked for each item and can read the loop variable. If the loop is on the request instead, the step's condition is checked once before the loop starts. The loop variable does not exist yet, so reading it fails. Put the condition on the request to check each item in that loop.
+  To filter individual items, put the condition on the same step or request as the loop. A step accepts one condition and one loop in either order. If the loop is on the request, a condition on the step runs once before the loop starts. Reading the loop variable there is an error.
 
-  If a step's list may be missing, make it optional with `((try json.file("_data/users.json")).value ?? [])`. An empty list skips the step. You cannot put a loop on both a step and the request it uses. [Directives](rts/directives.md) covers the expressions.
+  If the list may be missing, use `((try json.file("_data/users.json")).value ?? [])`. See [`@for-each`](rts/directives.md#for-each) for the syntax.
+- Workflows ignore `@profile` and `@compare` on individual requests.
 - `@run var <name> = <value>` gives the steps one shared value. See [Run variables](#run-variables).
 - Resterm keeps unknown `@workflow` and `@step` options as metadata. For example, `dry-run` sets `dry-run=true` in `Options` and the request still runs. Bare flags on `@step` start with an ASCII letter or `_`. Digits, `-` and `.` are also allowed after the first character.
 

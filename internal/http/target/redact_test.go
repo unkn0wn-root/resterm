@@ -49,6 +49,29 @@ func TestRedactLogin(t *testing.T) {
 	}
 }
 
+func TestRedactLogins(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		"GET https://t0k3n:x-oauth-basic@api.example.com/v1":                     "GET https://•••:•••@api.example.com/v1",
+		`Get "http://t0k3n:***@127.0.0.1:1/x": dial tcp 127.0.0.1:1: refused`:    `Get "http://•••:•••@127.0.0.1:1/x": dial tcp 127.0.0.1:1: refused`,
+		"from https://a:b@one.test/x to https://t0k3n@two.test, url=wss://c:d@e": "from https://•••:•••@one.test/x to https://•••@two.test, url=wss://•••:•••@e",
+		"https://alice:my secret@api.example.com/v1":                             "https://•••:•••@api.example.com/v1",
+		"alice:s3cr3t@localhost:50051":                                           "•••:•••@localhost:50051",
+		"http://u:p@[::1]:8080/x":                                                "http://•••:•••@[::1]:8080/x",
+		"http://•••:•••@127.0.0.1/x":                                             "http://•••:•••@127.0.0.1/x",
+		"GET https://api.example.com/v1?next=u:p@other":                          "GET https://api.example.com/v1?next=u:p@other",
+		"mail alice@example.com about https://api.example.com/@alice":            "mail alice@example.com about https://api.example.com/@alice",
+		`["http://one.test","alice@two.test"]`:                                   `["http://one.test","alice@two.test"]`,
+		"see :// and a://":                                                       "see :// and a://",
+		"Get users":                                                              "Get users",
+		"":                                                                       "",
+	} {
+		if got := RedactLogins(in); got != want {
+			t.Errorf("RedactLogins(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestLoginSecrets(t *testing.T) {
 	t.Parallel()
 	basic := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }

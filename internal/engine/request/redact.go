@@ -6,6 +6,7 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/engine"
+	httptarget "github.com/unkn0wn-root/resterm/internal/http/target"
 	"github.com/unkn0wn-root/resterm/internal/redact"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/vars"
@@ -31,22 +32,24 @@ func (e *Engine) MaskResult(
 // errors retain their original cause for errors.Is and errors.As.
 func redactResult(res engine.RequestResult) engine.RequestResult {
 	sec := redact.New(slices.Concat(res.RuntimeSecrets, res.OwnSecrets)...)
-	res.Err = diag.Redact(res.Err, sec.Text)
-	res.ScriptErr = diag.Redact(res.ScriptErr, sec.Text)
+	// URL usernames can contain tokens missing from the secret set.
+	mask := func(s string) string { return sec.Text(httptarget.RedactLogins(s)) }
+	res.Err = diag.Redact(res.Err, mask)
+	res.ScriptErr = diag.Redact(res.ScriptErr, mask)
 	res.Tests = slices.Clone(res.Tests)
 	for i := range res.Tests {
-		res.Tests[i].Name = sec.Text(res.Tests[i].Name)
-		res.Tests[i].Message = sec.Text(res.Tests[i].Message)
+		res.Tests[i].Name = mask(res.Tests[i].Name)
+		res.Tests[i].Message = mask(res.Tests[i].Message)
 	}
 	if res.Stream != nil {
 		st := *res.Stream
-		st.Err = diag.Redact(st.Err, sec.Text)
+		st.Err = diag.Redact(st.Err, mask)
 		res.Stream = &st
 	}
 	res.Warnings = slices.Clone(res.Warnings)
 	for i := range res.Warnings {
-		res.Warnings[i] = sec.Text(res.Warnings[i])
+		res.Warnings[i] = mask(res.Warnings[i])
 	}
-	res.SkipReason = sec.Text(res.SkipReason)
+	res.SkipReason = mask(res.SkipReason)
 	return res
 }

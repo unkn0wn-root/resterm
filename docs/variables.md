@@ -228,9 +228,13 @@ Declarations other than `@run var`, and values in the selected environment, may 
 
 In templates, put a source name in front of a variable to read it from that source and skip the ones above it. `{{file.token}}` reads the `@file` value even when a request variable or a capture also defines `token`, or when a missing `env:NAME` reference hides `{{token}}`. The source names are `const`, `script`, `workflow`, `run`, `request`, `global` (runtime globals), `document-global` (`@global`), `file`, `environment`, and `env` (OS variables). A variable whose full name matches comes first, so one declared as `file.token` wins over this lookup.
 
-Scripts receive declared values with ordinary variable references already expanded. For example, `vars.get("name")` returns the same value as `{{name}}`. Dynamic helpers in declarations run once when the request starts, so the script reads the same generated value that the request sends. In a workflow they run once for each step, so conditions on the step read that value too.
+In a pre-request script, `vars.get("name")` expands variable references and helpers such as `{{$uuid}}`. It leaves `{{= ... }}` expressions as text.
 
-Expressions such as `{{= ... }}` stay as text until the request runs. Inside a `{{= ... }}` template expression, `vars` returns the same value as `{{name}}`, with helpers already evaluated. Conditions such as `@when`, `@skip-if`, `@if`, and `@switch`, and `@for-each`, read that value as well, and reading a variable whose value has an undefined name is an error. After sending, `@capture`, `@assert`, `@poll until=`, and `@retry-when` read the value the request used.
+Templates, conditions, `@for-each` and `@apply` evaluate those expressions when they read the variable. An undefined reference in the declaration causes an error. After the request, `@capture`, `@assert`, `@poll until=` and `@retry-when` read the value the request used.
+
+Resterm generates random values and timestamps in a declaration once per request or workflow step. With `# @file id {{= uuid() }}`, for example, `@if`, `@elif` and the selected request all see the same UUID.
+
+Each loop item gets a fresh value unless the list expression or a condition read it before the loop started. In that case, every item shares it.
 
 Spaces and non-ASCII characters in a URL path or query are percent-encoded when the request is sent. Encode a query value yourself when it may contain special characters such as `&`, `=`, `#`, `+`, `%`, `;`, `"`, `<`, or `>`, as in `?q={{= url.encode(vars.get("search")) }}`.
 
@@ -262,7 +266,7 @@ Helper names are case-insensitive and need no declaration.
 | `{{$fake.city}}`, `{{$fake.country}}`, `{{$fake.phone}}` | Random address details |
 | `{{$fake.word}}`, `{{$fake.sentence}}` | Random filler text |
 
-Every reference is resolved on its own, so two `{{$uuid}}` references in one body give two values. To reuse a value within one request, declare it with `# @request trace.id {{$uuid}}`. To share it across a workflow, use `# @run var`. See [Run variables](workflows.md#run-variables).
+Writing `{{$uuid}}` or `{{= uuid() }}` twice in a request body generates two UUIDs. To reuse one UUID, declare `# @request trace.id {{$uuid}}` and use `{{trace.id}}` in both places. To share it across workflow steps, use [`@run var`](workflows.md#run-variables).
 
 Generated addresses and hostnames stay under the reserved `example.com`, `example.net`, and `example.org` domains, and phone numbers come from a range reserved for fiction, so no helper output points at a real host, mailbox, or line.
 

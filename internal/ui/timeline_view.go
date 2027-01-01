@@ -9,6 +9,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 
+	httptarget "github.com/unkn0wn-root/resterm/internal/http/target"
 	"github.com/unkn0wn-root/resterm/internal/nettrace"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/theme"
@@ -180,7 +181,7 @@ func buildTimelineSummary(tl *nettrace.Timeline, styles timelineStyles) []string
 		)
 	}
 	if trimmed := strings.TrimSpace(tl.Err); trimmed != "" {
-		lines = append(lines, styles.statusWarn.Render("Error: "+trimmed))
+		lines = append(lines, styles.statusWarn.Render("Error: "+httptarget.RedactLogins(trimmed)))
 	}
 	return lines
 }

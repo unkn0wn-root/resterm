@@ -169,7 +169,7 @@ func streamArtifactSlug(name string) string {
 
 // Mask before the cut, so no part of a secret reaches a file name.
 func resultName(item Result, sec redact.Set) string {
-	name := sec.Text(httptarget.RedactLogin(item.Name))
+	name := sec.Text(httptarget.RedactLogins(item.Name))
 	if name != "" {
 		return name
 	}
@@ -184,7 +184,7 @@ func resultName(item Result, sec redact.Set) string {
 }
 
 func stepName(step StepResult, sec redact.Set) string {
-	name := sec.Text(httptarget.RedactLogin(step.Name))
+	name := sec.Text(httptarget.RedactLogins(step.Name))
 	if name != "" {
 		return name
 	}

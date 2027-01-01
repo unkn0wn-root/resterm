@@ -2,7 +2,6 @@ package headless
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -662,110 +661,5 @@ func TestDirectivesAcceptVariablesWithoutAValue(t *testing.T) {
 				t.Errorf("sent %q, want %q:\n%s", got, tt.want, report)
 			}
 		})
-	}
-}
-
-// A declared helper has one value for a step, its conditions and its request.
-func TestStepSharesTheValueOfAHelper(t *testing.T) {
-	const (
-		steps = 24
-		reqs  = "\n### Zero\n# @name Zero\nGET HOST/0/URL\n\n### One\n# @name One\nGET HOST/1/URL\n" +
-			"\n### Bad\n# @name Bad\nDELETE HOST/bad\n"
-	)
-	for name, tt := range map[string]struct{ top, wf, step, req, url string }{
-		"@if chain": {
-			top: "# @file m {{$randomInt(0, 1)}}\n", url: "{{m}}",
-			step: "# @if vars.get('m') == '0' run=Zero\n# @elif vars.get('m') == '1' run=One\n# @else run=Bad\n",
-		},
-		"@switch": {
-			top: "# @file m {{$randomInt(0, 1)}}\n", url: "{{m}}",
-			step: "# @switch vars.get('m')\n# @case '0' run=Zero\n# @case '1' run=One\n# @default run=Bad\n",
-		},
-		"@when on a step": {
-			top: "# @file m {{$randomInt(0, 1)}}\n", url: "{{m}}",
-			step: "# @when vars.get('m') == '0'\n# @step using=Zero\n",
-		},
-		"step value": {
-			top: "# @file m {{$randomInt(0, 1)}}\n", url: "{{m}}",
-			step: "# @when vars.get('vars.request.x') == '0'\n# @step using=Zero vars.request.x={{m}}\n",
-		},
-		"default that needs the request": {
-			wf: " vars.workflow.m={{a}}{{$randomInt(0, 1)}}\n# @run var a = w", req: "# @var request a w\n", url: "{{vars.workflow.m}}",
-			step: "# @if vars.get('vars.workflow.m') == 'w0' run=Zero\n# @elif vars.get('vars.workflow.m') == 'w1' run=One\n# @else run=Bad\n",
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			got, _, report := runFlow(t, tt.top+"### w\n# @workflow w"+tt.wf+"\n"+strings.Repeat(tt.step, steps)+
-				strings.ReplaceAll(strings.ReplaceAll(reqs, "URL", tt.url), "\nGET", "\n"+tt.req+"GET"))
-			if len(got) == 0 {
-				t.Fatalf("sent nothing:\n%s", report)
-			}
-			for _, sent := range got {
-				if sent = strings.Replace(sent, "/w", "/", 1); sent != "GET /0/0" && sent != "GET /1/1" {
-					t.Errorf("sent %q, want the value that the condition read", sent)
-				}
-			}
-		})
-	}
-}
-
-// A generated value that a request declares is the same in the defaults, the
-// conditions and the request, whatever kind of step runs it.
-func TestStepSharesTheValuesOfItsRequest(t *testing.T) {
-	const same = "# @skip-if vars.get('vars.workflow.id') == vars.get('id')\n"
-	for kind, step := range map[string]struct{ lines, req string }{
-		"@step":               {lines: "# @step using=A"},
-		"@if":                 {lines: "# @if true run=A"},
-		"@else":               {lines: "# @if false run=B\n# @else run=A"},
-		"@switch":             {lines: "# @switch 1\n# @case 1 run=A"},
-		"loop on the step":    {lines: "# @for-each [1] as i\n# @step using=A"},
-		"loop on the request": {lines: "# @step using=A", req: "# @for-each [1] as i\n"},
-	} {
-		for decl, req := range map[string]string{
-			"variable":              "# @var request id {{$uuid}}\n",
-			"run value":             "# @run var id = {{$uuid}}\n",
-			"variable over another": "# @var request part {{$uuid}}\n# @var request id x-{{part}}\n",
-		} {
-			t.Run(decl+", "+kind, func(t *testing.T) {
-				flow := "### w\n# @workflow w vars.workflow.id={{id}}\n" + step.lines + "\n# @step using=B\n"
-				reqs := step.req + req + "%sDELETE HOST/{{vars.workflow.id}}/{{id}}\n\n### B\n# @name B\nGET HOST/b\n"
-
-				got, _, report := runFlow(t, flow+"\n### A\n# @name A\n"+fmt.Sprintf(reqs, ""))
-				if len(got) != 2 {
-					t.Fatalf("sent %q, want two requests:\n%s", got, report)
-				}
-				if ids := strings.Split(
-					strings.TrimPrefix(got[0], "DELETE /"),
-					"/",
-				); len(ids) != 2 ||
-					ids[0] != ids[1] {
-					t.Errorf("sent %q, want one value twice", got[0])
-				}
-
-				got, _, report = runFlow(t, flow+"\n### A\n# @name A\n"+fmt.Sprintf(reqs, same))
-				if !slices.Equal(got, []string{"GET /b"}) {
-					t.Errorf("sent %q, want the DELETE skipped:\n%s", got, report)
-				}
-			})
-		}
-	}
-}
-
-// Each step and each item still gets a value of its own.
-func TestStepsDoNotShareTheValueOfAHelper(t *testing.T) {
-	got, _, report := runFlow(t, "# @file id {{$uuid}}\n### w\n# @workflow w vars.workflow.id={{$uuid}}\n"+
-		"# @step using=A\n# @step using=A\n# @for-each [1, 2] as i\n# @step using=A\n"+
-		"\n### A\n# @name A\nGET HOST/{{id}}/{{vars.workflow.id}}/{{id}}\n")
-	seen := make(map[string]bool)
-	for _, sent := range got {
-		ids := strings.Split(strings.TrimPrefix(sent, "GET /"), "/")
-		if len(ids) != 3 || ids[0] != ids[2] || seen[ids[0]] || seen[ids[1]] {
-			t.Errorf("sent %q, want one new value per step", sent)
-			continue
-		}
-		seen[ids[0]], seen[ids[1]] = true, true
-	}
-	if len(got) != 4 {
-		t.Errorf("sent %d requests, want 4:\n%s", len(got), report)
 	}
 }

@@ -368,7 +368,7 @@ func TestTemplateOnlyHiddenFromExpressions(t *testing.T) {
 		TemplateOnly(NewTemplateProvider("const", map[string]string{"id": "fixed", "base": "http://c"})),
 		NewTemplateProvider("request", map[string]string{"id": "{{base}}/{{$uuid}}"}),
 	)
-	r.SetExprEval(func(expr string, _ ExprPos, look Lookup) (string, error) {
+	r.SetExprEval(func(expr string, _ ExprPos, look Lookup, _ *Draw) (string, error) {
 		v, ok, err := look(expr)
 		if !ok && err == nil {
 			return "absent", nil
@@ -403,7 +403,7 @@ func TestTemplateOnlySelfReadIsACycle(t *testing.T) {
 		TemplateOnly(NewTemplateProvider("const", map[string]string{"a": "fixed"})),
 		NewTemplateProvider("request", map[string]string{"a": "{{= a }}-x"}),
 	)
-	r.SetExprEval(func(expr string, _ ExprPos, look Lookup) (string, error) {
+	r.SetExprEval(func(expr string, _ ExprPos, look Lookup, _ *Draw) (string, error) {
 		v, _, err := look(expr)
 		return v, err
 	})

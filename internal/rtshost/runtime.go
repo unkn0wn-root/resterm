@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/unkn0wn-root/resterm/internal/http/header"
 	"github.com/unkn0wn-root/resterm/internal/http/query"
@@ -170,6 +171,8 @@ type Runtime struct {
 	BaseDir     string
 	ReadFile    func(string) ([]byte, error)
 	AllowRandom bool
+	UUID        func() (string, error)
+	Now         func() time.Time
 	Site        string
 	Extensions  rts.Extensions
 	Locals      rts.Locals

@@ -2,6 +2,9 @@ package rts_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -77,5 +80,42 @@ func TestEngMaxStepsReplacesTheLimit(t *testing.T) {
 	}
 	if _, err := e.ExecModule(t.Context(), rts.EvalConfig{MaxSteps: 1000}, loop, rts.Pos{}); err != nil {
 		t.Fatalf("MaxSteps 1000: %v", err)
+	}
+}
+
+func TestEngTakesValuesFromTheConfig(t *testing.T) {
+	dir := t.TempDir()
+	module := "module ids\nexport let first = uuid()\nexport fn make() {\n  return uuid()\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "ids.rts"), []byte(module), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := rts.NewEng(stdlib.New())
+	e.Lim.Timeout, e.Lim.MaxSteps = 50*time.Millisecond, 0
+	at := time.Unix(42, 0)
+	cfg := rts.EvalConfig{
+		BaseDir:     dir,
+		Uses:        []rts.Use{{Path: "ids.rts", Alias: "ids"}},
+		AllowRandom: true,
+		UUID:        func() (string, error) { return "given", nil },
+		Now:         func() time.Time { return at },
+	}
+	for expr, want := range map[string]string{
+		"uuid()":                 "given",
+		"ids.make()":             "given",
+		"ids.first == 'given'":   "false", // initialized when the module loads
+		"time.nowUnix()":         "42",
+		"time.nowUnix() == null": "false",
+	} {
+		if got, err := e.EvalStr(t.Context(), cfg, expr, rts.Pos{}); err != nil || got != want {
+			t.Errorf("%s = %q, %v, want %q", expr, got, err, want)
+		}
+	}
+
+	// The timeout must fire even with a frozen script clock.
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	_, err := e.ExecModule(ctx, cfg, "for let i = 0; i < 1; i = i {\n}", rts.Pos{})
+	if !rts.IsAbort(err) || !strings.Contains(err.Error(), "timeout exceeded") {
+		t.Errorf("endless loop: %v, want the time limit", err)
 	}
 }

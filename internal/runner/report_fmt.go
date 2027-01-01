@@ -87,14 +87,14 @@ func toFormatResult(res Result, sec redact.Set) runfmt.Result {
 	err, scriptErr := diag.Redact(res.Err, sec.Text), diag.Redact(res.ScriptErr, sec.Text)
 	out := runfmt.Result{
 		Kind:                 string(res.Kind),
-		Name:                 sec.Text(httptarget.RedactLogin(strings.TrimSpace(res.Name))),
+		Name:                 sec.Text(httptarget.RedactLogins(strings.TrimSpace(res.Name))),
 		Method:               sec.Text(strings.TrimSpace(res.Method)),
 		Target:               sec.Text(httptarget.RedactLogin(strings.TrimSpace(res.Target))),
 		EffectiveTarget:      sec.Text(httptarget.RedactLogin(strings.TrimSpace(res.EffectiveTarget))),
 		Environment:          strings.TrimSpace(res.Environment),
 		EnvironmentSelection: res.EnvironmentSelection,
 		Status:               resultStatusOf(res),
-		Summary:              sec.Text(strings.TrimSpace(res.Summary)),
+		Summary:              sec.Text(httptarget.RedactLogins(strings.TrimSpace(res.Summary))),
 		Duration:             resultDuration(res),
 		Canceled:             res.Canceled,
 		SkipReason:           sec.Text(strings.TrimSpace(res.SkipReason)),
@@ -130,7 +130,7 @@ func toFormatResult(res Result, sec redact.Set) runfmt.Result {
 func toFormatStep(step StepResult, sec redact.Set) runfmt.Step {
 	err, scriptErr := diag.Redact(step.Err, sec.Text), diag.Redact(step.ScriptErr, sec.Text)
 	out := runfmt.Step{
-		Name:                 sec.Text(httptarget.RedactLogin(strings.TrimSpace(step.Name))),
+		Name:                 sec.Text(httptarget.RedactLogins(strings.TrimSpace(step.Name))),
 		Method:               sec.Text(strings.TrimSpace(step.Method)),
 		Target:               sec.Text(httptarget.RedactLogin(strings.TrimSpace(step.Target))),
 		EffectiveTarget:      sec.Text(httptarget.RedactLogin(strings.TrimSpace(step.EffectiveTarget))),
@@ -140,7 +140,7 @@ func toFormatStep(step StepResult, sec redact.Set) runfmt.Step {
 		Iteration:            step.Iteration,
 		Total:                step.Total,
 		Status:               stepStatusOf(step),
-		Summary:              sec.Text(strings.TrimSpace(step.Summary)),
+		Summary:              sec.Text(httptarget.RedactLogins(strings.TrimSpace(step.Summary))),
 		Duration:             step.Duration,
 		Canceled:             step.Canceled,
 		SkipReason:           sec.Text(strings.TrimSpace(step.SkipReason)),

@@ -79,7 +79,7 @@ func NewCtx(ctx context.Context, lim Limits) *Ctx {
 
 	c := &Ctx{Ctx: ctx, Lim: lim}
 	c.Now = time.Now
-	c.start = c.Now()
+	c.start = time.Now()
 	return c
 }
 
@@ -98,7 +98,6 @@ func (c *Ctx) Clone() *Ctx {
 	n := NewCtx(c.Ctx, c.Lim)
 	if c.Now != nil {
 		n.Now = c.Now
-		n.start = n.Now()
 	}
 
 	n.UUID = c.UUID
@@ -120,7 +119,7 @@ func (c *Ctx) tick(pos Pos) error {
 	if c.Lim.MaxSteps > 0 && c.steps > c.Lim.MaxSteps {
 		return rtAbort(c, pos, AbortScript, "step limit exceeded")
 	}
-	if c.Lim.Timeout > 0 && c.Now().Sub(c.start) > c.Lim.Timeout {
+	if c.Lim.Timeout > 0 && time.Since(c.start) > c.Lim.Timeout {
 		return rtAbort(c, pos, AbortTimeout, "timeout exceeded")
 	}
 	select {

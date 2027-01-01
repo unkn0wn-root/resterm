@@ -24,25 +24,26 @@ func (e *Engine) redactExplainReport(
 		return nil
 	}
 	sec := redact.New(e.explainSecrets(rep, doc, req, env, globs, extra)...)
+	text := func(s string) string { return sec.Text(httptarget.RedactLogins(s)) }
 
-	rep.Name = sec.Text(httptarget.RedactLogin(rep.Name))
+	rep.Name = text(rep.Name)
 	rep.Method = sec.Text(rep.Method)
 	rep.URL = sec.Text(httptarget.RedactLogin(rep.URL))
-	rep.Decision = sec.Text(rep.Decision)
-	rep.Failure = sec.Text(rep.Failure)
+	rep.Decision = text(rep.Decision)
+	rep.Failure = text(rep.Failure)
 
 	for i := range rep.Vars {
 		rep.Vars[i].Value = sec.Text(rep.Vars[i].Value)
 	}
 	for i := range rep.Stages {
-		rep.Stages[i].Summary = sec.Text(rep.Stages[i].Summary)
+		rep.Stages[i].Summary = text(rep.Stages[i].Summary)
 		for j := range rep.Stages[i].Changes {
 			ch := &rep.Stages[i].Changes[j]
 			ch.Before = redactExplainChangeValue(ch.Field, ch.Before, sec)
 			ch.After = redactExplainChangeValue(ch.Field, ch.After, sec)
 		}
 		for j := range rep.Stages[i].Notes {
-			rep.Stages[i].Notes[j] = sec.Text(rep.Stages[i].Notes[j])
+			rep.Stages[i].Notes[j] = text(rep.Stages[i].Notes[j])
 		}
 	}
 	if rep.Final != nil {

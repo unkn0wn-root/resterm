@@ -241,7 +241,7 @@ func (m *Model) profileBaseline(k core.ProfileKey, before time.Time) *core.Profi
 	}
 	// Entries hold names and URLs masked, so the key is masked the same way.
 	sec := m.historySecrets()
-	k.Request = sec.Text(httptarget.RedactLogin(k.Request))
+	k.Request = sec.Text(httptarget.RedactLogins(k.Request))
 	k.URL = sec.Text(httptarget.RedactLogin(k.URL))
 	entries, err := hs.ByRequest(k.Request)
 	if err != nil {
