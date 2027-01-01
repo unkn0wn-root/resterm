@@ -6,6 +6,7 @@ import (
 
 	xplain "github.com/unkn0wn-root/resterm/internal/explain"
 	"github.com/unkn0wn-root/resterm/internal/http/header"
+	httptarget "github.com/unkn0wn-root/resterm/internal/http/target"
 	"github.com/unkn0wn-root/resterm/internal/redact"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/vars"
@@ -22,11 +23,11 @@ func (e *Engine) redactExplainReport(
 	if rep == nil {
 		return nil
 	}
-	sec := redact.New(e.explainSecrets(doc, req, env, globs, extra)...)
+	sec := redact.New(e.explainSecrets(rep, doc, req, env, globs, extra)...)
 
-	rep.Name = sec.Text(rep.Name)
+	rep.Name = sec.Text(httptarget.RedactLogin(rep.Name))
 	rep.Method = sec.Text(rep.Method)
-	rep.URL = sec.Text(rep.URL)
+	rep.URL = sec.Text(httptarget.RedactLogin(rep.URL))
 	rep.Decision = sec.Text(rep.Decision)
 	rep.Failure = sec.Text(rep.Failure)
 
@@ -46,7 +47,7 @@ func (e *Engine) redactExplainReport(
 	}
 	if rep.Final != nil {
 		rep.Final.Method = sec.Text(rep.Final.Method)
-		rep.Final.URL = sec.Text(rep.Final.URL)
+		rep.Final.URL = sec.Text(httptarget.RedactLogin(rep.Final.URL))
 		rep.Final.Body = string(sec.JSON([]byte(rep.Final.Body)))
 		rep.Final.BodyNote = sec.Text(rep.Final.BodyNote)
 		for i := range rep.Final.Headers {
@@ -60,7 +61,11 @@ func (e *Engine) redactExplainReport(
 			h.Value = sec.Text(h.Value)
 		}
 		for i := range rep.Final.Settings {
-			rep.Final.Settings[i].Value = sec.Text(rep.Final.Settings[i].Value)
+			val := rep.Final.Settings[i].Value
+			if strings.EqualFold(strings.TrimSpace(rep.Final.Settings[i].Key), "proxy") {
+				val = httptarget.RedactLogin(val)
+			}
+			rep.Final.Settings[i].Value = sec.Text(val)
 		}
 		for i := range rep.Final.Details {
 			d := &rep.Final.Details[i]
@@ -92,36 +97,35 @@ func (e *Engine) redactExplainReport(
 }
 
 func (e *Engine) explainSecrets(
+	rep *xplain.Report,
 	doc *restfile.Document,
 	req *restfile.Request,
 	env vars.ResolvedEnv,
 	globs vars.Globals,
 	extra []string,
 ) []string {
-	vals := make(map[string]struct{})
-	add := func(v string) {
-		if strings.TrimSpace(v) == "" {
-			return
-		}
-		vals[v] = struct{}{}
+	var out vars.Secrets
+	out.Add(e.secretValues(doc, req, env, extra...)...)
+	if req != nil {
+		out.Add(httptarget.LoginSecrets(req.URL)...)
 	}
-
-	for _, v := range e.secretValues(doc, req, env, extra...) {
-		add(v)
+	if rep != nil {
+		out.Add(httptarget.LoginSecrets(rep.URL)...)
+		if rep.Final != nil {
+			out.Add(httptarget.LoginSecrets(rep.Final.URL)...)
+			for _, s := range rep.Final.Settings {
+				if strings.EqualFold(strings.TrimSpace(s.Key), "proxy") {
+					out.Add(httptarget.LoginSecrets(s.Value)...)
+				}
+			}
+		}
 	}
 	for _, gv := range globs.All() {
 		if gv.Secret && !gv.Delete {
-			add(gv.Value)
+			out.Add(gv.Value)
 		}
 	}
-	if len(vals) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(vals))
-	for v := range vals {
-		out = append(out, v)
-	}
-	return out
+	return out.Values()
 }
 
 func redactExplainChangeValue(field, val string, sec redact.Set) string {
@@ -131,7 +135,19 @@ func redactExplainChangeValue(field, val string, sec redact.Set) string {
 		}
 		return redact.Mask
 	}
+	if isExplainURLField(field) {
+		val = httptarget.RedactLogin(val)
+	}
 	return sec.Text(val)
+}
+
+func isExplainURLField(field string) bool {
+	switch strings.ToLower(strings.TrimSpace(field)) {
+	case "url", "grpc.target", "setting.proxy":
+		return true
+	default:
+		return false
+	}
 }
 
 func explainHeaderField(field string) (string, bool) {
@@ -154,5 +170,5 @@ func shouldMaskExplainPair(key, val string) bool {
 	if !ok {
 		return false
 	}
-	return header.Sensitive(name)
+	return header.SensitiveMetadata(name)
 }

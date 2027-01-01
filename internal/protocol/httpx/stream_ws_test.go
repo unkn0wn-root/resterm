@@ -344,7 +344,7 @@ func TestWebSocketServerCloseDuringOutboundPublication(t *testing.T) {
 		cancel:  session.Cancel,
 	}
 
-	w := runtime.beginOutbound()
+	w := runtime.beginOutbound(nil)
 	if w == nil {
 		t.Fatal("begin outbound publication")
 	}
@@ -923,7 +923,7 @@ func wsSent(transcript WebSocketTranscript, text string) bool {
 	})
 }
 
-func TestCompleteWebSocketKeepsTheTranscriptWhenTheServerClosesMidScript(t *testing.T) {
+func TestWebSocketFailsWhenTheServerClosesMidScript(t *testing.T) {
 	server := startClosingWebSocketServer(t)
 
 	req := &restfile.Request{
@@ -944,14 +944,62 @@ func TestCompleteWebSocketKeepsTheTranscriptWhenTheServerClosesMidScript(t *test
 	}
 
 	transcript := wsTranscript(t, resp)
-	if err := transcript.Summary.Err(); err != nil {
-		t.Fatalf("a normal server close ended as a stream failure: %v", err)
-	}
-	if transcript.Summary.ClosedBy != stream.WSClosedByServer {
-		t.Fatalf("closedBy = %q, want %q", transcript.Summary.ClosedBy, stream.WSClosedByServer)
-	}
+	checkWebSocketFailure(
+		t,
+		transcript.Summary,
+		"websocket step 3:send_text was not sent because the server closed the connection with code 1001",
+	)
 	if !wsSent(transcript, "hello") {
 		t.Fatalf("the transcript lost the frames sent before the close: %+v", transcript.Events)
+	}
+}
+
+func TestWebSocketFailsWhenAMessageWasNotSent(t *testing.T) {
+	send := restfile.WebSocketStep{Type: restfile.WebSocketStepSendText, Value: "hello"}
+	ping := restfile.WebSocketStep{Type: restfile.WebSocketStepPing}
+	pong := restfile.WebSocketStep{Type: restfile.WebSocketStepPong}
+	wait := restfile.WebSocketStep{Type: restfile.WebSocketStepWait, Duration: 5 * time.Second}
+	bye := restfile.WebSocketStep{Type: restfile.WebSocketStepClose, Code: 1000}
+	const closed = " was not sent because the server closed the connection with code 1008"
+	for _, tt := range []struct {
+		name  string
+		steps []restfile.WebSocketStep
+		quiet bool // let the idle timeout close the socket
+		by    stream.WSClosedBy
+		want  string
+	}{
+		{name: "last message", steps: []restfile.WebSocketStep{send}, by: stream.WSClosedByServer},
+		{name: "last wait", steps: []restfile.WebSocketStep{send, wait}, by: stream.WSClosedByServer},
+		{name: "close left", steps: []restfile.WebSocketStep{send, wait, bye}, by: stream.WSClosedByServer},
+		{name: "waits left", steps: []restfile.WebSocketStep{send, wait, wait}, by: stream.WSClosedByServer},
+		{name: "idle in the last wait", steps: []restfile.WebSocketStep{send, wait}, quiet: true, by: stream.WSClosedByTimeout},
+
+		{name: "message left", steps: []restfile.WebSocketStep{send, send}, want: "websocket step 2:send_text" + closed},
+		{name: "message after a wait", steps: []restfile.WebSocketStep{send, wait, wait, send, bye}, want: "websocket step 4:send_text" + closed},
+		{name: "ping left", steps: []restfile.WebSocketStep{send, wait, ping}, want: "websocket step 3:ping" + closed},
+		{name: "pong left", steps: []restfile.WebSocketStep{send, wait, pong}, want: "websocket step 3:pong" + closed},
+		{
+			name: "idle with a message left", steps: []restfile.WebSocketStep{send, wait, send}, quiet: true,
+			want: "websocket step 3:send_text was not sent because of the idle timeout after 400ms",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			url := startRawPeer(t, "", func(p *rawPeer) {
+				p.read()
+				if !tt.quiet {
+					p.close(1008, "policy")
+				}
+				p.read()
+			})
+			sum := wsExec(t, t.Context(), url, restfile.WebSocketRequest{
+				Options: restfile.WebSocketOptions{IdleTimeout: 400 * time.Millisecond},
+				Steps:   tt.steps,
+			}).Summary
+			checkWebSocketFailure(t, sum, tt.want)
+			if tt.want == "" && sum.ClosedBy != tt.by {
+				t.Errorf("closedBy = %q, want %q", sum.ClosedBy, tt.by)
+			}
+		})
 	}
 }
 
@@ -2082,7 +2130,7 @@ func TestWebSocketKeepsTheFirstWriteError(t *testing.T) {
 			session := stream.NewSession(t.Context(), stream.KindWebSocket, stream.Config{})
 			session.MarkOpen()
 			rt := &wsRuntime{session: session, end: true, endErr: net.ErrClosed}
-			a, b := rt.beginOutbound(), rt.beginOutbound()
+			a, b := rt.beginOutbound(nil), rt.beginOutbound(nil)
 			rt.finishOutbound(a, nil, broken)
 			rt.finishOutbound(b, nil, last)
 			if _, err := session.State(); !errors.Is(err, broken) {
@@ -2105,7 +2153,7 @@ func TestWebSocketBoundsWhatItQueuesDuringASend(t *testing.T) {
 			session := stream.NewSession(t.Context(), stream.KindWebSocket, stream.Config{})
 			session.MarkOpen()
 			rt := &wsRuntime{session: session}
-			if rt.beginOutbound() == nil {
+			if rt.beginOutbound(nil) == nil {
 				t.Fatal("begin outbound")
 			}
 			for range tt.frames {

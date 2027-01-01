@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/unkn0wn-root/resterm/internal/redact"
 )
 
 func (m *Model) showGlobalSummary() tea.Cmd {
@@ -113,7 +115,7 @@ type summaryEntry struct {
 
 func maskSecret(value string, secret bool) string {
 	if secret {
-		return "•••"
+		return redact.Mask
 	}
 	return value
 }

@@ -992,3 +992,32 @@ func TestVarsInterpolateKeepsLookupAborts(t *testing.T) {
 		}
 	}
 }
+
+func TestRequestReadsNeedARequest(t *testing.T) {
+	rt := testRuntime(t)
+	none := rt
+	none.Request = nil
+	eng := NewEngine(stdlib.New())
+	for expr, want := range map[string]string{
+		`request.method`:           "POST",
+		`request.url`:              "https://example.test/p?a=1&a=2&b=3&empty=",
+		`request.header("X-One")`:  "one",
+		`request.headers["x-one"]`: "one",
+		`request.query.b`:          "3",
+	} {
+		if got, err := eng.EvalStr(t.Context(), rt, expr, testPos); err != nil || got != want {
+			t.Errorf("%s = %q, %v, want %q", expr, got, err, want)
+		}
+		for _, src := range []string{expr, expr + ` ?? "none"`} {
+			if got, err := eng.EvalStr(
+				t.Context(),
+				none,
+				src,
+				testPos,
+			); err == nil ||
+				!strings.Contains(err.Error(), noRequest) {
+				t.Errorf("%s without a request = %q, %v, want an error", src, got, err)
+			}
+		}
+	}
+}

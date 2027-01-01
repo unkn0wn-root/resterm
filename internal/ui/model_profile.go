@@ -10,6 +10,7 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/engine/core"
 	"github.com/unkn0wn-root/resterm/internal/history"
+	httptarget "github.com/unkn0wn-root/resterm/internal/http/target"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/vars"
@@ -65,7 +66,7 @@ func (m *Model) startProfileRun(
 	st := &profileState{
 		id:     pl.Run.ID,
 		short:  short,
-		req:    req.Clone(),
+		req:    rq.WithInheritedAuth(doc, req),
 		env:    env,
 		target: paneRunTarget(m.responseTargetPane()),
 		acc:    acc,
@@ -75,7 +76,7 @@ func (m *Model) startProfileRun(
 		latGen: m.latencySeries.generation(),
 	}
 	m.profileRun = st
-	m.applyRunSnapshot(st.live, nil, nil)
+	m.applyRunSnapshot(st.live)
 	m.showProfileProgress(st)
 
 	spin := m.startSending()
@@ -103,6 +104,7 @@ func (m *Model) handleProfileRunEvt(evt core.Evt) tea.Cmd {
 		msg := m.responseMsgFromRunState(v.Result, false)
 		msg.latGen = st.latGen
 		m.recordHeaderTelemetry(msg)
+		m.recordLastResponse(msg)
 		st.last = msg
 		st.view.snap = st.acc.Snapshot()
 		m.invalidateStatsCaches(st.live)
@@ -171,6 +173,7 @@ func (m *Model) showProfileResponse(st *profileState) tea.Cmd {
 	} else {
 		cmd = m.consumeHTTPResponse(msg)
 	}
+	m.recordLastResponse(msg)
 	if latest := m.responseLatest; latest != nil {
 		latest.profile = st.view
 	}
@@ -211,7 +214,7 @@ func profileStatusLevel(snap core.ProfileSnapshot) statusLevel {
 
 // @no-log does not skip profile history because profile entries store no body.
 func (m *Model) recordProfileHistory(st *profileState, snap core.ProfileSnapshot) tea.Cmd {
-	return m.appendHistory(snap.HistoryEntry(st.req, st.env, m.historyFilePath()))
+	return m.appendHistory(snap.HistoryEntry(st.req, st.env, m.historyFilePath()), snap.Secrets...)
 }
 
 // Wait for RunDone after cancellation so the result has final counts.
@@ -238,7 +241,8 @@ func (m *Model) profileBaseline(k core.ProfileKey, before time.Time) *core.Profi
 	}
 	// Entries hold names and URLs masked, so the key is masked the same way.
 	sec := m.historySecrets()
-	k.Request, k.URL = sec.Text(k.Request), sec.Text(k.URL)
+	k.Request = sec.Text(httptarget.RedactLogin(k.Request))
+	k.URL = sec.Text(httptarget.RedactLogin(k.URL))
 	entries, err := hs.ByRequest(k.Request)
 	if err != nil {
 		return nil

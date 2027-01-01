@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -109,7 +110,7 @@ func (m *Model) startCompareRun(
 	}
 	pl, err := core.PrepareCompare(core.CompareInput{
 		Doc:      doc,
-		Request:  req,
+		Request:  m.requestSvc(options).WithInheritedAuth(doc, req),
 		Targets:  targets,
 		Group:    spec.Group,
 		Baseline: spec.Baseline,
@@ -265,6 +266,7 @@ func (m *Model) consumeCompareRow(
 	}
 	state.current = nil
 	m.stopSending()
+	m.recordLastResponse(msg)
 
 	canceled := state.canceled || isCanceled(msg.err)
 	if canceled {
@@ -286,8 +288,11 @@ func (m *Model) consumeCompareRow(
 		Transcript:     append([]byte(nil), msg.transcript...),
 		Tests:          append([]scriptapi.TestResult(nil), msg.tests...),
 		ScriptErr:      msg.scriptErr,
-		RuntimeSecrets: append([]string(nil), msg.runtimeSecrets...),
-		RequestText:    state.requestText,
+		RuntimeSecrets: slices.Clone(msg.runtimeSecrets),
+		OwnSecrets:     slices.Clone(msg.ownSecrets),
+		Sent:           msg.executed,
+		RequestText:    cmp.Or(msg.requestText, state.requestText),
+		SentExact:      msg.sentExact,
 		Canceled:       canceled,
 		Skipped:        msg.skipped,
 		SkipReason:     msg.skipReason,
@@ -301,9 +306,6 @@ func (m *Model) consumeCompareRow(
 	}
 	if currentReq != nil {
 		result.Request = currentReq.Clone()
-	}
-	if strings.TrimSpace(result.RequestText) == "" {
-		result.RequestText = strings.TrimSpace(msg.requestText)
 	}
 
 	var cmds []tea.Cmd
@@ -468,6 +470,14 @@ func (m *Model) recordCompareHistory(state *compareState) tea.Cmd {
 		return nil
 	}
 
+	sent := baseReq
+	firstText := rqeng.RenderRequestText(baseReq)
+	firstExact := false
+	if len(state.results) > 0 {
+		sent = cmp.Or(state.results[0].Sent, baseReq)
+		firstText = cmp.Or(state.results[0].RequestText, firstText)
+		firstExact = state.results[0].SentExact
+	}
 	entry := history.Entry{
 		ID:          history.NewID(),
 		ExecutedAt:  time.Now(),
@@ -478,7 +488,8 @@ func (m *Model) recordCompareHistory(state *compareState) tea.Cmd {
 		Description: strings.TrimSpace(baseReq.Metadata.Description),
 		Tags:        normalizedTags(baseReq.Metadata.Tags),
 		Status:      state.progressSummary(),
-		RequestText: rqeng.HistoryText(baseReq, rqeng.RenderRequestText(baseReq)),
+		RequestText: rqeng.HistoryText(sent, firstText),
+		SentExact:   firstExact,
 		Compare:     &history.CompareEntry{},
 	}
 	entry.Environment = m.ws.active.Label()
@@ -493,9 +504,14 @@ func (m *Model) recordCompareHistory(state *compareState) tea.Cmd {
 	entry.Compare.Baseline = state.baseline
 	entry.Compare.Group = state.group
 
-	var totalDur time.Duration
+	var (
+		totalDur time.Duration
+		secrets  []string
+	)
 	results := make([]history.CompareResult, 0, len(state.results))
 	for _, res := range state.results {
+		secrets = append(secrets, res.RuntimeSecrets...)
+		entry.Secrets = append(entry.Secrets, res.OwnSecrets...)
 		item := buildCompareHistoryResult(res)
 		if item.Duration > 0 {
 			totalDur += item.Duration
@@ -507,7 +523,7 @@ func (m *Model) recordCompareHistory(state *compareState) tea.Cmd {
 	if entry.Status == "" {
 		entry.Status = fmt.Sprintf("Compare %d env", len(results))
 	}
-	return m.appendHistory(entry)
+	return m.appendHistory(entry, secrets...)
 }
 
 func buildCompareHistoryResult(result compareResult) history.CompareResult {
@@ -520,15 +536,16 @@ func buildCompareHistoryResult(result compareResult) history.CompareResult {
 		EnvironmentSelection: history.EnvironmentSelection(result.Selection.Groups()),
 		Status:               status,
 		Duration:             result.Duration,
-		RequestText:          strings.TrimSpace(result.RequestText),
+		RequestText:          result.RequestText,
+		SentExact:            result.SentExact,
 	}
 
 	req := result.Request
-	if req != nil && strings.TrimSpace(entry.RequestText) == "" {
+	if req != nil && entry.RequestText == "" {
 		entry.RequestText = rqeng.RenderRequestText(req)
 	}
-	if req != nil {
-		entry.RequestText = rqeng.HistoryText(req, entry.RequestText)
+	if sent := cmp.Or(result.Sent, req); sent != nil {
+		entry.RequestText = rqeng.HistoryText(sent, entry.RequestText)
 	}
 
 	switch {

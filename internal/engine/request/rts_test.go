@@ -638,7 +638,7 @@ GET https://example.com
 		testEnv(""),
 		"",
 		ForEachSpec{Expr: "missing.value", Line: 2},
-		nil,
+		RunScope{},
 		rts.Locals{},
 	)
 	if err == nil {
@@ -899,13 +899,10 @@ func TestRTSRejectsAmbiguousCallerSuppliedVars(t *testing.T) {
 	pos := rts.NewFile("test", nil).Pos(1, 1)
 
 	for range 16 {
-		_, err := e.EvalValue(context.Background(), EvalInput{
-			Expr: `vars.get("token")`,
-			Pos:  pos,
-			Vars: map[string]string{"Token": "a", "token": "b"},
-		})
+		sc := newEvalScope(map[string]string{"Token": "a", "token": "b"}, vars.Globals{})
+		_, err := e.rtsEvalValue(t.Context(), EvalInput{Expr: `vars.get("token")`, Pos: pos}, sc)
 		if err == nil || !strings.Contains(err.Error(), "same name") {
-			t.Fatalf("EvalValue error = %v, want an ambiguous-name error", err)
+			t.Fatalf("rtsEvalValue error = %v, want an ambiguous-name error", err)
 		}
 	}
 }
@@ -1212,5 +1209,35 @@ X-Small: {{= 42.5 }}
 		if !strings.Contains(got, want+"\n") {
 			t.Fatalf("sent request does not contain %q:\n%s", want, got)
 		}
+	}
+}
+
+// The variable that has no value is declared elsewhere, so the error names the
+// line that read it.
+func TestConditionErrorPointsAtTheCondition(t *testing.T) {
+	doc, req := parseDoc(t, `# @file m {{nowhere}}
+
+### one
+# @name one
+# @when true && vars.get("m") == "x"
+GET http://example.test
+`)
+	e := newTestEngine()
+	_, _, err := e.EvalCondition(
+		t.Context(),
+		e.RunDoc(doc),
+		req,
+		vars.Environment{},
+		"",
+		req.Metadata.When,
+		RunScope{},
+		rts.Locals{},
+	)
+	if err == nil {
+		t.Fatal("EvalCondition succeeded, want an undefined variable")
+	}
+	rep := diag.ReportOf(err)
+	if at := rep.Items[0].Span.Start; at.Line != 5 || !strings.Contains(string(rep.Source), "@when") {
+		t.Fatalf("error at line %d with source %q, want the @when on line 5", at.Line, rep.Source)
 	}
 }

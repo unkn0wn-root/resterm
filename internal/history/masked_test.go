@@ -74,9 +74,9 @@ func walk(v reflect.Value, path string, f func(path, s string)) {
 
 func TestEntryMaskedMasksEveryField(t *testing.T) {
 	for typ, n := range map[reflect.Type]int{
-		reflect.TypeFor[Entry]():          18,
+		reflect.TypeFor[Entry]():          20,
 		reflect.TypeFor[CompareEntry]():   3,
-		reflect.TypeFor[CompareResult]():  9,
+		reflect.TypeFor[CompareResult]():  10,
 		reflect.TypeFor[ProfileResults](): 16,
 		reflect.TypeFor[ProfileFailure](): 5,
 		reflect.TypeFor[TraceSummary]():   8,
@@ -101,7 +101,7 @@ func TestEntryMaskedMasksEveryField(t *testing.T) {
 		".Compare.Results[].EnvironmentSelection{key}", ".Compare.Results[].EnvironmentSelection{}",
 		".ProfileResults.Status", ".Trace.Phases[].Kind", ".Trace.Details.Connection.Network",
 		".Trace.Details.Connection.Protocol", ".Trace.Details.TLS.Version", ".Trace.Details.TLS.Cipher",
-		".Trace.Details.TLS.ALPN", ".Trace.Breaches[].Kind", ".Trace.Budgets.Phases{key}",
+		".Trace.Details.TLS.ALPN", ".Trace.Breaches[].Kind", ".Trace.Budgets.Phases{key}", ".Secrets[]",
 	} {
 		kept[p] = true
 	}

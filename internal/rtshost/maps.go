@@ -81,8 +81,17 @@ func (o *mapObj) hasDef() native.Def {
 	sig := o.name + ".has(name)"
 	return native.Fn1(o.name+".has", sig, nameArg,
 		func(_ native.Call, name string) (rts.Value, error) {
-			_, ok := o.get(name)
-			return rts.Bool(ok), nil
+			if _, ok := o.get(name); ok {
+				return rts.Bool(true), nil
+			}
+			if o.resolve != nil {
+				if _, ok, err := o.resolve(name); err != nil {
+					return rts.Null(), err
+				} else if ok {
+					return rts.Bool(true), nil
+				}
+			}
+			return rts.Bool(false), nil
 		},
 	)
 }

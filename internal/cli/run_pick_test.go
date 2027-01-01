@@ -8,6 +8,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	xansi "github.com/charmbracelet/x/ansi"
+	"github.com/unkn0wn-root/resterm/internal/redact"
+	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/termcolor"
 	"github.com/unkn0wn-root/resterm/internal/theme"
 )
@@ -308,5 +310,22 @@ func TestRunRequestPickerAppliesCLIOnlySelectionStyles(t *testing.T) {
 	}
 	if got := p.st.cursorSel.GetForeground(); got != lipgloss.Color("#22c55e") {
 		t.Fatalf("expected CLI cursor foreground override, got %v", got)
+	}
+}
+
+func TestBuildRunRequestChoicesMasksURLLogins(t *testing.T) {
+	doc := &restfile.Document{
+		Requests: []*restfile.Request{{
+			Method: "GET",
+			URL:    "https://alice:url-pass-98765432@example.test/items",
+		}},
+	}
+	choices := BuildRunRequestChoices(doc)
+	if len(choices) != 1 {
+		t.Fatalf("len(choices) = %d, want 1", len(choices))
+	}
+	wantURL := "https://" + redact.Mask + ":" + redact.Mask + "@example.test/items"
+	if choices[0].Name != wantURL || choices[0].Target != wantURL || choices[0].Label != "GET "+wantURL {
+		t.Fatalf("choice = %+v, want masked login %q", choices[0], wantURL)
 	}
 }

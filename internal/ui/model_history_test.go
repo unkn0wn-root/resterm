@@ -231,6 +231,7 @@ func TestReplayHistoryRefusesMissingStructuredSelection(t *testing.T) {
 		Environment:          "credentials=removed",
 		EnvironmentSelection: history.EnvironmentSelection{"credentials": "removed"},
 		RequestText:          "GET https://example.com\n",
+		SentExact:            true,
 	}
 	model.historyEntries = []history.Entry{entry}
 	model.historyList.SetItems(makeHistoryItems(model.historyEntries, model.historyScope))
@@ -620,8 +621,12 @@ func TestFailedRequestShowsTheAnswerOnlyWhenTheServerSentOne(t *testing.T) {
 			if model.lastError != tt.lastErr {
 				t.Fatalf("last error = %v, want %v", model.lastError, tt.lastErr)
 			}
-			if model.lastResponse == tt.resp {
-				t.Fatal("the failed answer became the last response")
+			var last *httpx.Response
+			if tt.resp.Answered() {
+				last = tt.resp
+			}
+			if model.lastResponse != last {
+				t.Fatalf("last response = %+v, want %+v", model.lastResponse, last)
 			}
 			if got := ansi.Strip(model.pane(responsePanePrimary).viewport.View()); !strings.Contains(got, tt.pane) {
 				t.Fatalf("pane = %q, want it to contain %q", got, tt.pane)
@@ -1280,7 +1285,7 @@ func TestReplayHistoryCancelsActiveRun(t *testing.T) {
 	first := m.sendActiveRequest()
 	a := make(chan tea.Msg, 1)
 	go func() { a <- findRunMsg(first) }()
-	m.historyEntries = []history.Entry{{ID: "h", RequestText: "GET https://example.com/h\n"}}
+	m.historyEntries = []history.Entry{{ID: "h", RequestText: "GET https://example.com/h\n", SentExact: true}}
 	m.historyList.SetItems(makeHistoryItems(m.historyEntries, m.historyScope))
 	m.historyList.Select(0)
 	seq := m.sendSeq

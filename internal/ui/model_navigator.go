@@ -77,6 +77,7 @@ func (m *Model) syncNavigatorRows() {
 const (
 	navigatorRequestEditStatus  = "Open file to edit this request"
 	navigatorWorkflowEditStatus = "Open file to edit this workflow"
+	navigatorNothingToRunStatus = "Select a request or a workflow to run"
 	navigatorRowsChangedStatus  = "The file has changed. The list is up to date now, so check it and try again"
 )
 
@@ -449,7 +450,7 @@ func (m *Model) syncNavigatorSelection() {
 				m.clearNavigatorOpenFileStatus()
 				m.setActiveRequest(req)
 			} else {
-				if m.pendingCrossFile.nodeID == n.ID {
+				if m.pendingDiscard.item == n.ID {
 					return
 				}
 				m.setActiveRequest(nil)
@@ -468,7 +469,7 @@ func (m *Model) syncNavigatorSelection() {
 		switch {
 		case fsx.SamePath(path, m.currentFile):
 			m.clearNavigatorOpenFileStatus()
-		case m.pendingCrossFile.nodeID != n.ID:
+		case m.pendingDiscard.item != n.ID:
 			m.setStatusMessage(
 				statusMsg{text: navigatorWorkflowEditStatus, level: statusInfo},
 			)

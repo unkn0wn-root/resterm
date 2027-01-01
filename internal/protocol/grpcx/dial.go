@@ -113,6 +113,14 @@ func buildTransportCredentials(opt Options, failure *connFailure) (credentials.T
 	return tlsCreds{TransportCredentials: credentials.NewTLS(cfg), failure: failure}, nil
 }
 
+// EffectivePlaintext reports whether the gRPC connection will use plaintext.
+func EffectivePlaintext(gr *restfile.GRPCRequest, opt Options) bool {
+	if gr == nil {
+		return !hasTLS(opt) && opt.DefaultPlaintext.Or(true)
+	}
+	return shouldUsePlaintext(gr, opt)
+}
+
 func shouldUsePlaintext(gr *restfile.GRPCRequest, opt Options) bool {
 	if v, ok := gr.Plaintext.Get(); ok {
 		return v

@@ -480,8 +480,8 @@ func TestReportModelKeepsInheritedFailureDetails(t *testing.T) {
 
 func TestReportModelMasksEveryField(t *testing.T) {
 	for typ, want := range map[reflect.Type]int{
-		reflect.TypeFor[Result]():         32,
-		reflect.TypeFor[StepResult]():     27,
+		reflect.TypeFor[Result]():         33,
+		reflect.TypeFor[StepResult]():     28,
 		reflect.TypeFor[ProfileFailure](): 8,
 		reflect.TypeFor[runfmt.Result]():  27,
 		reflect.TypeFor[runfmt.Step]():    25,
@@ -526,6 +526,7 @@ func TestReportModelMasksEveryField(t *testing.T) {
 				Summary: map[string]any{"closeReason": "denied " + esc(sec)},
 			},
 			Trace: &TraceInfo{Summary: &history.TraceSummary{Error: "Get https://h/?k=" + q}},
+			own:   []string{sec},
 		}
 	}
 	grpcResult := Result{
@@ -541,6 +542,7 @@ func TestReportModelMasksEveryField(t *testing.T) {
 	request := Result{
 		Kind:            ResultKindRequest,
 		Name:            "login " + sec + " p1a1n",
+		own:             []string{sec},
 		Method:          "GET",
 		Target:          "https://h/x?k=" + q + "&p=p1a1n",
 		EffectiveTarget: "https://h/final?k=" + esc(sec),
@@ -648,6 +650,45 @@ func TestReportModelMasksEveryField(t *testing.T) {
 	}
 	if rep.Results[0].Name != request.Name || rep.Results[0].Err != srcErr {
 		t.Errorf("ReportModel changed the report: %q %v", rep.Results[0].Name, rep.Results[0].Err)
+	}
+}
+
+func TestReportModelAndArtifactsRedactURLLogins(t *testing.T) {
+	const raw = "https://alice:url-pass-98765432@example.test/v1"
+	const want = "https://" + redact.Mask + ":" + redact.Mask + "@example.test/v1"
+	rep := &Report{
+		secrets: redact.New("url-pass-98765432"),
+		Results: []Result{{
+			Kind:            ResultKindWorkflow,
+			Name:            raw,
+			Method:          "GET",
+			Target:          raw,
+			EffectiveTarget: raw,
+			Steps: []StepResult{{
+				Name:            raw,
+				Method:          "GET",
+				Target:          raw,
+				EffectiveTarget: raw,
+			}},
+		}},
+	}
+
+	got := ReportModel(rep)
+	res := got.Results[0]
+	if res.Name != want || res.Target != want || res.EffectiveTarget != want {
+		t.Fatalf("result URLs = (%q, %q, %q), want %q", res.Name, res.Target, res.EffectiveTarget, want)
+	}
+	step := res.Steps[0]
+	if step.Name != want || step.Target != want || step.EffectiveTarget != want {
+		t.Fatalf("step URLs = (%q, %q, %q), want %q", step.Name, step.Target, step.EffectiveTarget, want)
+	}
+	if name := resultName(rep.Results[0], rep.secrets); strings.Contains(name, "alice") ||
+		strings.Contains(name, "url-pass") {
+		t.Fatalf("resultName() leaked URL login: %q", name)
+	}
+	if name := stepName(rep.Results[0].Steps[0], rep.secrets); strings.Contains(name, "alice") ||
+		strings.Contains(name, "url-pass") {
+		t.Fatalf("stepName() leaked URL login: %q", name)
 	}
 }
 

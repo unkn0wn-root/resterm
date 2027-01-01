@@ -120,22 +120,30 @@ func (c *Client) StartWebSocket(
 	}
 
 	wsOpts := req.WebSocket.Options
-	var subscribe string
+	var (
+		subscribe string
+		sentGQL   *SentGraphQL
+	)
 	if req.Body.GraphQL != nil {
 		wsOpts.Subprotocols = []string{restfile.GraphQLWSProtocol}
-		msg, err := c.GraphQLSubscribeMessage(req.Body.GraphQL, resolver, opts)
+		msg, gqlSent, err := c.prepareGraphQLSubscribe(req.Body.GraphQL, resolver, opts)
 		if err != nil {
 			return nil, nil, err
 		}
 		subscribe = msg
+		sentGQL = gqlSent
 	}
 	handshakeCtx, handshakeCancel := ctxWithTimeout(ctx, wsOpts.HandshakeTimeout, nil)
 	defer handshakeCancel()
 
-	httpReq, effectiveOpts, err := c.prepareHTTPRequest(handshakeCtx, req, resolver, opts)
+	prepared, err := c.prepareRequest(handshakeCtx, req, resolver, opts, false)
 	if err != nil {
 		handshakeCancel()
 		return nil, nil, err
+	}
+	httpReq, effectiveOpts := prepared.request, prepared.options
+	if prepared.sent != nil {
+		prepared.sent.GraphQL = sentGQL
 	}
 	if effectiveOpts.digest != nil {
 		return nil, nil, diag.New(
@@ -187,6 +195,7 @@ func (c *Client) StartWebSocket(
 				return nil, nil, readErr
 			}
 			answer := respFromHTTP(resp.Request, resp, req, body, time.Since(start))
+			answer.Sent = prepared.sent
 			return nil, answer, diag.Newf(diag.ClassProtocol, "websocket upgrade refused: %s", answer.Status)
 		}
 		if k8sDiag != nil {
@@ -214,6 +223,7 @@ func (c *Client) StartWebSocket(
 			proto:  "HTTP/1.1",
 		},
 	)
+	meta.Sent = prepared.sent
 	// The handshake runs over http or https. Report the ws or wss URL the session used.
 	if u, err := url.Parse(meta.EffectiveURL); err == nil && schemeWebSocket.apply(u) == nil {
 		meta.EffectiveURL = u.String()
@@ -234,12 +244,14 @@ func (c *Client) StartWebSocket(
 	var gql *graphQLWS
 	if subscribe != "" {
 		gql = &graphQLWS{
-			sender:     sender,
-			subscribe:  subscribe,
-			subscribed: make(chan struct{}),
-			wake:       make(chan struct{}, 1),
+			sender:         sender,
+			subscribe:      subscribe,
+			subscribeBytes: []byte(subscribe),
+			subscribed:     make(chan struct{}),
+			wake:           make(chan struct{}, 1),
 		}
 		runtime.check, runtime.observe, runtime.pending = gql.check, gql.receive, gql.pending
+		runtime.admit, runtime.began, runtime.sent = gql.admit, gql.began, gql.sent
 		runtime.over = func() bool { return gql.over }
 	}
 
@@ -309,15 +321,21 @@ func (c *Client) CompleteWebSocket(
 	if baseDir == "" {
 		baseDir = opts.BaseDir
 	}
-	var operation <-chan struct{}
+	var (
+		operation <-chan struct{}
+		started   = true
+	)
 	if handle.graphql != nil {
-		operation = handle.graphql.start(session)
+		operation, started = handle.graphql.start(session)
 	}
-	closed := c.runWSSteps(session, sender, req, baseDir, opts)
+	closed, next := false, 0
+	if started {
+		closed, next = c.runWSSteps(session, sender, req, baseDir, opts)
+	}
 	// A GraphQL operation without steps runs until it ends. Otherwise resterm
 	// closes after the last step, unless a step closed already.
 	untilDone := operation != nil && len(req.WebSocket.Steps) == 0
-	if !closed && !untilDone && session.Context().Err() == nil {
+	if started && !closed && !untilDone && session.Context().Err() == nil {
 		_ = sender.Close(session.Context(), stream.WSCloseNormal, "resterm closed", "auto-close")
 	}
 
@@ -353,8 +371,12 @@ func (c *Client) CompleteWebSocket(
 		sum.CloseReason = ending.Reason
 	}
 	applyWebSocketSummaryDefaults(&sum, state, stateErr)
+	events := session.EventsSnapshot()
+	if step := unsentWSStep(req.WebSocket.Steps, next, events); step != "" {
+		sum.missStep(step)
+	}
 
-	transcript := WebSocketTranscript{Events: webSocketEvents(session.EventsSnapshot()), Summary: sum}
+	transcript := WebSocketTranscript{Events: webSocketEvents(events), Summary: sum}
 	body, err := json.MarshalIndent(transcript, "", "  ")
 	if err != nil {
 		return nil, diag.WrapAs(diag.ClassProtocol, err, "encode websocket transcript")

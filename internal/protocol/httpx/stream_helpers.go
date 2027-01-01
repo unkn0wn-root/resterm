@@ -81,6 +81,7 @@ func streamResp(meta StreamMeta, headers http.Header, body []byte, dur time.Dura
 		Duration:       dur,
 		EffectiveURL:   meta.EffectiveURL,
 		Request:        meta.Request,
+		Sent:           meta.Sent,
 	}
 }
 

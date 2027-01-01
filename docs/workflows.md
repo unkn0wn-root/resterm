@@ -33,8 +33,15 @@ Key directives and tokens:
 - `@workflow <name>` starts a workflow. The name is required and cannot be replaced by an option. Add `on-failure=<stop|continue>` to change the default behavior. `fail` and `abort` mean `stop`, `skip` means `continue`, and `@workflow` also accepts `onfailure=`. Other tokens, such as `region=us-east-1`, are kept under `Workflow.Options` for tooling. Empty or invalid `on-failure` values are parse errors on both `@workflow` and `@step`.
 - `@description` / `@tag` lines inside the workflow build the description and tag list shown in the UI and stored in history.
 - `@step <optional-alias>` defines an execution step. Supply `using=<RequestName>` (required, `run=` works too), `on-failure=<...>` for per-step overrides, `expect.status` / `expect.statuscode`, and any number of `vars.*` assignments. The alias is the first word, so quote it when it holds spaces or an equals sign (`@step "Create Account" using=CreateUser`). `name=` sets it instead when the step starts with an option.
+
+  Each `using=` or `run=` name must match exactly one request, ignoring case. Resterm checks all names before sending the first request.
 - `vars.request.*` keys add step-scoped values that are available as `{{vars.request.<name>}}` during that request. They do not rewrite existing `@var` declarations automatically, so reference the namespaced token (or copy it in a pre-request script) when you want the override.
 - `vars.workflow.*` keys persist between steps and are available anywhere in the workflow as `{{vars.workflow.<name>}}`, so later requests can reuse or change shared values such as `vars.workflow.userId`.
+- `vars.*` assignments accept templates and expressions such as `vars.request.id="{{= last.json('id') }}"`. Resterm expands `@workflow` defaults for each step and evaluates `@step` assignments once per request.
+
+  An `@if` or `@switch` condition runs before a request is chosen, so it can't read `request` and it ignores the variables that a request declares. Defaults that use them are expanded again for the chosen request. All other defaults keep the value that the condition used. Reading a default that has no value yet is an error, and no request is sent.
+
+  An assignment on `@step` can use other values from the same step, the current loop item and `@run var` values from the workflow or request. Loop items are literal text, even if they contain `{{...}}`. If Resterm can't resolve a step assignment, the step fails before sending a request.
 - Put `@when` or `@skip-if`, and `@for-each`, above a `@step` to apply them to that step. A step takes one of each, in either order. A false `@when` or a true `@skip-if` skips the step; `@for-each` runs it once per item.
 
   If the step has its own `@for-each`, its condition is checked for each item and can read the loop variable. If the loop is on the request instead, the step's condition is checked once before the loop starts. The loop variable does not exist yet, so reading it fails. Put the condition on the request to check each item in that loop.
@@ -43,7 +50,7 @@ Key directives and tokens:
 - `@run var <name> = <value>` gives the steps one shared value. See [Run variables](#run-variables).
 - Resterm keeps unknown `@workflow` and `@step` options as metadata. For example, `dry-run` sets `dry-run=true` in `Options` and the request still runs. Bare flags on `@step` start with an ASCII letter or `_`. Digits, `-` and `.` are also allowed after the first character.
 
-> **Tip:** Workflow assignments are expanded when a request runs. Use `@run var` when every step needs the same value from a helper such as `{{$uuid}}`.
+> **Tip:** Use `@run var id = {{$uuid}}` on the workflow to share one UUID across all steps.
 
 Every workflow run is saved in History next to regular requests. The newest entry is highlighted, so you can open the generated `@workflow` definition and results from the History pane right after the run.
 
@@ -61,7 +68,7 @@ By default, a step fails on HTTP 400 or higher. For a cleanup step, `expect.stat
 
 Use `expect.statuscode=201` to check just the code or `expect.status="201 Created"` to match the full status. If you set both options, the response must match both. An `@assert` on the request doesn't change which codes the step accepts.
 
-Quote lists with spaces, as in `expect.statuscode="200, 201"`, or escape each space with `\ `. Codes must be non-negative integers. Resterm rejects empty values and missing codes such as `200,,201`.
+Quote lists with spaces, as in `expect.statuscode="200, 201"`, or escape each space with `\ `. Codes must be non-negative integers. Resterm rejects empty values and missing codes such as `200,,201`. Only `expect.status` and `expect.statuscode` are valid `expect.*` options.
 
 A gRPC error such as `NotFound` still fails the step even if you list its code. The same applies when the server refuses an `@sse` or `@websocket` connection.
 
@@ -87,7 +94,7 @@ Content-Type: application/json
 GET https://example.com/orders/order-{{suffix}}
 ```
 
-- Workflow values are set before the first step. A request's values are set the first time that request runs. Later steps and loop iterations reuse them. A request value takes priority over a workflow value with the same name.
+- Workflow values are set before the first step. A request's values are set the first time that request runs. Later steps and loop iterations reuse them. A request value takes priority over a workflow, file, global, or environment value with the same name, also inside the `vars.*` values of its step.
 - Each new run gets new values. A request sent on its own gets new values each time, while a request with `@for-each` shares its values across iterations. `@profile` and `@compare` set new values for each execution.
 - Declarations are set from top to bottom. A value can use helpers, other variables, and the `@run var` declarations above it, but not the ones below it. A request value can build on the workflow value it replaces, for example `# @run var suffix = {{suffix}}-retry`.
 - Templates, conditions, loops, and scripts can read the values with `{{suffix}}` or `vars.get("suffix")`. Once set, their contents are plain text and are not expanded again.

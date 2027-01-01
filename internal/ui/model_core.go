@@ -213,7 +213,7 @@ type Model struct {
 	navigator                *navigator.Model[any]
 	navigatorFilter          textinput.Model
 	navigatorCompact         bool
-	pendingCrossFile         pendingCrossFileNavigation
+	pendingDiscard           pendingDiscard
 	docCache                 map[string]navDocCache
 	editor                   requestEditor
 	diagnostics              diagnosticState

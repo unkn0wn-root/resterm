@@ -12,6 +12,12 @@ import (
 // History keeps the start of a body, not the response.
 const maxSnippet = 2000
 
+func (e Entry) mask(sec redact.Set) Entry {
+	m, _ := e.masked(sec.Union(redact.New(e.Secrets...)))
+	m.Secrets = nil
+	return m
+}
+
 // masked returns e with sec masked in every field but identities and lookup keys, and whether any field changed.
 func (e Entry) masked(sec redact.Set) (Entry, bool) {
 	hit := false

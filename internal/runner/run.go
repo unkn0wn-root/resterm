@@ -122,6 +122,7 @@ type Result struct {
 	failureFrom               runfail.Origin
 	transcript                []byte
 	secrets                   []string
+	own                       []string
 	captures                  []restfile.Variable
 	report                    *runfmt.Response
 	unresolvedTemplateVars    []string
@@ -206,6 +207,7 @@ type StepResult struct {
 	Failure              runfail.Failure
 	transcript           []byte
 	secrets              []string
+	own                  []string
 	captures             []restfile.Variable
 	report               *runfmt.Response
 }
@@ -356,6 +358,7 @@ func requestRunResult(req *restfile.Request, res engine.RequestResult, fallbackE
 		Trace:                traceResult(res.Response),
 		transcript:           bytes.Clone(res.Transcript),
 		secrets:              res.RuntimeSecrets,
+		own:                  slices.Clone(res.OwnSecrets),
 		captures:             res.Captures,
 	}
 	if res.Explain != nil {
@@ -452,6 +455,7 @@ func compareStepResult(req *restfile.Request, row engine.CompareRow) StepResult 
 		Trace:                traceResult(row.Response),
 		transcript:           bytes.Clone(row.Transcript),
 		secrets:              row.RuntimeSecrets,
+		own:                  slices.Clone(row.OwnSecrets),
 		captures:             row.Captures,
 	}
 	step.Failure = stepFailure(step)
@@ -481,6 +485,7 @@ func profileRunResult(req *restfile.Request, res engine.ProfileResult, fallbackE
 			Failures: profileFailures(res.Failures),
 		},
 		secrets: res.RuntimeSecrets,
+		own:     res.OwnSecrets,
 	}
 	item.Failure, item.failureFrom = resultFailure(item)
 	return item
@@ -582,6 +587,7 @@ func workflowStepResult(step engine.WorkflowStep) StepResult {
 		Trace:                traceResult(step.Response),
 		transcript:           bytes.Clone(step.Transcript),
 		secrets:              step.RuntimeSecrets,
+		own:                  step.OwnSecrets,
 		captures:             step.Captures,
 	}
 	out.Failure = stepFailure(out)

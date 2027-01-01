@@ -1,19 +1,36 @@
 package request
 
 import (
+	"cmp"
 	"slices"
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/engine"
 	"github.com/unkn0wn-root/resterm/internal/redact"
+	"github.com/unkn0wn-root/resterm/internal/restfile"
+	"github.com/unkn0wn-root/resterm/internal/vars"
 )
+
+// MaskResult masks a step that ended before it sent a request, as ExecuteWith
+// does for the others. secrets holds the values that the step worked out.
+func (e *Engine) MaskResult(
+	d RunDoc,
+	req *restfile.Request,
+	src vars.Environment,
+	res engine.RequestResult,
+	secrets *vars.Secrets,
+) engine.RequestResult {
+	res.RuntimeSecrets = e.secretValues(d.Doc, req, ResolveEnvironment(src, d.Doc, req), secrets.Values()...)
+	res.OwnSecrets = OwnSecrets(cmp.Or(res.Executed, req), res.Response)
+	return redactResult(res)
+}
 
 // Results are redacted at the engine boundary because errors and test output
 // can be rendered directly by the UI, workflows, and history. The complete
 // secret set is returned for callers that render additional text. Wrapped
 // errors retain their original cause for errors.Is and errors.As.
 func redactResult(res engine.RequestResult) engine.RequestResult {
-	sec := redact.New(res.RuntimeSecrets...)
+	sec := redact.New(slices.Concat(res.RuntimeSecrets, res.OwnSecrets)...)
 	res.Err = diag.Redact(res.Err, sec.Text)
 	res.ScriptErr = diag.Redact(res.ScriptErr, sec.Text)
 	res.Tests = slices.Clone(res.Tests)

@@ -20,8 +20,15 @@ type Value struct {
 	Text string
 	// Missing claims the name without allowing fallback to another provider.
 	Missing bool
+	// Err is why the value is missing, if a reader should fail with it.
+	Err error
+	// Secret marks a value that must be masked in output.
+	Secret bool
 	// Final prevents another round of template expansion.
 	Final bool
+	// Old lets a variable refer directly to its previous value.
+	// Indirect self-references still count as cycles.
+	Old *Value
 }
 
 // ValueProvider returns structured provider results.
@@ -62,6 +69,7 @@ type Resolver struct {
 	trace     *Trace
 	lenient   bool
 	memo      *memoStore
+	secrets   *Secrets
 }
 
 // memoStore lives behind a pointer so derived resolvers share pinned values
@@ -77,6 +85,7 @@ type memoStore struct {
 type variableKey struct {
 	provider int
 	name     string
+	old      bool
 }
 
 type memoKey struct {
@@ -108,6 +117,11 @@ const maxExpandDepth = 16
 type expandState struct {
 	names map[variableKey]bool
 	stack []string
+	last  variableKey
+}
+
+func (st *expandState) expanding(key variableKey) bool {
+	return st != nil && len(st.stack) > 0 && st.last == key
 }
 
 func NewResolver(providers ...Provider) *Resolver {
@@ -178,12 +192,17 @@ func (r *Resolver) resolve(
 	}
 	if hit.val.Missing {
 		r.traceHit(name, hit, "", true)
-		return "", false, nil
+		return "", false, hit.val.Err
 	}
 
+	variable := hit.key()
+	if hit.val.Old != nil && st.expanding(variable) {
+		old := *hit.val.Old
+		hit.val = old
+		variable.old = true
+	}
 	resolved := hit.val.Text
 	if !hit.val.Final && expandableProvider(hit.prov) && HasPlaceholder(resolved) {
-		variable := hit.key()
 		if err := checkExpandState(name, variable, st); err != nil {
 			return "", false, err
 		}
@@ -200,6 +219,9 @@ func (r *Resolver) resolve(
 		resolved = value
 	}
 
+	if hit.val.Secret {
+		r.secrets.Add(resolved)
+	}
 	r.traceHit(name, hit, resolved, false)
 	return resolved, true, nil
 }
@@ -229,9 +251,12 @@ func (r *Resolver) expandValue(
 		st = &expandState{names: make(map[variableKey]bool)}
 	}
 
+	outer := st.last
 	st.names[key] = true
 	st.stack = append(st.stack, name)
+	st.last = key
 	out, err := CompileTemplate(raw).render(r, pos, nil, mode, st)
+	st.last = outer
 	st.stack = st.stack[:len(st.stack)-1]
 	delete(st.names, key)
 
@@ -420,6 +445,12 @@ func (r *Resolver) ExpandHelpers(input string) (string, error) {
 
 func (r *Resolver) SetTrace(tr *Trace) {
 	r.trace = tr
+}
+
+// SetSecrets makes r add every secret value it works out to s. The declaration
+// alone does not show the value if it holds a template.
+func (r *Resolver) SetSecrets(s *Secrets) {
+	r.secrets = s
 }
 
 func (r *Resolver) SetExprEval(fn ExprEval) {

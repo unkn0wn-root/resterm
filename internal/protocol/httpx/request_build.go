@@ -20,6 +20,7 @@ type preparedHTTPRequest struct {
 	options    Options
 	optionsSet bool
 	body       []byte
+	sent       *SentRequest
 }
 
 // BuildHTTPRequest prepares the request with expansions and returns the body bytes for reuse.
@@ -78,8 +79,14 @@ func (c *Client) prepareRequest(
 	if err != nil {
 		return preparedHTTPRequest{}, err
 	}
+	sentBody, sentBodyOmitted := body, false
+	if !captureBody {
+		sentBody, sentBodyOmitted = captureSentBody(reader)
+	} else if len(body) > MaxSentBodyBytes {
+		sentBody, sentBodyOmitted = nil, true
+	}
 
-	httpReq, effective, err := c.buildHTTPRequest(
+	httpReq, effective, sent, err := c.buildHTTPRequest(
 		ctx,
 		req,
 		headers,
@@ -87,9 +94,14 @@ func (c *Client) prepareRequest(
 		opts,
 		reader,
 		plan.url,
+		sentBody,
+		sentBodyOmitted,
 	)
 	if err != nil {
 		return preparedHTTPRequest{options: effective, optionsSet: true}, err
+	}
+	if effective.CookieJar != nil {
+		effective.CookieJar = newRequestJar(effective, sent)
 	}
 
 	return preparedHTTPRequest{
@@ -97,6 +109,7 @@ func (c *Client) prepareRequest(
 		options:    effective,
 		optionsSet: true,
 		body:       body,
+		sent:       sent,
 	}, nil
 }
 
@@ -147,9 +160,11 @@ func (c *Client) buildHTTPRequest(
 	opts Options,
 	body io.Reader,
 	urlOverride string,
-) (*http.Request, Options, error) {
+	sentBody []byte,
+	sentBodyOmitted bool,
+) (*http.Request, Options, *SentRequest, error) {
 	if req == nil {
-		return nil, opts, diag.New(
+		return nil, opts, nil, diag.New(
 			diag.ClassProtocol,
 			"request is nil",
 			diag.WithComponent(diag.ComponentHTTP),
@@ -166,12 +181,12 @@ func (c *Client) buildHTTPRequest(
 		target, err = resolveRequestTarget(req.URL, opts.BaseURL, resolver, scheme, req.URLPos())
 	}
 	if err != nil {
-		return nil, opts, err
+		return nil, opts, nil, err
 	}
 
 	httpReq, err := http.NewRequestWithContext(ctx, req.Method, target, body)
 	if err != nil {
-		return nil, opts, diag.WrapAs(
+		return nil, opts, nil, diag.WrapAs(
 			diag.ClassProtocol,
 			err,
 			"build request",
@@ -179,7 +194,7 @@ func (c *Client) buildHTTPRequest(
 		)
 	}
 	if verErr := checkHTTPVersionRequest(httpReq, opts.HTTPVersion); verErr != nil {
-		return nil, opts, verErr
+		return nil, opts, nil, verErr
 	}
 
 	if headers != nil {
@@ -187,8 +202,9 @@ func (c *Client) buildHTTPRequest(
 	}
 	// net/http reads Host from Request.Host, not from Header.
 	// Connections and TLS still use the URL's host.
-	if host := httpReq.Header.Get("Host"); host != "" {
-		httpReq.Host = host
+	explicitHost := httpReq.Header.Get("Host")
+	if explicitHost != "" {
+		httpReq.Host = explicitHost
 	}
 	httpReq.Header.Del("Host")
 
@@ -198,12 +214,14 @@ func (c *Client) buildHTTPRequest(
 		}
 	}
 
+	sent := buildSentRequest(req, httpReq, explicitHost, sentBody, sentBodyOmitted, opts)
+
 	plan, err := c.applyAuthentication(httpReq, resolver, req.Metadata.Auth)
 	if err != nil {
-		return nil, opts, err
+		return nil, opts, nil, err
 	}
 	fillUserAgent(httpReq.Header, opts.UserAgent)
 	opts.CredentialHeaders = slices.Concat(opts.CredentialHeaders, plan.Targets)
 	opts.digest = plan.Digest
-	return httpReq, opts, nil
+	return httpReq, opts, sent, nil
 }

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/unkn0wn-root/resterm/internal/engine"
+	"github.com/unkn0wn-root/resterm/internal/engine/core"
 	"github.com/unkn0wn-root/resterm/internal/protocol/grpcx"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
@@ -29,12 +31,16 @@ type compareResult struct {
 	ScriptErr   error
 	// RuntimeSecrets contains the values exposed while this row ran.
 	RuntimeSecrets []string
-	Request        *restfile.Request
-	RequestText    string
-	Canceled       bool
-	Skipped        bool
-	SkipReason     string
-	Duration       time.Duration
+	// OwnSecrets are scoped to this row's history entry.
+	OwnSecrets  []string
+	Request     *restfile.Request
+	Sent        *restfile.Request
+	RequestText string
+	SentExact   bool
+	Canceled    bool
+	Skipped     bool
+	SkipReason  string
+	Duration    time.Duration
 }
 
 func (m *Model) resetCompareState() {
@@ -180,6 +186,9 @@ func summarizeCompareDelta(base, target *compareResult) string {
 	if fails := countTestFailures(target.Tests); fails > 0 {
 		return fmt.Sprintf("%d test(s) failed", fails)
 	}
+	if f, slow := core.TraceFailure(target.Response); slow {
+		return f.Message
+	}
 
 	switch {
 	case target.Response != nil && base != nil && base.Response != nil:
@@ -247,19 +256,17 @@ func headersEqual(a, b http.Header) bool {
 }
 
 func compareResultSuccess(result *compareResult) bool {
-	if result == nil || result.Canceled || result.Skipped || result.Err != nil ||
-		result.ScriptErr != nil || result.Stream.Failure() != nil {
+	if result == nil {
 		return false
 	}
-	if countTestFailures(result.Tests) > 0 {
-		return false
-	}
-	switch {
-	case result.Response != nil:
-		return result.Response.StatusCode < 400
-	case result.GRPC != nil:
-		return result.GRPC.OK()
-	default:
-		return false
-	}
+	return core.CompareRowPassed(engine.CompareRow{
+		Canceled:  result.Canceled,
+		Skipped:   result.Skipped,
+		Err:       result.Err,
+		ScriptErr: result.ScriptErr,
+		Stream:    result.Stream,
+		Tests:     result.Tests,
+		Response:  result.Response,
+		GRPC:      result.GRPC,
+	})
 }

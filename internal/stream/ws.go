@@ -29,8 +29,21 @@ type WSCloseCode int
 
 const (
 	WSCloseNormal         WSCloseCode = 1000
+	WSCloseGoingAway      WSCloseCode = 1001
+	WSCloseNoStatus       WSCloseCode = 1005
 	WSCloseInvalidPayload WSCloseCode = 1007
 )
+
+// IsError reports whether a close code signals failure. Zero means no
+// close frame arrived, and 1005 means the frame had no code.
+func (c WSCloseCode) IsError() bool {
+	switch c {
+	case 0, WSCloseNormal, WSCloseGoingAway, WSCloseNoStatus:
+		return false
+	default:
+		return true
+	}
+}
 
 type WSMetadata struct {
 	Type WSType

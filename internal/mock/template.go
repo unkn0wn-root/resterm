@@ -84,7 +84,23 @@ func validateTemplateString(input string, pathParams map[string]string) (bool, e
 	return has, err
 }
 
+// Keep the full placeholder for redaction. A validation error may quote
+// just one segment of a dotted name and expose part of a secret.
+type templateNameError struct {
+	name string
+	err  error
+}
+
+func (e *templateNameError) Error() string { return e.err.Error() }
+func (e *templateNameError) Unwrap() error { return e.err }
+
 func validateTemplateName(name string, pathParams map[string]string) error {
+	wrap := func(err error) error {
+		if err == nil {
+			return nil
+		}
+		return &templateNameError{name: name, err: err}
+	}
 	if strings.HasPrefix(name, "=") {
 		return fmt.Errorf("response templates do not support expressions")
 	}
@@ -94,33 +110,33 @@ func validateTemplateName(name string, pathParams map[string]string) error {
 		case err == nil:
 			return nil
 		case errors.Is(err, dynamic.ErrUnknown):
-			return fmt.Errorf("unsupported dynamic response template %q", name)
+			return wrap(fmt.Errorf("unsupported dynamic response template %q", name))
 		default:
-			return fmt.Errorf("unsupported dynamic response template %q: %w", name, err)
+			return wrap(fmt.Errorf("unsupported dynamic response template %q: %w", name, err))
 		}
 	}
 
 	ref, ok := parseRequestTemplate(name)
 	if !ok {
-		return fmt.Errorf("unsupported response template %q", name)
+		return wrap(fmt.Errorf("unsupported response template %q", name))
 	}
 	switch ref.source {
 	case "path":
 		if _, exists := pathParams[ref.subject]; !exists {
-			return fmt.Errorf("mock path has no parameter %q", ref.subject)
+			return wrap(fmt.Errorf("mock path has no parameter %q", ref.subject))
 		}
 	case "query":
 		return nil
 	case "headers":
 		if !httpguts.ValidHeaderFieldName(ref.subject) {
-			return fmt.Errorf("invalid request header template %q", ref.subject)
+			return wrap(fmt.Errorf("invalid request header template %q", ref.subject))
 		}
 	case "body":
 		if _, err := jsonpath.Parse(ref.subject); err != nil {
-			return fmt.Errorf("invalid JSON body template path %q: %w", ref.subject, err)
+			return wrap(fmt.Errorf("invalid JSON body template path %q: %w", ref.subject, err))
 		}
 	default:
-		return fmt.Errorf("unsupported response template namespace %q", ref.source)
+		return wrap(fmt.Errorf("unsupported response template namespace %q", ref.source))
 	}
 	return nil
 }

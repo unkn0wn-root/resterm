@@ -69,10 +69,10 @@ func rtsUses(doc *restfile.Document, file *rts.File, req *restfile.Request) []rt
 
 func (e *Engine) rtsLast() (*rtshost.Response, error) {
 	switch {
-	case e.last.http != nil:
-		return rtsHTTP(e.last.http)
-	case e.last.grpc != nil:
-		return rtsGRPC(e.last.grpc)
+	case e.last.HTTP != nil:
+		return rtsHTTP(e.last.HTTP)
+	case e.last.GRPC != nil:
+		return rtsGRPC(e.last.GRPC)
 	default:
 		return nil, nil
 	}
@@ -82,8 +82,8 @@ func (e *Engine) rtsLast() (*rtshost.Response, error) {
 // (trace.enabled(), trace.withinBudget(), trace.breaches()) resolves against it
 // when no explicit trace is supplied.
 func (e *Engine) rtsLastTrace() *rtshost.Trace {
-	if e.last.http != nil {
-		return rtsTrace(e.last.http)
+	if e.last.HTTP != nil {
+		return rtsTrace(e.last.HTTP)
 	}
 	return nil
 }
@@ -159,14 +159,6 @@ type evalScope struct {
 
 func newEvalScope(vv map[string]string, globals vars.Globals) evalScope {
 	return evalScope{vars: vv, globals: globals}
-}
-
-func (e *Engine) storedScope(
-	doc *restfile.Document,
-	env vars.ResolvedEnv,
-	vv map[string]string,
-) evalScope {
-	return newEvalScope(vv, e.collectGlobalValues(doc, env))
 }
 
 type rtIn struct {
@@ -288,16 +280,14 @@ type ExprInput struct {
 // is the directive text it came from, used in diagnostics.
 type EvalInput struct {
 	RunDoc
-	Req     *restfile.Request
-	Env     vars.ResolvedEnv
-	Base    string
-	Expr    string
-	Site    string
-	Pos     rts.Pos
-	Vars    map[string]string
-	Locals  rts.Locals
-	globals vars.Globals
-	expand  prerequest.ExpandFunc
+	Req    *restfile.Request
+	Env    vars.ResolvedEnv
+	Base   string
+	Expr   string
+	Site   string
+	Pos    rts.Pos
+	Run    RunScope
+	Locals rts.Locals
 }
 
 // ExprEvalOptions tunes how a {{= expr }} evaluator treats the RTS runtime.
@@ -379,6 +369,11 @@ func (e *Engine) evalRTSValue(
 	pos rts.Pos,
 ) (rts.Value, error) {
 	v, err := e.re.Eval(ctx, rt, expr, pos)
+	if err != nil {
+		// The error of a variable without a value does not say who read it.
+		at := diag.Pos{Path: pos.Path(), Line: pos.Line, Col: pos.Col}
+		err = &vars.PlaceholderError{Match: expr, Span: diag.Span{Start: at, End: at}, Err: err}
+	}
 	return v, withSource(err, doc)
 }
 
@@ -404,20 +399,17 @@ func (e *Engine) evalRTSString(
 	return s, withSource(err, doc)
 }
 
-func (e *Engine) rtsEvalValue(ctx context.Context, in EvalInput) (rts.Value, error) {
-	vv := in.Vars
-	if vv == nil {
-		vv = e.collectVariables(in.Doc, in.Req, in.Env, execVars{})
-	}
+func (e *Engine) rtsEvalValue(ctx context.Context, in EvalInput, sc evalScope) (rts.Value, error) {
 	rt, err := e.buildRT(rtIn{
 		doc:     in.Doc,
 		file:    in.File,
 		req:     in.Req,
 		env:     in.Env,
 		base:    in.Base,
-		vars:    vv,
-		globals: in.globals,
-		expand:  in.expand,
+		vars:    sc.vars,
+		resolve: sc.resolve,
+		globals: sc.globals,
+		expand:  sc.expand,
 		site:    in.Site,
 		locals:  in.Locals,
 		secrets: rtshost.IncludeSecrets,
@@ -428,18 +420,28 @@ func (e *Engine) rtsEvalValue(ctx context.Context, in EvalInput) (rts.Value, err
 	return e.evalRTSValue(ctx, in.Doc, rt, in.Expr, in.Pos)
 }
 
-func (e *Engine) CollectVariables(
-	doc *restfile.Document,
-	req *restfile.Request,
-	env vars.Environment,
-	sc RunScope,
-) map[string]string {
-	return e.collectVariables(doc, req, ResolveEnvironment(env, doc, req), execVars{RunScope: sc})
+func (e *Engine) EvalValue(ctx context.Context, in EvalInput) (rts.Value, error) {
+	sc := e.readScope(ctx, in, e.collectStoredGlobalValues(in.Env), execVars{RunScope: in.Run})
+	return e.rtsEvalValue(ctx, in, sc)
 }
 
-func (e *Engine) EvalValue(ctx context.Context, in EvalInput) (rts.Value, error) {
-	in.globals = e.collectGlobalValues(in.Doc, in.Env)
-	return e.rtsEvalValue(ctx, in)
+// readScope lets an expression read each variable as a template does: as its
+// value, or as the error that says why it has none.
+func (e *Engine) readScope(ctx context.Context, in EvalInput, globs vars.Globals, run execVars) evalScope {
+	vv, pending := e.buildVariablePlan(varSources{
+		doc:     in.Doc,
+		req:     in.Req,
+		env:     in.Env,
+		globals: globs,
+		sec:     keepSecrets,
+		run:     run,
+	}).scriptValues()
+	sc := newEvalScope(vv, effectiveGlobalValues(in.Doc, globs, in.Env.Refs()))
+	if pending.Len() > 0 {
+		res := e.buildResolver(ctx, in.Doc, in.File, in.Req, in.Env, in.Base, globs, in.Locals, run)
+		sc.resolve = pendingLookup(pending, res.ResolveExpr)
+	}
+	return sc
 }
 
 type ForEachSpec struct {
@@ -455,22 +457,23 @@ func (e *Engine) EvalCondition(
 	src vars.Environment,
 	base string,
 	spec *restfile.ConditionSpec,
-	vv map[string]string,
+	sc RunScope,
 	locals rts.Locals,
 ) (bool, string, error) {
 	env := ResolveEnvironment(src, d.Doc, req)
-	return e.evalCondition(ctx, d.Doc, d.File, req, env, base, spec, e.storedScope(d.Doc, env, vv), locals)
+	globs, run := e.collectStoredGlobalValues(env), execVars{RunScope: sc}
+	return e.evalCondition(ctx, d, req, env, base, spec, globs, run, locals)
 }
 
 func (e *Engine) evalCondition(
 	ctx context.Context,
-	doc *restfile.Document,
-	file *rts.File,
+	d RunDoc,
 	req *restfile.Request,
 	env vars.ResolvedEnv,
 	base string,
 	spec *restfile.ConditionSpec,
-	sc evalScope,
+	globs vars.Globals,
+	run execVars,
 	locals rts.Locals,
 ) (bool, string, error) {
 	if spec == nil {
@@ -482,18 +485,17 @@ func (e *Engine) evalCondition(
 	}
 	tag := spec.Directive().Tag()
 	flat := str.FoldLines(expr)
-	val, err := e.rtsEvalValue(ctx, EvalInput{
-		RunDoc:  RunDoc{Doc: doc, File: file},
-		Req:     req,
-		Env:     env,
-		Base:    base,
-		Expr:    expr,
-		Site:    tag + " " + flat,
-		Pos:     rtsPosForLineCol(file, req, spec.Line, spec.Col),
-		Vars:    sc.vars,
-		Locals:  locals,
-		globals: sc.globals,
-	})
+	in := EvalInput{
+		RunDoc: d,
+		Req:    req,
+		Env:    env,
+		Base:   base,
+		Expr:   expr,
+		Site:   tag + " " + flat,
+		Pos:    rtsPosForLineCol(d.File, req, spec.Line, spec.Col),
+		Locals: locals,
+	}
+	val, err := e.rtsEvalValue(ctx, in, e.readScope(ctx, in, globs, run))
 	if err != nil {
 		return false, "", err
 	}
@@ -512,26 +514,23 @@ func (e *Engine) EvalForEachItems(
 	src vars.Environment,
 	base string,
 	spec ForEachSpec,
-	vv map[string]string,
+	sc RunScope,
 	locals rts.Locals,
 ) ([]rts.Value, error) {
 	expr := strings.TrimSpace(spec.Expr)
 	if expr == "" {
 		return nil, fmt.Errorf("@for-each expression missing")
 	}
-	env := ResolveEnvironment(src, d.Doc, req)
-	sc := e.storedScope(d.Doc, env, vv)
-	val, err := e.rtsEvalValue(ctx, EvalInput{
-		RunDoc:  d,
-		Req:     req,
-		Env:     env,
-		Base:    base,
-		Expr:    expr,
-		Site:    directive.ForEach.Tag() + " " + str.FoldLines(expr),
-		Pos:     d.At(req, spec.Line),
-		Vars:    sc.vars,
-		Locals:  locals,
-		globals: sc.globals,
+	val, err := e.EvalValue(ctx, EvalInput{
+		RunDoc: d,
+		Req:    req,
+		Env:    ResolveEnvironment(src, d.Doc, req),
+		Base:   base,
+		Expr:   expr,
+		Site:   directive.ForEach.Tag() + " " + str.FoldLines(expr),
+		Pos:    d.At(req, spec.Line),
+		Run:    sc,
+		Locals: locals,
 	})
 	if err != nil {
 		return nil, err
@@ -929,6 +928,9 @@ func (e *Engine) parseApplyAuth(
 		SourcePath: pos.Path(),
 		Written:    true,
 	}
+	if err := spec.Check(); err != nil {
+		return nil, applyErr("auth", err.Error())
+	}
 	if bad := spec.UnknownParams(); len(bad) > 0 {
 		return nil, applyErr("auth", fmt.Sprintf("%s does not accept %s", spec.Kind(), strings.Join(bad, ", ")))
 	}
@@ -994,7 +996,7 @@ func (e *Engine) applyList(
 	return out, nil
 }
 
-func applyPatchToRequest(req *restfile.Request, vv map[string]string, p applyPatch) error {
+func applyPatchToRequest(req *restfile.Request, p applyPatch) error {
 	if req == nil {
 		return nil
 	}
@@ -1004,9 +1006,6 @@ func applyPatchToRequest(req *restfile.Request, vv map[string]string, p applyPat
 	applyPatchAuth(req, p.auth, p.authSet)
 	if len(p.settings) > 0 {
 		req.Settings = settings.Patch(req.Settings, p.settings)
-	}
-	if vv != nil {
-		vars.MergeInto(vv, p.out.Variables)
 	}
 	return nil
 }
@@ -1088,25 +1087,25 @@ func (e *Engine) findPatchProfile(
 	return e.registryIndex().PatchNamed(doc, name)
 }
 
+// runRTSApply applies the patches of req in order. A patch can set variables of
+// req, so scope returns what the next expression reads.
 func (e *Engine) runRTSApply(
 	ctx context.Context,
-	doc *restfile.Document,
-	file *rts.File,
+	d RunDoc,
 	req *restfile.Request,
 	env vars.ResolvedEnv,
 	base string,
-	sc evalScope,
+	scope func() evalScope,
 	locals rts.Locals,
 ) error {
-	vv := sc.vars
-	if req == nil || len(req.Metadata.Applies) == 0 {
+	if req == nil {
 		return nil
 	}
 	for idx, spec := range req.Metadata.Applies {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		exprs, err := e.applyExprs(doc, file, req, spec, idx)
+		exprs, err := e.applyExprs(d.Doc, d.File, req, spec, idx)
 		if err != nil {
 			return err
 		}
@@ -1115,18 +1114,15 @@ func (e *Engine) runRTSApply(
 				return err
 			}
 			val, err := e.rtsEvalValue(ctx, EvalInput{
-				RunDoc:  RunDoc{Doc: doc, File: file},
-				Req:     req,
-				Env:     env,
-				Base:    base,
-				Expr:    ex.ex,
-				Site:    ex.st,
-				Pos:     ex.ps,
-				Vars:    vv,
-				Locals:  locals,
-				globals: sc.globals,
-				expand:  sc.expand,
-			})
+				RunDoc: d,
+				Req:    req,
+				Env:    env,
+				Base:   base,
+				Expr:   ex.ex,
+				Site:   ex.st,
+				Pos:    ex.ps,
+				Locals: locals,
+			}, scope())
 			if err != nil {
 				return diag.HideExcerpt(err, ex.ps.Path())
 			}
@@ -1134,7 +1130,7 @@ func (e *Engine) runRTSApply(
 			if err != nil {
 				return err
 			}
-			if err := applyPatchToRequest(req, vv, patch); err != nil {
+			if err := applyPatchToRequest(req, patch); err != nil {
 				return err
 			}
 		}
@@ -1148,9 +1144,11 @@ func (e *Engine) ApplyPatches(
 	req *restfile.Request,
 	src vars.Environment,
 	base string,
-	vv map[string]string,
 	locals rts.Locals,
 ) error {
-	env := ResolveEnvironment(src, doc, req)
-	return e.runRTSApply(ctx, doc, e.RunDoc(doc).File, req, env, base, e.storedScope(doc, env, vv), locals)
+	d, env := e.RunDoc(doc), ResolveEnvironment(src, doc, req)
+	in := EvalInput{RunDoc: d, Req: req, Env: env, Base: base, Locals: locals}
+	return e.runRTSApply(ctx, d, req, env, base, func() evalScope {
+		return e.readScope(ctx, in, e.collectStoredGlobalValues(env), execVars{})
+	}, locals)
 }

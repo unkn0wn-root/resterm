@@ -16,6 +16,15 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
+// CheckWorkflow validates all steps before the first request runs.
+func (e *Engine) CheckWorkflow(doc *restfile.Document, wf *restfile.Workflow) error {
+	if wf == nil {
+		return fmt.Errorf("workflow is nil")
+	}
+	_, err := core.PrepareWorkflow(doc, *wf, core.RunMeta{})
+	return err
+}
+
 func (e *Engine) executeWorkflow(
 	ctx context.Context,
 	doc *restfile.Document,
@@ -146,6 +155,8 @@ func manualStepRes(
 		skip:   ev.Verdict.Outcome == core.StepSkipped,
 		cancel: ev.Verdict.Outcome == core.StepCanceled,
 		err:    res.Err,
+
+		secrets: res.RuntimeSecrets,
 	}
 	if res.Executed != nil {
 		out.execReq = request.CloneRequest(res.Executed)
@@ -321,6 +332,9 @@ func (e *Engine) recordWorkflow(st *wfState, out *engine.WorkflowResult) {
 		RequestText: workflowDefinition(st),
 		Description: strings.TrimSpace(st.wf.Description),
 		Tags:        engine.Tags(st.wf.Tags),
+	}
+	for _, step := range out.Steps {
+		ent.Secrets = append(ent.Secrets, step.OwnSecrets...)
 	}
 	_ = hs.Append(ent)
 }

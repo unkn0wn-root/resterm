@@ -127,7 +127,10 @@ func CheckMock(got, want *restfile.Mock) error {
 	if got.Method != want.Method || got.Path != want.Path || got.Name != want.Name || got.Default != want.Default {
 		return errChanged
 	}
-	if got.Sequence != want.Sequence || got.SequenceKey != want.SequenceKey || got.Latency != want.Latency {
+	if got.Sequence != want.Sequence ||
+		got.SequenceKey.Source != want.SequenceKey.Source ||
+		got.SequenceKey.Name != want.SequenceKey.Name ||
+		got.Latency != want.Latency {
 		return errChanged
 	}
 	if got.DisableInterpolation != want.DisableInterpolation || !sameExpectation(got.Expectation, want.Expectation) {

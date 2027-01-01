@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -36,21 +37,23 @@ type WorkflowStepRuntime struct {
 }
 
 type wfRun struct {
-	dep        Dep
-	sink       Sink
-	ectx       context.Context
-	pl         *WorkflowPlan
-	doc        request.RunDoc
-	idx        int
-	seq        int
-	vars       vars.NameMap[string]
-	wfRunVars  runVarSet
-	reqRunVars map[*restfile.Request]runVarSet
-	done       bool
-	seen       bool
-	skip       bool
-	fail       bool
-	canceled   bool
+	dep         Dep
+	sink        Sink
+	ectx        context.Context
+	pl          *WorkflowPlan
+	doc         request.RunDoc
+	idx         int
+	seq         int
+	vars        vars.NameMap[vars.Value]
+	wfRunVars   runVarSet
+	reqRunVars  map[*restfile.Request]runVarSet
+	secrets     *vars.Secrets
+	done        bool
+	seen        bool
+	skip        bool
+	fail        bool
+	canceled    bool
+	lastCleared bool
 }
 
 const (
@@ -142,8 +145,8 @@ func RunPlan(ctx context.Context, dep Dep, sink Sink, pl *WorkflowPlan) error {
 		ectx:       emitCtx(ctx),
 		pl:         pl,
 		doc:        dep.RunDoc(pl.Doc),
-		vars:       vars.CollectNames(pl.Vars),
 		reqRunVars: make(map[*restfile.Request]runVarSet),
+		secrets:    &vars.Secrets{},
 		skip:       true,
 	}
 	if err := r.emitRunStart(); err != nil {
@@ -208,7 +211,12 @@ func (r *wfRun) runReqStep(
 		})
 	}
 
-	sc, vv, err := r.stepScope(ctx, step, req)
+	spec, err := workflowForEach(step, req)
+	if err != nil {
+		return r.failStep(ctx, step, req, branch, diag.WrapAs(diag.ClassScript, err, directive.ForEach.Tag()))
+	}
+
+	sv, err := r.stepScope(ctx, step, req, loopItem{}, spec != nil)
 	if err != nil {
 		return r.failStep(ctx, step, req, branch, err)
 	}
@@ -227,7 +235,7 @@ func (r *wfRun) runReqStep(
 			r.pl.Run.Env,
 			baseDir(r.pl.Doc),
 			step.When,
-			vv,
+			sv.scope,
 			loc,
 		)
 		if err != nil {
@@ -250,14 +258,13 @@ func (r *wfRun) runReqStep(
 		}
 	}
 
-	spec, err := workflowForEach(step, req)
-	if err != nil {
-		return r.failStep(ctx, step, req, branch, diag.WrapAs(diag.ClassScript, err, directive.ForEach.Tag()))
-	}
 	if spec == nil {
-		out, err := r.executeStepRequest(ctx, step, req, branch, 0, 0, sc, rts.Locals{})
+		out, err := r.executeStepRequest(ctx, step, req, branch, 0, 0, sv.scope, rts.Locals{})
 		if err != nil {
 			return false, err
+		}
+		if out != StepSkipped && out != StepCanceled && sv.scope.Err == nil {
+			r.commitWorkflowVars(sv.wfVars)
 		}
 		return r.finishStep(step, out, true), nil
 	}
@@ -269,7 +276,7 @@ func (r *wfRun) runReqStep(
 		r.pl.Run.Env,
 		baseDir(r.pl.Doc),
 		*spec,
-		vv,
+		sv.scope,
 		rts.Locals{},
 	)
 	if err != nil {
@@ -290,9 +297,7 @@ func (r *wfRun) runReqStep(
 		itemStr, err := r.dep.ValueString(ctx, at, item)
 		if err != nil {
 			if ctx.Err() != nil {
-				r.canceled = true
-				r.idx++
-				return true, nil
+				return r.cancelPreSend()
 			}
 			out, emitErr := r.emitManualStep(
 				step,
@@ -312,17 +317,12 @@ func (r *wfRun) runReqStep(
 			continue
 		}
 
-		loop := sc
-		loop.Overlay = sc.Overlay.Clone()
-		if wfKey != "" {
-			r.vars.Set(wfKey, itemStr)
-			loop.Overlay.Set(wfKey, itemStr)
-		}
-		if reqKey != "" {
-			loop.Overlay.Set(reqKey, itemStr)
-		}
 		loc := rts.Local(spec.Var, item)
-		vv := r.dep.CollectVariables(r.pl.Doc, req, r.pl.Run.Env, loop)
+		text := vars.CollectNames(map[string]string{wfKey: itemStr, reqKey: itemStr})
+		loop, err := r.stepScope(ctx, step, req, loopItem{text: text, locals: loc}, false)
+		if err != nil {
+			return r.failStep(ctx, step, req, branch, err)
+		}
 
 		if step.When != nil && perItem {
 			ok, reason, err := r.dep.EvalCondition(
@@ -332,14 +332,12 @@ func (r *wfRun) runReqStep(
 				r.pl.Run.Env,
 				baseDir(r.pl.Doc),
 				step.When,
-				vv,
+				loop.scope,
 				loc,
 			)
 			if err != nil {
 				if ctx.Err() != nil {
-					r.canceled = true
-					r.idx++
-					return true, nil
+					return r.cancelPreSend()
 				}
 				out, emitErr := r.emitManualStep(
 					step,
@@ -383,11 +381,14 @@ func (r *wfRun) runReqStep(
 			branch,
 			i+1,
 			len(items),
-			loop,
+			loop.scope,
 			loc,
 		)
 		if err != nil {
 			return false, err
+		}
+		if out != StepSkipped && out != StepCanceled && loop.scope.Err == nil {
+			r.commitWorkflowVars(loop.wfVars)
 		}
 		if r.finishStep(step, out, false) {
 			r.idx++
@@ -410,11 +411,11 @@ func (r *wfRun) runIf(ctx context.Context, step restfile.WorkflowStep) (bool, er
 		})
 	}
 
-	sc, vv, err := r.stepScope(ctx, step, nil)
+	sv, err := r.stepScope(ctx, step, nil, loopItem{}, false)
 	if err != nil {
 		return r.failStep(ctx, step, nil, "", err)
 	}
-	br, err := r.selectIfBranch(ctx, step, vv)
+	br, err := r.selectIfBranch(ctx, step, sv.scope)
 	if err != nil {
 		return r.failStep(ctx, step, nil, "", err)
 	}
@@ -433,7 +434,7 @@ func (r *wfRun) runIf(ctx context.Context, step restfile.WorkflowStep) (bool, er
 			Err: fmt.Errorf("request %s not found", branch),
 		})
 	}
-	return r.runBranch(ctx, step, req, branch, sc)
+	return r.runBranch(ctx, step, req, branch, sv.scope)
 }
 
 func (r *wfRun) runSwitch(ctx context.Context, step restfile.WorkflowStep) (bool, error) {
@@ -447,11 +448,11 @@ func (r *wfRun) runSwitch(ctx context.Context, step restfile.WorkflowStep) (bool
 		})
 	}
 
-	sc, vv, err := r.stepScope(ctx, step, nil)
+	sv, err := r.stepScope(ctx, step, nil, loopItem{}, false)
 	if err != nil {
 		return r.failStep(ctx, step, nil, "", err)
 	}
-	sel, err := r.selectSwitchCase(ctx, step, vv)
+	sel, err := r.selectSwitchCase(ctx, step, sv.scope)
 	if err != nil {
 		return r.failStep(ctx, step, nil, "", err)
 	}
@@ -470,10 +471,12 @@ func (r *wfRun) runSwitch(ctx context.Context, step restfile.WorkflowStep) (bool
 			Err: fmt.Errorf("request %s not found", branch),
 		})
 	}
-	return r.runBranch(ctx, step, req, branch, sc)
+	return r.runBranch(ctx, step, req, branch, sv.scope)
 }
 
-// Evaluate request run variables only after a branch is selected.
+// runBranch runs the request that a condition chose. The condition saw the
+// defaults without a request, so the ones that need it are worked out again. The
+// others keep the value the condition saw, which can be a random one.
 func (r *wfRun) runBranch(
 	ctx context.Context,
 	step restfile.WorkflowStep,
@@ -481,11 +484,16 @@ func (r *wfRun) runBranch(
 	branch string,
 	sc request.RunScope,
 ) (bool, error) {
-	run, err := r.runVarsFor(ctx, req, sc.Overlay)
-	if err != nil {
+	// The request brings declared helpers of its own.
+	sc = r.dep.PinHelpers(r.doc, req, r.pl.Run.Env, sc)
+	written := r.writtenScope(step, loopItem{})
+	for _, name := range r.dep.NeedsRequest(ctx, r.doc, req, r.pl.Run.Env, written) {
+		val, _ := written.Overlay.Get(name)
+		sc.Overlay.Set(name, val)
+	}
+	if _, err := r.resolve(ctx, step, req, &sc, rts.Locals{}, false); err != nil {
 		return r.failStep(ctx, step, req, branch, err)
 	}
-	sc.RunVars = run
 	out, err := r.executeStepRequest(ctx, step, req, branch, 0, 0, sc, rts.Locals{})
 	if err != nil {
 		return false, err
@@ -528,19 +536,90 @@ func (r *wfRun) execReq(
 	return out, nil
 }
 
+type loopItem struct {
+	text   vars.NameMap[string]
+	locals rts.Locals
+}
+
+type stepValues struct {
+	scope  request.RunScope
+	wfVars vars.NameMap[vars.Value]
+}
+
+func (r *wfRun) commitWorkflowVars(vals vars.NameMap[vars.Value]) {
+	for name, val := range vals.Sorted() {
+		r.vars.Set(name, val)
+	}
+}
+
+// writtenScope holds the vars.* of a step before anything is worked out. Loop
+// items override step values, which override workflow defaults.
+func (r *wfRun) writtenScope(step restfile.WorkflowStep, item loopItem) request.RunScope {
+	sc := request.RunScope{Overlay: r.vars.Clone(), RunVars: r.wfRunVars.vals, Secrets: r.secrets}
+	for name, text := range item.text.All() {
+		// A loop item can contain literal template syntax from a response.
+		sc.Overlay.Set(name, vars.Value{Text: text, Final: true})
+	}
+	for _, name := range slices.Sorted(maps.Keys(r.pl.Vars)) {
+		if !sc.Overlay.Has(name) {
+			sc.Overlay.Set(name, vars.Value{Text: r.pl.Vars[name]})
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(step.Vars)) {
+		if item.text.Has(name) {
+			continue
+		}
+		val := vars.Value{Text: step.Vars[name]}
+		if old, ok := sc.Overlay.Get(name); ok {
+			val.Old = &old
+		}
+		sc.Overlay.Set(name, val)
+	}
+	return sc
+}
+
+// stepScope resolves vars.* for one request. Keep changes separate from
+// r.vars so a skipped step can't affect later steps.
 func (r *wfRun) stepScope(
 	ctx context.Context,
 	step restfile.WorkflowStep,
 	req *restfile.Request,
-) (request.RunScope, map[string]string, error) {
-	applyVars(&r.vars, step.Vars)
-	sc := request.RunScope{Overlay: stepExtras(r.vars, step.Vars)}
-	run, err := r.runVarsFor(ctx, req, sc.Overlay)
-	if err != nil {
-		return sc, nil, err
+	item loopItem,
+	preLoop bool,
+) (stepValues, error) {
+	if r.wfRunVars.err != nil {
+		return stepValues{}, r.wfRunVars.err
 	}
-	sc.RunVars = run
-	return sc, r.dep.CollectVariables(r.pl.Doc, req, r.pl.Run.Env, sc), nil
+	sc := r.dep.PinHelpers(r.doc, req, r.pl.Run.Env, r.writtenScope(step, item))
+	errs, err := r.resolve(ctx, step, req, &sc, item.locals, preLoop)
+	if err != nil {
+		return stepValues{}, err
+	}
+
+	var waiting vars.NameMap[error]
+	var wfVars vars.NameMap[vars.Value]
+	for name, val := range sc.Overlay.Sorted() {
+		_, byStep := step.Vars[name]
+		// A workflow default can reference a response that hasn't arrived yet.
+		// Only fail the step for its own assignments.
+		if err, ok := errs.Get(name); ok {
+			if byStep {
+				sc.Err = cmp.Or(sc.Err, err)
+				waiting.Set(name, err)
+			}
+			continue
+		}
+		if restfile.IsWorkflowScopedVar(name) && (byStep || item.text.Has(name)) {
+			wfVars.Set(name, val)
+		}
+	}
+	if preLoop {
+		sc = sc.Hold(waiting)
+	}
+	return stepValues{
+		scope:  sc,
+		wfVars: wfVars,
+	}, nil
 }
 
 func (r *wfRun) emitManualStep(
@@ -554,7 +633,11 @@ func (r *wfRun) emitManualStep(
 	if err := r.emitStepStart(r.idx, step, req, branch, iter, total); err != nil {
 		return StepFailed, err
 	}
+	res = r.dep.MaskResult(r.doc, req, r.pl.Run.Env, res, r.secrets)
 	v := judgeStep(step.Expect, res)
+	if v.Outcome != StepSkipped {
+		r.dep.ClearLast()
+	}
 	if err := r.emitStepDone(r.idx, step, req, branch, iter, total, res, v); err != nil {
 		return StepFailed, err
 	}
@@ -578,6 +661,14 @@ func (r *wfRun) manualFinish(
 	return r.finishStep(step, out, true), nil
 }
 
+func (r *wfRun) cancelPreSend() (bool, error) {
+	r.dep.ClearLast()
+	r.lastCleared = true
+	r.canceled = true
+	r.idx++
+	return true, nil
+}
+
 func (r *wfRun) failStep(
 	ctx context.Context,
 	step restfile.WorkflowStep,
@@ -586,9 +677,7 @@ func (r *wfRun) failStep(
 	err error,
 ) (bool, error) {
 	if ctx.Err() != nil {
-		r.canceled = true
-		r.idx++
-		return true, nil
+		return r.cancelPreSend()
 	}
 	return r.manualFinish(step, req, branch, engine.RequestResult{Err: err})
 }
@@ -637,7 +726,7 @@ func (r *wfRun) evalStepValue(
 	line int,
 	tag string,
 	expr string,
-	vv map[string]string,
+	sc request.RunScope,
 	locals rts.Locals,
 ) (rts.Value, error) {
 	expr = strings.TrimSpace(expr)
@@ -654,7 +743,7 @@ func (r *wfRun) evalStepValue(
 		Expr:   expr,
 		Site:   tag + " " + str.FoldLines(expr),
 		Pos:    r.doc.At(req, line),
-		Vars:   vv,
+		Run:    sc,
 		Locals: locals,
 	})
 }
@@ -665,10 +754,10 @@ func (r *wfRun) evalStepBool(
 	line int,
 	tag string,
 	expr string,
-	vv map[string]string,
+	sc request.RunScope,
 	locals rts.Locals,
 ) (bool, error) {
-	val, err := r.evalStepValue(ctx, req, line, tag, expr, vv, locals)
+	val, err := r.evalStepValue(ctx, req, line, tag, expr, sc, locals)
 	if err != nil {
 		return false, err
 	}
@@ -680,15 +769,19 @@ func (r *wfRun) resolveBranchRequest(run string) (string, *restfile.Request) {
 	if branch == "" {
 		return "", nil
 	}
-	return branch, r.pl.Reqs[strings.ToLower(branch)]
+	return branch, r.pl.Reqs[requestKey(branch)]
+}
+
+func requestKey(name string) string {
+	return strings.ToLower(strings.TrimSpace(name))
 }
 
 func (r *wfRun) selectIfBranch(
 	ctx context.Context,
 	step restfile.WorkflowStep,
-	vv map[string]string,
+	sc request.RunScope,
 ) (*restfile.WorkflowIfBranch, error) {
-	ok, err := r.evalStepBool(ctx, nil, step.If.Then.Line, directive.If.Tag(), step.If.Then.Cond, vv, rts.Locals{})
+	ok, err := r.evalStepBool(ctx, nil, step.If.Then.Line, directive.If.Tag(), step.If.Then.Cond, sc, rts.Locals{})
 	if err != nil {
 		return nil, diag.WrapAs(diag.ClassScript, err, directive.If.Tag())
 	}
@@ -697,7 +790,7 @@ func (r *wfRun) selectIfBranch(
 	}
 	for i := range step.If.Elifs {
 		item := &step.If.Elifs[i]
-		ok, err = r.evalStepBool(ctx, nil, item.Line, directive.Elif.Tag(), item.Cond, vv, rts.Locals{})
+		ok, err = r.evalStepBool(ctx, nil, item.Line, directive.Elif.Tag(), item.Cond, sc, rts.Locals{})
 		if err != nil {
 			return nil, diag.WrapAs(diag.ClassScript, err, directive.Elif.Tag())
 		}
@@ -714,7 +807,7 @@ func (r *wfRun) selectIfBranch(
 func (r *wfRun) selectSwitchCase(
 	ctx context.Context,
 	step restfile.WorkflowStep,
-	vv map[string]string,
+	sc request.RunScope,
 ) (*restfile.WorkflowSwitchCase, error) {
 	if strings.TrimSpace(step.Switch.Expr) == "" {
 		return nil, diag.New(diag.ClassUI, "@switch expression missing")
@@ -725,7 +818,7 @@ func (r *wfRun) selectSwitchCase(
 		step.Switch.Line,
 		directive.Switch.Tag(),
 		step.Switch.Expr,
-		vv,
+		sc,
 		rts.Locals{},
 	)
 	if err != nil {
@@ -737,7 +830,7 @@ func (r *wfRun) selectSwitchCase(
 		if expr == "" {
 			continue
 		}
-		val, err := r.evalStepValue(ctx, nil, item.Line, directive.Case.Tag(), expr, vv, rts.Locals{})
+		val, err := r.evalStepValue(ctx, nil, item.Line, directive.Case.Tag(), expr, sc, rts.Locals{})
 		if err != nil {
 			return nil, diag.WrapAs(diag.ClassScript, err, directive.Case.Tag())
 		}
@@ -777,31 +870,42 @@ func prepareWorkflow(
 		return nil, nil, fmt.Errorf("workflow %s: no requests defined", wf.Name)
 	}
 	reqs := make(map[string]*restfile.Request)
-	for _, req := range doc.Requests {
-		if name := strings.ToLower(strings.TrimSpace(req.Metadata.Name)); name != "" {
-			reqs[name] = req
+	find := func(step int, name string) (*restfile.Request, error) {
+		at, err := doc.FindRequest(name)
+		if err != nil {
+			return nil, fmt.Errorf("workflow %s: step %d: %w", wf.Name, step, err)
 		}
+		req := doc.Requests[at]
+		reqs[requestKey(name)] = req
+		return req, nil
+	}
+	// The parser keeps a branch whose run= or fail= was written with spaces. With
+	// neither set, running it would skip the step instead of failing it.
+	checkBranch := func(step int, run, fail string) error {
+		if strings.TrimSpace(run) != "" {
+			_, err := find(step, run)
+			return err
+		}
+		if strings.TrimSpace(fail) == "" {
+			return fmt.Errorf("workflow %s: step %d branch missing run or fail", wf.Name, step)
+		}
+		return nil
 	}
 	out := make([]WorkflowStepRuntime, 0, len(wf.Steps))
 	for i, step := range wf.Steps {
 		step = stepOrDefault(step)
 		switch step.Kind {
 		case restfile.WorkflowStepKindRequest, restfile.WorkflowStepKindForEach:
-			key := strings.ToLower(strings.TrimSpace(step.Using))
-			if key == "" {
+			if strings.TrimSpace(step.Using) == "" {
 				return nil, nil, fmt.Errorf(
 					"workflow %s: step %d missing 'using' request",
 					wf.Name,
 					i+1,
 				)
 			}
-			req := reqs[key]
-			if req == nil {
-				return nil, nil, fmt.Errorf(
-					"workflow %s: request %s not found",
-					wf.Name,
-					step.Using,
-				)
+			req, err := find(i+1, step.Using)
+			if err != nil {
+				return nil, nil, err
 			}
 			if step.Kind == restfile.WorkflowStepKindForEach && step.ForEach == nil {
 				return nil, nil, fmt.Errorf(
@@ -809,6 +913,9 @@ func prepareWorkflow(
 					wf.Name,
 					i+1,
 				)
+			}
+			if _, err := workflowForEach(step, req); err != nil {
+				return nil, nil, fmt.Errorf("workflow %s: step %d: %w", wf.Name, i+1, err)
 			}
 			out = append(out, WorkflowStepRuntime{Step: step, Req: req})
 		case restfile.WorkflowStepKindIf:
@@ -819,16 +926,16 @@ func prepareWorkflow(
 					i+1,
 				)
 			}
-			if err := validateBranch(wf.Name, i+1, reqs, step.If.Then.Run, step.If.Then.Fail); err != nil {
+			if err := checkBranch(i+1, step.If.Then.Run, step.If.Then.Fail); err != nil {
 				return nil, nil, err
 			}
 			for _, br := range step.If.Elifs {
-				if err := validateBranch(wf.Name, i+1, reqs, br.Run, br.Fail); err != nil {
+				if err := checkBranch(i+1, br.Run, br.Fail); err != nil {
 					return nil, nil, err
 				}
 			}
 			if step.If.Else != nil {
-				if err := validateBranch(wf.Name, i+1, reqs, step.If.Else.Run, step.If.Else.Fail); err != nil {
+				if err := checkBranch(i+1, step.If.Else.Run, step.If.Else.Fail); err != nil {
 					return nil, nil, err
 				}
 			}
@@ -842,18 +949,12 @@ func prepareWorkflow(
 				)
 			}
 			for _, br := range step.Switch.Cases {
-				if err := validateBranch(wf.Name, i+1, reqs, br.Run, br.Fail); err != nil {
+				if err := checkBranch(i+1, br.Run, br.Fail); err != nil {
 					return nil, nil, err
 				}
 			}
 			if step.Switch.Default != nil {
-				if err := validateBranch(
-					wf.Name,
-					i+1,
-					reqs,
-					step.Switch.Default.Run,
-					step.Switch.Default.Fail,
-				); err != nil {
+				if err := checkBranch(i+1, step.Switch.Default.Run, step.Switch.Default.Fail); err != nil {
 					return nil, nil, err
 				}
 			}
@@ -868,19 +969,6 @@ func prepareWorkflow(
 		}
 	}
 	return out, reqs, nil
-}
-
-// The parser keeps a branch whose run= or fail= was written with spaces. With
-// neither set, running it would skip the step instead of failing it.
-func validateBranch(name string, i int, reqs map[string]*restfile.Request, run, fail string) error {
-	key := strings.ToLower(strings.TrimSpace(run))
-	switch {
-	case key == "" && strings.TrimSpace(fail) == "":
-		return fmt.Errorf("workflow %s: step %d branch missing run or fail", name, i)
-	case key == "", reqs[key] != nil:
-		return nil
-	}
-	return fmt.Errorf("workflow %s: step %d request %s not found", name, i, run)
 }
 
 func workflowForEach(
@@ -955,20 +1043,6 @@ func normWfStep(step *restfile.WorkflowStep, fail restfile.WorkflowFailureMode) 
 	if step.OnFailure == "" {
 		step.OnFailure = fail
 	}
-}
-
-func applyVars(dst *vars.NameMap[string], vals map[string]string) {
-	for _, k := range slices.Sorted(maps.Keys(vals)) {
-		if restfile.IsWorkflowScopedVar(k) {
-			dst.Set(k, vals[k])
-		}
-	}
-}
-
-func stepExtras(base vars.NameMap[string], vals map[string]string) vars.NameMap[string] {
-	out := base.Clone()
-	out.SetMap(vals)
-	return out
 }
 
 // Branch and iteration details need to look the same in engine events, reports, and the UI.

@@ -97,6 +97,53 @@ func TestMigrateSchemaFromV2AddsEnvironmentSelection(t *testing.T) {
 	}
 }
 
+func TestMigrateSchemaFromV3AddsSentExact(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "history.db")
+	db, err := sql.Open(drv, p)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if err := applyPragmas(db); err != nil {
+		_ = db.Close()
+		t.Fatalf("pragmas: %v", err)
+	}
+	for _, m := range migs[:3] {
+		if err := applyMigration(db, m); err != nil {
+			_ = db.Close()
+			t.Fatalf("apply v%d: %v", m.ver, err)
+		}
+	}
+	if _, err := db.Exec(`
+		INSERT INTO hist (
+			id, id_num, exec_ns, env, req_name, file_path, method, url,
+			status, status_code, dur_ns, snippet, req_text, descr
+		)
+		VALUES (
+			'legacy-tunnel', 0, 1, '', '', '', 'DELETE', 'http://internal.svc/item',
+			'200 OK', 200, 10, '', 'DELETE http://internal.svc/item', ''
+		)
+	`); err != nil {
+		_ = db.Close()
+		t.Fatalf("insert v3 row: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close setup: %v", err)
+	}
+
+	s := New(p)
+	defer func() { _ = s.Close() }()
+	entries, err := s.Entries()
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("entries = %d, %v, want 1", len(entries), err)
+	}
+	if entries[0].SentExact {
+		t.Fatalf("migrated v3 entry has SentExact = true, want false")
+	}
+	if entries[0].RequestText != "DELETE http://internal.svc/item" {
+		t.Fatalf("migrated v3 RequestText = %q", entries[0].RequestText)
+	}
+}
+
 func TestMigrateSchemaIdempotent(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "history.db")
@@ -219,7 +266,7 @@ func TestConcurrentOpenFreshDB(t *testing.T) {
 }
 
 func TestConcurrentUpgradeFromV1AndV2(t *testing.T) {
-	for _, startVer := range []int{1, 2} {
+	for _, startVer := range []int{1, 2, 3} {
 		t.Run(fmt.Sprintf("v%d", startVer), func(t *testing.T) {
 			p := filepath.Join(t.TempDir(), "history.db")
 			db, err := sql.Open(drv, p)
@@ -357,7 +404,7 @@ func TestApplyMigrationDoesNotDowngradeAndSerializesNonIdempotentDDL(t *testing.
 }
 
 func TestMigrateSchemaRepairsStuckUserVersion(t *testing.T) {
-	for _, stuckVer := range []int{1, 2} {
+	for _, stuckVer := range []int{1, 2, 3} {
 		t.Run(fmt.Sprintf("stuck_v%d", stuckVer), func(t *testing.T) {
 			p := filepath.Join(t.TempDir(), "history.db")
 			s := New(p)

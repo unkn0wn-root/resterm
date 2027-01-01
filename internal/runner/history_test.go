@@ -1,11 +1,15 @@
 package runner
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"html"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,11 +19,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/history"
 	histdb "github.com/unkn0wn-root/resterm/internal/history/sqlite"
+	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/redact"
 	runfail "github.com/unkn0wn-root/resterm/internal/runx/fail"
 	"github.com/unkn0wn-root/resterm/internal/vars"
@@ -404,7 +410,7 @@ Accept-Encoding: gzip
 	}
 }
 
-func TestRunHistoryOnEngineError(t *testing.T) {
+func TestRefusedRunWritesNoHistory(t *testing.T) {
 	srv := historyServer(t)
 	dir := t.TempDir()
 	stateDir := filepath.Join(dir, "state")
@@ -412,8 +418,7 @@ func TestRunHistoryOnEngineError(t *testing.T) {
 	src := strings.Join([]string{
 		"### Login",
 		"# @name Login",
-		"# @capture file-secret tok {{response.json.token}}",
-		"GET " + srv.URL + "/cap?v=later-cap-77aa-bbcc",
+		"GET " + srv.URL + "/ok",
 		"",
 		"### Bad",
 		"# @name Bad",
@@ -431,18 +436,11 @@ func TestRunHistoryOnEngineError(t *testing.T) {
 		StateDir:      stateDir,
 		History:       true,
 		Select:        Select{All: true},
-	}); err == nil {
-		t.Fatal("Run passed, want the engine error")
+	}); !IsUsageError(err) {
+		t.Fatalf("Run = %v, want a usage error", err)
 	}
-	es := readHistory(t, stateDir)
-	if len(es) != 1 || es[0].RequestName != "Login" {
-		t.Fatalf("entries = %+v, want Login only", es)
-	}
-	if text := historyText(
-		es[0],
-	); strings.Contains(text, "later-cap-77aa-bbcc") ||
-		!strings.Contains(text, redact.Mask) {
-		t.Errorf("Login holds the captured secret:\n%s", text)
+	if es := readHistory(t, stateDir); len(es) != 0 {
+		t.Fatalf("entries = %+v, want none", es)
 	}
 }
 
@@ -762,4 +760,629 @@ func TestRunTriesEverySaveAndKeepsTheReport(t *testing.T) {
 			t.Fatalf("rendered = %q, unexpected save runner state error", rendered)
 		}
 	})
+}
+
+func TestRunHistoryKeepsNoLoginValue(t *testing.T) {
+	const secret = "test-only-secret-123456"
+	logins := map[string]struct {
+		file, lines, want string
+	}{
+		"literal":  {lines: "# @auth bearer " + secret, want: "# @auth bearer •••\n"},
+		"variable": {lines: "# @auth bearer {{tok}}", want: "# @auth bearer •••\n"},
+		"fallback": {
+			lines: `# @auth bearer {{= vars.get("tok") ?? "` + secret + `" }}`,
+			want:  "# @auth bearer •••\n",
+		},
+		"key as user name": {lines: "# @auth basic " + secret + ` ""`, want: "# @auth basic ••• •••\n"},
+		"of the file":      {file: "# @auth file bearer " + secret, want: "# @auth bearer •••\n"},
+		"set by a patch": {
+			lines: `# @apply {auth: {type: "bearer", token: "` + secret + `"}}`,
+			want:  "# @auth bearer •••\n",
+		},
+		"cleared by a patch": {
+			file:  "# @auth file bearer " + secret,
+			lines: "# @apply {auth: null}",
+			want:  "# @auth none\n",
+		},
+		"none": {file: "# @auth file bearer " + secret, lines: "# @auth none", want: "# @auth none\n"},
+	}
+	runs := map[string]string{
+		"request": "",
+		"profile": "# @profile count=1",
+		"compare": "# @compare dev stage",
+		"skipped": "# @when false",
+	}
+	for name, login := range logins {
+		for run, line := range runs {
+			if run == "skipped" && strings.Contains(login.lines, "@apply") {
+				continue // Skipped requests never run @apply.
+			}
+			t.Run(name+" "+run, func(t *testing.T) {
+				srv := historyServer(t)
+				dir, state := t.TempDir(), t.TempDir()
+				cat, err := vars.NewCatalog(
+					vars.EnvironmentSet{"dev": {"tok": "chosen-1"}, "stage": {"tok": "chosen-2"}},
+				)
+				if err != nil {
+					t.Fatal(err)
+				}
+				sel, err := cat.Select("dev", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				src := login.file + "\n\n### r\n" + login.lines + "\n" + line + "\nGET " + srv.URL + "/ok\n"
+				if _, err := RunContext(t.Context(), Options{
+					FilePath: filepath.Join(dir, "h.http"), FileContent: []byte(src), WorkspaceRoot: dir,
+					StateDir: state, History: true, Select: Select{All: true}, Catalog: cat, Selection: sel,
+					HTTPOptions: httpx.Options{FollowRedirects: true},
+				}); err != nil {
+					t.Fatal(err)
+				}
+				es := readHistory(t, state)
+				if len(es) != 1 {
+					t.Fatalf("entries = %+v, want one", es)
+				}
+				texts := []string{es[0].RequestText}
+				if es[0].Compare != nil {
+					for _, row := range es[0].Compare.Results {
+						texts = append(texts, row.RequestText)
+					}
+				}
+				for _, text := range texts {
+					if !strings.HasPrefix(text, login.want+"GET ") {
+						t.Errorf("text = %q, want it to start with %q", text, login.want)
+					}
+				}
+				files, err := filepath.Glob(filepath.Join(state, "history.db*"))
+				if err != nil || len(files) == 0 {
+					t.Fatalf("history files = %q, %v", files, err)
+				}
+				for _, f := range files {
+					data, err := os.ReadFile(f)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if strings.Contains(string(data), secret) || strings.Contains(string(data), "chosen-") {
+						t.Errorf("%s holds the login", filepath.Base(f))
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestRunHistoryMasksEchoedLoginHeadersAndURLPasswords(t *testing.T) {
+	const (
+		bearerTok = "hdr-bearer-secret-9911"
+		apiKeyTok = "hdr-apikey-secret-9922"
+		cookieTok = "hdr-cookie-secret-9933"
+		basicKey  = "basic-empty-pass-9944"
+		urlPass   = "url-userinfo-pass-9955"
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(
+			w,
+			`{"auth":%q,"apikey":%q,"cookie":%q}`,
+			r.Header.Get("Authorization"),
+			r.Header.Get("X-Api-Key"),
+			r.Header.Get("Cookie"),
+		)
+	}))
+	defer srv.Close()
+
+	urlWithPass := strings.Replace(srv.URL, "http://", "http://alice:"+urlPass+"@", 1)
+	src := strings.Join([]string{
+		"### plain headers",
+		"GET " + srv.URL + "/echo",
+		"Authorization: Bearer " + bearerTok,
+		"X-Api-Key: " + apiKeyTok,
+		"Cookie: sid=" + cookieTok,
+		"",
+		"### empty-pass basic auth",
+		`# @auth basic ` + basicKey + ` ""`,
+		"GET " + srv.URL + "/echo",
+		"",
+		"### url password",
+		"GET " + urlWithPass + "/echo",
+		"",
+	}, "\n")
+
+	dir, state := t.TempDir(), t.TempDir()
+	if _, err := RunContext(t.Context(), Options{
+		FilePath:      filepath.Join(dir, "echo.http"),
+		FileContent:   []byte(src),
+		WorkspaceRoot: dir,
+		StateDir:      state,
+		History:       true,
+		Select:        Select{All: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	entries := readHistory(t, state)
+	if len(entries) != 3 {
+		t.Fatalf("entries = %d, want 3", len(entries))
+	}
+	files, err := filepath.Glob(filepath.Join(state, "history.db*"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("history files = %q, %v", files, err)
+	}
+	leaks := []string{
+		bearerTok,
+		apiKeyTok,
+		cookieTok,
+		basicKey,
+		base64.StdEncoding.EncodeToString([]byte(basicKey + ":")),
+		urlPass,
+		base64.StdEncoding.EncodeToString([]byte("alice:" + urlPass)),
+	}
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, leak := range leaks {
+			if strings.Contains(string(data), leak) {
+				t.Errorf("%s leaked %q", filepath.Base(f), leak)
+			}
+		}
+	}
+}
+
+func TestFailedCaptureShowsNoAnswer(t *testing.T) {
+	const secret = "cap-secret-8f2e61d0"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Token", secret)
+		if r.Header.Get("Accept") == "text/event-stream" {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", secret)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"value":%q}`, secret)
+	}))
+	defer srv.Close()
+
+	const (
+		token  = "# @capture global-secret token = response.json().value\n"
+		broken = "# @capture global other = nosuch()\n"
+	)
+	for name, tt := range map[string]struct {
+		lines string
+		shown bool
+	}{
+		"all captures work":      {lines: token, shown: true},
+		"failure after a secret": {lines: token + broken},
+		"failure before one":     {lines: broken + token},
+		"the secret one fails":   {lines: "# @capture global-secret token = response.json().value + nosuch()\n"},
+		"template":               {lines: "# @setting capture.strict true\n# @capture global-secret token {{response.json.nosuch}}\n"},
+		"for each item":          {lines: "# @for-each [1, 2] as i\n" + broken + token},
+		"compare":                {lines: "# @compare dev prod\n" + broken + token},
+		"stream":                 {lines: "# @sse\n" + broken + token},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, state, artifacts := t.TempDir(), t.TempDir(), t.TempDir()
+			env := filepath.Join(dir, "resterm.env.json")
+			if err := os.WriteFile(env, []byte(`{"dev":{"a":"1"},"prod":{"a":"2"}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cat, err := vars.LoadEnvironmentFile(env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rep, err := RunContext(t.Context(), Options{
+				FilePath:      filepath.Join(dir, "api.http"),
+				FileContent:   []byte("### r\n" + tt.lines + "GET " + srv.URL + "\n"),
+				WorkspaceRoot: dir,
+				StateDir:      state,
+				ArtifactDir:   artifacts,
+				Catalog:       cat,
+				History:       true,
+				Response:      true,
+				Select:        Select{All: true},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := rep.Success(); got != tt.shown {
+				t.Fatalf("success = %v, want %v", got, tt.shown)
+			}
+			if got := rep.Results[0].Response != nil; got != tt.shown {
+				t.Errorf("the result has a response: %v, want %v", got, tt.shown)
+			}
+
+			var out strings.Builder
+			if err := errors.Join(rep.WriteJSON(&out), rep.WriteText(&out), rep.WriteJUnit(&out)); err != nil {
+				t.Fatal(err)
+			}
+			files, err := filepath.Glob(filepath.Join(state, "history.db*"))
+			if err != nil || tt.shown && len(files) == 0 {
+				t.Fatalf("history files = %q, %v", files, err)
+			}
+			if err := filepath.WalkDir(artifacts, func(path string, d os.DirEntry, err error) error {
+				if err == nil && !d.IsDir() {
+					files = append(files, path)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range files {
+				data, err := os.ReadFile(f)
+				if err != nil {
+					t.Fatal(err)
+				}
+				out.Write(data)
+			}
+			if strings.Contains(out.String(), secret) {
+				t.Error("the secret is shown or saved")
+			}
+		})
+	}
+}
+
+func TestRunHistoryKeepsNoLoginOfAURL(t *testing.T) {
+	const secret = "url-token-4c1b77"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, r.Header.Get("Authorization"), r.Header.Get("Proxy-Authorization"))
+	}))
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "http://")
+
+	for name, src := range map[string]string{
+		"user":                     "GET http://" + secret + "@" + host,
+		"user and empty password":  "GET http://" + secret + ":@" + host,
+		"user and other password":  "GET http://" + secret + ":x@" + host,
+		"password":                 "GET http://ann:" + secret + "@" + host,
+		"proxy user":               "# @setting proxy http://" + secret + "@" + host + "\nGET http://api.example/x",
+		"proxy password":           "# @setting proxy http://ann:" + secret + "@" + host + "\nGET http://api.example/x",
+		"user in the request name": "# @name http://" + secret + "@" + host + "\nGET " + srv.URL,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, state := t.TempDir(), t.TempDir()
+			rep, err := RunContext(t.Context(), Options{
+				FilePath:      filepath.Join(dir, "api.http"),
+				FileContent:   []byte("### r\n" + src + "\n"),
+				WorkspaceRoot: dir,
+				StateDir:      state,
+				History:       true,
+				Select:        Select{All: true},
+			})
+			if err != nil || !rep.Success() {
+				t.Fatalf("run failed: %v", err)
+			}
+			files, err := filepath.Glob(filepath.Join(state, "history.db*"))
+			if err != nil || len(files) == 0 {
+				t.Fatalf("history files = %q, %v", files, err)
+			}
+			for _, f := range files {
+				data, err := os.ReadFile(f)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, s := range []string{
+					secret,
+					base64.StdEncoding.EncodeToString([]byte(secret + ":")),
+					base64.StdEncoding.EncodeToString([]byte(secret + ":x")),
+					base64.StdEncoding.EncodeToString([]byte("ann:" + secret)),
+				} {
+					if strings.Contains(string(data), s) {
+						t.Errorf("%s holds %q", filepath.Base(f), s)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestRunHistoryMasksAHeaderPerRequest(t *testing.T) {
+	const key = "hdr-key-77aa10"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, "echo ", r.Header.Get("X-Api-Key"))
+	}))
+	defer srv.Close()
+
+	const (
+		logs  = "# @log-sensitive-headers true\n"
+		other = "\n### other\n# @file-secret k other-secret-55\nGET HOST\nX-Other: {{k}}\n"
+	)
+	req := func(name, lines string) string {
+		return "\n### " + name + "\n# @name " + name + "\n" + lines + "GET HOST\nX-Api-Key: " + key + "\n"
+	}
+	for name, tt := range map[string]struct {
+		src  string
+		kept map[string]bool
+	}{
+		"alone":          {req("open", logs), map[string]bool{"open": true}},
+		"masked first":   {req("closed", "") + req("open", logs), map[string]bool{"closed": false, "open": true}},
+		"masked last":    {req("open", logs) + req("closed", ""), map[string]bool{"open": true, "closed": false}},
+		"new secret":     {req("closed", "") + req("open", logs) + other, map[string]bool{"closed": false, "open": true}},
+		"for each item":  {req("closed", "# @for-each [1, 2] as i\n") + req("open", logs), map[string]bool{"closed": false, "open": true}},
+		"compare":        {req("closed", "# @compare dev prod\n") + req("open", logs), map[string]bool{"closed": false, "open": true}},
+		"declared value": {"# @file-secret s " + key + "\n" + req("open", logs), map[string]bool{"open": false}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, state := t.TempDir(), t.TempDir()
+			env := filepath.Join(dir, "resterm.env.json")
+			if err := os.WriteFile(env, []byte(`{"dev":{"a":"1"},"prod":{"a":"2"}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cat, err := vars.LoadEnvironmentFile(env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rep, err := RunContext(t.Context(), Options{
+				FilePath:      filepath.Join(dir, "api.http"),
+				FileContent:   []byte(strings.ReplaceAll(tt.src, "HOST", srv.URL)),
+				WorkspaceRoot: dir,
+				StateDir:      state,
+				Catalog:       cat,
+				History:       true,
+				Select:        Select{All: true},
+			})
+			if err != nil || !rep.Success() {
+				t.Fatalf("run failed: %v", err)
+			}
+			seen := make(map[string]bool)
+			for _, e := range readHistory(t, state) {
+				kept, ok := tt.kept[e.RequestName]
+				if !ok {
+					continue
+				}
+				seen[e.RequestName] = true
+				saved := map[string]string{"request": e.RequestText, "body": e.BodySnippet}
+				if e.Compare != nil {
+					delete(saved, "body")
+					for _, r := range e.Compare.Results {
+						saved["request of "+r.Environment], saved["body of "+r.Environment] = r.RequestText, r.BodySnippet
+					}
+				}
+				for part, text := range saved {
+					if got := strings.Contains(text, key); got != kept {
+						t.Errorf("%s of %s holds the key: %v, want %v\n%s", part, e.RequestName, got, kept, text)
+					}
+				}
+			}
+			if len(seen) != len(tt.kept) {
+				t.Errorf("entries of %v, want %v", seen, tt.kept)
+			}
+		})
+	}
+}
+
+// Every kind of run masks the key of a sensitive header wherever the same value
+// turns up: in the request, in the answer and in the errors.
+func TestRunMasksItsOwnHeaderInEveryKindOfRun(t *testing.T) {
+	const key = "hdr-key-31c5f9e2"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, buf, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = io.Copy(io.Discard, r.Body)
+		status, body := "200", `{"saw":"`+r.Header.Get("X-Api-Key")+`"}`
+		if r.URL.Path == "/fail" {
+			status = "500"
+		}
+		_, _ = fmt.Fprintf(buf, "HTTP/1.1 %s saw %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
+			status, r.Header.Get("X-Api-Key"), len(body), body)
+		_ = buf.Flush()
+	}))
+	defer srv.Close()
+
+	for name, tt := range map[string]struct {
+		wf, lines string
+		sel       Select
+	}{
+		"request":         {},
+		"skipped":         {lines: "# @when false\n"},
+		"for-each":        {lines: "# @for-each [1, 2] as i\n"},
+		"compare":         {lines: "# @compare dev prod\n"},
+		"profile":         {lines: "# @profile count=2\n"},
+		"profile, warmup": {lines: "# @profile count=1 warmup=1\n"},
+		"workflow":        {wf: "### w\n# @workflow w\n# @step using=r\n\n", sel: Select{Workflow: "w"}},
+	} {
+		for _, path := range []string{"/ok", "/fail"} {
+			t.Run(name+path, func(t *testing.T) {
+				dir, state, artifacts := t.TempDir(), t.TempDir(), t.TempDir()
+				env := filepath.Join(dir, "resterm.env.json")
+				if err := os.WriteFile(env, []byte(`{"dev":{"a":"1"},"prod":{"a":"2"}}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				cat, err := vars.LoadEnvironmentFile(env)
+				if err != nil {
+					t.Fatal(err)
+				}
+				sel := tt.sel
+				sel.All = sel.Workflow == ""
+				rep, err := RunContext(t.Context(), Options{
+					FilePath: filepath.Join(dir, "api.http"),
+					FileContent: []byte("# @file key " + key + "\n\n" + tt.wf + "### r\n# @name r\n" + tt.lines +
+						"POST " + srv.URL + path + "\nX-Api-Key: {{key}}\n\n{\"key\":\"{{key}}\"}\n"),
+					WorkspaceRoot: dir,
+					StateDir:      state,
+					ArtifactDir:   artifacts,
+					Catalog:       cat,
+					History:       true,
+					Response:      true,
+					Select:        sel,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(readHistory(t, state)) == 0 {
+					t.Error("history is empty")
+				}
+
+				if n := countOutput(t, rep, key, state, artifacts); n != 0 {
+					t.Errorf("the run shows the key %d times", n)
+				}
+			})
+		}
+	}
+}
+
+// countOutput returns how often text shows up in the reports and the saved files.
+func countOutput(t *testing.T, rep *Report, text string, dirs ...string) int {
+	t.Helper()
+	var out strings.Builder
+	if err := errors.Join(rep.WriteJSON(&out), rep.WriteText(&out), rep.WriteJUnit(&out)); err != nil {
+		t.Fatal(err)
+	}
+	n := strings.Count(out.String(), text)
+	for _, dir := range dirs {
+		if err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			data, err := os.ReadFile(path)
+			n += strings.Count(string(data), text)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return n
+}
+
+// A secret declaration can build its value from others. The value is masked
+// wherever a run puts it, and so is an error that quotes it.
+func TestRunMasksASecretThatItBuilds(t *testing.T) {
+	const (
+		key  = "sk-live-7082157082"
+		fail = "vars.require(vars.get('t'))"
+		wf   = "### w\n# @workflow w"
+		step = "\n# @step using=r\n\n"
+	)
+	req := func(lines, body string) string {
+		return "### r\n# @name r\n" + lines + "POST URL/r\n\n" + body + "\n"
+	}
+	builds := map[string]string{
+		"expression": "{{= 'sk-live-' + vars.get('part') }}",
+		"reference":  "sk-live-{{part}}",
+		"helper":     "sk-live-{{$randomInt(7082157082, 7082157082)}}",
+	}
+	rows := map[string]struct {
+		decl string // of t, with VALUE for what it builds, "# @file-secret t VALUE" by default
+		src  string
+		sent bool // else the run fails with an error that quotes t
+		open bool // t is not a secret
+		text bool // a script reads an expression as text
+	}{
+		"global":             {decl: "# @global-secret t VALUE\n", src: req("", "{{t}}"), sent: true},
+		"of the request":     {decl: "\n", src: req("# @request-secret t VALUE\n", "{{t}}"), sent: true},
+		"read by a variable": {decl: "# @file-secret s VALUE\n# @file t {{s}}\n", src: req("", "{{t}}"), sent: true},
+		"not a secret":       {decl: "# @file t VALUE\n", src: req("", "{{t}}"), sent: true, open: true},
+
+		"template":   {src: req("", "{{t}}"), sent: true},
+		"expression": {src: req("", "{{= 'x' + vars.get('t') }}"), sent: true},
+		"@apply":     {src: req("# @apply {body: 'v=' + vars.get('t')}\n", ""), sent: true},
+		"script": {
+			src:  req("# @script pre-request\n> request.setBody('v=' + vars.get('t'));\n", ""),
+			sent: true,
+			text: true,
+		},
+		"rts script": {
+			src:  req("# @rts pre-request\n> request.setBody('v=' + vars.get('t'))\n", ""),
+			sent: true,
+			text: true,
+		},
+		"request run value": {src: req("# @run var x = {{t}}\n", "{{x}}"), sent: true},
+		"loop item":         {src: req("# @for-each [vars.get('t')] as i\n", "{{= i }}"), sent: true},
+		"profile":           {src: req("# @profile count=2\n", "{{t}}"), sent: true},
+		"compare":           {src: req("# @compare dev prod\n", "{{t}}"), sent: true},
+		"step value": {
+			src:  wf + "\n# @step using=r vars.request.x={{t}}\n\n" + req("", "{{vars.request.x}}"),
+			sent: true,
+		},
+		"default": {src: wf + " vars.workflow.x={{t}}" + step + req("", "{{vars.workflow.x}}"), sent: true},
+		"default, branch": {
+			src:  wf + " vars.workflow.x={{t}}\n# @if true run=r\n\n" + req("", "{{vars.workflow.x}}"),
+			sent: true,
+		},
+		"workflow run value": {src: wf + "\n# @run var x = {{t}}" + step + req("", "{{x}}"), sent: true},
+		"loop on a step": {
+			src:  wf + "\n# @for-each [vars.get('t')] as i" + step + req("", "{{vars.request.i}}"),
+			sent: true,
+		},
+		"captured by the step before": {
+			src: wf + "\n# @step using=a" + step + "### a\n# @name a\n# @capture global got {{= response.text() }}\nPOST URL/a\n\n{{t}}\n\n" +
+				req(
+					"",
+					"{{got}}",
+				),
+			sent: true,
+		},
+
+		"worked out by a later step": {
+			src:  wf + "\n# @step using=a\n# @when vars.get('t') == ''\n# @step using=a\n\n### a\n# @name a\nPOST URL/a\n\n" + key + "\n",
+			sent: true,
+		},
+
+		"error in a condition":      {src: req("# @when "+fail+" == ''\n", "")},
+		"error in @apply":           {src: req("# @apply {body: "+fail+"}\n", "")},
+		"error in a template":       {src: req("", "{{= "+fail+" }}")},
+		"error in a step condition": {src: wf + "\n# @when " + fail + " == ''" + step + req("", "")},
+		"error in @if":              {src: wf + "\n# @if " + fail + " == '' run=r\n\n" + req("", "")},
+		"error in a loop":           {src: wf + "\n# @for-each [" + fail + "] as i" + step + req("", "")},
+		"error in a step value": {
+			src: wf + "\n# @step using=r vars.request.x=\"{{= " + fail + " }}\"\n\n" + req("", ""),
+		},
+		"error in a run value": {src: wf + "\n# @run var x = {{= " + fail + " }}" + step + req("", "")},
+	}
+	for how, value := range builds {
+		for name, tt := range rows {
+			if tt.text && how == "expression" {
+				continue
+			}
+			t.Run(name+", "+how, func(t *testing.T) {
+				var sent atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					body, _ := io.ReadAll(r.Body)
+					if strings.Contains(string(body), key) {
+						sent.Add(1)
+					}
+					_, _ = w.Write(bytes.TrimSpace(body))
+				}))
+				defer srv.Close()
+
+				cat, err := vars.NewCatalog(vars.EnvironmentSet{"dev": {"a": "1"}, "prod": {"a": "2"}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				sel := Select{All: true}
+				if strings.HasPrefix(tt.src, wf) {
+					sel = Select{Workflow: "w"}
+				}
+				dir, state, artifacts := t.TempDir(), t.TempDir(), t.TempDir()
+				rep, err := RunContext(t.Context(), Options{
+					FilePath: filepath.Join(dir, "api.http"),
+					FileContent: []byte(strings.NewReplacer("VALUE", value, "URL", srv.URL).Replace(
+						"# @file part 7082157082\n" + cmp.Or(tt.decl, "# @file-secret t VALUE\n") + "\n" + tt.src)),
+					WorkspaceRoot: dir,
+					StateDir:      state,
+					ArtifactDir:   artifacts,
+					Catalog:       cat,
+					History:       true,
+					Response:      true,
+					Select:        sel,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tt.sent != (sent.Load() > 0) || tt.sent != rep.Success() {
+					t.Fatalf("sent %d times, success %v, want sent %v", sent.Load(), rep.Success(), tt.sent)
+				}
+				if !tt.sent && countOutput(t, rep, "missing required vars") == 0 {
+					t.Fatal("the report does not hold the error")
+				}
+				if n := countOutput(t, rep, key, state, artifacts); (n > 0) != tt.open {
+					t.Errorf("the run shows the value %d times, want it %v", n, tt.open)
+				}
+			})
+		}
+	}
 }

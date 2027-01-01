@@ -500,9 +500,13 @@ func TestHandleResponseMsgShowsCancelWithAResponse(t *testing.T) {
 			if want := requestErrorStatus(true); model.statusMessage != want {
 				t.Fatalf("status = %+v, want %+v", model.statusMessage, want)
 			}
-			body, runs, last, lastGRPC := "error[canceled]", 0, (*httpx.Response)(nil), (*grpcx.Response)(nil)
+			body, runs := "error[canceled]", 0
 			if tt.shown != "" {
-				body, runs, last, lastGRPC = tt.shown, 1, tt.msg.response, tt.msg.grpc
+				body, runs = tt.shown, 1
+			}
+			var last *httpx.Response
+			if tt.msg.response.Answered() {
+				last = tt.msg.response
 			}
 			if model.responseLatest == nil || !strings.Contains(model.responseLatest.pretty, body) {
 				t.Fatalf("response view does not show %q", body)
@@ -510,8 +514,8 @@ func TestHandleResponseMsgShowsCancelWithAResponse(t *testing.T) {
 			if entries, err := store.Entries(); err != nil || len(entries) != runs {
 				t.Fatalf("history entries = %d (%v), want %d", len(entries), err, runs)
 			}
-			if model.lastResponse != last || model.lastGRPC != lastGRPC {
-				t.Fatalf("last = %p %p, want %p %p", model.lastResponse, model.lastGRPC, last, lastGRPC)
+			if model.lastResponse != last || model.lastGRPC != tt.msg.grpc {
+				t.Fatalf("last = %p %p, want %p %p", model.lastResponse, model.lastGRPC, last, tt.msg.grpc)
 			}
 		})
 	}
@@ -2678,7 +2682,7 @@ func TestSendWaitsForCanceledAggregate(t *testing.T) {
 		{"explain", (*Model).explainActiveRequest},
 		{"history", func(m *Model) tea.Cmd {
 			// A finished run syncs history, which drops the selection.
-			m.historyEntries = []history.Entry{{ID: "h", RequestText: "GET https://example.com/h\n"}}
+			m.historyEntries = []history.Entry{{ID: "h", RequestText: "GET https://example.com/h\n", SentExact: true}}
 			m.historyList.SetItems(makeHistoryItems(m.historyEntries, m.historyScope))
 			m.historyList.Select(0)
 			return m.replayHistorySelection()

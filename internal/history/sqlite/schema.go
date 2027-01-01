@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	schemaVer = 3
+	schemaVer = 4
 
 	// The history db and backup targets wait this long for locks other connections hold.
 	busyTimeout = 5 * time.Second
@@ -99,6 +99,10 @@ var migs = []mig{
 		ver: 3,
 		fn:  migrateV3EnvSelection,
 	},
+	{
+		ver: 4,
+		fn:  migrateV4SentExact,
+	},
 }
 
 func migrateV3EnvSelection(ctx context.Context, conn *sql.Conn) error {
@@ -110,6 +114,18 @@ func migrateV3EnvSelection(ctx context.Context, conn *sql.Conn) error {
 		return nil
 	}
 	_, err = conn.ExecContext(ctx, `ALTER TABLE hist ADD COLUMN env_sel_json BLOB;`)
+	return err
+}
+
+func migrateV4SentExact(ctx context.Context, conn *sql.Conn) error {
+	exists, err := connColumnExists(ctx, conn, "hist", "sent_exact")
+	if err != nil {
+		return err
+	}
+	if exists {
+		return nil
+	}
+	_, err = conn.ExecContext(ctx, `ALTER TABLE hist ADD COLUMN sent_exact INTEGER NOT NULL DEFAULT 0;`)
 	return err
 }
 

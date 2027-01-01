@@ -166,7 +166,7 @@ func TestJSPreRequestSeesRTSValueOverWorkflowValue(t *testing.T) {
 	}
 
 	sent := sendRequest(t, nil, req, testEnv(""), ExecOptions{
-		Run: &RunScope{Overlay: vars.CollectNames(map[string]string{"token": "workflow"})},
+		Run: &RunScope{Overlay: dataValues(map[string]string{"token": "workflow"})},
 	})
 	if got := sent.wire.Header.Get("X-Seen"); got != "rts" {
 		t.Fatalf("X-Seen = %q, want %q", got, "rts")
@@ -688,7 +688,7 @@ func TestPreRequestVarsKeepTheirOrderAfterApply(t *testing.T) {
 						Scripts: []restfile.ScriptBlock{block},
 					},
 				}
-				opts := ExecOptions{Run: &RunScope{Overlay: vars.CollectNames(tt.workflow)}}
+				opts := ExecOptions{Run: &RunScope{Overlay: dataValues(tt.workflow)}}
 				sent := sendRequest(t, doc, req, testEnv(""), opts)
 				if got := sent.wire.Header.Get("X-Read"); got != tt.want+" "+tt.want {
 					t.Errorf("read %q, want %q both times", got, tt.want)

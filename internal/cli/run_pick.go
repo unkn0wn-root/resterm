@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/unkn0wn-root/resterm/internal/engine"
+	httptarget "github.com/unkn0wn-root/resterm/internal/http/target"
 	"github.com/unkn0wn-root/resterm/internal/redact"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/termcolor"
@@ -27,7 +28,6 @@ type runRequestInfo struct {
 	method string
 	name   string
 	target string
-	label  string
 }
 
 func BuildRunRequestChoices(doc *restfile.Document) []RunRequestChoice {
@@ -42,12 +42,18 @@ func BuildRunRequestChoices(doc *restfile.Document) []RunRequestChoice {
 			continue
 		}
 		info := runRequestFields(req)
+		name := httptarget.RedactLogin(info.name)
+		target := httptarget.RedactLogin(info.target)
+		label := name
+		if info.method != "" {
+			label = info.method + " " + name
+		}
 		out = append(out, RunRequestChoice{
 			Line:   reqLine(req),
 			Method: info.method,
-			Name:   sec.Text(info.name),
-			Target: sec.Text(info.target),
-			Label:  sec.Text(info.label),
+			Name:   sec.Text(name),
+			Target: sec.Text(target),
+			Label:  sec.Text(label),
 		})
 	}
 	return out
@@ -157,10 +163,6 @@ func runRequestFields(req *restfile.Request) runRequestInfo {
 	}
 	if info.name == "" {
 		info.name = "<unnamed>"
-	}
-	info.label = info.name
-	if info.method != "" {
-		info.label = info.method + " " + info.name
 	}
 	return info
 }

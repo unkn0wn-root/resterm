@@ -348,6 +348,7 @@ func (m *Model) handleWorkflowReqDone(st *workflowState, evt core.ReqDone) tea.C
 	m.recordHeaderTelemetry(msg)
 	if isCanceled(evt.Result.Err) {
 		m.lastError = nil
+		m.recordLastResponse(msg)
 		return nil
 	}
 	return batchCmds(m.wfConsume(st, msg))
@@ -357,6 +358,7 @@ func (m *Model) handleWorkflowStepDone(st *workflowState, evt core.WfStepDone) {
 	if st == nil {
 		return
 	}
+	m.recordLastResponse(m.responseMsgFromRunState(evt.Result, false))
 	step, _ := st.runtimeAt(evt.Step.Index)
 	res := workflowResultFromRun(step, evt, st.stepDuration(evt.Meta.At))
 	res.Explain = st.pendingExplain
@@ -384,6 +386,10 @@ func (m *Model) handleWorkflowRunDone(st *workflowState, evt core.RunDone) tea.C
 	st.loop = nil
 	if evt.Canceled {
 		st.canceled = true
+	}
+	if evt.LastCleared {
+		m.lastResponse = nil
+		m.lastGRPC = nil
 	}
 	m.sendCancel = nil
 	m.stopSending()
@@ -425,6 +431,7 @@ func workflowResultFromRun(step restfile.WorkflowStep, evt core.WfStepDone, dur 
 		Tests:      append([]scriptapi.TestResult(nil), res.Tests...),
 		ScriptErr:  res.ScriptErr,
 		Err:        res.Err,
+		OwnSecrets: slices.Clone(res.OwnSecrets),
 	}
 	if out.Status == "" && (out.Stream != nil || len(out.Transcript) > 0) {
 		out.Status = cmp.Or(strings.TrimSpace(streamSummaryText(res.Stream)), "stream completed")
@@ -433,6 +440,7 @@ func workflowResultFromRun(step restfile.WorkflowStep, evt core.WfStepDone, dur 
 }
 
 func (m *Model) wfConsume(st *workflowState, msg responseMsg) []tea.Cmd {
+	defer m.recordLastResponse(msg)
 	var cmds []tea.Cmd
 	switch {
 	case msg.skipped:
@@ -662,6 +670,9 @@ func (m *Model) recordWorkflowHistory(state *workflowState, summary, report stri
 		RequestText: state.definition(),
 		Description: state.workflow.Description,
 		Tags:        normalizedTags(state.workflow.Tags),
+	}
+	for _, res := range state.results {
+		entry.Secrets = append(entry.Secrets, res.OwnSecrets...)
 	}
 	if entry.RequestName == "" {
 		entry.RequestName = "Workflow"

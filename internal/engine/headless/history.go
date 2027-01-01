@@ -20,7 +20,7 @@ func (e *Engine) Secrets(doc *restfile.Document, env vars.Environment) []string 
 	for _, req := range doc.Requests {
 		envs := []vars.Environment{env}
 		if spec := core.NormalizeCompareSpec(e.compareSpec(req)); spec != nil {
-			// CheckCompare reports a target that does not resolve.
+			// CheckRequest reports unknown compare targets.
 			ts, _ := e.cfg.Catalog.CompareTargets(env.Selection(), spec.Group, spec.Baseline, spec.Environments)
 			for _, t := range ts {
 				envs = append(envs, t.Env)

@@ -8,13 +8,21 @@ import (
 	"strconv"
 
 	xssh "golang.org/x/crypto/ssh"
+
+	"github.com/unkn0wn-root/resterm/internal/diag"
 )
 
 func dialSSH(ctx context.Context, execCfg execConfig) (sshClient, error) {
 	addr := execCfg.addr()
-	base := &net.Dialer{Timeout: execCfg.Timeout}
+	ctx, cancel := context.WithTimeoutCause(ctx, execCfg.Timeout, diag.Newf(
+		diag.ClassTimeout,
+		"ssh server %s did not finish the login within %s. Raise timeout= if it needs longer",
+		addr,
+		execCfg.Timeout,
+	))
+	defer cancel()
 
-	netConn, err := base.DialContext(ctx, "tcp", addr)
+	netConn, err := new(net.Dialer).DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, err
 	}
@@ -33,13 +41,18 @@ func dialSSH(ctx context.Context, execCfg execConfig) (sshClient, error) {
 		User:            execCfg.User,
 		Auth:            auth,
 		HostKeyCallback: hostKeyCb,
-		Timeout:         execCfg.Timeout,
 	}
 	if sshCfg.User == "" {
 		sshCfg.User = os.Getenv("USER")
 	}
 
+	// NewClientConn has no context. Closing both connections interrupts a
+	// handshake blocked on either the server or the SSH agent.
+	stop := context.AfterFunc(ctx, func() { _ = closeAuthConn(netConn, closeAuth) })
 	conn, chans, reqs, err := xssh.NewClientConn(netConn, addr, sshCfg)
+	if !stop() {
+		return nil, context.Cause(ctx)
+	}
 	if err != nil {
 		// NewClientConn closes netConn when the handshake fails.
 		return nil, joinCloseErr(err, closeAuthConn(nil, closeAuth))

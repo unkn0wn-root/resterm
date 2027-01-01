@@ -8,29 +8,9 @@ import (
 	"strings"
 
 	"github.com/unkn0wn-root/resterm/internal/engine"
+	"github.com/unkn0wn-root/resterm/internal/engine/core"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
-	"google.golang.org/grpc/codes"
 )
-
-func compareSuccess(row engine.CompareRow) bool {
-	if row.Canceled || row.Skipped || row.Err != nil || row.ScriptErr != nil || row.Stream.Failure() != nil {
-		return false
-	}
-	for _, test := range row.Tests {
-		if !test.Passed {
-			return false
-		}
-	}
-
-	switch {
-	case row.Response != nil:
-		return row.Response.StatusCode < 400
-	case row.GRPC != nil:
-		return row.GRPC.StatusCode == codes.OK
-	default:
-		return false
-	}
-}
 
 func compareStatus(row engine.CompareRow) (string, string) {
 	switch {
@@ -77,6 +57,9 @@ func compareSummary(base, row engine.CompareRow) string {
 	}
 	if failedTests > 0 {
 		return fmt.Sprintf("%d test(s) failed", failedTests)
+	}
+	if f, slow := core.TraceFailure(row.Response); slow {
+		return f.Message
 	}
 	if strings.EqualFold(base.Environment, row.Environment) {
 		return "baseline"

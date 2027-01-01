@@ -12,7 +12,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 )
 
-func TestPollTimeoutShowsLastAttemptWithoutReplacingLogicalLast(t *testing.T) {
+func TestPollTimeoutShowsAndKeepsTheLastAttempt(t *testing.T) {
 	model := New(Config{})
 	model.ready = true
 	model.width = 120
@@ -20,8 +20,7 @@ func TestPollTimeoutShowsLastAttemptWithoutReplacingLogicalLast(t *testing.T) {
 	if cmd := model.applyLayout(); cmd != nil {
 		collectMsgs(cmd)
 	}
-	logicalLast := &httpx.Response{Status: "201 Created", StatusCode: http.StatusCreated}
-	model.lastResponse = logicalLast
+	model.lastResponse = &httpx.Response{Status: "201 Created", StatusCode: http.StatusCreated}
 	lastAttempt := &httpx.Response{
 		Status:     "200 OK",
 		StatusCode: http.StatusOK,
@@ -33,8 +32,8 @@ func TestPollTimeoutShowsLastAttemptWithoutReplacingLogicalLast(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("poll timeout did not schedule response rendering")
 	}
-	if model.lastResponse != logicalLast {
-		t.Fatalf("logical last response was replaced: %+v", model.lastResponse)
+	if model.lastResponse != lastAttempt {
+		t.Fatalf("last response = %+v, want the one of the last attempt", model.lastResponse)
 	}
 	if got := model.headerTransport.label; got != "200" {
 		t.Fatalf("header transport = %q, want the displayed polling attempt", got)

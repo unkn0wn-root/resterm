@@ -25,11 +25,15 @@ type Entry struct {
 	Duration             time.Duration        `json:"duration"`
 	BodySnippet          string               `json:"bodySnippet"`
 	RequestText          string               `json:"requestText"`
+	SentExact            bool                 `json:"sentExact,omitempty"`
 	Description          string               `json:"description,omitempty"`
 	Tags                 []string             `json:"tags,omitempty"`
 	ProfileResults       *ProfileResults      `json:"profileResults,omitempty"`
 	Trace                *TraceSummary        `json:"trace,omitempty"`
 	Compare              *CompareEntry        `json:"compare,omitempty"`
+
+	// Secrets are masked in this entry only. They are never saved.
+	Secrets []string `json:"-"`
 }
 
 type EnvironmentSelection map[string]string
@@ -67,6 +71,7 @@ type CompareResult struct {
 	Duration             time.Duration        `json:"duration"`
 	BodySnippet          string               `json:"bodySnippet"`
 	RequestText          string               `json:"requestText"`
+	SentExact            bool                 `json:"sentExact,omitempty"`
 	Error                string               `json:"error,omitempty"`
 }
 

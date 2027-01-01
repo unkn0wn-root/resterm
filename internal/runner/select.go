@@ -93,7 +93,11 @@ func selectRequests(doc *restfile.Document, sel selectSpec) ([]int, error) {
 	}
 
 	if sel.request != "" {
-		return selectByRequestName(doc.Requests, sel.request)
+		i, err := doc.FindRequest(sel.request)
+		if err != nil {
+			return nil, UsageError{err: err}
+		}
+		return []int{i}, nil
 	}
 
 	if sel.tag != "" {
@@ -152,23 +156,6 @@ func selectWorkflow(doc *restfile.Document, name string) (int, error) {
 		return out[0], nil
 	default:
 		return -1, usageError("workflow %q matched %d entries", name, len(out))
-	}
-}
-
-func selectByRequestName(reqs []*restfile.Request, name string) ([]int, error) {
-	out := make([]int, 0, 1)
-	for i, req := range reqs {
-		if req != nil && strings.EqualFold(strings.TrimSpace(req.Metadata.Name), name) {
-			out = append(out, i)
-		}
-	}
-	switch len(out) {
-	case 0:
-		return nil, usageError("request %q not found", name)
-	case 1:
-		return out, nil
-	default:
-		return nil, usageError("request %q matched %d entries", name, len(out))
 	}
 }
 

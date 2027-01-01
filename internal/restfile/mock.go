@@ -2,6 +2,7 @@ package restfile
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -63,9 +64,14 @@ func (k MockSequenceKey) String() string {
 	return source + "." + k.Name
 }
 
+func (k MockSequenceKey) label() string {
+	return cmp.Or(k.raw, k.String())
+}
+
 // ParseMockSequenceKey parses the source.name form used by @mock sequence-key.
 func ParseMockSequenceKey(raw string) (MockSequenceKey, error) {
-	source, name, ok := strings.Cut(strings.TrimSpace(raw), ".")
+	full := strings.TrimSpace(raw)
+	source, name, ok := strings.Cut(full, ".")
 	name = strings.TrimSpace(name)
 	if !ok || name == "" {
 		return MockSequenceKey{}, errors.New(
@@ -83,7 +89,10 @@ func ParseMockSequenceKey(raw string) (MockSequenceKey, error) {
 	case "cookie":
 		key.Source = MockSequenceKeySourceCookie
 	default:
-		return MockSequenceKey{}, fmt.Errorf("source %q is not supported", source)
+		return MockSequenceKey{}, fmt.Errorf("source in %q is not supported", full)
+	}
+	if full != key.String() {
+		key.raw = full
 	}
 	return key, nil
 }
@@ -99,17 +108,17 @@ func (k MockSequenceKey) Check(params map[string]string) (MockSequenceKey, error
 	switch k.Source {
 	case MockSequenceKeySourcePath:
 		if _, ok := params[k.Name]; !ok {
-			return MockSequenceKey{}, fmt.Errorf("path wildcard %q is not declared", k.Name)
+			return MockSequenceKey{}, fmt.Errorf("path wildcard %q is not declared", k.label())
 		}
 	case MockSequenceKeySourceQuery:
 	case MockSequenceKeySourceHeader:
 		if !httpguts.ValidHeaderFieldName(k.Name) {
-			return MockSequenceKey{}, fmt.Errorf("header name %q is invalid", k.Name)
+			return MockSequenceKey{}, fmt.Errorf("header name %q is invalid", k.label())
 		}
 		k.Name = http.CanonicalHeaderKey(k.Name)
 	case MockSequenceKeySourceCookie:
 		if !httpguts.ValidHeaderFieldName(k.Name) {
-			return MockSequenceKey{}, fmt.Errorf("cookie name %q is invalid", k.Name)
+			return MockSequenceKey{}, fmt.Errorf("cookie name %q is invalid", k.label())
 		}
 	default:
 		return MockSequenceKey{}, errors.New("source is invalid")

@@ -12,6 +12,7 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/analysis"
 	"github.com/unkn0wn-root/resterm/internal/engine"
+	"github.com/unkn0wn-root/resterm/internal/restfile"
 	runfail "github.com/unkn0wn-root/resterm/internal/runx/fail"
 	"github.com/unkn0wn-root/resterm/internal/scriptapi"
 	"github.com/unkn0wn-root/resterm/internal/vars"
@@ -75,9 +76,15 @@ type ProfileSnapshot struct {
 	StatusCodes map[int]int
 	Failures    []engine.ProfileFailure
 	// Secrets holds the secret values the iterations exposed.
-	Secrets    []string
+	Secrets []string
+	// OwnSecrets holds the logins the iterations sent.
+	OwnSecrets []string
 	SkipReason string
 	Err        error
+	// Sent is the first request that ran, or nil.
+	Sent      *restfile.Request
+	SentText  string
+	SentExact bool
 	// Legacy identifies history records saved before failure details were kept.
 	Legacy bool
 }
@@ -121,22 +128,26 @@ func perSecond(n int, d time.Duration) float64 {
 
 // ProfileAccumulator builds snapshots from profile events and their timestamps.
 type ProfileAccumulator struct {
-	prog     ProfileProgress
-	delay    time.Duration
-	started  time.Time
-	ended    time.Time
-	from     time.Time
-	to       time.Time
-	active   time.Duration
-	ok       []time.Duration
-	codes    map[int]int
-	fails    []engine.ProfileFailure
-	secrets  vars.Secrets
-	canceled bool
-	skipped  bool
-	skipMsg  string
-	err      error
-	stats    analysis.LatencyStats
+	prog      ProfileProgress
+	delay     time.Duration
+	started   time.Time
+	ended     time.Time
+	from      time.Time
+	to        time.Time
+	active    time.Duration
+	ok        []time.Duration
+	codes     map[int]int
+	fails     []engine.ProfileFailure
+	secrets   vars.Secrets
+	own       vars.Secrets
+	sent      *restfile.Request
+	sentText  string
+	sentExact bool
+	canceled  bool
+	skipped   bool
+	skipMsg   string
+	err       error
+	stats     analysis.LatencyStats
 }
 
 func NewProfileAccumulator(pl *ProfilePlan) *ProfileAccumulator {
@@ -194,8 +205,12 @@ func (a *ProfileAccumulator) Snapshot() ProfileSnapshot {
 		StatusCodes: maps.Clone(a.codes),
 		Failures:    slices.Clone(a.fails),
 		Secrets:     a.secrets.Values(),
+		OwnSecrets:  a.own.Values(),
 		SkipReason:  a.skipMsg,
 		Err:         a.err,
+		Sent:        a.sent,
+		SentText:    a.sentText,
+		SentExact:   a.sentExact,
 	}
 	s.Stats.Percentiles = maps.Clone(a.stats.Percentiles)
 	s.Stats.Histogram = slices.Clone(a.stats.Histogram)
@@ -210,6 +225,12 @@ func (a *ProfileAccumulator) Snapshot() ProfileSnapshot {
 func (a *ProfileAccumulator) addIter(e ProIterDone) {
 	res := e.Result
 	a.secrets.Add(res.RuntimeSecrets...)
+	a.own.Add(res.OwnSecrets...)
+	if a.sent == nil && res.Executed != nil {
+		a.sent = res.Executed
+		a.sentText = res.RequestText
+		a.sentExact = res.SentExact
+	}
 	switch {
 	case errors.Is(res.Err, context.Canceled):
 		a.canceled = true
@@ -279,6 +300,7 @@ func iterFailure(it IterMeta, res engine.RequestResult) (engine.ProfileFailure, 
 	}
 	test := slices.IndexFunc(res.Tests, func(t scriptapi.TestResult) bool { return !t.Passed })
 	streamErr := res.Stream.Failure()
+	trace, slow := TraceFailure(res.Response)
 	switch {
 	case res.Err != nil:
 		f.Failure, f.Err = runfail.FromErrorSource(res.Err, profileSource), res.Err
@@ -291,6 +313,8 @@ func iterFailure(it IterMeta, res engine.RequestResult) (engine.ProfileFailure, 
 	case test >= 0:
 		t := res.Tests[test]
 		f.Failure = runfail.Assertion(testReason(t.Name, t.Message), profileSource)
+	case slow:
+		f.Failure = trace
 	case res.Response == nil:
 		f.Failure = runfail.New(runfail.CodeProtocol, "no response", profileSource)
 	default:

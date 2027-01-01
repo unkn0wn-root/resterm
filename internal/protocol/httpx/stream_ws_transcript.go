@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 
 	"github.com/unkn0wn-root/resterm/internal/bytesize"
 	"github.com/unkn0wn-root/resterm/internal/diag"
@@ -58,6 +59,23 @@ func directionToString(dir stream.Direction) string {
 	default:
 		return "info"
 	}
+}
+
+func (s *WebSocketSummary) missStep(step string) {
+	if s.Err() != nil {
+		return
+	}
+	var why string
+	switch s.ClosedBy {
+	case stream.WSClosedByServer:
+		why = fmt.Sprintf("the server closed the connection with code %d", s.CloseCode)
+	case stream.WSClosedByTimeout:
+		why = "of the " + s.CloseReason
+	default:
+		return
+	}
+	s.ClosedBy, s.ErrorClass = stream.WSClosedByError, diag.ClassProtocol
+	s.CloseReason = fmt.Sprintf("websocket step %s was not sent because %s", step, why)
 }
 
 // applyWebSocketSummaryDefaults fills fields not set by terminal events. Idle

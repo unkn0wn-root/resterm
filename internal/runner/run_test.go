@@ -5796,3 +5796,199 @@ func TestRunReportsTunnelFailuresAsRoute(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkflowRequestNameMustBeUnique(t *testing.T) {
+	const reqs = `
+### 1
+# @name Del
+GET HOST/first
+
+### 2
+# @name del
+DELETE HOST/second
+
+### 3
+# @name Ok
+GET HOST/ok
+`
+	for name, tt := range map[string]struct {
+		steps string
+		err   string
+		sent  int
+	}{
+		"step":            {steps: "# @step using=Ok\n# @step using=Del", err: `workflow w: step 2: request "Del" matched 2 entries`},
+		"if branch":       {steps: "# @step using=Ok\n# @if false run=DEL", err: `step 2: request "DEL" matched 2 entries`},
+		"else branch":     {steps: "# @if true run=Ok\n# @else run=Del", err: `step 1: request "Del" matched 2 entries`},
+		"case branch":     {steps: "# @switch 1\n# @case 2 run=Del", err: `step 1: request "Del" matched 2 entries`},
+		"missing":         {steps: "# @step using=\"login timeout\"", err: `request "login timeout" not found`},
+		"other name used": {steps: "# @step using=ok", sent: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var sent atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { sent.Add(1) }))
+			defer srv.Close()
+			src := "### w\n# @workflow w on-failure=continue\n" + tt.steps + "\n" + strings.ReplaceAll(
+				reqs,
+				"HOST",
+				srv.URL,
+			)
+			pl, err := Build(Options{
+				FilePath:    filepath.Join(t.TempDir(), "w.http"),
+				FileContent: []byte(src),
+				Select:      Select{Workflow: "w"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = RunPlan(t.Context(), pl)
+			if int(sent.Load()) != tt.sent {
+				t.Errorf("sent %d requests, want %d", sent.Load(), tt.sent)
+			}
+			if tt.err == "" && err != nil ||
+				tt.err != "" && (!IsUsageError(err) || !strings.Contains(err.Error(), tt.err)) {
+				t.Errorf("error = %v, want a usage error with %q", err, tt.err)
+			}
+		})
+	}
+}
+
+func TestTraceLimitFailsEveryKindOfRun(t *testing.T) {
+	const slow = "### slow\n# @name slow\n# @trace total<=1ms\n"
+	for name, tt := range map[string]struct {
+		src  string
+		sel  Select
+		sent int
+	}{
+		"request":        {src: slow + "GET HOST/slow\n", sent: 1},
+		"profile":        {src: slow + "# @profile count=2\nGET HOST/slow\n", sent: 2},
+		"for-each":       {src: slow + "# @for-each [1,2] as i\nGET HOST/slow\n", sent: 1},
+		"compare":        {src: slow + "# @compare dev stage\nGET HOST/slow\n", sent: 2},
+		"workflow stops": {src: "### w\n# @workflow w\n# @step using=slow\n# @step using=slow\n" + slow + "GET HOST/slow\n", sel: Select{Workflow: "w"}, sent: 1},
+		"workflow goes on": {
+			src: "### w\n# @workflow w on-failure=continue\n# @step using=slow\n# @step using=slow\n" + slow + "GET HOST/slow\n",
+			sel: Select{Workflow: "w"}, sent: 2,
+		},
+	} {
+		for limit, pass := range map[string]bool{"1ms": false, "10s": true} {
+			t.Run(name+" "+limit, func(t *testing.T) {
+				var sent atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+					sent.Add(1)
+					time.Sleep(5 * time.Millisecond)
+				}))
+				defer srv.Close()
+				cat, err := vars.NewCatalog(vars.EnvironmentSet{"dev": {"a": "1"}, "stage": {"a": "2"}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				src := strings.NewReplacer("HOST", srv.URL, "<=1ms", "<="+limit).Replace(tt.src)
+				pl, err := Build(Options{
+					FilePath:    filepath.Join(t.TempDir(), "t.http"),
+					FileContent: []byte(src),
+					Select:      tt.sel,
+					Catalog:     cat,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				rep, err := RunPlan(t.Context(), pl)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var out strings.Builder
+				if err := rep.WriteText(&out); err != nil {
+					t.Fatal(err)
+				}
+				if rep.Success() != pass || strings.Contains(out.String(), "trace budget breach total") == pass {
+					t.Errorf("passed %v, want %v:\n%s", rep.Success(), pass, out.String())
+				}
+				if !pass && int(sent.Load()) != tt.sent {
+					t.Errorf("sent %d requests, want %d", sent.Load(), tt.sent)
+				}
+			})
+		}
+	}
+}
+
+func TestRunRefusesDirectivesThatCannotRunTogether(t *testing.T) {
+	const first = "### first\n# @name first\nGET HOST/first\n\n### second\n# @name second\n"
+	for name, tt := range map[string]struct {
+		lines   string
+		profile bool
+		err     string
+		sent    int
+	}{
+		"profile and for-each":   {lines: "# @profile count=2\n# @for-each [1] as i", err: "second: @profile cannot run alongside @for-each"},
+		"compare and for-each":   {lines: "# @compare dev stage\n# @for-each [1] as i", err: "@compare cannot run alongside @for-each"},
+		"compare and profile":    {lines: "# @compare dev stage\n# @profile count=2", err: "@profile cannot run during compare"},
+		"for-each and the flag":  {lines: "# @for-each [1] as i", profile: true, err: "@profile cannot run alongside @for-each"},
+		"unknown compare target": {lines: "# @compare dev nosuch", err: "nosuch"},
+		"profile":                {lines: "# @profile count=2", sent: 3},
+		"for-each":               {lines: "# @for-each [1,2] as i", sent: 3},
+		"compare":                {lines: "# @compare dev stage", sent: 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var sent atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { sent.Add(1) }))
+			defer srv.Close()
+			cat, err := vars.NewCatalog(vars.EnvironmentSet{"dev": {"a": "1"}, "stage": {"a": "2"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			pl, err := Build(Options{
+				FilePath:    filepath.Join(t.TempDir(), "t.http"),
+				FileContent: []byte(strings.ReplaceAll(first+tt.lines+"\nGET HOST/second\n", "HOST", srv.URL)),
+				Select:      Select{All: true},
+				Catalog:     cat,
+				Profile:     tt.profile,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = RunPlan(t.Context(), pl)
+			if int(sent.Load()) != tt.sent {
+				t.Errorf("sent %d requests, want %d", sent.Load(), tt.sent)
+			}
+			if tt.err == "" && err != nil ||
+				tt.err != "" && (!IsUsageError(err) || !strings.Contains(err.Error(), tt.err)) {
+				t.Errorf("error = %v, want a usage error with %q", err, tt.err)
+			}
+		})
+	}
+}
+
+func TestRunRefusesDuplicateForEachInWorkflowBeforeSending(t *testing.T) {
+	var sent atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { sent.Add(1) }))
+	defer srv.Close()
+	src := `# @workflow w
+# @step using=first
+# @for-each [1, 2] as a
+# @step using=second
+
+### first
+# @name first
+GET ` + srv.URL + `/first
+
+### second
+# @name second
+# @for-each [3, 4] as b
+GET ` + srv.URL + `/second
+`
+	pl, err := Build(Options{
+		FilePath:    filepath.Join(t.TempDir(), "wf.http"),
+		FileContent: []byte(src),
+		Select:      Select{Workflow: "w"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = RunPlan(t.Context(), pl)
+	if sent.Load() != 0 {
+		t.Fatalf("sent %d requests, want 0 before duplicate @for-each error", sent.Load())
+	}
+	const want = "cannot combine workflow @for-each with request @for-each"
+	if !IsUsageError(err) || !strings.Contains(err.Error(), want) {
+		t.Fatalf("error = %v, want usage error containing %q", err, want)
+	}
+}

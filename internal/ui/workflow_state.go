@@ -32,6 +32,7 @@ type workflowStepResult struct {
 	Tests      []scriptapi.TestResult
 	ScriptErr  error
 	Err        error
+	OwnSecrets []string
 	Explain    *xplain.Report
 }
 

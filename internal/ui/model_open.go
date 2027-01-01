@@ -24,6 +24,9 @@ func (m *Model) openOpenModal() tea.Cmd {
 }
 
 func (m *Model) closeOpenModal() {
+	if m.showOpenModal {
+		m.clearPendingDiscardAction(discardOpenPath)
+	}
 	m.showOpenModal = false
 	m.openPathError = ""
 	m.openPathPrompt.close()
@@ -71,6 +74,12 @@ func (m *Model) submitOpenPath() tea.Cmd {
 	return cmd
 }
 
+type pendingDiscardError struct {
+	text string
+}
+
+func (e pendingDiscardError) Error() string { return e.text }
+
 func (m *Model) openPath(input string) (tea.Cmd, error) {
 	input = strings.TrimSpace(input)
 	if input == "" {
@@ -87,20 +96,25 @@ func (m *Model) openPath(input string) (tea.Cmd, error) {
 		return nil, fmt.Errorf("stat path: %w", err)
 	}
 
+	if !info.IsDir() && !m.isSupportedOpenPath(resolved) {
+		return nil, errors.New("only Resterm-supported workspace files can be opened")
+	}
+	if !m.confirmDiscard(pendingDiscard{action: discardOpenPath, item: resolved}, "Open it again to confirm.") {
+		return nil, pendingDiscardError{text: m.pendingDiscard.statusText}
+	}
 	if info.IsDir() {
 		return m.applyOpenDirectory(resolved), nil
 	}
-
-	if !m.isSupportedOpenPath(resolved) {
-		return nil, errors.New("only Resterm-supported workspace files can be opened")
-	}
-
 	return m.applyOpenFilePath(resolved), nil
 }
 
 func (m *Model) openPathFromCommand(input string) tea.Cmd {
 	cmd, err := m.openPath(input)
 	if err != nil {
+		var pending pendingDiscardError
+		if errors.As(err, &pending) {
+			return nil
+		}
 		return statusCmd(statusWarn, err.Error())
 	}
 	return cmd

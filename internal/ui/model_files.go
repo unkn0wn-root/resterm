@@ -8,6 +8,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/unkn0wn-root/resterm/internal/bindings"
 	"github.com/unkn0wn-root/resterm/internal/files"
 	"github.com/unkn0wn-root/resterm/internal/fsx"
 	"github.com/unkn0wn-root/resterm/internal/parser"
@@ -86,6 +87,10 @@ func (m *Model) setHistoryScopeForFile(path string) {
 }
 
 func (m *Model) openTemporaryDocument() tea.Cmd {
+	key := m.helpActionKey(bindings.ActionOpenTempDocument, "Ctrl+T")
+	if !m.confirmDiscard(pendingDiscard{action: discardOpenTemp}, "Press "+key+" again to continue.") {
+		return nil
+	}
 	_ = m.replaceEditorWithDocument(editorDocumentReplacement{
 		doc:                   parser.Parse("", nil),
 		reportWorkspaceErrors: true,
@@ -354,7 +359,7 @@ func (m *Model) markSaved() {
 
 func (m *Model) setDirty(dirty bool) {
 	m.dirty = dirty
-	m.clearPendingCrossFileNavigation()
+	m.clearPendingDiscard()
 }
 
 func (m *Model) updateEditorStyler(path string) {

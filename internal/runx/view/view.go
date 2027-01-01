@@ -18,6 +18,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/bodyfmt"
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	"github.com/unkn0wn-root/resterm/internal/http/header"
+	httptarget "github.com/unkn0wn-root/resterm/internal/http/target"
 	"github.com/unkn0wn-root/resterm/internal/protocol/grpcx"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/redact"
@@ -200,11 +201,14 @@ type summaryField struct {
 
 func requestSummary(res runner.Result, sec redact.Set, st styler) string {
 	fields := []summaryField{
-		{"Name", sec.Text(strings.TrimSpace(res.Name)), toneValue},
+		{"Name", sec.Text(httptarget.RedactLogin(strings.TrimSpace(res.Name))), toneValue},
 		{"Request", sec.Text(requestLine(res)), toneValue},
 	}
 	if sourceTarget := requestSourceTargetText(res); sourceTarget != "" {
-		fields = append(fields, summaryField{"Source Target", sec.Text(sourceTarget), toneValue})
+		fields = append(
+			fields,
+			summaryField{"Source Target", sec.Text(httptarget.RedactLogin(sourceTarget)), toneValue},
+		)
 	}
 	fields = append(fields,
 		summaryField{"Environment", strings.TrimSpace(res.Environment), toneValue},
@@ -320,17 +324,7 @@ func requestHeadersText(res runner.Result, show bool, sec redact.Set, st styler)
 	respText := ""
 	if resp := res.Response; resp != nil {
 		if reqHeaders := resp.SentHeaders(); len(reqHeaders) > 0 {
-			for name, vals := range reqHeaders {
-				mask := header.Sensitive(name) || header.CarriesCookie(name)
-				for i, v := range vals {
-					if mask {
-						vals[i] = redact.Mask
-					} else {
-						vals[i] = sec.Text(v)
-					}
-				}
-			}
-			reqText = st.section("Request Headers:") + "\n" + formatHeaders(reqHeaders, st)
+			reqText = st.section("Request Headers:") + "\n" + formatHeaders(header.Redact(reqHeaders, sec), st)
 		}
 		if len(resp.Headers) > 0 {
 			respText = st.section("Response Headers:") + "\n" + formatHeaders(resp.Headers, st)
@@ -352,6 +346,9 @@ func requestBody(
 	def *theme.Definition,
 	st styler,
 ) string {
+	if res.Skipped {
+		return ""
+	}
 	if res.Response != nil && res.Response.BodyDropped {
 		return ""
 	}
@@ -635,7 +632,7 @@ func requestLine(res runner.Result) string {
 	if method == "" {
 		method = "REQ"
 	}
-	target := str.FirstTrimmed(res.EffectiveTarget, res.Target, res.Name)
+	target := httptarget.RedactLogin(str.FirstTrimmed(res.EffectiveTarget, res.Target, res.Name))
 	if target == "" {
 		return method
 	}
@@ -653,6 +650,11 @@ func requestSourceTargetText(res runner.Result) string {
 
 func statusText(res runner.Result, sec redact.Set) string {
 	switch {
+	case res.Skipped:
+		if reason := sec.Text(strings.TrimSpace(res.SkipReason)); reason != "" {
+			return "skipped (" + termtext.Row(reason) + ")"
+		}
+		return "skipped"
 	case res.Response != nil:
 		return strings.TrimSpace(res.Response.Status)
 	case res.GRPC != nil:

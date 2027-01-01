@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/unkn0wn-root/resterm/internal/parser"
+	"github.com/unkn0wn-root/resterm/internal/redact"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
@@ -98,13 +99,28 @@ func TestDigestFollowsLatency(t *testing.T) {
 	}
 }
 
-func TestCompileMasksDeclaredSecretsInParseErrors(t *testing.T) {
+func TestCompileMasksDeclaredSecrets(t *testing.T) {
 	const token = "Kx7QmPz9TvLw2RbN"
-	src := "# @file-secret token " + token + "\n# @mock method=POST path=/login\n# @match json=" + token + "\nHTTP/1.1 200 OK\n"
-	_, err := Compile([]*restfile.Document{parser.Parse("api.http", []byte(src))})
-	if err == nil || strings.Contains(err.Error(), token) ||
-		!strings.Contains(err.Error(), "invalid @match json: •••") {
-		t.Fatalf("Compile() error = %v, want the declared secret masked", err)
+	for name, mock := range map[string]string{
+		"match json":      "# @mock method=POST path=/login\n# @match json=TOKEN\nHTTP/1.1 200 OK\n",
+		"template":        "# @mock method=GET path=/x\nHTTP/1.1 200 OK\n\n{{TOKEN}}\n",
+		"header template": "# @mock method=GET path=/x\nHTTP/1.1 200 OK\nX-Id: {{TOKEN}}\n",
+		"fixture":         "# @mock method=GET path=/x\nHTTP/1.1 200 OK\n\n< ./TOKEN.json\n",
+		"same scenario":   "# @mock method=GET path=/x name=TOKEN\nHTTP/1.1 200 OK\n\n### two\n# @mock method=GET path=/x name=TOKEN\nHTTP/1.1 200 OK\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			docs := []*restfile.Document{
+				parser.Parse("a.http", []byte("# @global-secret token "+token+"\n")),
+				parser.Parse("b.http", []byte(strings.ReplaceAll(mock, "TOKEN", token))),
+			}
+			_, err := Compile(docs)
+			if err == nil || strings.Contains(err.Error(), token) || !strings.Contains(err.Error(), redact.Mask) {
+				t.Errorf("Compile() error = %v, want the declared secret masked", err)
+			}
+			if err != nil && !strings.HasPrefix(err.Error(), "b.http:") {
+				t.Errorf("Compile() error = %v, want the place in the file", err)
+			}
+		})
 	}
 }
 
@@ -158,6 +174,147 @@ HTTP/1.1 200 OK`,
 				t.Fatalf("Compile() error = %v, want %q", err, test.want)
 			}
 		})
+	}
+}
+
+func TestCompileMasksCrossDocumentSubstringSecret(t *testing.T) {
+	shortDoc := parser.Parse("a.http", []byte("# @file-secret short tok-prefix\n"))
+	for name, body := range map[string]string{
+		"match json": "# @file-secret full tok-prefix-TAIL-999\n# @mock method=POST path=/x\n# @match json=tok-prefix-TAIL-999\nHTTP/1.1 200 OK\n",
+		"template":   "# @file-secret full tok-prefix-TAIL-999\n# @mock method=GET path=/x\nHTTP/1.1 200 OK\n\n{{tok-prefix-TAIL-999}}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			fullDoc := parser.Parse("b.http", []byte(body))
+			// Masking the prefix first would expose -TAIL-999.
+			_, err := Compile([]*restfile.Document{shortDoc, fullDoc})
+			if err == nil {
+				t.Fatal("Compile() = nil, want error")
+			}
+			if !strings.Contains(err.Error(), redact.Mask) ||
+				strings.Contains(err.Error(), "tok-prefix") ||
+				strings.Contains(err.Error(), "TAIL-999") {
+				t.Fatalf("Compile() error = %v, want full secret masked", err)
+			}
+		})
+	}
+}
+
+func TestCompileMasksDottedAndBackslashSecrets(t *testing.T) {
+	tokens := map[string]struct {
+		secret string
+		parts  []string
+	}{
+		"dotted":             {secret: "Kx7Qm.Pz9TvLw2RbN", parts: []string{"Kx7Qm", "Pz9TvLw2RbN"}},
+		"body invalid dot":   {secret: "body.Kx7Qm[Pz9Tv", parts: []string{"Kx7Qm", "Pz9Tv"}},
+		"path prefix dot":    {secret: "path.Kx7QmPz9TvL", parts: []string{"Kx7QmPz9TvL"}},
+		"upper path prefix":  {secret: "PATH.Kx7QmPz9TvLw2RbN", parts: []string{"Kx7QmPz9TvLw2RbN"}},
+		"spaced path prefix": {secret: "path .Kx7QmPz9TvLw2RbN", parts: []string{"Kx7QmPz9TvLw2RbN"}},
+		"backslash":          {secret: `Kx7Qm\Pz9TvLw2RbN`, parts: []string{"Kx7Qm", "Pz9TvLw2RbN"}},
+		"double backslash":   {secret: `Kx7Qm\\Pz9TvLw2RbN`, parts: []string{"Kx7Qm", "Pz9TvLw2RbN"}},
+		"16-char backslash":  {secret: `a2345678\9012345`, parts: []string{"a23456789012345"}},
+	}
+	mocks := map[string]string{
+		"match json":        "# @mock method=POST path=/login\n# @match json=TOKEN\nHTTP/1.1 200 OK\n",
+		"match json prefix": "# @mock method=POST path=/login\n# @match json=xTOKEN\nHTTP/1.1 200 OK\n",
+		"template":          "# @mock method=GET path=/x\nHTTP/1.1 200 OK\n\n{{TOKEN}}\n",
+		"header template":   "# @mock method=GET path=/x\nHTTP/1.1 200 OK\nX-Id: {{TOKEN}}\n",
+		"same scenario":     "# @mock method=GET path=/x name=TOKEN\nHTTP/1.1 200 OK\n\n### two\n# @mock method=GET path=/x name=TOKEN\nHTTP/1.1 200 OK\n",
+		"unknown option":    "# @mock method=GET path=/x TOKEN=1\nHTTP/1.1 200 OK\n",
+		"sequence key":      "# @mock method=GET path=/x sequence=s sequence-key=\"TOKEN\"\nHTTP/1.1 503 Retry\n---\nHTTP/1.1 200 OK\n",
+		"fixture reference": "# @mock method=GET path=/x\nHTTP/1.1 200 OK\n\n< ./TOKEN.json\n",
+	}
+	for tokName, tok := range tokens {
+		for mockName, tmpl := range mocks {
+			if mockName == "sequence key" && !strings.Contains(tok.secret, ".") {
+				continue
+			}
+			if strings.ContainsRune(tok.secret, ' ') && mockName != "sequence key" {
+				continue
+			}
+			t.Run(tokName+"/"+mockName, func(t *testing.T) {
+				docs := []*restfile.Document{
+					parser.Parse("a.http", []byte("# @global-secret token "+tok.secret+"\n")),
+					parser.Parse("b.http", []byte(strings.ReplaceAll(tmpl, "TOKEN", tok.secret))),
+				}
+				_, err := Compile(docs)
+				if err == nil {
+					t.Fatal("Compile() = nil, want error")
+				}
+				msg := err.Error()
+				for _, part := range append([]string{tok.secret}, tok.parts...) {
+					if strings.Contains(msg, part) {
+						t.Fatalf("Compile() error = %v, leaked %q", err, part)
+					}
+				}
+				if mockName == "template" || mockName == "header template" ||
+					mockName == "fixture reference" || mockName == "sequence key" ||
+					(mockName == "match json" && tokName == "backslash") {
+					if !strings.Contains(msg, redact.Mask) {
+						t.Fatalf("Compile() error = %v, want mask", err)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestLoadMasksSecretsFromFilesExcludedBySource(t *testing.T) {
+	ws := t.TempDir()
+	const dotted = "Kx7Qm.Pz9TvLw2RbN"
+	const slash = `Zz9Wq\Mn4Kp8Vx2Rt`
+	writeFile(t, filepath.Join(ws, "secrets.http"), "# @global-secret a "+dotted+"\n")
+	if err := os.MkdirAll(filepath.Join(ws, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(ws, "sub", "more.http"), "# @file-secret b "+slash+"\n")
+	mockPath := filepath.Join(ws, "api.http")
+
+	for name, body := range map[string]string{
+		"dotted template from sibling file": "# @mock method=GET path=/x\nHTTP/1.1 200 OK\n\n{{" + dotted + "}}\n",
+		"slash match from subdir file":      "# @mock method=POST path=/x\n# @match json=" + slash + "\nHTTP/1.1 200 OK\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			writeFile(t, mockPath, body)
+			src, err := NewSources(ws, false, []string{mockPath})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = Load(src, nil)
+			if err == nil {
+				t.Fatal("Load() = nil, want error")
+			}
+			msg := err.Error()
+			for _, leak := range []string{"Kx7Qm", "Pz9TvLw2RbN", "Zz9Wq", "Mn4Kp8Vx2Rt"} {
+				if strings.Contains(msg, leak) {
+					t.Fatalf("Load() error = %v, leaked %q", err, leak)
+				}
+			}
+			if !strings.Contains(msg, redact.Mask) {
+				t.Fatalf("Load() error = %v, want mask", err)
+			}
+		})
+	}
+}
+
+func TestSingleFileLoadDoesNotWalkParentDirectoryOnError(t *testing.T) {
+	parent := t.TempDir()
+	apiPath := filepath.Join(parent, "api.http")
+	writeFile(t, apiPath, "# @mock method=GET path=/x\nHTTP/1.1 200 OK\n\n{{missing.tok}}\n")
+	nested := filepath.Join(parent, "unrelated")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(nested, "other.http"), "# @global-secret s missing.tok\n")
+
+	res, err := (Sources{Path: apiPath}).resolve()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.dirRoot {
+		t.Fatalf("single-file Sources.resolve() set dirRoot = true, want false")
+	}
+	if extra := res.extraSecretDocs(nil, nil); len(extra) != 0 {
+		t.Fatalf("single-file extraSecretDocs() returned %d docs, want 0", len(extra))
 	}
 }
 

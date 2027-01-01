@@ -1,6 +1,7 @@
 package restfile
 
 import (
+	"fmt"
 	"maps"
 	"net/http"
 	"strings"
@@ -180,6 +181,8 @@ const (
 type MockSequenceKey struct {
 	Source MockSequenceKeySource
 	Name   string
+	// Keep the original spelling so redaction can match it in errors.
+	raw string
 }
 
 func (k MockSequenceKey) IsZero() bool {
@@ -545,6 +548,19 @@ func (req *Request) SetWrittenHeader(name string, values ...string) {
 	req.AddWrittenHeader(name, values...)
 }
 
+// MarkAllHeadersWritten prevents replay from expanding templates in saved headers.
+func (req *Request) MarkAllHeadersWritten() {
+	if req == nil || len(req.Headers) == 0 {
+		return
+	}
+	if req.Written.headers == nil {
+		req.Written.headers = make(map[string]int, len(req.Headers))
+	}
+	for name, vals := range req.Headers {
+		req.Written.headers[http.CanonicalHeaderKey(name)] = len(vals)
+	}
+}
+
 // A header that is sent only once keeps the last value.
 func (req *Request) AddWrittenHeader(name string, values ...string) {
 	if len(values) == 0 {
@@ -730,6 +746,7 @@ const (
 
 type Document struct {
 	Path      string
+	Detached  bool // Path resolves relative files, but Raw comes from elsewhere
 	Variables []Variable
 	Globals   []Variable
 	Constants []Constant
@@ -754,6 +771,29 @@ type Inline struct {
 	Curl      string
 	Request   *Request
 	LineRange LineRange
+}
+
+// FindRequest returns the index of the unique case-insensitive match for name.
+func (d *Document) FindRequest(name string) (int, error) {
+	name = strings.TrimSpace(name)
+	if d == nil || name == "" {
+		return -1, fmt.Errorf("request %q not found", name)
+	}
+	at, n := -1, 0
+	for i, req := range d.Requests {
+		if req != nil && strings.EqualFold(strings.TrimSpace(req.Metadata.Name), name) {
+			at = i
+			n++
+		}
+	}
+	switch n {
+	case 0:
+		return -1, fmt.Errorf("request %q not found", name)
+	case 1:
+		return at, nil
+	default:
+		return -1, fmt.Errorf("request %q matched %d entries", name, n)
+	}
 }
 
 // SecretValues are unresolved, as written in the file.
@@ -851,11 +891,9 @@ func (s WorkflowStep) Label() string {
 
 // WorkflowExpect holds a step's status checks. A response must match
 // Status and one of StatusCodes when both are set.
-// Extra preserves unknown expect.* options for the writer.
 type WorkflowExpect struct {
 	Status      string
 	StatusCodes []int
-	Extra       map[string]string
 }
 
 func (e WorkflowExpect) HasStatus() bool {
@@ -863,7 +901,7 @@ func (e WorkflowExpect) HasStatus() bool {
 }
 
 func (e WorkflowExpect) Empty() bool {
-	return !e.HasStatus() && len(e.Extra) == 0
+	return !e.HasStatus()
 }
 
 // WorkflowVarKeys returns the request and workflow scoped variable keys for a

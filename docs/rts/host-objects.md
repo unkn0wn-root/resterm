@@ -69,7 +69,7 @@ Values written by scripts, captures, or workflow steps are plain data. Text begi
 
 ## request
 
-`request` describes the current request through `method`, `url`, `headers`, `header(name)`, and `query`.
+`request` describes the current request through `method`, `url`, `headers`, `header(name)`, and `query`. Reading it before a workflow has chosen a request is an error, for example in an `@if` or `@switch` condition or in a workflow's `@run var`. A `@when` or `@skip-if` on a `@step` can read the request of that step.
 
 The `headers` and `query` dictionaries use `dict<string, string | list<string>>`: one value is a string, multiple values are a list, and zero values are an empty list. Header keys are lowercased; query keys stay exactly as written. `header(name)` returns the first value. A header with an invalid HTTP field name is rejected before evaluation.
 
@@ -82,6 +82,8 @@ Values passed to `request.set*` or `request.addHeader`, or returned in a patch, 
 ## last
 
 `last` describes the most recent response through `status`, `statusCode`, `statusText`, `url`, `headers`, `header(name)`, `text()`, and `json(path)`.
+
+If a request fails after the server responds, `last` keeps that response. This includes the final response from a poll that times out. Resterm clears `last` if no response arrives, as when a connection is refused. Skipped requests leave `last` unchanged.
 
 Header values use the same string-or-list form as `request.headers`, and `header(name)` returns the first value. `json(path)` accepts dot and `[index]` paths, with an optional leading `$`, and returns null when a value is missing. Negative indexes count from the end. Invalid paths such as `items[*]` return an error. Quote a key that contains dots or spaces, as in `last.json("user['display.name']")`. `json` is a function, so read a field with `last.json().name` or `last.json("name")`. The `last.json.name` shorthand works only in an `@capture` expression, not inside `{{= ... }}`.
 

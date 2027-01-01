@@ -22,6 +22,8 @@ type RequestResult struct {
 	Checked        bool
 	Executed       *restfile.Request
 	RequestText    string
+	SentExact      bool
+	Withheld       engine.LastResponse
 	RuntimeSecrets []string
 	Environment    string
 	Selection      vars.Selection

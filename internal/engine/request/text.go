@@ -1,13 +1,17 @@
 package request
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/unkn0wn-root/resterm/internal/directive"
+	"github.com/unkn0wn-root/resterm/internal/redact"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 )
 
@@ -44,6 +48,14 @@ type requestTextWriter struct {
 	strings.Builder
 }
 
+func (w *requestTextWriter) writeSettings(set map[string]string) {
+	for _, key := range slices.Sorted(maps.Keys(set)) {
+		if val := strings.TrimSpace(set[key]); val != "" {
+			w.writeLine(directive.Setting.Comment() + " " + key + " " + val)
+		}
+	}
+}
+
 func (w *requestTextWriter) writeBodyOptions(opts restfile.BodyOptions) {
 	if opts.ExpandTemplates {
 		w.writeLine(directive.Body.Comment() + " expand")
@@ -63,6 +75,27 @@ func (w *requestTextWriter) writeBodyOptions(opts restfile.BodyOptions) {
 		} else {
 			w.writeLine(directive.Body.Comment() + " trailing-newline false")
 		}
+	}
+}
+
+// Even a variable or profile name could resolve to different credentials on replay.
+func maskedAuth(auth *restfile.AuthSpec) string {
+	const mask = redact.Mask
+	switch kind := auth.Kind(); kind {
+	case restfile.AuthBasic, restfile.AuthDigest:
+		return fmt.Sprintf("%s %s %s", kind, mask, mask)
+	case restfile.AuthBearer:
+		return fmt.Sprintf("%s %s", kind, mask)
+	case restfile.AuthAPIKey:
+		place, _ := restfile.ParseAPIKeyPlacement(auth.Params["placement"])
+		return fmt.Sprintf("%s %s %s %s", kind, cmp.Or(place, restfile.APIKeyHeader), mask, mask)
+	case restfile.AuthHeader:
+		return fmt.Sprintf("%s %s", mask, mask)
+	case restfile.AuthOAuth2:
+		return fmt.Sprintf("%s token_url=%s", kind, mask)
+	default:
+		// Only command auth supports use=.
+		return fmt.Sprintf("%s cmd=%s", restfile.AuthCommand, mask)
 	}
 }
 
@@ -143,10 +176,11 @@ func (w *requestTextWriter) writeGRPCSection(grpc *restfile.GRPCRequest) {
 	}
 
 	w.blankLine()
-	switch {
-	case strings.TrimSpace(grpc.Message) != "":
+	if msg, ok := grpc.MessageExpanded.Get(); ok && strings.TrimSpace(msg) != "" {
+		w.writeTextBlock(msg)
+	} else if strings.TrimSpace(grpc.Message) != "" {
 		w.writeTextBlock(grpc.Message)
-	case strings.TrimSpace(grpc.MessageFile) != "":
+	} else if strings.TrimSpace(grpc.MessageFile) != "" {
 		w.writeFileReference(strings.TrimSpace(grpc.MessageFile))
 	}
 }

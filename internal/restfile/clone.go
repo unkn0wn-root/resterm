@@ -59,7 +59,6 @@ func (spec *RetrySpec) Clone() *RetrySpec {
 
 func (e WorkflowExpect) Clone() WorkflowExpect {
 	e.StatusCodes = slices.Clone(e.StatusCodes)
-	e.Extra = maps.Clone(e.Extra)
 	return e
 }
 

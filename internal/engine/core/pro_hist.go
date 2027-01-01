@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -22,6 +23,7 @@ const maxProfileHistoryFailures = 20
 // HistoryEntry builds a record without samples or response bodies.
 func (s ProfileSnapshot) HistoryEntry(req *restfile.Request, env vars.Environment, path string) history.Entry {
 	now := time.Now()
+	text := cmp.Or(s.SentText, request.RenderRequestText(req))
 	return history.Entry{
 		ID:                   history.NewID(),
 		ExecutedAt:           now,
@@ -34,10 +36,12 @@ func (s ProfileSnapshot) HistoryEntry(req *restfile.Request, env vars.Environmen
 		Status:               s.historyStatus(),
 		Duration:             s.Progress.Elapsed,
 		BodySnippet:          "<profile run - see profileResults>",
-		RequestText:          request.HistoryText(req, request.RenderRequestText(req)),
+		RequestText:          request.HistoryText(cmp.Or(s.Sent, req), text),
+		SentExact:            s.SentExact,
 		Description:          strings.TrimSpace(req.Metadata.Description),
 		Tags:                 engine.Tags(req.Metadata.Tags),
 		ProfileResults:       s.historyResults(),
+		Secrets:              s.OwnSecrets,
 	}
 }
 

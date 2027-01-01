@@ -178,6 +178,30 @@ func (r *cmpRun) base(i int, target vars.Target) bool {
 	return strings.EqualFold(target.Name(), r.pl.Baseline)
 }
 
+// CompareRowPassed checks the response, tests and @trace limits for one row.
+func CompareRowPassed(row engine.CompareRow) bool {
+	if row.Canceled || row.Skipped || row.Err != nil ||
+		row.ScriptErr != nil || row.Stream.Failure() != nil {
+		return false
+	}
+	for _, t := range row.Tests {
+		if !t.Passed {
+			return false
+		}
+	}
+	if _, slow := TraceFailure(row.Response); slow {
+		return false
+	}
+	switch {
+	case row.Response != nil:
+		return row.Response.Answered() && row.Response.StatusCode < 400
+	case row.GRPC != nil:
+		return row.GRPC.StatusCode == codes.OK
+	default:
+		return false
+	}
+}
+
 func compareOutcome(out engine.RequestResult) (bool, bool, bool) {
 	if out.Skipped {
 		return false, true, false
@@ -185,20 +209,12 @@ func compareOutcome(out engine.RequestResult) (bool, bool, bool) {
 	if out.Err != nil {
 		return false, false, errors.Is(out.Err, context.Canceled)
 	}
-	if out.ScriptErr != nil || out.Stream.Failure() != nil {
-		return false, false, false
-	}
-	for _, t := range out.Tests {
-		if !t.Passed {
-			return false, false, false
-		}
-	}
-	switch {
-	case out.Response != nil:
-		return out.Response.StatusCode < 400, false, false
-	case out.GRPC != nil:
-		return out.GRPC.StatusCode == codes.OK, false, false
-	default:
-		return false, false, false
-	}
+	return CompareRowPassed(engine.CompareRow{
+		Response:  out.Response,
+		GRPC:      out.GRPC,
+		Stream:    out.Stream,
+		Err:       out.Err,
+		Tests:     out.Tests,
+		ScriptErr: out.ScriptErr,
+	}), false, false
 }

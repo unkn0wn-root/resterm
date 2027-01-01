@@ -89,8 +89,8 @@ show_context_help = ["shift+k"]
 | `reparse_document` | Reparse the active buffer. | `ctrl+p`, `ctrl+alt+p`, `ctrl+shift+t` |
 | `reload_file_from_disk` | Reload the active file from disk (discarding unsaved buffer changes). | `g shift+r` |
 | `select_timeline_tab` | Focus the Timeline tab. | `ctrl+alt+l`, `g t` |
-| `quit_app` | Quit Resterm. | `ctrl+q`, `ctrl+d` |
-| `send_request` | Send the active request. In the navigator, run the highlighted request or workflow. | `ctrl+enter`, `cmd+enter`, `alt+enter`, `ctrl+j`, `ctrl+m` |
+| `quit_app` | Quit Resterm. If you have unsaved changes, repeat the shortcut to discard them. | `ctrl+q`, `ctrl+d` |
+| `send_request` | Send the active request. In the navigator, run the highlighted request or workflow. File and folder rows only show a warning. | `ctrl+enter`, `cmd+enter`, `alt+enter`, `ctrl+j`, `ctrl+m` |
 | `explain_request` | Prepare an Explain preview for the active request without sending it. | `g x` |
 | `cancel_run` | Cancel the in-flight request, compare, profile, or workflow run. | `ctrl+c` |
 | `copy_response_tab` | Copy the focused Pretty/Raw/Headers response tab to the clipboard. | `ctrl+shift+c`, `g y` |

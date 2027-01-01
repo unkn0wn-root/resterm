@@ -10,6 +10,7 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/engine"
 	rqeng "github.com/unkn0wn-root/resterm/internal/engine/request"
 	xexec "github.com/unkn0wn-root/resterm/internal/exec"
+	"github.com/unkn0wn-root/resterm/internal/protocol/grpcx"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
 	"github.com/unkn0wn-root/resterm/internal/stream"
@@ -52,12 +53,45 @@ func (m *Model) runOptions() httpx.Options {
 	return opts
 }
 
+// Ignore the current proxy, base URL and TLS flags on replay.
+// They could send a saved request to a different server.
+func (m *Model) replayOptions(basePath string) httpx.Options {
+	opts := httpx.Options{
+		Timeout:           m.cfg.HTTPOptions.Timeout,
+		MaxResponseBytes:  m.cfg.HTTPOptions.MaxResponseBytes,
+		SSEMaxLineBytes:   m.cfg.HTTPOptions.SSEMaxLineBytes,
+		SSEMaxEventBytes:  m.cfg.HTTPOptions.SSEMaxEventBytes,
+		WSMaxMessageBytes: m.cfg.HTTPOptions.WSMaxMessageBytes,
+		FollowRedirects:   true,
+		MaxRedirects:      restfile.OptOf(httpx.DefaultMaxRedirects),
+		UserAgent:         m.cfg.HTTPOptions.UserAgent,
+	}
+	if basePath != "" {
+		opts.BaseDir = filepath.Dir(basePath)
+	}
+	return opts
+}
+
+func (m *Model) replayGRPCOptions(baseDir string) grpcx.Options {
+	return grpcx.Options{
+		BaseDir:     baseDir,
+		DialTimeout: m.grpcOptions.DialTimeout,
+		Timeout:     m.grpcOptions.Timeout,
+		MaxRecvSize: m.grpcOptions.MaxRecvSize,
+		MaxSendSize: m.grpcOptions.MaxSendSize,
+		UserAgent:   m.grpcOptions.UserAgent,
+	}
+}
+
 func (m *Model) requestSvc(opts httpx.Options) *rqeng.Engine {
+	return m.requestSvcWithCfg(m.runCfg(opts))
+}
+
+func (m *Model) requestSvcWithCfg(cfg engine.Config) *rqeng.Engine {
 	rt := m.runtimeSvc()
 	if rt == nil {
 		return nil
 	}
-	cfg := m.runCfg(opts)
 	if m.rq == nil {
 		m.rq = rqeng.New(cfg, rt)
 	}
@@ -260,6 +294,7 @@ type runSpec struct {
 	sel    vars.Selection
 	mode   rqeng.ExecMode
 	record bool
+	replay bool
 }
 
 // startRun is the single path from a prepared request to a running command.
@@ -278,7 +313,11 @@ func (m *Model) startRun(sp runSpec) (tea.Cmd, bool) {
 		return responseErrCmd(err, sp.req, env.Label(), m.sendSeq), false
 	}
 
-	svc := m.requestSvc(sp.opts)
+	cfg := m.runCfg(sp.opts)
+	if sp.replay {
+		cfg.GRPCOptions = m.replayGRPCOptions(sp.opts.BaseDir)
+	}
+	svc := m.requestSvcWithCfg(cfg)
 	if svc == nil {
 		return nil, false
 	}
@@ -293,6 +332,7 @@ func (m *Model) startRun(sp runSpec) (tea.Cmd, bool) {
 	return m.runMsg(func(ctx context.Context) tea.Msg {
 		res, err := rq.ExecuteWith(sp.doc, sp.req, env, rqeng.ExecOptions{
 			Record: sp.record,
+			Replay: sp.replay,
 			Ctx:    ctx,
 			Mode:   sp.mode,
 		})

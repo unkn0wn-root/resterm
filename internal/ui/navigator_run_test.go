@@ -48,9 +48,15 @@ type navigatorRun struct {
 	src         string
 	hits        chan string
 	cmd         tea.Cmd
+	msgs        chan tea.Msg // what finish reads
 }
 
 func newNavigatorRun(t *testing.T, src string) *navigatorRun {
+	t.Helper()
+	return newNavigatorRunWith(t, src, Config{})
+}
+
+func newNavigatorRunWith(t *testing.T, src string, cfg Config) *navigatorRun {
 	t.Helper()
 	t.Setenv("RESTERM_CONFIG_DIR", t.TempDir())
 	hits := make(chan string, 8)
@@ -70,7 +76,8 @@ func newNavigatorRun(t *testing.T, src string) *navigatorRun {
 	}
 	writeSampleFile(t, r.file, src)
 	writeSampleFile(t, r.other, src)
-	m := New(Config{WorkspaceRoot: dir, FilePath: r.file, InitialContent: src})
+	cfg.WorkspaceRoot, cfg.FilePath, cfg.InitialContent = dir, r.file, src
+	m := New(cfg)
 	t.Cleanup(m.fileWatcher.Stop)
 	r.Model = &m
 	r.send(diagnosticsInitMsg{})
@@ -78,6 +85,12 @@ func newNavigatorRun(t *testing.T, src string) *navigatorRun {
 	t.Cleanup(func() {
 		if r.sendCancel != nil {
 			r.sendCancel()
+		}
+		// A write that is still running would create the closed database again.
+		if r.hist != nil {
+			if err := r.hist.Flush(); err != nil {
+				t.Error(err)
+			}
 		}
 	})
 	return r
@@ -102,7 +115,10 @@ func (r *navigatorRun) press(keys ...string) {
 		"shift+tab": tea.KeyShiftTab,
 		"space":     tea.KeySpace,
 		"ctrl+j":    tea.KeyCtrlJ,
+		"ctrl+n":    tea.KeyCtrlN,
+		"ctrl+o":    tea.KeyCtrlO,
 		"ctrl+p":    tea.KeyCtrlP,
+		"ctrl+q":    tea.KeyCtrlQ,
 		"ctrl+s":    tea.KeyCtrlS,
 		"ctrl+t":    tea.KeyCtrlT,
 		"ctrl+r":    tea.KeyCtrlR,
@@ -738,7 +754,7 @@ func TestNavigatorKeyAfterFailedRun(t *testing.T) {
 			r := newNavigatorRun(t, strings.Replace(navigatorRunSrc, "using=B", "using=Nope", 1))
 			r.highlight("other", 0)
 			r.press(key)
-			if want := "workflow other: request Nope not found"; r.statusMessage.text != want {
+			if want := "workflow other: step 1: request \"Nope\" not found"; r.statusMessage.text != want {
 				t.Fatalf("status %q, want %q", r.statusMessage.text, want)
 			}
 			if !r.showStatusModal {
@@ -1012,13 +1028,28 @@ func TestSendKeyOnlyRunsTheRow(t *testing.T) {
 	}
 }
 
-func TestSendKeyOnFileRowSendsRequestAtCursor(t *testing.T) {
+// The editor cursor is still on DELETE while the navigator highlights a file.
+func TestSendKeyOnFileRowSendsNothing(t *testing.T) {
+	for _, key := range []string{"ctrl+j", "ctrl+enter", "alt+enter"} {
+		r := newNavigatorRun(t, navigatorRunSrc)
+		r.typeAbove("### C")
+		r.highlight("a.http", 0)
+		r.press(key)
+		if got, status := r.outcome(), r.statusMessage.text; got != "" || status != navigatorNothingToRunStatus {
+			t.Errorf("%s: got %q with status %q, want nothing to be sent", key, got, status)
+		}
+		if row := r.navigator.Selected().Title; row != "a.http" {
+			t.Errorf("%s: the highlight moved to %q", key, row)
+		}
+	}
+}
+
+func TestSendKeyInTheEditorSendsRequestAtCursor(t *testing.T) {
 	r := newNavigatorRun(t, navigatorRunSrc)
 	r.typeAbove("### C")
-	r.highlight("a.http", 0)
-	r.press("ctrl+j")
+	r.press("esc", "ctrl+j")
 	if got := r.outcome(); got != "send DELETE /b" {
-		t.Fatalf("got %q, want the request at the cursor", got)
+		t.Errorf("got %q, want the request at the cursor", got)
 	}
 }
 

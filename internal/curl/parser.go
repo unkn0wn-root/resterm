@@ -17,6 +17,18 @@ func ParseCommand(command string) (*restfile.Request, error) {
 	return reqs[0], nil
 }
 
+func InlineRequest(item restfile.Inline) (*restfile.Request, error) {
+	if item.Request != nil {
+		return item.Request, nil
+	}
+	req, err := ParseCommand(item.Curl)
+	if err != nil {
+		return nil, fmt.Errorf("curl: %w", err)
+	}
+	req.LineRange = item.LineRange
+	return req, nil
+}
+
 func ParseCommands(command string) ([]*restfile.Request, error) {
 	res, err := ParseCommandsInfo(command)
 	if err != nil {
@@ -65,8 +77,4 @@ func splitHeader(header string) (string, string) {
 		value = strings.TrimSpace(parts[1])
 	}
 	return name, value
-}
-
-func sanitizeURL(raw string) string {
-	return strings.Trim(raw, urlQuoteChars)
 }

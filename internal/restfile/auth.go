@@ -1,6 +1,7 @@
 package restfile
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -156,6 +157,54 @@ func AuthParams(opts map[string]string) (map[string]string, error) {
 		}
 	}
 	return params, nil
+}
+
+// Check validates auth parameters without exposing their values in errors.
+func (a *AuthSpec) Check() error {
+	kind := a.Kind()
+	blank := func(key string) bool { return strings.TrimSpace(a.Params[key]) == "" }
+	switch kind {
+	case AuthBasic, AuthDigest:
+		// Both keys are required, even for empty credentials.
+		_, user := a.Params["username"]
+		_, pass := a.Params["password"]
+		if !user || !pass {
+			return fmt.Errorf("%s requires a username and a password", kind)
+		}
+	case AuthBearer:
+		if blank("token") {
+			return errors.New("bearer requires a token")
+		}
+	case AuthAPIKey:
+		if blank("value") {
+			return errors.New("apikey requires a value")
+		}
+		rawPlace := a.Params["placement"]
+		place, ok := ParseAPIKeyPlacement(rawPlace)
+		switch {
+		case !ok && (a.Written || !strings.Contains(rawPlace, "{{")):
+			return errors.New("apikey placement is not supported. Use header or query")
+		case ok && place == APIKeyQuery && blank("name"):
+			return errors.New("apikey query placement requires a name")
+		}
+	case AuthHeader:
+		if blank("header") || blank("value") {
+			return errors.New("header requires a header and a value")
+		}
+	case AuthOAuth2:
+		if blank("token_url") && blank("cache_key") {
+			return errors.New("oauth2 requires token_url or cache_key")
+		}
+	case AuthCommand:
+		if blank("cmd") && blank("argv") && blank("cache_key") {
+			return errors.New("command requires cmd, argv or cache_key")
+		}
+	default:
+		return errors.New(
+			"type is not supported. Use basic, bearer, digest, apikey, header, oauth2 or command",
+		)
+	}
+	return nil
 }
 
 // UnknownParams returns the keys this auth does not accept, sorted. Only

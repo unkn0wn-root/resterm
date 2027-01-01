@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/unkn0wn-root/resterm/internal/http/target"
 	"github.com/unkn0wn-root/resterm/internal/redact"
 )
 
@@ -38,8 +39,11 @@ type Buffer struct {
 	queue []Entry  // appended, not yet taken by a Flush
 }
 
-// Append holds e until the next Flush and always returns nil.
+// Append masks a login in the URL of e and holds e until the next Flush. It always
+// returns nil.
 func (b *Buffer) Append(e Entry) error {
+	e.URL = target.RedactLogin(e.URL)
+	e.RequestName = target.RedactLogin(e.RequestName)
 	b.smu.Lock()
 	defer b.smu.Unlock()
 	b.queue = append(b.queue, e)
@@ -110,7 +114,7 @@ func (b *Buffer) Flush(secrets ...string) error {
 					continue
 				}
 			}
-			e, _ := h.masked(sec)
+			e := h.mask(sec)
 			if err := b.Store.Append(e); err != nil {
 				errs = append(errs, err)
 				continue
@@ -146,8 +150,7 @@ func (b *Buffer) Flush(secrets ...string) error {
 		}
 	}
 	for _, e := range queue {
-		m, _ := e.masked(sec)
-		if err := b.Store.Append(m); err != nil {
+		if err := b.Store.Append(e.mask(sec)); err != nil {
 			// Not retried, so a store that stays down holds no raw bodies.
 			errs = append(errs, err)
 			continue

@@ -28,8 +28,11 @@ func (e *Engine) executeProfile(
 	acc := core.NewProfileAccumulator(pl)
 	err = core.RunProfile(ctx, e.rq, acc, pl)
 	snap := acc.Snapshot()
-	ent := snap.HistoryEntry(req, env, e.filePath(doc))
+	ent := snap.HistoryEntry(e.rq.WithInheritedAuth(doc, req), env, e.filePath(doc))
 	if hs := e.history(); hs != nil {
+		if l, ok := hs.(history.Learner); ok {
+			l.Learn(snap.Secrets...)
+		}
 		_ = hs.Append(ent)
 	}
 	if err != nil {
@@ -63,6 +66,7 @@ func profileResult(
 		Failures:    snap.Failures,
 
 		RuntimeSecrets: snap.Secrets,
+		OwnSecrets:     snap.OwnSecrets,
 	}
 }
 

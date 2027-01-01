@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"errors"
-	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -242,27 +241,55 @@ type fakeDep struct {
 	onExec       func()
 	runVarEvals  int
 	sent         []request.ExecOptions
-	evalVars     []map[string]string
+	evalRuns     []request.RunScope
 }
 
-func (d *fakeDep) CollectVariables(
-	doc *restfile.Document,
+func (*fakeDep) PinHelpers(
+	_ request.RunDoc,
+	_ *restfile.Request,
+	_ vars.Environment,
+	sc request.RunScope,
+) request.RunScope {
+	return sc
+}
+
+func (d *fakeDep) EvalOverlay(
+	ctx context.Context,
+	doc request.RunDoc,
 	req *restfile.Request,
 	env vars.Environment,
 	sc request.RunScope,
-) map[string]string {
-	out := make(map[string]string)
-	if doc != nil {
-		for _, v := range doc.Variables {
-			out[v.Name] = v.Value
-		}
+	line int,
+	locals rts.Locals,
+) (vars.NameMap[vars.Value], vars.NameMap[error]) {
+	out := sc.Overlay.Clone()
+	for name, val := range sc.Overlay.All() {
+		out.Set(name, vars.Value{Text: val.Text, Final: true})
 	}
-	maps.Copy(out, sc.Overlay.Map())
-	maps.Copy(out, sc.RunVars.Map())
-	return out
+	return out, vars.NameMap[error]{}
 }
 
 // Number evaluations so tests can spot a value that was evaluated again.
+func (*fakeDep) MaskResult(
+	_ request.RunDoc,
+	_ *restfile.Request,
+	_ vars.Environment,
+	res engine.RequestResult,
+	_ *vars.Secrets,
+) engine.RequestResult {
+	return res
+}
+
+func (*fakeDep) NeedsRequest(
+	context.Context,
+	request.RunDoc,
+	*restfile.Request,
+	vars.Environment,
+	request.RunScope,
+) []string {
+	return nil
+}
+
 func (d *fakeDep) EvalRunVars(
 	ctx context.Context,
 	doc request.RunDoc,
@@ -329,7 +356,7 @@ func (d *fakeDep) EvalCondition(
 	env vars.Environment,
 	base string,
 	spec *restfile.ConditionSpec,
-	vv map[string]string,
+	sc request.RunScope,
 	locals rts.Locals,
 ) (bool, string, error) {
 	if spec == nil || strings.TrimSpace(spec.Expression) == "" {
@@ -352,7 +379,7 @@ func (d *fakeDep) EvalForEachItems(
 	env vars.Environment,
 	base string,
 	spec request.ForEachSpec,
-	vv map[string]string,
+	sc request.RunScope,
 	locals rts.Locals,
 ) ([]rts.Value, error) {
 	if items := d.each[strings.TrimSpace(spec.Expr)]; len(items) > 0 {
@@ -362,7 +389,7 @@ func (d *fakeDep) EvalForEachItems(
 }
 
 func (d *fakeDep) EvalValue(ctx context.Context, in request.EvalInput) (rts.Value, error) {
-	d.evalVars = append(d.evalVars, in.Vars)
+	d.evalRuns = append(d.evalRuns, in.Run)
 	switch strings.TrimSpace(in.Expr) {
 	case "true":
 		return rts.Bool(true), nil
@@ -374,6 +401,8 @@ func (d *fakeDep) EvalValue(ctx context.Context, in request.EvalInput) (rts.Valu
 		return rts.Str(in.Expr), nil
 	}
 }
+
+func (d *fakeDep) ClearLast() {}
 
 func (d *fakeDep) RunDoc(doc *restfile.Document) request.RunDoc {
 	return request.RunDoc{Doc: doc, File: rts.NewFile("test", nil)}

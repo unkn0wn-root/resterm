@@ -45,8 +45,6 @@ func (m *Model) setResponseSnapshotContent(snapshot *responseSnapshot) {
 		snapshot.id = nextResponseRenderToken()
 	}
 	m.resetPendingResponse()
-	m.lastResponse = nil
-	m.lastGRPC = nil
 	m.responseLatest = snapshot
 
 	pane := m.showSnapshot(m.responseTargetForStream(snapshot.streamID), snapshot)

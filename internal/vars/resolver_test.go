@@ -3,6 +3,7 @@ package vars
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -788,5 +789,99 @@ func TestResolverExpandHelpersLetsVariablesWin(t *testing.T) {
 	}
 	if want := "{{$uuid}} 7 {{name}}"; got != want {
 		t.Fatalf("ExpandHelpers() = %q, want %q", got, want)
+	}
+}
+
+func TestResolverReadsTheOldValueOfAName(t *testing.T) {
+	old := func(v Value) *Value { return &v }
+	for name, tt := range map[string]struct {
+		vals map[string]Value
+		want string
+		err  string
+	}{
+		"text":           {vals: map[string]Value{"a": {Text: "{{a}}+", Old: old(Value{Text: "1"})}}, want: "1+"},
+		"data":           {vals: map[string]Value{"a": {Text: "{{a}}+", Old: old(Value{Text: "{{b}}", Final: true})}, "b": {Text: "x"}}, want: "{{b}}+"},
+		"template":       {vals: map[string]Value{"a": {Text: "{{a}}+", Old: old(Value{Text: "{{b}}"})}, "b": {Text: "x"}}, want: "x+"},
+		"read by others": {vals: map[string]Value{"a": {Text: "{{b}}{{b}}"}, "b": {Text: "{{b}}+", Old: old(Value{Text: "1"})}}, want: "1+1+"},
+		"expression":     {vals: map[string]Value{"a": {Text: "{{= a }}+", Old: old(Value{Text: "1"})}}, want: "1+"},
+		"no old value":   {vals: map[string]Value{"a": {Text: "{{a}}+"}}, err: "variable cycle: a -> a"},
+		"through another": {
+			vals: map[string]Value{"a": {Text: "{{b}}", Old: old(Value{Text: "1"})}, "b": {Text: "{{a}}"}},
+			err:  "variable cycle: a -> b -> a",
+		},
+		"old one is a circle": {vals: map[string]Value{"a": {Text: "{{a}}+", Old: old(Value{Text: "{{a}}"})}}, err: "variable cycle"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := NewResolver(NewValueMapTemplateProvider("test", CollectNames(tt.vals)))
+			res.SetExprEval(func(expr string, _ ExprPos, look Lookup) (string, error) {
+				val, _, err := look(expr)
+				return val, err
+			})
+			for range 2 { // Exercise the cache on the second lookup.
+				got, err := res.ExpandTemplates("{{a}}")
+				if tt.err != "" {
+					if err == nil || !strings.Contains(err.Error(), tt.err) {
+						t.Fatalf("error = %v, want %q", err, tt.err)
+					}
+					continue
+				}
+				if err != nil || got != tt.want {
+					t.Fatalf("got %q, %v, want %q", got, err, tt.want)
+				}
+			}
+		})
+	}
+}
+
+// A missing value hides the one below it, and its reader gets the reason if there is one.
+func TestResolverReportsWhyAValueIsMissing(t *testing.T) {
+	why := errors.New("no value yet")
+	res := NewResolver(
+		NewValueMapTemplateProvider("inner", CollectNames(map[string]Value{
+			"a": {Missing: true, Err: why},
+			"b": {Text: "{{a}}!"},
+			"c": {Missing: true},
+		})),
+		NewValueMapTemplateProvider(
+			"outer",
+			CollectNames(map[string]Value{"a": {Text: "outer"}, "c": {Text: "outer"}}),
+		),
+	)
+	for _, text := range []string{"{{a}}", "{{b}}"} {
+		if got, err := res.ExpandTemplates(text); !errors.Is(err, why) {
+			t.Errorf("%s = %q, %v, want the reason", text, got, err)
+		}
+	}
+	if _, ok, err := res.ResolveExpr("a"); ok || !errors.Is(err, why) {
+		t.Errorf("ResolveExpr(a) = %v, %v, want the reason", ok, err)
+	}
+	if _, ok, err := res.ResolveExpr("c"); ok || err != nil {
+		t.Errorf("ResolveExpr(c) = %v, %v, want it undefined", ok, err)
+	}
+}
+
+// The resolver adds a secret when it works it out, also inside another value.
+func TestResolverCollectsSecretValues(t *testing.T) {
+	provider := NewValueMapTemplateProvider("file", CollectNames(map[string]Value{
+		"part":   {Text: "abc"},
+		"secret": {Text: "sk-{{part}}", Secret: true},
+		"plain":  {Text: "p-{{part}}"},
+		"outer":  {Text: "Bearer {{secret}}"},
+	}))
+	for text, want := range map[string][]string{
+		"{{part}} {{plain}}":   nil,
+		"{{secret}}":           {"sk-abc"},
+		"{{outer}}":            {"sk-abc"},
+		"{{secret}}{{secret}}": {"sk-abc"},
+	} {
+		var got Secrets
+		res := NewResolver(provider)
+		res.SetSecrets(&got)
+		if _, err := res.ExpandTemplates(text); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got.Values(), want) {
+			t.Errorf("%s collected %q, want %q", text, got.Values(), want)
+		}
 	}
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/unkn0wn-root/resterm/internal/diag"
 	xplain "github.com/unkn0wn-root/resterm/internal/explain"
+	httptarget "github.com/unkn0wn-root/resterm/internal/http/target"
 	"github.com/unkn0wn-root/resterm/internal/k8s"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
@@ -250,7 +251,7 @@ func (e *Engine) planResolver(
 	opt ExprEvalOptions,
 ) *vars.Resolver {
 	in.Vars, in.pending = plan.scriptValues()
-	res := vars.NewResolver(plan.providers()...)
+	res := plan.resolver()
 	res.SetExprEval(e.ExprEvalWithOptions(ctx, in, opt))
 	res.SetExprPos(e.rtsPos(in.Doc, in.Req))
 	return res
@@ -288,10 +289,6 @@ func (e *Engine) collectVariablesWithGlobals(
 		sec:     sec,
 		run:     run,
 	}).values()
-}
-
-func (e *Engine) collectGlobalValues(doc *restfile.Document, env vars.ResolvedEnv) vars.Globals {
-	return effectiveGlobalValues(doc, e.collectStoredGlobalValues(env), env.Refs())
 }
 
 // ResolveEnvironment snapshots every declared env: reference for one run,
@@ -453,8 +450,10 @@ func (x *execCtx) applySettings() *xrunResult {
 	x.configureGRPC()
 
 	var scopes []map[string]string
-	for _, l := range x.env.Layers() {
-		scopes = append(scopes, settings.FromValues(l))
+	if !x.replay {
+		for _, l := range x.env.Layers() {
+			scopes = append(scopes, settings.FromValues(l))
+		}
 	}
 	if x.doc != nil {
 		scopes = append(scopes, x.doc.Settings)
@@ -486,6 +485,7 @@ func (x *execCtx) applySettings() *xrunResult {
 		)
 		return x.fail(err, "Settings application failed")
 	}
+	x.secrets.Add(httptarget.LoginSecrets(x.opts.ProxyURL)...)
 	x.timeout = defaultTimeout(resolveRequestTimeout(x.req, x.opts.Timeout))
 	return nil
 }

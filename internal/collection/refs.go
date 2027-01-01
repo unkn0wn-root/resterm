@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/unkn0wn-root/resterm/internal/curl"
 	"github.com/unkn0wn-root/resterm/internal/eol"
 	"github.com/unkn0wn-root/resterm/internal/parser/bodyref"
 	"github.com/unkn0wn-root/resterm/internal/restfile"
@@ -30,12 +31,15 @@ type dynamicKind uint8
 const (
 	dynamicJSONFile dynamicKind = iota
 	dynamicBodyInclude
+	unreadableCurl
 )
 
 func (k dynamicKind) warningText() string {
 	switch k {
 	case dynamicBodyInclude:
 		return "dynamic @ include path cannot be bundled automatically"
+	case unreadableCurl:
+		return "curl command cannot be read, so files it uses are not bundled"
 	default:
 		return "dynamic json.file() path cannot be bundled automatically"
 	}
@@ -87,6 +91,14 @@ func (c *refCollector) collectDoc() {
 	}
 
 	for _, req := range c.doc.Requests {
+		c.collectReq(req, docShadows)
+	}
+	for _, item := range c.doc.Inline {
+		req, err := curl.InlineRequest(item)
+		if err != nil {
+			c.out.Dynamic = append(c.out.Dynamic, dynamicRef{Line: item.LineRange.Start, Kind: unreadableCurl})
+			continue
+		}
 		c.collectReq(req, docShadows)
 	}
 	for _, mock := range c.doc.Mocks {

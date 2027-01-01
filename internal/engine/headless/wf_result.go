@@ -69,6 +69,7 @@ type wfStepRes struct {
 	sErr    error
 	err     error
 	secrets []string
+	own     []string
 	caps    []restfile.Variable
 	execReq *restfile.Request
 	reqText string
@@ -123,6 +124,7 @@ func makeStepRes(
 		sErr:    out.ScriptErr,
 		err:     out.Err,
 		secrets: out.RuntimeSecrets,
+		own:     slices.Clone(out.OwnSecrets),
 		caps:    out.Captures,
 		execReq: request.CloneRequest(out.Executed),
 		reqText: out.RequestText,
@@ -186,6 +188,7 @@ func toWorkflowStep(res wfStepRes) engine.WorkflowStep {
 		Duration:   res.dur,
 
 		RuntimeSecrets: slices.Clone(res.secrets),
+		OwnSecrets:     slices.Clone(res.own),
 		Captures:       slices.Clone(res.caps),
 	}
 }

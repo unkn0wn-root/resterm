@@ -1,6 +1,7 @@
 package headless
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -16,11 +17,19 @@ import (
 	"github.com/unkn0wn-root/resterm/internal/vars"
 )
 
-// CheckCompare resolves the compare targets req would run with, so a run can
-// reject an unknown environment before it sends anything.
-func (e *Engine) CheckCompare(req *restfile.Request, sel vars.Selection) error {
-	spec := core.NormalizeCompareSpec(e.compareSpec(req))
-	if spec == nil {
+// CheckRequest rejects conflicting directives and unknown compare targets.
+func (e *Engine) CheckRequest(req *restfile.Request, sel vars.Selection) error {
+	if e == nil {
+		return nil
+	}
+	if req == nil {
+		return errNilRequest
+	}
+	spec := e.compareSpec(req)
+	if err := checkModes(req, spec); err != nil {
+		return err
+	}
+	if spec = core.NormalizeCompareSpec(spec); spec == nil {
 		return nil
 	}
 	env, err := e.environment(sel)
@@ -104,7 +113,11 @@ func compareRow(meta core.RowMeta, out engine.RequestResult) engine.CompareRow {
 		Tests:          slices.Clone(out.Tests),
 		ScriptErr:      out.ScriptErr,
 		RuntimeSecrets: slices.Clone(out.RuntimeSecrets),
+		OwnSecrets:     slices.Clone(out.OwnSecrets),
 		Captures:       slices.Clone(out.Captures),
+		Executed:       out.Executed,
+		RequestText:    out.RequestText,
+		SentExact:      out.SentExact,
 		Skipped:        out.Skipped,
 		SkipReason:     strings.TrimSpace(out.SkipReason),
 		Canceled:       canceled,
@@ -126,7 +139,7 @@ func (e *Engine) buildCompareResult(
 	if len(rows) > 0 {
 		for i := range rows {
 			rows[i].Summary = compareSummary(rows[base], rows[i])
-			rows[i].Success = compareSuccess(rows[i])
+			rows[i].Success = core.CompareRowPassed(rows[i])
 		}
 	}
 	out := &engine.CompareResult{
@@ -226,6 +239,14 @@ func (e *Engine) recordCompare(doc *restfile.Document, req *restfile.Request, ou
 	if hs == nil || req == nil || out == nil || len(out.Rows) == 0 {
 		return
 	}
+	if l, ok := hs.(history.Learner); ok {
+		for _, row := range out.Rows {
+			l.Learn(row.RuntimeSecrets...)
+		}
+	}
+	req = e.rq.WithInheritedAuth(doc, req)
+	fallback := request.RenderRequestText(req)
+	firstText := cmp.Or(out.Rows[0].RequestText, fallback)
 	now := time.Now()
 	ent := history.Entry{
 		ID:          history.NewID(),
@@ -240,7 +261,8 @@ func (e *Engine) recordCompare(doc *restfile.Document, req *restfile.Request, ou
 		URL:         req.URL,
 		Status:      out.Summary,
 		Duration:    compareDuration(out.Rows),
-		RequestText: request.HistoryText(req, request.RenderRequestText(req)),
+		RequestText: request.HistoryText(cmp.Or(out.Rows[0].Executed, req), firstText),
+		SentExact:   out.Rows[0].SentExact,
 		Description: strings.TrimSpace(req.Metadata.Description),
 		Tags:        engine.Tags(req.Metadata.Tags),
 		Compare: &history.CompareEntry{
@@ -250,6 +272,8 @@ func (e *Engine) recordCompare(doc *restfile.Document, req *restfile.Request, ou
 		},
 	}
 	for _, row := range out.Rows {
+		ent.Secrets = append(ent.Secrets, row.OwnSecrets...)
+		rowText := cmp.Or(row.RequestText, fallback)
 		item := history.CompareResult{
 			Environment: row.Environment,
 			Profile:     row.Profile,
@@ -258,7 +282,8 @@ func (e *Engine) recordCompare(doc *restfile.Document, req *restfile.Request, ou
 			),
 			Status:      compareHistoryStatus(row),
 			Duration:    row.Duration,
-			RequestText: ent.RequestText,
+			RequestText: request.HistoryText(cmp.Or(row.Executed, req), rowText),
+			SentExact:   row.SentExact,
 		}
 		switch {
 		case row.Canceled:

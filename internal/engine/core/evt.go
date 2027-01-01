@@ -25,11 +25,12 @@ func (RunStart) evt()            {}
 func (e RunStart) meta() EvtMeta { return e.Meta }
 
 type RunDone struct {
-	Meta     EvtMeta
-	Success  bool
-	Skipped  bool
-	Canceled bool
-	Err      error
+	Meta        EvtMeta
+	Success     bool
+	Skipped     bool
+	Canceled    bool
+	LastCleared bool
+	Err         error
 }
 
 func (RunDone) evt()            {}

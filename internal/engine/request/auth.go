@@ -71,6 +71,13 @@ func (e *Engine) ResolveInheritedAuth(doc *restfile.Document, req *restfile.Requ
 	}
 }
 
+// WithInheritedAuth returns a copy of req with inherited auth resolved.
+func (e *Engine) WithInheritedAuth(doc *restfile.Document, req *restfile.Request) *restfile.Request {
+	req = CloneRequest(req)
+	e.ResolveInheritedAuth(doc, req)
+	return req
+}
+
 // resolveAuth resolves named auth and rejects invalid auth after patches and
 // scripts have had a chance to replace it.
 func (e *Engine) resolveAuth(doc *restfile.Document, req *restfile.Request) error {
@@ -90,50 +97,6 @@ func (e *Engine) resolveAuth(doc *restfile.Document, req *restfile.Request) erro
 		return diag.WrapAs(diag.ClassAuth, auth.Err, withOrigin(errAuthRejected, auth))
 	}
 	return nil
-}
-
-func CommandAuthSecrets(res authcmd.Result) []string {
-	tok := strings.TrimSpace(res.Token)
-	val := strings.TrimSpace(res.Value)
-	switch {
-	case tok == "" && val == "":
-		return nil
-	case tok == val:
-		return []string{tok}
-	case tok == "":
-		return []string{val}
-	case val == "":
-		return []string{tok}
-	default:
-		return []string{tok, val}
-	}
-}
-
-func InjectedAuthSecrets(
-	auth *restfile.AuthSpec,
-	before *restfile.Request,
-	after *restfile.Request,
-) []string {
-	if auth == nil || after == nil {
-		return nil
-	}
-	hdr := injectedAuthHeader(auth)
-	beforeVal := header.Value(reqHeaders(before), hdr)
-	afterVal := header.Value(reqHeaders(after), hdr)
-	if strings.TrimSpace(afterVal) == "" || afterVal == beforeVal {
-		return nil
-	}
-	out := []string{afterVal}
-	if strings.EqualFold(hdr, "authorization") {
-		_, tok, ok := strings.Cut(afterVal, " ")
-		if ok {
-			tok = strings.TrimSpace(tok)
-			if tok != "" {
-				out = append(out, tok)
-			}
-		}
-	}
-	return out
 }
 
 func InjectedAuthHeaders(before, after *restfile.Request) []string {

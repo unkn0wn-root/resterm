@@ -21,6 +21,7 @@ type StreamMeta struct {
 	EffectiveURL   string
 	ConnectedAt    time.Time
 	Request        *restfile.Request
+	Sent           *SentRequest
 	BaseDir        string
 }
 

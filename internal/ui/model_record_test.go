@@ -90,9 +90,6 @@ func TestRecordQuitGuards(t *testing.T) {
 	const content = "### kept\nGET http://example.invalid/\n"
 	m.editor.SetValue(content)
 	m.noteTextChange()
-	if !commandHasQuit(m.quitApp(nil)) {
-		t.Fatal("Ctrl+Q no longer discards a dirty buffer without recordings")
-	}
 	recordTestTraffic(t, m)
 	m.showHelp = true
 	status, ok := statusMsgFromCmd(m.handleHelpKey(tea.KeyMsg{Type: tea.KeyCtrlQ}))

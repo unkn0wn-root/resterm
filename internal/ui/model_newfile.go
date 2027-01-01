@@ -36,6 +36,9 @@ func (m *Model) prepareNewFileModal(fromSave bool) {
 }
 
 func (m *Model) closeNewFileModal() {
+	if m.showNewFileModal {
+		m.clearPendingDiscardAction(discardNewFile)
+	}
 	m.showNewFileModal = false
 	m.newFileError = ""
 	m.newFileInput.Blur()
@@ -93,16 +96,22 @@ func (m *Model) submitNewFile() tea.Cmd {
 		return nil
 	}
 
-	if err := os.MkdirAll(filepath.Dir(finalPath), 0o755); err != nil {
-		m.newFileError = fmt.Sprintf("create directories: %v", err)
-		return nil
-	}
-
 	if _, err := os.Stat(finalPath); err == nil {
 		m.newFileError = "File already exists"
 		return nil
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		m.newFileError = fmt.Sprintf("check file: %v", err)
+		return nil
+	}
+
+	ask := pendingDiscard{action: discardNewFile, item: finalPath}
+	if !m.newFileFromSave && !m.confirmDiscard(ask, "Press Enter again to create the file.") {
+		m.newFileError = m.pendingDiscard.statusText
+		return nil
+	}
+
+	if err := os.MkdirAll(filepath.Dir(finalPath), 0o755); err != nil {
+		m.newFileError = fmt.Sprintf("create directories: %v", err)
 		return nil
 	}
 

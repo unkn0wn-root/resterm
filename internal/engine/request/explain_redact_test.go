@@ -110,3 +110,69 @@ func TestRedactExplainReportMasksJSONBody(t *testing.T) {
 		}
 	}
 }
+
+func TestRedactExplainReportMasksGRPCBinaryMetadataAndURLLogins(t *testing.T) {
+	t.Parallel()
+
+	const (
+		user     = "alice"
+		pass     = "url-pass-98765432"
+		proxyUsr = "proxyuser"
+		proxyPwd = "proxy-pass-987654"
+	)
+	rawURL := "https://" + user + ":" + pass + "@example.com/api"
+	proxyURL := "http://" + proxyUsr + ":" + proxyPwd + "@proxy.example.com:8080"
+	req := &restfile.Request{Method: "GET", URL: rawURL}
+	rep := &xplain.Report{
+		Name:   rawURL,
+		Method: "GET",
+		URL:    rawURL,
+		Stages: []xplain.Stage{{
+			Name:    "prepare",
+			Status:  xplain.StageOK,
+			Summary: "echo " + pass + " and " + proxyPwd,
+			Changes: []xplain.Change{
+				{Field: "url", Before: "https://example.com/api", After: rawURL},
+				{Field: "setting.proxy", Before: "", After: proxyURL},
+			},
+		}},
+		Final: &xplain.Final{
+			Method: "GET",
+			URL:    rawURL,
+			Settings: []xplain.Pair{
+				{Key: "proxy", Value: proxyURL},
+			},
+			Details: []xplain.Pair{
+				{Key: "Metadata", Value: "authorization-bin: dG9rZW4="},
+				{Key: "Metadata", Value: "x-api-key-bin: c2VjcmV0"},
+				{Key: "Metadata", Value: "x-plain-bin: b2s="},
+			},
+		},
+	}
+
+	got := newTestEngine().redactExplainReport(rep, nil, req, testEnv("").Resolve(), vars.Globals{})
+	wantURL := "https://" + redact.Mask + ":" + redact.Mask + "@example.com/api"
+	wantProxy := "http://" + redact.Mask + ":" + redact.Mask + "@proxy.example.com:8080"
+
+	if got.Name != wantURL || got.URL != wantURL || got.Final.URL != wantURL {
+		t.Fatalf("URLs = (%q, %q, %q), want %q", got.Name, got.URL, got.Final.URL, wantURL)
+	}
+	if got.Final.Settings[0].Value != wantProxy {
+		t.Fatalf("proxy setting = %q, want %q", got.Final.Settings[0].Value, wantProxy)
+	}
+	if got.Stages[0].Changes[0].After != wantURL {
+		t.Fatalf("url change = %q, want %q", got.Stages[0].Changes[0].After, wantURL)
+	}
+	if got.Stages[0].Changes[1].After != wantProxy {
+		t.Fatalf("proxy change = %q, want %q", got.Stages[0].Changes[1].After, wantProxy)
+	}
+	if strings.Contains(got.Stages[0].Summary, pass) || strings.Contains(got.Stages[0].Summary, proxyPwd) {
+		t.Fatalf("stage summary leaked URL/proxy password: %q", got.Stages[0].Summary)
+	}
+	if got.Final.Details[0].Value != redact.Mask || got.Final.Details[1].Value != redact.Mask {
+		t.Fatalf("binary sensitive gRPC metadata not masked: %+v", got.Final.Details)
+	}
+	if got.Final.Details[2].Value != "x-plain-bin: b2s=" {
+		t.Fatalf("plain gRPC metadata was altered: %+v", got.Final.Details[2])
+	}
+}

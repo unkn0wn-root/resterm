@@ -37,6 +37,9 @@ func runtimeState(ctx *rts.Ctx) *evalState {
 	return state
 }
 
+// A workflow works out some values and conditions before it chooses a request.
+const noRequest = "no request is chosen yet"
+
 // requestObj is stateless. Its functions read the active Runtime from the
 // evaluation context, so requestFns can be shared between evaluations.
 type requestObj struct{}
@@ -46,7 +49,7 @@ var requestFns = map[string]rts.Value{
 		func(call native.Call, name header.Name) (rts.Value, error) {
 			req := requestFrom(call.Ctx)
 			if req == nil {
-				return rts.Str(""), nil
+				return rts.Null(), call.Errorf("request.header: %s", noRequest)
 			}
 			v, err := req.ExpandHeader(name.Key(), req.expand)
 			if err != nil {
@@ -104,18 +107,18 @@ func mut2[A, B any](
 func (*requestObj) TypeName() string { return "request" }
 
 func (*requestObj) Member(ctx *rts.Ctx, pos rts.Pos, name string) (rts.Value, bool, error) {
+	if fn, ok := requestFns[name]; ok {
+		return fn, true, nil
+	}
 	req := requestFrom(ctx)
+	if req == nil {
+		return rts.Null(), true, rts.Errf(ctx, pos, "request.%s: %s", name, noRequest)
+	}
 	switch name {
 	case "method":
-		if req == nil {
-			return rts.Str(""), true, nil
-		}
 		v, err := native.StringValue(ctx, pos, req.Method)
 		return v, true, err
 	case "url":
-		if req == nil {
-			return rts.Str(""), true, nil
-		}
 		url, err := req.url()
 		if err != nil {
 			return rts.Null(), true, rts.Errf(ctx, pos, "request url: %v", err)
@@ -137,11 +140,7 @@ func (*requestObj) Member(ctx *rts.Ctx, pos rts.Pos, name string) (rts.Value, bo
 		v, err := native.StringValuesDict(ctx, pos, vals)
 		return v, true, err
 	}
-	v, ok := requestFns[name]
-	if !ok {
-		return rts.Null(), false, nil
-	}
-	return v, true, nil
+	return rts.Null(), false, nil
 }
 
 func (*requestObj) Index(*rts.Ctx, rts.Pos, rts.Value) (rts.Value, error) {
@@ -179,9 +178,6 @@ func (r *Request) url() (string, error) {
 }
 
 func headerValues(req *Request) (header.Values, error) {
-	if req == nil {
-		return nil, nil
-	}
 	hs, err := req.ExpandHeaders(func(_, value string) (string, error) { return req.expand(value) })
 	if err != nil {
 		return nil, err
@@ -192,9 +188,6 @@ func headerValues(req *Request) (header.Values, error) {
 // A Query set by the mutator holds values for a URL it could not patch, so
 // it is shown as written.
 func queryValues(req *Request) (query.Values, error) {
-	if req == nil {
-		return query.Values{}, nil
-	}
 	if req.Query != nil {
 		return req.Query, nil
 	}

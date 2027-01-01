@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	xexec "github.com/unkn0wn-root/resterm/internal/exec"
 	xplain "github.com/unkn0wn-root/resterm/internal/explain"
 	"github.com/unkn0wn-root/resterm/internal/history"
+	httptarget "github.com/unkn0wn-root/resterm/internal/http/target"
 	"github.com/unkn0wn-root/resterm/internal/parser"
 	"github.com/unkn0wn-root/resterm/internal/protocol/grpcx"
 	"github.com/unkn0wn-root/resterm/internal/protocol/httpx"
@@ -31,6 +33,7 @@ const responseLoadingTickInterval = 200 * time.Millisecond
 type responseLoadingTickMsg struct{}
 
 func (m *Model) handleResponseMessage(msg responseMsg) tea.Cmd {
+	defer m.recordLastResponse(msg)
 	m.recordHeaderTelemetry(msg)
 
 	m.lastError = nil
@@ -39,8 +42,6 @@ func (m *Model) handleResponseMessage(msg responseMsg) tea.Cmd {
 
 	if msg.preview {
 		m.lastError = nil
-		m.lastResponse = nil
-		m.lastGRPC = nil
 		m.testResults = nil
 		m.scriptError = nil
 		return m.consumeExplainPreview(msg.environment, msg.explain)
@@ -66,8 +67,7 @@ func (m *Model) handleResponseMessage(msg responseMsg) tea.Cmd {
 	}
 
 	if msg.err != nil {
-		// A transport error leaves a response with no status.
-		answered := msg.response != nil && msg.response.StatusCode != 0
+		answered := msg.response.Answered()
 		// A script error needs its source lines.
 		if answered && !canceled && diag.ClassOf(msg.err) != diag.ClassScript {
 			return m.consumeFailedResponse(msg)
@@ -77,11 +77,12 @@ func (m *Model) handleResponseMessage(msg responseMsg) tea.Cmd {
 		} else {
 			m.lastError = nil
 		}
-		m.lastResponse = nil
-		m.lastGRPC = nil
 
 		cmd := m.consumeRequestError(msg)
 		m.setStatusMessage(requestErrorStatus(canceled))
+		if msg.historyDone {
+			m.syncRecordedHistory()
+		}
 		return cmd
 	}
 
@@ -89,12 +90,9 @@ func (m *Model) handleResponseMessage(msg responseMsg) tea.Cmd {
 	return batchCommands(cmd, m.recordRunHistory(msg))
 }
 
-// Show the answer of a failed request without exposing it as `last`.
 func (m *Model) consumeFailedResponse(msg responseMsg) tea.Cmd {
-	previousHTTP, previousGRPC := m.lastResponse, m.lastGRPC
 	m.lastError = msg.err
 	cmd := m.consumeHTTPResponse(msg)
-	m.lastResponse, m.lastGRPC = previousHTTP, previousGRPC
 	poll := errors.Is(msg.err, xexec.ErrPollTimeout)
 	text := firstErrLine(msg.err.Error()) + " ✗ · response shown"
 	if poll {
@@ -116,30 +114,35 @@ func (m *Model) recordRunHistory(msg responseMsg) tea.Cmd {
 	}
 	switch {
 	case msg.skipped:
-		return m.recordSkippedHistory(
+		return m.recordSkippedHistoryExact(
 			msg.executed,
 			msg.requestText,
 			msg.environment,
 			msg.skipReason,
 			msg.selection,
+			msg.ownSecrets,
 			msg.runtimeSecrets...,
 		)
 	case msg.grpc != nil:
-		return m.recordGRPCHistory(
+		return m.recordGRPCHistoryExact(
 			msg.grpc,
 			msg.executed,
 			msg.requestText,
+			msg.sentExact,
 			msg.environment,
 			msg.selection,
+			msg.ownSecrets,
 			msg.runtimeSecrets...,
 		)
 	default:
-		return m.recordHTTPHistory(
+		return m.recordHTTPHistoryExact(
 			msg.response,
 			msg.executed,
 			msg.requestText,
+			msg.sentExact,
 			msg.environment,
 			msg.selection,
+			msg.ownSecrets,
 			msg.runtimeSecrets...,
 		)
 	}
@@ -358,8 +361,6 @@ func (m *Model) consumeHTTPResponse(msg responseMsg) tea.Cmd {
 	resp := msg.response
 	tests := msg.tests
 	scriptErr := msg.scriptErr
-	m.lastGRPC = nil
-	m.lastResponse = resp
 
 	if m.responseLatest != nil && m.responseLatest.ready {
 		m.responsePrevious = m.responseLatest
@@ -677,8 +678,6 @@ func (m *Model) consumeGRPCResponse(msg responseMsg) tea.Cmd {
 	tests := msg.tests
 	scriptErr := msg.scriptErr
 	req := msg.executed
-	m.lastResponse = nil
-	m.lastGRPC = resp
 	if m.responseLatest != nil && m.responseLatest.ready {
 		m.responsePrevious = m.responseLatest
 	}
@@ -751,6 +750,28 @@ func (m *Model) recordHTTPHistory(
 	sel vars.Selection,
 	secrets ...string,
 ) tea.Cmd {
+	return m.recordHTTPHistoryExact(
+		resp,
+		req,
+		requestText,
+		false,
+		environment,
+		sel,
+		rqeng.OwnSecrets(req, resp),
+		secrets...,
+	)
+}
+
+func (m *Model) recordHTTPHistoryExact(
+	resp *httpx.Response,
+	req *restfile.Request,
+	requestText string,
+	sentExact bool,
+	environment string,
+	sel vars.Selection,
+	ownSecrets []string,
+	secrets ...string,
+) tea.Cmd {
 	if resp == nil || req == nil {
 		return nil
 	}
@@ -787,8 +808,10 @@ func (m *Model) recordHTTPHistory(
 		Duration:    resp.Duration,
 		BodySnippet: snippet,
 		RequestText: rqeng.HistoryText(req, requestText),
+		SentExact:   sentExact,
 		Description: desc,
 		Tags:        tags,
+		Secrets:     slices.Clone(ownSecrets),
 	}
 	entry.Trace = history.NewTraceSummary(resp.Timeline, resp.TraceReport)
 	return m.appendHistory(entry, secrets...)
@@ -798,6 +821,24 @@ func (m *Model) recordSkippedHistory(
 	req *restfile.Request,
 	requestText, environment, reason string,
 	sel vars.Selection,
+	secrets ...string,
+) tea.Cmd {
+	return m.recordSkippedHistoryExact(
+		req,
+		requestText,
+		environment,
+		reason,
+		sel,
+		rqeng.OwnSecrets(req, nil),
+		secrets...,
+	)
+}
+
+func (m *Model) recordSkippedHistoryExact(
+	req *restfile.Request,
+	requestText, environment, reason string,
+	sel vars.Selection,
+	ownSecrets []string,
 	secrets ...string,
 ) tea.Cmd {
 	if req == nil {
@@ -834,6 +875,7 @@ func (m *Model) recordSkippedHistory(
 		RequestText: rqeng.HistoryText(req, requestText),
 		Description: desc,
 		Tags:        tags,
+		Secrets:     slices.Clone(ownSecrets),
 	}
 	return m.appendHistory(entry, secrets...)
 }
@@ -853,6 +895,28 @@ func (m *Model) recordGRPCHistory(
 	requestText string,
 	environment string,
 	sel vars.Selection,
+	secrets ...string,
+) tea.Cmd {
+	return m.recordGRPCHistoryExact(
+		resp,
+		req,
+		requestText,
+		false,
+		environment,
+		sel,
+		rqeng.OwnSecrets(req, nil),
+		secrets...,
+	)
+}
+
+func (m *Model) recordGRPCHistoryExact(
+	resp *grpcx.Response,
+	req *restfile.Request,
+	requestText string,
+	sentExact bool,
+	environment string,
+	sel vars.Selection,
+	ownSecrets []string,
 	secrets ...string,
 ) tea.Cmd {
 	if resp == nil || req == nil {
@@ -882,8 +946,10 @@ func (m *Model) recordGRPCHistory(
 		Duration:    resp.Duration,
 		BodySnippet: snippet,
 		RequestText: rqeng.HistoryText(req, requestText),
+		SentExact:   sentExact,
 		Description: desc,
 		Tags:        tags,
+		Secrets:     slices.Clone(ownSecrets),
 	}
 	return m.appendHistory(entry, secrets...)
 }
@@ -1132,7 +1198,7 @@ func (m *Model) historyEntriesForScope() ([]history.Entry, error) {
 		if identifier == "" {
 			return nil, nil
 		}
-		return hs.ByRequest(m.historySecrets().Text(identifier))
+		return hs.ByRequest(m.historySecrets().Text(httptarget.RedactLogin(identifier)))
 	case historyScopeFile:
 		return m.historyEntriesForFileScope()
 	default:
@@ -1746,6 +1812,7 @@ func (m *Model) loadHistorySelection(send bool) tea.Cmd {
 	}
 	entry := item.entry
 	requestText := entry.RequestText
+	exact := entry.SentExact
 	targetEnv := entry.Environment
 	targetSelection := entry.EnvironmentSelection
 	var compareBundle *compareBundle
@@ -1753,6 +1820,7 @@ func (m *Model) loadHistorySelection(send bool) tea.Cmd {
 		if selected := selectCompareHistoryResult(entry); selected != nil {
 			if strings.TrimSpace(selected.RequestText) != "" {
 				requestText = selected.RequestText
+				exact = selected.SentExact
 			}
 			if strings.TrimSpace(selected.Environment) != "" {
 				targetEnv = selected.Environment
@@ -1779,12 +1847,41 @@ func (m *Model) loadHistorySelection(send bool) tea.Cmd {
 		basePath = m.currentFile
 	}
 
+	if missing := rqeng.MissingFromHistory(requestText); send && len(missing) > 0 {
+		m.setStatusMessage(statusMsg{
+			text: fmt.Sprintf(
+				"Not sent. History does not keep the value of %s. Press Enter to load the entry and replace %s",
+				strings.Join(missing, ", "),
+				redact.Mask,
+			),
+			level: statusWarn,
+		})
+		return nil
+	}
+	if send && !exact {
+		m.setStatusMessage(statusMsg{
+			text:  "Not sent. History did not record the exact request that was sent. Press Enter to load and review it.",
+			level: statusWarn,
+		})
+		return nil
+	}
+
 	doc := parser.Parse(sourcePath, []byte(requestText))
+	doc.Detached = true
 	if err := docErr(doc); err != nil {
 		return batchCommands(m.restorePane(paneRegionResponse), m.failErr(err))
 	}
 	if len(doc.Requests) == 0 {
 		m.setStatusMessage(statusMsg{text: "Unable to parse stored request", level: statusError})
+		return nil
+	}
+
+	ask := pendingDiscard{action: discardLoadHistory, item: entry.ID}
+	hint := "Press Enter again to load the entry."
+	if send {
+		ask.action, hint = discardReplayHistory, "Replay it again to confirm."
+	}
+	if !m.confirmDiscard(ask, hint) {
 		return nil
 	}
 
@@ -1809,7 +1906,9 @@ func (m *Model) loadHistorySelection(send bool) tea.Cmd {
 
 	// The replayed entry's own file wins when resolving relative paths.
 	options := m.runOptions()
-	if basePath != "" {
+	if send {
+		options = m.replayOptions(basePath)
+	} else if basePath != "" {
 		options.BaseDir = filepath.Dir(basePath)
 	}
 
@@ -1867,7 +1966,14 @@ func (m *Model) loadHistorySelection(send bool) tea.Cmd {
 		return m.presentHistoryEntry(entry, req)
 	}
 
-	run, started := m.startRun(runSpec{doc: doc, req: req, opts: options, sel: m.ws.sel, record: true})
+	run, started := m.startRun(runSpec{
+		doc:    doc,
+		req:    req,
+		opts:   options,
+		sel:    m.ws.sel,
+		record: true,
+		replay: true,
+	})
 	if !started {
 		return run
 	}
