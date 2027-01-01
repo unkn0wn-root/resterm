@@ -86,6 +86,12 @@ func newNavigatorRunWith(t *testing.T, src string, cfg Config) *navigatorRun {
 		if r.sendCancel != nil {
 			r.sendCancel()
 		}
+		// A write that is still running would create the closed database again.
+		if r.hist != nil {
+			if err := r.hist.Flush(); err != nil {
+				t.Error(err)
+			}
+		}
 	})
 	return r
 }
